@@ -82,7 +82,7 @@ struct FeedView: View {
         do {
             let sent = try model.engine.postNote(content: body, replyTo: replyTo?.id)
             text = ""; replyTo = nil
-            error = sent.isEmpty ? "接続中のリレーがありません。つながったら自動で送ります" : nil
+            error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
             jumpToLatest()
         } catch { self.error = "\(error)" }
     }

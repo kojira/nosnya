@@ -680,6 +680,11 @@ impl Engine {
         self.finish(EventBuilder::new(Kind::Reaction, content), tags, &keys)
     }
 
+    /// Number of relays currently connected.
+    pub fn connected_relays(&self) -> u32 {
+        self.pool.statuses().iter().filter(|s| s.state == ConnState::Connected).count() as u32
+    }
+
     /// Our events that no relay has accepted yet (shown as "送信待ち").
     pub fn unsent_count(&self) -> u32 {
         self.pool.unsent() as u32

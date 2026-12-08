@@ -97,7 +97,7 @@ struct ChannelView: View {
             sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id)
             text = ""
             replyTo = nil
-            error = sentTo.isEmpty ? "接続中のリレーがないため、まだ送れていません" : nil
+            error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
         } catch {
             self.error = "\(error)"
         }
