@@ -146,6 +146,12 @@ impl Store {
             .collect()
     }
 
+    /// Newest kind 3 of `pubkey` as (tags, content), to edit and republish.
+    pub fn contact_list(&self, pubkey: &str) -> Option<(Vec<Vec<String>>, String, u64)> {
+        let f = format!("{{\"kinds\":[3],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
+        self.query_json(&f, 1).ok()?.into_iter().last().map(|n| (n.tags, n.content, n.created_at))
+    }
+
     /// Follow list (kind 3) of `pubkey`: followed pubkeys in hex.
     pub fn follows(&self, pubkey: &str) -> Vec<String> {
         let f = format!("{{\"kinds\":[3],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
@@ -222,6 +228,26 @@ impl Store {
         let rec = p.record();
         let prof = rec.profile()?;
         prof.display_name().filter(|s| !s.is_empty()).or(prof.name()).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// Full kind 0 profile fields we show on the profile screen.
+    pub fn profile(&self, pubkey_hex: &str) -> Option<ProfileInfo> {
+        let pk: [u8; 32] = hex::decode(pubkey_hex).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let p = self.ndb.get_profile_by_pubkey(&txn, &pk).ok()?;
+        let r = p.record();
+        let pr = r.profile()?;
+        let s = |x: Option<&str>| x.unwrap_or("").to_string();
+        Some(ProfileInfo {
+            name: s(pr.name()),
+            display_name: s(pr.display_name()),
+            about: s(pr.about()),
+            picture: s(pr.picture()),
+            banner: s(pr.banner()),
+            website: s(pr.website()),
+            nip05: s(pr.nip05()),
+            lud16: s(pr.lud16()),
+        })
     }
 
     pub fn picture(&self, pubkey_hex: &str) -> Option<String> {
@@ -322,6 +348,18 @@ impl Store {
         }
         false
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileInfo {
+    pub name: String,
+    pub display_name: String,
+    pub about: String,
+    pub picture: String,
+    pub banner: String,
+    pub website: String,
+    pub nip05: String,
+    pub lud16: String,
 }
 
 /// A note for a generic feed (timeline, notifications).

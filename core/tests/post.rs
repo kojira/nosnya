@@ -133,3 +133,54 @@ fn global_feed_live() {
     e.generate_key().unwrap();
     assert!(e.feed("home".into(), 10, None).is_empty());
 }
+
+#[test]
+#[ignore]
+fn follow_keeps_existing_list() {
+    let port = 10950 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let a = Keys::generate().public_key().to_hex();
+    let b = Keys::generate().public_key().to_hex();
+    // an existing follow list made by another client
+    let old = EventBuilder::new(Kind::ContactList, "{\"relay\":1}")
+        .tag(Tag::parse(["p", a.as_str()]).unwrap())
+        .finalize(&me)
+        .unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(old.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nosra-follow-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    // wait until our list is loaded
+    for _ in 0..40 {
+        if e.profile(me.public_key().to_hex()).following == Some(1) { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(e.profile(me.public_key().to_hex()).following, Some(1));
+    assert!(e.profile(a.clone()).followed_by_me);
+    e.set_following(b.clone(), true).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let q = Command::new(nak()).args(["req", "-k", "3", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let got = String::from_utf8_lossy(&q.stdout).to_string();
+    println!("{got}");
+    let newest = got.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
+    let ps: Vec<String> = newest["tags"].as_array().unwrap().iter().map(|t| t[1].as_str().unwrap().to_string()).collect();
+    assert!(ps.contains(&a) && ps.contains(&b), "kept old follow and added new");
+    assert_eq!(newest["content"], "{\"relay\":1}");
+    assert!(!got.contains("\"client\""));
+    e.set_following(a.clone(), false).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!e.profile(a).followed_by_me);
+    assert!(e.profile(b).followed_by_me);
+}

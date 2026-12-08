@@ -28,10 +28,7 @@ struct RootView: View {
                 .tabItem { Label("チャット", systemImage: "bubble.left") }.tag(0)
             TimelineView()
                 .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
-            NavigationStack {
-                FeedView(feed: "notifications", composer: false)
-                    .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
-            }
+            NotificationsTab()
             .tabItem { Label("通知", systemImage: "bell") }.tag(2)
             MeView()
                 .tabItem { Label("自分", systemImage: "person") }.tag(3)
@@ -51,14 +48,34 @@ struct PlaceholderView: View {
     }
 }
 
+struct NotificationsTab: View {
+    @State private var path = NavigationPath()
+    var body: some View {
+        NavigationStack(path: $path) {
+            FeedView(feed: "notifications", composer: false)
+                .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
+                .profileNavigation(path: $path)
+        }
+    }
+}
+
 struct TimelineView: View {
     @EnvironmentObject var model: AppModel
     @State private var feed = UserDefaults.standard.string(forKey: "startFeed") ?? "home"
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             FeedView(feed: model.npub == nil ? "global" : feed, composer: true)
                 .id(model.npub == nil ? "global" : feed)
+                .profileNavigation(path: $path)
+                .onAppear {
+                    // UI test hook: -openProfile <pubkey>
+                    if path.isEmpty, let pk = UserDefaults.standard.string(forKey: "openProfile") {
+                        UserDefaults.standard.removeObject(forKey: "openProfile")
+                        path.append(ProfileRoute(pubkey: pk))
+                    }
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .principal) {

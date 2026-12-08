@@ -140,6 +140,12 @@ impl RelayPool {
     /// (or `timeout`). Events are stored in nostrdb as usual. Returns
     /// (number of events received, oldest created_at seen).
     pub async fn query(&self, filters: &[String], timeout: Duration) -> (usize, Option<u64>) {
+        let (n, o, _) = self.query_eose(filters, timeout).await;
+        (n, o)
+    }
+
+    /// Like `query`, also returning how many relays answered EOSE.
+    pub async fn query_eose(&self, filters: &[String], timeout: Duration) -> (usize, Option<u64>, usize) {
         let id = format!("q{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
@@ -158,7 +164,7 @@ impl RelayPool {
                 waiting += 1;
             }
         }
-        let (mut n, mut oldest) = (0usize, None::<u64>);
+        let (mut n, mut oldest, mut eose) = (0usize, None::<u64>, 0usize);
         let deadline = tokio::time::Instant::now() + timeout;
         while waiting > 0 {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
@@ -166,7 +172,10 @@ impl RelayPool {
                     n += 1;
                     oldest = Some(oldest.map_or(t, |o| o.min(t)));
                 }
-                Ok(Some(QueryReply::Eose)) => waiting -= 1,
+                Ok(Some(QueryReply::Eose)) => {
+                    waiting -= 1;
+                    eose += 1;
+                }
                 _ => break,
             }
         }
@@ -175,7 +184,7 @@ impl RelayPool {
         for t in &targets {
             let _ = t.send(Cmd::Send(close.clone()));
         }
-        (n, oldest)
+        (n, oldest, eose)
     }
 
     pub fn unsubscribe(&self, sub_id: &str) {

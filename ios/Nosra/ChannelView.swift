@@ -226,6 +226,7 @@ struct ClusterChip: View {
 /// UICollectionView-backed list: only visible cells exist; diffable updates.
 /// Keeps the visible message in place when older messages are prepended.
 struct MessageList: UIViewRepresentable {
+    @Environment(\.openProfile) private var openProfile
     let messages: [Message42]
     let settings: Settings
     let olderState: ChannelView.OlderState
@@ -260,6 +261,7 @@ struct MessageList: UIViewRepresentable {
             guard let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
+                    .environment(\.openProfile, co.openProfile)
             }
             .margins(.vertical, c.showHeader ? 5 : 1)
             cell.backgroundConfiguration = .clear()
@@ -316,6 +318,7 @@ struct MessageList: UIViewRepresentable {
         co.onTop = onTop
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
+        co.openProfile = openProfile
         co.followsLatest = followsLatest
         if co.olderState != olderState {
             co.olderState = olderState
@@ -390,6 +393,7 @@ struct MessageList: UIViewRepresentable {
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
+        var openProfile = OpenProfileAction { _ in }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             guard !applying, !ids.isEmpty else { return }
@@ -449,6 +453,7 @@ struct MessageRow: View {
     let m: Message42
     let showHeader: Bool
     let settings: Settings
+    @Environment(\.openProfile) private var openProfile
 
     var body: some View {
         VStack(alignment: m.mine ? .trailing : .leading, spacing: 3) { bubble }
@@ -464,6 +469,8 @@ struct MessageRow: View {
                             .overlay(Text(String(m.author.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(.white))
                     }
                     .clipShape(Circle())
+                    .contentShape(Circle())
+                    .onTapGesture { openProfile(m.pubkey) }
                 } else {
                     Color.clear.frame(width: 30, height: 1)
                 }

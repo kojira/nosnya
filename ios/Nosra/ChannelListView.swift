@@ -10,7 +10,7 @@ struct ChannelListView: View {
     @State private var version: UInt64 = .max
     @State private var exhausted = false
     @State private var loadingOlder = false
-    @State private var path: [String] = []
+    @State private var path = NavigationPath()
 
     private let page = 60
 
@@ -53,6 +53,7 @@ struct ChannelListView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .profileNavigation(path: $path)
             .navigationDestination(for: String.self) { id in
                 let ch = channels.first { $0.id == id }
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
@@ -108,7 +109,7 @@ struct ChannelListView: View {
             let name = UserDefaults.standard.string(forKey: "openChannelNamed")
             if let c = name.flatMap({ n in channels.first { $0.name == n } }) ?? (name == nil ? channels.first : nil) {
                 UserDefaults.standard.set(false, forKey: "openFirstChannel")
-                path = [c.id]
+                path.append(c.id)
             }
         }
     }

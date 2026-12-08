@@ -151,6 +151,7 @@ struct FeedView: View {
 }
 
 struct FeedList: UIViewRepresentable {
+    @Environment(\.openProfile) private var openProfile
     let rows: [FeedRow]
     let settings: Settings
     let olderState: ChannelView.OlderState
@@ -184,6 +185,7 @@ struct FeedList: UIViewRepresentable {
             guard let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(r) }, onReact: { co.onReact?(r) })
+                    .environment(\.openProfile, co.openProfile)
             }
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
@@ -218,6 +220,7 @@ struct FeedList: UIViewRepresentable {
         guard let cv = co.cv else { return }
         co.settings = settings
         co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest
+        co.openProfile = openProfile
         co.followsLatest = followsLatest
         if co.olderState != olderState {
             co.olderState = olderState
@@ -272,6 +275,7 @@ struct FeedList: UIViewRepresentable {
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
+        var openProfile = OpenProfileAction { _ in }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             guard !applying, !ids.isEmpty else { return }
@@ -312,6 +316,7 @@ struct FeedRowView: View {
     let settings: Settings
     let onReply: () -> Void
     let onReact: () -> Void
+    @Environment(\.openProfile) private var openProfile
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -319,6 +324,8 @@ struct FeedRowView: View {
                 Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
             }
             .clipShape(Circle())
+            .contentShape(Circle())
+            .onTapGesture { openProfile(r.pubkey) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if let badge { Text(badge).font(.system(size: 13)) }

@@ -47,7 +47,6 @@ struct InlineText: View {
             .foregroundStyle(foreground)
             .tint(linkColor)
             .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
             .task(id: emojiURLs) {
                 let px = Int(fontSize * 1.3 * scale)
                 for url in emojiURLs where emoji[url] == nil {

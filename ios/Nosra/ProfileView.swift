@@ -1,0 +1,149 @@
+import SwiftUI
+
+/// Opens a user's profile from anywhere inside a tab's NavigationStack.
+struct OpenProfileAction {
+    let open: (String) -> Void
+    func callAsFunction(_ pubkey: String) { open(pubkey) }
+}
+
+private struct OpenProfileKey: EnvironmentKey {
+    static let defaultValue = OpenProfileAction { _ in }
+}
+
+extension EnvironmentValues {
+    var openProfile: OpenProfileAction {
+        get { self[OpenProfileKey.self] }
+        set { self[OpenProfileKey.self] = newValue }
+    }
+}
+
+/// Navigation value for profiles (distinct from channel ids, which are Strings).
+struct ProfileRoute: Hashable { let pubkey: String }
+
+extension View {
+    /// Make `openProfile` push onto this NavigationStack's path.
+    func profileNavigation(path: Binding<NavigationPath>) -> some View {
+        self
+            .environment(\.openProfile, OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) })
+            .navigationDestination(for: ProfileRoute.self) { r in ProfileView(pubkey: r.pubkey) }
+    }
+}
+
+struct ProfileView: View {
+    let pubkey: String
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @State private var p: Profile?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var aboutExpanded = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let p { header(p) }
+            FeedView(feed: "user:\(pubkey)", composer: false)
+        }
+        .navigationTitle(p?.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .onAppear {
+            model.engine.openProfile(pubkey: pubkey)
+            reload()
+        }
+        .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
+        .onChange(of: model.tick) { _, _ in reload() }
+    }
+
+    private func reload() {
+        let n = model.engine.profile(pubkey: pubkey)
+        if n != p { p = n }
+    }
+
+    @ViewBuilder private func header(_ p: Profile) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomLeading) {
+                Group {
+                    if let b = p.banner {
+                        BannerImage(url: b)
+                    } else {
+                        LinearGradient(colors: [Theme.color(for: p.pubkey).opacity(0.6), Theme.accent.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                }
+                .frame(height: 96).frame(maxWidth: .infinity).clipped()
+                RemoteImage(url: p.picture, size: 72) {
+                    Theme.color(for: p.pubkey).overlay(Text(String(p.name.prefix(1))).font(.system(size: 28, weight: .bold)).foregroundStyle(.white))
+                }
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 3))
+                .offset(x: 16, y: 36)
+            }
+            .padding(.bottom, 30)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.name).font(.title3.bold()).lineLimit(1)
+                    if !p.nip05.isEmpty {
+                        Text(p.nip05.hasPrefix("_@") ? String(p.nip05.dropFirst(2)) : p.nip05).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Text(shortNpub(p.npub)).font(.system(.caption, design: .monospaced)).foregroundStyle(.tertiary)
+                        .onTapGesture { UIPasteboard.general.string = p.npub }
+                }
+                Spacer()
+                if !p.isMe && model.npub != nil {
+                    Button {
+                        toggleFollow(p)
+                    } label: {
+                        Text(p.followedByMe ? "フォロー中" : "フォロー").font(.subheadline.bold())
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(p.followedByMe ? Color(.tertiarySystemFill) : Theme.accent))
+                            .foregroundStyle(p.followedByMe ? Color.primary : Color.white)
+                    }
+                    .disabled(busy)
+                }
+            }
+            if !p.aboutSegments.isEmpty {
+                RichContent(segments: p.aboutSegments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent)
+                    .lineLimit(aboutExpanded ? 30 : 3)
+                    .onTapGesture { withAnimation { aboutExpanded.toggle() } }
+            }
+            HStack(spacing: 14) {
+                if let f = p.following { Text("**\(f)** フォロー").font(.footnote) }
+                if !p.website.isEmpty, let u = URL(string: p.website.hasPrefix("http") ? p.website : "https://\(p.website)") {
+                    Link(p.website.replacingOccurrences(of: "https://", with: ""), destination: u).font(.footnote).lineLimit(1)
+                }
+                if !p.lud16.isEmpty { Text("⚡ \(p.lud16)").font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background(Color(.systemBackground))
+        Divider()
+    }
+
+    private func toggleFollow(_ p: Profile) {
+        busy = true
+        error = nil
+        do {
+            _ = try model.engine.setFollowing(pubkey: p.pubkey, follow: !p.followedByMe)
+        } catch { self.error = "\(error)" }
+        busy = false
+        reload()
+    }
+
+    private func shortNpub(_ s: String) -> String {
+        s.count > 20 ? "\(s.prefix(12))…\(s.suffix(6))" : s
+    }
+}
+
+struct BannerImage: View {
+    let url: String
+    @State private var image: UIImage?
+    @Environment(\.displayScale) private var scale
+    var body: some View {
+        ZStack {
+            Color(.secondarySystemBackground)
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+        }
+        .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(400 * scale)) }
+    }
+}

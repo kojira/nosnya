@@ -86,6 +86,28 @@ pub struct Message42 {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct Profile {
+    pub pubkey: String,
+    pub npub: String,
+    /// display name (falls back to name, then short npub)
+    pub name: String,
+    pub username: String,
+    pub about: String,
+    pub picture: Option<String>,
+    pub banner: Option<String>,
+    pub website: String,
+    pub nip05: String,
+    pub lud16: String,
+    /// number of accounts this user follows (None until their kind 3 arrives)
+    pub following: Option<u32>,
+    /// true when we follow them
+    pub followed_by_me: bool,
+    pub is_me: bool,
+    /// about text split into segments (links, mentions, hashtags)
+    pub about_segments: Vec<crate::content::Segment>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct SigningStatus {
     pub waiting: u32,
     pub last_error: Option<String>,
@@ -197,6 +219,8 @@ pub struct Engine {
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
     sign_error_arc: Arc<Mutex<Option<String>>>,
     send_client_tag: std::sync::atomic::AtomicBool,
+    /// relays answered our kind 3 query (so "no list" really means empty)
+    contacts_checked: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -272,6 +296,7 @@ impl Engine {
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
+            contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -707,6 +732,80 @@ impl Engine {
         self.pool.statuses().iter().filter(|s| s.state == ConnState::Connected).count() as u32
     }
 
+    // ---- profiles ----
+
+    /// Profile screen data. Fetches kind 0 / kind 3 from relays when missing.
+    pub fn profile(&self, pubkey: String) -> Profile {
+        let pk = match PublicKey::parse(&pubkey) {
+            Ok(p) => p.to_hex(),
+            Err(_) => pubkey.clone(),
+        };
+        let info = self.store.profile(&pk).unwrap_or_default();
+        let me = self.my_pubkey();
+        let contacts = self.store.follows(&pk);
+        let has_contacts = self.store.contact_list(&pk).is_some();
+        let followed_by_me = me.as_ref().map(|m| self.store.follows(m).contains(&pk)).unwrap_or(false);
+        let mut about_segments = crate::content::parse(&info.about, &[]);
+        for s in about_segments.iter_mut() {
+            if let crate::content::Segment::Mention { pubkey, label } = s {
+                *label = self.name_of(pubkey);
+            }
+        }
+        let opt = |s: &str| if s.is_empty() { None } else { Some(s.to_string()) };
+        Profile {
+            npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
+            name: self.name_of(&pk),
+            username: info.name.clone(),
+            about: info.about.clone(),
+            picture: opt(&info.picture),
+            banner: opt(&info.banner),
+            website: info.website.clone(),
+            nip05: info.nip05.clone(),
+            lud16: info.lud16.clone(),
+            following: if has_contacts { Some(contacts.len() as u32) } else { None },
+            followed_by_me,
+            is_me: me.as_deref() == Some(pk.as_str()),
+            about_segments,
+            pubkey: pk,
+        }
+    }
+
+    /// Subscribe to a user's profile, follow list and recent notes.
+    pub fn open_profile(&self, pubkey: String) {
+        let key = format!("prof-{}", &pubkey[..12.min(pubkey.len())]);
+        self.pool.subscribe(
+            &key,
+            &[
+                serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
+                serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100}).to_string(),
+            ],
+        );
+    }
+
+    pub fn close_profile(&self, pubkey: String) {
+        self.pool.unsubscribe(&format!("prof-{}", &pubkey[..12.min(pubkey.len())]));
+    }
+
+    /// Follow / unfollow: edits our newest kind 3 and republishes it.
+    /// Refuses when our follow list has not been loaded yet, so it never
+    /// overwrites a real list with an empty one.
+    pub fn set_following(&self, pubkey: String, follow: bool) -> Result<Vec<String>, NosraError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+        let me = signer.pubkey().to_hex();
+        let (tags, content) = match self.store.contact_list(&me) {
+            Some((t, c, _)) => (t, c),
+            None if self.contacts_checked.load(std::sync::atomic::Ordering::Acquire) => (vec![], String::new()),
+            None => return Err(NosraError::Msg("フォローリストをまだ読み込めていません。少し待ってからもう一度試してください".into())),
+        };
+        let mut tags: Vec<Vec<String>> = tags.into_iter().filter(|t| !(t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pubkey))).collect();
+        if follow {
+            tags.push(vec!["p".into(), pubkey.clone()]);
+        }
+        let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
+        // kind 3 is replaceable and must stay a plain list: no cluster/client tags
+        self.finish_plain(EventBuilder::new(Kind::ContactList, content), tags, &signer)
+    }
+
     /// Our events that no relay has accepted yet (shown as "送信待ち").
     pub fn unsent_count(&self) -> u32 {
         self.pool.unsent() as u32
@@ -733,6 +832,25 @@ impl Engine {
     /// Own profile, follow list, relay list, and anything that mentions us.
     fn subscribe_me(&self) {
         let Some(me) = self.my_pubkey() else { return };
+        self.contacts_checked.store(false, std::sync::atomic::Ordering::Release);
+        {
+            let pool = self.pool.clone();
+            let checked = self.contacts_checked.clone();
+            let f = serde_json::json!({"kinds": [3], "authors": [me.clone()], "limit": 1}).to_string();
+            self.rt.spawn(async move {
+                // wait for relays to connect, then ask until one answers EOSE
+                for _ in 0..30 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    if pool.statuses().iter().any(|s| s.state == ConnState::Connected) {
+                        let (_, _, eose) = pool.query_eose(&[f.clone()], Duration::from_secs(8)).await;
+                        if eose > 0 {
+                            checked.store(true, std::sync::atomic::Ordering::Release);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
         self.pool.subscribe(
             "me",
             &[
@@ -752,6 +870,7 @@ impl Engine {
                 authors.push(me);
                 Some(serde_json::json!({"kinds": [1, 6], "authors": authors}))
             }
+            u if u.starts_with("user:") => Some(serde_json::json!({"kinds": [1, 6], "authors": [&u[5..]]})),
             "notifications" => {
                 let me = self.my_pubkey()?;
                 Some(serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me]}))
@@ -809,6 +928,10 @@ impl Engine {
     /// Add the cluster tag (when on), sign, store locally and publish.
     /// With a remote signer this returns at once (empty list) and finishes in
     /// the background when the user approves in the signer app.
+    fn finish_plain(&self, b: EventBuilder, tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
+        self.sign_and_publish(b.tags(tags), signer)
+    }
+
     fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
         let (on, name) = {
             let c = self.cluster.lock().unwrap();
@@ -820,7 +943,10 @@ impl Engine {
         if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
             tags.push(Tag::parse(["client", CLIENT_NAME])?);
         }
-        let b = b.tags(tags);
+        self.sign_and_publish(b.tags(tags), signer)
+    }
+
+    fn sign_and_publish(&self, b: EventBuilder, signer: &Signer) -> Result<Vec<String>, NosraError> {
         match signer {
             Signer::Local(keys) => {
                 let ev = b.finalize(keys)?;
