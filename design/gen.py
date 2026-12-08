@@ -1,0 +1,173 @@
+# Generates index.html (nosra screen mockups)
+I = {
+ 'chat':'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+ 'home':'<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+ 'bell':'<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+ 'user':'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+ 'plus':'<path d="M12 5v14M5 12h14"/>',
+ 'search':'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+ 'back':'<path d="m15 5-7 7 7 7"/>',
+ 'info':'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+ 'send':'<path d="M12 19V5M5 12l7-7 7 7"/>',
+ 'reply':'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 5 5v6"/>',
+ 'rp':'<path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+ 'heart':'<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5 5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
+ 'zap':'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+ 'gear':'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+ 'smile':'<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+ 'img':'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+ 'pin':'<path d="M12 17v5M9 3h6l-1 7 4 4H6l4-4z"/>',
+ 'more':'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+ 'key':'<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2"/>',
+ 'eye':'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+}
+def ic(n,cls=''): return f'<svg viewBox="0 0 24 24" class="{cls}">{I[n]}</svg>'
+def status(): return '<div class="status"><span>9:41</span><div class="isl"></div><div class="ic"><span style="font-size:13px">●●●●</span><div class="bat"></div></div></div>'
+def tabbar(on):
+    t=[('chat','チャット',3),('home','タイムライン',0),('bell','通知',5),('user','自分',0)]
+    h=''
+    for i,(k,l,b) in enumerate(t):
+        bd=f'<span class="bd">{b}</span>' if b else ''
+        h+=f'<div class="tab {"on" if i==on else ""}">{ic(k)}{l}{bd}</div>'
+    return f'<div class="tabbar">{h}</div><div class="home"></div>'
+def av(c,t,s=30): return f'<div class="av" style="width:{s}px;height:{s}px;background:{c};font-size:{s*0.42:.0f}px">{t}</div>'
+def phone(inner,cap,desc,light=False):
+    return f'<div><div class="phone {"light" if light else ""}">{status()}{inner}</div><div class="cap">{cap}<span>{desc}</span></div></div>'
+
+# 1 Channel list
+chans=[('#8B7CFF22','🦀','nostr-dev','jack: NIP-29 との違い、まとめたよ','2分',12,True),
+('#3DD68C22','🍵','雑談','ゆき: 今日は寒いね〜','5分',3,True),
+('#FFB64822','⚡','zap-lounge','ken: 21 sats ありがとう！','18分',0,False),
+('#FF6B6B22','🎮','ゲーム部','あお: 今夜やる人〜？','1時間',0,False),
+('#4FA3FF22','📷','写真','画像','3時間',0,False),
+('#B3A9FF22','🌙','夜更かし','みなみ: おやすみ','昨日',0,False)]
+L=''
+for i,(bg,e,n,p,t,u,live) in enumerate(chans):
+    if i==0: L+='<div class="sec">参加中</div>'
+    if i==4: L+='<div class="sec">ミュート中</div>'
+    ub=f'<span class="unread">{u}</span>' if u else ''
+    lv='<span class="live"></span>' if live else ''
+    op='style="opacity:.55"' if i>=4 else ''
+    L+=f'<div class="chan" {op}><div class="ci" style="background:{bg}">{e}</div><div class="m"><div class="n"><span>{n}</span><small>{t}</small></div><div class="meta"><div class="p">{lv}{p}</div>{ub}</div></div></div>'
+s1=f'''<div class="nav"><div class="t">チャット</div><div class="ibtn">{ic("search")}</div><div class="ibtn" style="background:var(--ac);color:#fff">{ic("plus")}</div></div>
+<div class="chips"><div class="chip on">参加中</div><div class="chip">見つける</div><div class="chip">フォロー中の人がいる</div></div>
+<div class="body">{L}</div>{tabbar(0)}'''
+
+# 2 Channel chat
+def m(c,t,name,col,text,tm,cont=False,reacts=''):
+    a='<div style="width:30px"></div>' if cont else av(c,t)
+    who='' if cont else f'<div class="who" style="color:{col}">{name}<span class="tm">{tm}</span></div>'
+    return f'<div class="msg">{a}<div class="bub">{who}{text}</div></div>{reacts}'
+s2=f'''<div class="nav" style="gap:10px;padding-bottom:8px;border-bottom:.5px solid var(--line)"><div style="color:var(--ac)">{ic("back","ico")}</div>
+<div style="width:36px;height:36px;border-radius:11px;background:#8B7CFF22;display:grid;place-items:center;font-size:18px">🦀</div>
+<div style="flex:1"><div style="font-weight:700;font-size:16px">nostr-dev</div><div style="font-size:12px;color:var(--tx3)"><span class="live"></span>128人 · relay 4</div></div>
+<div class="ibtn">{ic("pin")}</div><div class="ibtn">{ic("info")}</div></div>
+<div class="body"><div class="msgs">
+<div class="day">今日</div>
+{m("#E0794B","J","jack","#FF9C6E","NIP-28 と NIP-29 の違い、まとめたよ。28 はリレーに依存しないのが良いところ","21:02")}
+{m("#E0794B","J","","","",'',True).replace('<div class="bub"></div>','')[:0]}
+<div class="msg"><div style="width:30px"></div><div class="bub">モデレーションは kind 43/44 でクライアント側</div></div>
+<div class="reacts"><span class="rc on">🔥 5</span><span class="rc">👍 2</span><span class="rc"><span class="emoji"></span> 3</span></div>
+{m("#2E9E7A","ゆ","ゆき","#3DD68C",'<div class="reply">jack: モデレーションは kind 43/44…</div>なるほど、じゃあ非表示はローカルで持つ感じか <span class="emoji"></span>',"21:04")}
+<div class="msg mine"><div class="bub"><span class="ment">@jack</span> nosra でもミュートはローカル＋NIP-51 で同期する予定です</div></div>
+<div class="reacts" style="justify-content:flex-end"><span class="rc">👀 1</span></div>
+{m("#4F6BD8","K","ken","#7FA2FF",'スクショ<div class="img"></div>',"21:07")}
+</div>
+<div style="position:absolute;right:14px;bottom:12px;background:var(--bg3);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)">↓ 新着 3</div></div>
+<div class="composer"><div class="ibtn">{ic("plus")}</div><div class="in">nostr-dev へメッセージ</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div><div class="home"></div>'''
+
+# 3 Channel info
+s3=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><div class="t small" style="flex:1">チャンネル情報</div><div style="width:20px"></div></div>
+<div class="body"><div style="text-align:center;padding:10px 0 18px">
+<div style="width:88px;height:88px;border-radius:26px;background:#8B7CFF22;display:grid;place-items:center;font-size:44px;margin:0 auto">🦀</div>
+<div style="font-size:22px;font-weight:800;margin-top:12px">nostr-dev</div>
+<div style="color:var(--tx2);font-size:14px;margin:6px 32px;line-height:1.5">Nostr クライアントやリレーを作っている人の雑談チャンネル。NIP の相談もどうぞ</div>
+<div style="display:flex;gap:10px;justify-content:center;margin-top:14px"><span class="btn ac">参加中 ✓</span><span class="btn ghost">共有</span><span class="btn ghost">🔕</span></div></div>
+<div class="sec">作成者</div><div class="group"><div class="cell">{av("#E0794B","J",32)}<div style="flex:1"><b>jack</b><div style="font-size:12px;color:var(--tx3)">npub1sg6p…h8x2</div></div></div></div>
+<div class="sec">リレー</div><div class="group">
+<div class="cell"><div class="dot"></div><div style="flex:1">wss://relay.damus.io</div><span class="tag">32ms</span></div>
+<div class="cell"><div class="dot"></div><div style="flex:1">wss://yabu.me</div><span class="tag">18ms</span></div>
+<div class="cell"><div class="dot" style="background:var(--zap)"></div><div style="flex:1">wss://nos.lol</div><span class="tag">再接続中</span></div></div>
+<div class="sec">ID</div><div class="group"><div class="cell" style="font-family:ui-monospace,monospace;font-size:12px;color:var(--tx2)">nevent1qqs8v…k3zq <span style="margin-left:auto;color:var(--ac);font-family:-apple-system">コピー</span></div></div>
+</div>'''
+
+# 4 Timeline
+def post(c,t,n,h,tm,tx,r,rp,l,z):
+    return f'''<div class="post">{av(c,t,42)}<div style="flex:1"><div class="h"><b>{n}</b><span class="g">{h} · {tm}</span></div><div class="tx">{tx}</div>
+<div class="acts"><span>{ic("reply")}{r}</span><span>{ic("rp")}{rp}</span><span>{ic("heart")}{l}</span><span style="color:var(--zap)">{ic("zap")}{z}</span></div></div></div>'''
+s4=f'''<div class="nav"><div class="t">タイムライン</div><div class="ibtn">{ic("search")}</div></div>
+<div class="chips"><div class="chip on">フォロー</div><div class="chip">グローバル</div><div class="chip">リスト: 開発者</div></div>
+<div class="body">
+{post("#2E9E7A","ゆ","ゆき","@yuki","3分","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
+{post("#4F6BD8","K","ken","@ken.btc","12分","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:150px'></div>",5,3,41,"2.1k")}
+{post("#C2458B","み","みなみ","@minami","40分","新しいリレー立てました。日本向け、無料です",8,12,66,"500")}
+</div>
+<div style="position:absolute;right:18px;bottom:104px;width:56px;height:56px;border-radius:28px;background:var(--ac);display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(139,124,255,.45)">{ic("plus","ico")}</div>
+{tabbar(1)}'''
+
+# 5 Notifications
+def nt(k,c,t,txt,sub,tm):
+    return f'<div class="noti"><div class="k">{k}</div><div style="flex:1"><div style="display:flex;gap:4px">{av(c,t,28)}</div><div style="margin-top:6px;line-height:1.45">{txt} <span style="color:var(--tx3);font-size:13px">{tm}</span></div><div style="color:var(--tx2);font-size:14px;margin-top:2px">{sub}</div></div></div>'
+s5=f'''<div class="nav"><div class="t">通知</div><div class="ibtn">{ic("gear")}</div></div>
+<div class="chips"><div class="chip on">すべて</div><div class="chip">メンション</div><div class="chip">チャンネル</div><div class="chip">⚡ Zap</div></div>
+<div class="body">
+{nt("💬","#E0794B","J","<b>jack</b> が <b>#nostr-dev</b> であなたに返信","nosra いいね、TestFlight 待ってる","2分")}
+{nt("⚡","#4F6BD8","K","<b>ken</b> が 210 sats を Zap","スクショ助かりました","8分")}
+{nt("🔥","#2E9E7A","ゆ","<b>ゆき</b> と他 4人がリアクション","nosra でもミュートはローカル＋NIP-51…","15分")}
+{nt("🔁","#C2458B","み","<b>みなみ</b> がリポスト","Rust と Swift の FFI、UniFFI が楽","1時間")}
+{nt("👋","#8B7CFF","あ","<b>あお</b> があなたをフォロー","","3時間")}
+</div>{tabbar(2)}'''
+
+# 6 Profile
+s6=f'''<div class="cover" style="margin-top:-54px;height:170px"></div>
+<div style="padding:0 16px;margin-top:-44px;display:flex;align-items:flex-end;justify-content:space-between">
+<div style="border:4px solid var(--bg);border-radius:50%">{av("#6F5FF0","こ",84)}</div><div style="display:flex;gap:8px"><span class="ibtn">{ic("zap")}</span><span class="btn ghost">編集</span></div></div>
+<div style="padding:10px 16px 0"><div style="font-size:22px;font-weight:800">kojira</div>
+<div style="color:var(--tx3);font-size:14px">kojira@example.com ✓ · npub1k0j…9ra</div>
+<div style="margin-top:8px;line-height:1.5">nosra を作っています 🦀 Swift + Rust</div>
+<div style="margin-top:8px;font-size:14px;color:var(--tx2)"><b style="color:var(--tx)">312</b> フォロー　<b style="color:var(--tx)">1,204</b> フォロワー　<b style="color:var(--tx)">9</b> チャンネル</div></div>
+<div class="seg"><div class="on">投稿</div><div>チャンネル</div><div>リアクション</div></div>
+<div class="body">{post("#6F5FF0","こ","kojira","@kojira","1日","nosra の画面デザイン作り中。パブリックチャット中心にします",6,4,52,"1k")}</div>{tabbar(3)}'''
+
+# 7 Onboarding
+s7=f'''<div class="body" style="display:flex;flex-direction:column;align-items:center;padding:0 28px">
+<div style="margin-top:110px;width:96px;height:96px;border-radius:28px;background:linear-gradient(135deg,#8B7CFF,#3DD6C4);display:grid;place-items:center;font-size:50px;font-weight:900;color:#fff;letter-spacing:-2px">n</div>
+<div style="font-size:36px;font-weight:900;margin-top:20px;letter-spacing:-1px">nosra</div>
+<div style="color:var(--tx2);text-align:center;margin-top:10px;line-height:1.6">軽くて速い、Nostr のパブリックチャット</div>
+<div style="flex:1"></div>
+<div style="width:100%;display:flex;flex-direction:column;gap:12px;margin-bottom:24px">
+<div class="btn ac" style="text-align:center;padding:15px;border-radius:14px;font-size:16px">はじめる（鍵を作る）</div>
+<div class="btn ghost" style="text-align:center;padding:15px;border-radius:14px;font-size:16px;display:flex;gap:8px;justify-content:center">{ic("key","ico")} nsec でログイン</div>
+<div class="btn ghost" style="text-align:center;padding:15px;border-radius:14px;font-size:16px;display:flex;gap:8px;justify-content:center;border:none;color:var(--tx2)">{ic("eye","ico")} npub で見るだけ</div>
+</div><div style="font-size:12px;color:var(--tx3);margin-bottom:40px;text-align:center">秘密鍵はこの端末の Keychain にだけ保存されます</div></div>'''
+
+# 8 Settings / relays
+s8=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><div class="t small" style="flex:1">リレー</div><div style="color:var(--ac);font-weight:600">追加</div></div>
+<div class="body"><div class="sec">読み書き（NIP-65）</div><div class="group">
+<div class="cell"><div class="dot"></div><div style="flex:1">wss://yabu.me</div><span class="tag">読</span><span class="tag">書</span></div>
+<div class="cell"><div class="dot"></div><div style="flex:1">wss://relay.damus.io</div><span class="tag">読</span><span class="tag">書</span></div>
+<div class="cell"><div class="dot" style="background:var(--zap)"></div><div style="flex:1">wss://nos.lol</div><span class="tag">読</span></div></div>
+<div class="sec">接続</div><div class="group">
+<div class="cell"><div style="flex:1">同時に接続するリレーの上限</div><span style="color:var(--tx2)">8</span></div>
+<div class="cell"><div style="flex:1">outbox で相手のリレーを使う</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div></div>
+<div class="sec">端末の保存（nostrdb）</div><div class="group">
+<div class="cell"><div style="flex:1">イベント</div><span style="color:var(--tx2)">48,210 件</span></div>
+<div class="cell"><div style="flex:1">DB の大きさ</div><span style="color:var(--tx2)">62 MB / 512 MB</span></div>
+<div class="cell"><div style="flex:1">画像キャッシュ</div><span style="color:var(--tx2)">118 MB</span></div>
+<div class="cell" style="color:var(--red)">キャッシュを消す</div></div></div>'''
+
+screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャンネルを最後の発言順に並べる。緑の点は直近に発言があったチャンネル。「見つける」でフォロー中の人がいるチャンネルを探せる。'),
+(s2,'2. チャンネル','チャット中心の主画面。連続した発言はまとめて表示。返信の引用、リアクション（カスタム絵文字も可）、画像を扱う。下に新着ボタン。'),
+(s3,'3. チャンネル情報','kind 40/41 のメタデータ、作成者、使っているリレーとその状態、共有用の nevent。'),
+(s4,'4. タイムライン','kind 1 のフォロー／グローバル／リスト。補助的な位置づけ。'),
+(s5,'5. 通知','メンション・チャンネルでの返信・リアクション・Zap・フォローを種類ごとに絞り込める。'),
+(s6,'6. 自分（プロフィール）','kind 0、NIP-05、フォロー数、参加しているチャンネル。'),
+(s7,'7. はじめの画面','鍵を作る／nsec で入る／npub で見るだけ。'),
+(s8,'8. リレーと保存','NIP-65 のリレー、接続数の上限、nostrdb の使用量とキャッシュ。'),
+(s2,'2\'. チャンネル（ライトモード）','同じ画面の明るい配色。端末の設定に合わせて切り替える。')]
+html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosra 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
+html+='<h1>nosra — 画面デザイン v0.1</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
+for i,(s,c,d) in enumerate(screens):
+    html+=phone(s,c,d,light=(i==8))
+html+='</div></body></html>'
+open('index.html','w').write(html)
