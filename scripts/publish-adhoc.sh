@@ -25,12 +25,13 @@ xcodebuild -exportArchive -archivePath build/Nosra.xcarchive -exportPath build/e
 VER=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/Nosra.xcarchive/Info.plist)
 REV=$(git rev-parse --short HEAD)
 mkdir -p "$DIST"
-cp build/export/Nosra.ipa "$DIST/Nosra.ipa"
+rm -f "$DIST"/Nosra-*.ipa "$DIST/Nosra.ipa"
+cp build/export/Nosra.ipa "$DIST/Nosra-$BUILD.ipa"
 cat > "$DIST/manifest.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
-<key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>$BASE/Nosra.ipa?b=$BUILD</string></dict></array>
+<key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>$BASE/Nosra-$BUILD.ipa</string></dict></array>
 <key>metadata</key><dict><key>bundle-identifier</key><string>io.kojira.nosra</string><key>bundle-version</key><string>$VER</string><key>kind</key><string>software</string><key>title</key><string>nosra</string></dict>
 </dict></array></dict></plist>
 P
@@ -41,7 +42,7 @@ cat > "$DIST/index.html" <<P
 a.b{display:block;margin:36px auto 0;max-width:320px;padding:16px;border-radius:14px;background:#8B7CFF;color:#fff;font-weight:700;text-decoration:none;font-size:18px}
 p{color:#9AA1AE;font-size:14px;line-height:1.6}</style></head><body>
 <div class="i">n</div><h1>nosra</h1><p>開発版 $VER (build $BUILD, $REV)<br>$(date '+%Y-%m-%d %H:%M:%S')</p>
-<a class="b" href="itms-services://?action=download-manifest&amp;url=$BASE/manifest.plist?b=$BUILD">インストール</a>
+<a class="b" href="itms-services://?action=download-manifest&amp;url=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$BASE/manifest.plist")">インストール</a>
 <p>Ad Hoc 署名です。登録済みの端末にだけ入ります。</p></body></html>
 P
 echo "published build $BUILD ($REV) to $DIST"
