@@ -66,7 +66,7 @@ struct DisplaySettingsView: View {
                 Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
             }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", replyTo: nil, mine: false), showHeader: true, settings: settings)
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], mine: false), showHeader: true, settings: settings)
             }
             Section("投稿のしかた") {
                 Picker("", selection: $settings.chatComposer) {

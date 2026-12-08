@@ -48,7 +48,20 @@ pub struct Message42 {
     pub picture: Option<String>,
     pub created_at: u64,
     pub content: String,
+    pub segments: Vec<crate::content::Segment>,
     pub reply_to: Option<String>,
+    /// author and first line of the message replied to, when stored
+    pub reply_preview: Option<String>,
+    pub reactions: Vec<ReactionCount>,
+    pub mine: bool,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct ReactionCount {
+    /// "+" is shown as ❤️; custom emoji have `url`
+    pub content: String,
+    pub url: Option<String>,
+    pub count: u32,
     pub mine: bool,
 }
 
@@ -62,6 +75,7 @@ pub struct FeedRow {
     pub created_at: u64,
     pub kind: u32,
     pub content: String,
+    pub segments: Vec<crate::content::Segment>,
     /// for reactions / reposts / replies: the note they point at
     pub target: Option<String>,
     /// short text of the target note, when we have it
@@ -222,7 +236,7 @@ impl Engine {
         // nostrdb ingests on its own threads; its subscriptions tell us about new notes
         {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
-            let meta_sub = engine.store.subscribe_kinds(&[0, 41])?;
+            let meta_sub = engine.store.subscribe_kinds(&[0, 7, 41])?;
             let weak = Arc::downgrade(&engine);
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -466,6 +480,7 @@ impl Engine {
         let f2 = serde_json::json!({"ids": [channel_id]}).to_string();
         let f3 = serde_json::json!({"kinds": [41], "#e": [channel_id], "limit": 5}).to_string();
         self.pool.subscribe(&format!("ch-{}", &channel_id[..12.min(channel_id.len())]), &[f1, f2, f3]);
+        self.fetch_reactions_for(&channel_id);
     }
 
     pub fn close_channel(&self, channel_id: String) {
@@ -563,7 +578,8 @@ impl Engine {
     /// React to a note (kind 7). `content` is "+" or an emoji.
     pub fn react(&self, note_id: String, author: String, content: String) -> Result<Vec<String>, NosraError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
-        let tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?];
+        let kind = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.kind).unwrap_or(1);
+        let tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?];
         self.finish(EventBuilder::new(Kind::Reaction, content), tags, &keys)
     }
 
@@ -641,7 +657,14 @@ impl Engine {
                     }
                     self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| x.content.chars().take(200).collect())
                 });
+                let mut segments = if n.kind == 6 || n.kind == 7 { vec![] } else { crate::content::parse(&n.content, &n.tags) };
+                for s in segments.iter_mut() {
+                    if let crate::content::Segment::Mention { pubkey, label } = s {
+                        *label = self.name_of(pubkey);
+                    }
+                }
                 FeedRow {
+                    segments,
                     author: self.name_of(&n.pubkey),
                     picture: self.picture_of(&n.pubkey),
                     mine: me.as_deref() == Some(n.pubkey.as_str()),
@@ -675,16 +698,50 @@ impl Engine {
     fn to_rows(&self, rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let me = self.my_pubkey();
+        let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
+        // reactions for the whole page in one query
+        let mut by_target: HashMap<String, Vec<ReactionCount>> = HashMap::new();
+        for chunk in ids.chunks(200) {
+            for (target, who, content, url) in self.store.reactions(chunk, 5000) {
+                let key = if content.is_empty() { "+".to_string() } else { content };
+                let v = by_target.entry(target).or_default();
+                let mine = me.as_deref() == Some(who.as_str());
+                match v.iter_mut().find(|r| r.content == key) {
+                    Some(r) => {
+                        r.count += 1;
+                        r.mine |= mine;
+                    }
+                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
+                }
+            }
+        }
         rows.into_iter()
-            .map(|m| Message42 {
-                author: self.name_of(&m.pubkey),
-                picture: self.picture_of(&m.pubkey),
-                mine: me.as_deref() == Some(m.pubkey.as_str()),
-                id: m.id,
-                pubkey: m.pubkey,
-                created_at: m.created_at,
-                content: m.content,
-                reply_to: m.reply_to,
+            .map(|m| {
+                let mut segments = crate::content::parse(&m.content, &m.tags);
+                for s in segments.iter_mut() {
+                    if let crate::content::Segment::Mention { pubkey, label } = s {
+                        *label = self.name_of(pubkey);
+                    }
+                }
+                let reply_preview = m.reply_to.as_ref().and_then(|r| {
+                    let n = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok()?.into_iter().next()?;
+                    Some(format!("{}: {}", self.name_of(&n.pubkey), n.content.lines().next().unwrap_or("").chars().take(80).collect::<String>()))
+                });
+                let mut reactions = by_target.remove(&m.id).unwrap_or_default();
+                reactions.sort_by(|a, b| b.count.cmp(&a.count));
+                Message42 {
+                    author: self.name_of(&m.pubkey),
+                    picture: self.picture_of(&m.pubkey),
+                    mine: me.as_deref() == Some(m.pubkey.as_str()),
+                    id: m.id,
+                    pubkey: m.pubkey,
+                    created_at: m.created_at,
+                    content: m.content,
+                    segments,
+                    reply_to: m.reply_to,
+                    reply_preview,
+                    reactions,
+                }
             })
             .collect()
     }
@@ -739,6 +796,14 @@ impl Engine {
                 .and_then(|p| p.to_bech32().ok())
                 .map(|s| format!("{}…{}", &s[..10], &s[s.len() - 4..]))
                 .unwrap_or_else(|| pubkey.chars().take(8).collect()),
+        }
+    }
+
+    /// Reactions to the newest messages of a channel (kind 7 #e).
+    fn fetch_reactions_for(&self, channel_id: &str) {
+        let ids: Vec<String> = self.store.channel_messages(channel_id, 200, None).unwrap_or_default().into_iter().map(|m| m.id).collect();
+        for chunk in ids.chunks(150) {
+            self.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
         }
     }
 

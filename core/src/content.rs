@@ -1,0 +1,177 @@
+//! Split note content into display segments: text, links, images, custom
+//! emoji (NIP-30 `:shortcode:` + `emoji` tags), mentions (`nostr:npub…`,
+//! `nostr:nevent…`/`note1…`) and hashtags. Done once in Rust so Swift only
+//! lays out ready-made pieces.
+
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Segment {
+    Text { text: String },
+    Link { url: String },
+    Image { url: String },
+    Emoji { shortcode: String, url: String },
+    /// npub / nprofile → pubkey hex; label filled in by the engine
+    Mention { pubkey: String, label: String },
+    /// note / nevent → event id hex
+    Quote { id: String },
+    Hashtag { tag: String },
+}
+
+const IMAGE_EXT: [&str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".heic"];
+
+fn is_image(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    IMAGE_EXT.iter().any(|e| path.ends_with(e))
+}
+
+/// `emoji` tags: shortcode -> image url.
+pub fn emoji_map(tags: &[Vec<String>]) -> HashMap<String, String> {
+    tags.iter()
+        .filter(|t| t.first().map(String::as_str) == Some("emoji"))
+        .filter_map(|t| Some((t.get(1)?.clone(), t.get(2)?.clone())))
+        .filter(|(k, v)| !k.is_empty() && v.starts_with("http"))
+        .collect()
+}
+
+fn push_text(out: &mut Vec<Segment>, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    if let Some(Segment::Text { text }) = out.last_mut() {
+        text.push_str(s);
+    } else {
+        out.push(Segment::Text { text: s.to_string() });
+    }
+}
+
+/// Split plain text (no URLs / nostr: refs) on `:shortcode:` and `#tag`.
+fn split_inline(out: &mut Vec<Segment>, s: &str, emoji: &HashMap<String, String>) {
+    let mut rest = s;
+    'outer: while !rest.is_empty() {
+        // earliest of ':' (emoji) and '#' (hashtag)
+        let mut search = 0;
+        while let Some(off) = rest[search..].find([':', '#']) {
+            let i = search + off;
+            let c = rest.as_bytes()[i];
+            if c == b':' {
+                if let Some(j) = rest[i + 1..].find(':') {
+                    let code = &rest[i + 1..i + 1 + j];
+                    if let Some(url) = emoji.get(code) {
+                        push_text(out, &rest[..i]);
+                        out.push(Segment::Emoji { shortcode: code.to_string(), url: url.clone() });
+                        rest = &rest[i + 2 + j..];
+                        continue 'outer;
+                    }
+                }
+            } else {
+                // hashtag: '#' at start or after whitespace, followed by a word
+                let prev_ok = i == 0 || rest[..i].chars().last().is_some_and(char::is_whitespace);
+                let word: String = rest[i + 1..].chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_').collect();
+                if prev_ok && !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit()) {
+                    push_text(out, &rest[..i]);
+                    let len = word.len();
+                    out.push(Segment::Hashtag { tag: word });
+                    rest = &rest[i + 1 + len..];
+                    continue 'outer;
+                }
+            }
+            search = i + 1;
+        }
+        push_text(out, rest);
+        break;
+    }
+}
+
+fn decode_ref(bech: &str) -> Option<Segment> {
+    use nostr::prelude::*;
+    let bech = bech.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+    match Nip19::from_bech32(bech).ok()? {
+        Nip19::Pubkey(p) => Some(Segment::Mention { pubkey: p.to_hex(), label: String::new() }),
+        Nip19::Profile(p) => Some(Segment::Mention { pubkey: p.public_key.to_hex(), label: String::new() }),
+        Nip19::EventId(id) => Some(Segment::Quote { id: id.to_hex() }),
+        Nip19::Event(e) => Some(Segment::Quote { id: e.event_id.to_hex() }),
+        _ => None,
+    }
+}
+
+pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
+    let emoji = emoji_map(tags);
+    let mut out = vec![];
+    let mut rest = content;
+    while !rest.is_empty() {
+        // next token start: http(s):// or nostr: (or bare npub1/note1/nevent1)
+        let candidates = ["https://", "http://", "nostr:"];
+        let next = candidates.iter().filter_map(|p| rest.find(p).map(|i| (i, *p))).min_by_key(|(i, _)| *i);
+        let Some((i, prefix)) = next else {
+            split_inline(&mut out, rest, &emoji);
+            break;
+        };
+        split_inline(&mut out, &rest[..i], &emoji);
+        let tail = &rest[i..];
+        let end = tail.find(|c: char| c.is_whitespace() || "<>\"「」（）、。".contains(c)).unwrap_or(tail.len());
+        let mut token = &tail[..end];
+        // trailing punctuation is not part of a URL
+        while let Some(c) = token.chars().last() {
+            if ".,!?:;)]}'".contains(c) && token.len() > prefix.len() {
+                token = &token[..token.len() - c.len_utf8()];
+            } else {
+                break;
+            }
+        }
+        if prefix == "nostr:" {
+            match decode_ref(&token[6..]) {
+                Some(seg) => out.push(seg),
+                None => push_text(&mut out, token),
+            }
+        } else if token.len() > prefix.len() {
+            out.push(if is_image(token) { Segment::Image { url: token.to_string() } } else { Segment::Link { url: token.to_string() } });
+        } else {
+            push_text(&mut out, token);
+        }
+        rest = &tail[token.len()..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn splits_everything() {
+        let tags = vec![t(&["emoji", "kani", "https://e.example/kani.png"])];
+        let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        let s = format!("hi :kani: see https://x.example/a.jpg?w=1, and https://x.example/page. #nostr #123 nostr:{npub} :nope:");
+        let segs = parse(&s, &tags);
+        assert_eq!(
+            segs,
+            vec![
+                Segment::Text { text: "hi ".into() },
+                Segment::Emoji { shortcode: "kani".into(), url: "https://e.example/kani.png".into() },
+                Segment::Text { text: " see ".into() },
+                Segment::Image { url: "https://x.example/a.jpg?w=1".into() },
+                Segment::Text { text: ", and ".into() },
+                Segment::Link { url: "https://x.example/page".into() },
+                Segment::Text { text: ". ".into() },
+                Segment::Hashtag { tag: "nostr".into() },
+                Segment::Text { text: " #123 ".into() },
+                Segment::Mention { pubkey: "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d".into(), label: String::new() },
+                Segment::Text { text: " :nope:".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn japanese_and_plain() {
+        assert_eq!(parse("こんにちは", &[]), vec![Segment::Text { text: "こんにちは".into() }]);
+        let segs = parse("画像→https://i.example/猫.png。どう？", &[]);
+        assert_eq!(segs[1], Segment::Image { url: "https://i.example/猫.png".into() });
+        assert_eq!(segs[2], Segment::Text { text: "。どう？".into() });
+        assert_eq!(parse("a#b", &[]), vec![Segment::Text { text: "a#b".into() }]);
+    }
+}

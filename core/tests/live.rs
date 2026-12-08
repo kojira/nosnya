@@ -72,3 +72,37 @@ fn live_cluster_and_chat() {
     }
     println!("paged back {seen} of {}", m1.len());
 }
+
+#[test]
+#[ignore]
+fn live_reactions_and_segments() {
+    let dir = std::env::temp_dir().join(format!("nosra-rx-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_observer(Arc::new(Print));
+    e.configure_cluster(false);
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(10));
+    let mut total_rx = 0;
+    let mut emoji = 0;
+    let mut images = 0;
+    for ch in e.channels(0, 8) {
+        e.open_channel(ch.id.clone());
+        std::thread::sleep(Duration::from_secs(4));
+        let msgs = e.messages(ch.id.clone(), 200, None);
+        let rx: u32 = msgs.iter().flat_map(|m| m.reactions.iter()).map(|r| r.count).sum();
+        total_rx += rx;
+        for m in &msgs {
+            for s in &m.segments {
+                match s {
+                    nosra_core::content::Segment::Emoji { .. } => emoji += 1,
+                    nosra_core::content::Segment::Image { .. } => images += 1,
+                    _ => {}
+                }
+            }
+        }
+        println!("{} msgs={} reactions={rx}", ch.name, msgs.len());
+        e.close_channel(ch.id);
+    }
+    println!("total reactions {total_rx}, emoji {emoji}, images {images}");
+    assert!(total_rx > 0);
+}

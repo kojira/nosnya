@@ -28,6 +28,7 @@ struct ChannelView: View {
             MessageList(
                 messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
                 onReply: { replyTo = $0 },
+                onReact: { m in _ = try? model.engine.react(noteId: m.id, author: m.pubkey, content: "+") },
                 onTop: loadOlder,
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
@@ -229,6 +230,7 @@ struct MessageList: UIViewRepresentable {
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     let onReply: (Message42) -> Void
+    let onReact: (Message42) -> Void
     let onTop: () -> Void
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
@@ -309,6 +311,7 @@ struct MessageList: UIViewRepresentable {
         guard let cv = co.cv else { return }
         co.settings = settings
         co.onReply = onReply
+        co.onReact = onReact
         co.onTop = onTop
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
@@ -382,6 +385,7 @@ struct MessageList: UIViewRepresentable {
         var followsLatest = true
         var applying = false
         var onReply: ((Message42) -> Void)?
+        var onReact: ((Message42) -> Void)?
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
@@ -416,6 +420,7 @@ struct MessageList: UIViewRepresentable {
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
+                    UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
                 ])
             })
@@ -445,6 +450,10 @@ struct MessageRow: View {
     let settings: Settings
 
     var body: some View {
+        VStack(alignment: m.mine ? .trailing : .leading, spacing: 3) { bubble }
+    }
+
+    @ViewBuilder private var bubble: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if m.mine { Spacer(minLength: 50) }
             if !m.mine {
@@ -465,14 +474,50 @@ struct MessageRow: View {
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                Text(m.content)
-                    .font(.system(size: settings.bodySize))
-                    .foregroundStyle(m.mine ? .white : .primary)
-                    .textSelection(.enabled)
+                if let r = m.replyPreview {
+                    HStack(spacing: 6) {
+                        Rectangle().fill(m.mine ? Color.white.opacity(0.7) : Theme.accent).frame(width: 3)
+                        Text(r).font(.system(size: settings.bodySize - 3)).lineLimit(2)
+                            .foregroundStyle(m.mine ? Color.white.opacity(0.8) : .secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                RichContent(segments: m.segments, fontSize: settings.bodySize,
+                            foreground: m.mine ? .white : .primary,
+                            linkColor: m.mine ? .white : Theme.accent)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 18).fill(m.mine ? Theme.mine : Theme.bubble))
             if !m.mine { Spacer(minLength: 40) }
+        }
+        if !m.reactions.isEmpty {
+            ReactionBar(reactions: m.reactions, alignTrailing: m.mine)
+                .padding(.leading, m.mine ? 0 : 38)
+        }
+    }
+}
+
+struct ReactionBar: View {
+    let reactions: [ReactionCount]
+    let alignTrailing: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if alignTrailing { Spacer() }
+            ForEach(reactions.prefix(8), id: \.content) { r in
+                HStack(spacing: 3) {
+                    if let url = r.url {
+                        RemoteImage(url: url, size: 16) { Text(r.content).font(.system(size: 11)) }
+                    } else {
+                        Text(r.content == "+" ? "❤️" : (r.content == "-" ? "👎" : r.content)).font(.system(size: 12)).lineLimit(1)
+                    }
+                    Text("\(r.count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(r.mine ? Theme.accent : .secondary)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(r.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
+                .overlay(Capsule().stroke(r.mine ? Theme.accent : Color(.separator), lineWidth: 0.5))
+            }
+            if !alignTrailing { Spacer() }
         }
     }
 }

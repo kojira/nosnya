@@ -34,6 +34,7 @@ pub struct ChannelMessage {
     pub content: String,
     /// event id this message replies to (NIP-10 "reply" marker on an `e` tag)
     pub reply_to: Option<String>,
+    pub tags: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +127,23 @@ impl Store {
         f["until"] = (after + 1 + good).into();
         f["limit"] = limit.into();
         Ok(self.query_json(&f.to_string(), limit as i32)?.into_iter().map(FeedNote::from).collect())
+    }
+
+    /// Reactions (kind 7) to these notes: (target id, reactor pubkey, content, emoji url).
+    pub fn reactions(&self, ids: &[String], max: i32) -> Vec<(String, String, String, Option<String>)> {
+        if ids.is_empty() {
+            return vec![];
+        }
+        let f = serde_json::json!({"kinds": [7], "#e": ids, "limit": max}).to_string();
+        self.query_json(&f, max)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|n| {
+                let target = n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e"))?.get(1)?.clone();
+                let url = crate::content::emoji_map(&n.tags).get(n.content.trim_matches(':')).cloned();
+                Some((target, n.pubkey, n.content, url))
+            })
+            .collect()
     }
 
     /// Follow list (kind 3) of `pubkey`: followed pubkeys in hex.
@@ -330,6 +348,7 @@ fn to_message(n: OwnedNote) -> ChannelMessage {
         pubkey: n.pubkey,
         created_at: n.created_at,
         content: n.content,
+        tags: n.tags,
     }
 }
 

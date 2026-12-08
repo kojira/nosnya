@@ -326,8 +326,8 @@ struct FeedRowView: View {
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
-                if !r.content.isEmpty && r.kind != 7 {
-                    Text(r.content).font(.system(size: settings.bodySize)).textSelection(.enabled)
+                if !r.segments.isEmpty {
+                    RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
                 }
                 if let t = r.targetContent, !t.isEmpty {
                     Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(r.kind == 6 ? 8 : 3)
