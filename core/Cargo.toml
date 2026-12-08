@@ -10,7 +10,7 @@ name = "nosra_core"
 
 [dependencies]
 uniffi = "0.29"
-nostr = { version = "0.45", default-features = false, features = ["std"] }
+nostr = { version = "0.45", features = ["os-rng"] }
 nostrdb = "0.9"
 sha2 = "0.10"
 hex = "0.4"

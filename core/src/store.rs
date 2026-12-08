@@ -1,0 +1,250 @@
+//! Local event store on nostrdb (LMDB, zero-copy reads).
+//!
+//! Relay messages go in as raw JSON (`["EVENT", sub, {...}]`); nostrdb
+//! validates signatures on its ingester threads and drops duplicates.
+//! Reads return small owned structs for the UI, never whole events.
+
+use std::time::{Duration, Instant};
+
+use nostrdb::{Config, Filter, Ndb, Note, Transaction};
+
+/// iOS gives apps limited virtual address space; keep the LMDB map modest.
+pub const DEFAULT_MAPSIZE: usize = 512 * 1024 * 1024;
+
+pub const KIND_METADATA: u64 = 0;
+pub const KIND_CHANNEL_CREATE: u64 = 40;
+pub const KIND_CHANNEL_METADATA: u64 = 41;
+pub const KIND_CHANNEL_MESSAGE: u64 = 42;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("nostrdb: {0}")]
+    Ndb(#[from] nostrdb::Error),
+}
+
+pub struct Store {
+    ndb: Ndb,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelMessage {
+    pub id: String,
+    pub pubkey: String,
+    pub created_at: u64,
+    pub content: String,
+    /// event id this message replies to (NIP-10 "reply" marker on an `e` tag)
+    pub reply_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelInfo {
+    pub id: String,
+    pub creator: String,
+    pub created_at: u64,
+    pub name: String,
+    pub about: String,
+    pub picture: String,
+}
+
+impl Store {
+    pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
+        std::fs::create_dir_all(dir).ok();
+        let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
+        Ok(Self { ndb: Ndb::new(dir, &cfg)? })
+    }
+
+    /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
+    pub fn ingest_relay_message(&self, json: &str) -> Result<(), StoreError> {
+        Ok(self.ndb.process_event(json)?)
+    }
+
+    /// Ingest an event we created ourselves (`["EVENT", {...}]`).
+    pub fn ingest_own_event(&self, event_json: &str) -> Result<(), StoreError> {
+        Ok(self.ndb.process_client_event(&format!("[\"EVENT\",{event_json}]"))?)
+    }
+
+    fn query_json(&self, filter_json: &str, max: i32) -> Result<Vec<OwnedNote>, StoreError> {
+        let f = Filter::from_json(filter_json)?;
+        let txn = Transaction::new(&self.ndb)?;
+        let mut v: Vec<OwnedNote> =
+            self.ndb.query(&txn, &[f], max)?.into_iter().map(|r| OwnedNote::from(&r.note)).collect();
+        v.sort_by_key(|n| n.created_at);
+        Ok(v)
+    }
+
+    /// Newest `limit` messages of a channel, oldest first (chat order).
+    /// `before`: only messages strictly older than this (nostrdb treats `until`
+    /// as exclusive), i.e. pass the oldest timestamp on screen to page back.
+    pub fn channel_messages(&self, channel_id: &str, limit: u32, before: Option<u64>) -> Result<Vec<ChannelMessage>, StoreError> {
+        let until = before.map(|u| format!(",\"until\":{u}")).unwrap_or_default();
+        let f = format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{limit}{until}}}");
+        Ok(self
+            .query_json(&f, limit as i32)?
+            .into_iter()
+            .map(|n| ChannelMessage {
+                reply_to: n.tags.iter().find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply")).and_then(|t| t.get(1).cloned()),
+                id: n.id,
+                pubkey: n.pubkey,
+                created_at: n.created_at,
+                content: n.content,
+            })
+            .collect())
+    }
+
+    /// Channel metadata: the kind 40 content, overridden by the newest kind 41
+    /// from the same author (NIP-28).
+    pub fn channel_info(&self, channel_id: &str) -> Result<Option<ChannelInfo>, StoreError> {
+        let created = self.query_json(&format!("{{\"ids\":[\"{channel_id}\"],\"kinds\":[{KIND_CHANNEL_CREATE}]}}"), 1)?;
+        let Some(c) = created.into_iter().next() else { return Ok(None) };
+        let mut meta = parse_channel_meta(&c.content);
+        let updates = self.query_json(
+            &format!("{{\"kinds\":[{KIND_CHANNEL_METADATA}],\"authors\":[\"{}\"],\"#e\":[\"{channel_id}\"],\"limit\":1}}", c.pubkey),
+            1,
+        )?;
+        if let Some(u) = updates.last() {
+            let m = parse_channel_meta(&u.content);
+            for (dst, src) in [(&mut meta.0, m.0), (&mut meta.1, m.1), (&mut meta.2, m.2)] {
+                if !src.is_empty() {
+                    *dst = src;
+                }
+            }
+        }
+        Ok(Some(ChannelInfo { id: c.id, creator: c.pubkey, created_at: c.created_at, name: meta.0, about: meta.1, picture: meta.2 }))
+    }
+
+    /// Wait (bounded) until the ingester threads have written `n` notes matching `filter_json`.
+    /// Test helper; ingestion is asynchronous.
+    pub fn wait_for(&self, filter_json: &str, n: usize, timeout: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if self.query_json(filter_json, (n + 1) as i32).map(|v| v.len() >= n).unwrap_or(false) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+}
+
+fn parse_channel_meta(content: &str) -> (String, String, String) {
+    let v: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    (s("name"), s("about"), s("picture"))
+}
+
+struct OwnedNote {
+    id: String,
+    pubkey: String,
+    created_at: u64,
+    content: String,
+    tags: Vec<Vec<String>>,
+}
+
+impl From<&Note<'_>> for OwnedNote {
+    fn from(n: &Note<'_>) -> Self {
+        let tags = n
+            .tags()
+            .iter()
+            .map(|t| {
+                (0..t.count())
+                    .filter_map(|i| {
+                        let s = t.get(i)?;
+                        Some(match s.variant() {
+                            nostrdb::NdbStrVariant::Str(s) => s.to_string(),
+                            nostrdb::NdbStrVariant::Id(id) => hex::encode(id),
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            id: hex::encode(n.id()),
+            pubkey: hex::encode(n.pubkey()),
+            created_at: n.created_at(),
+            content: n.content().to_string(),
+            tags,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nostr::prelude::*;
+
+    fn tmpdir(name: &str) -> String {
+        let d = std::env::temp_dir().join(format!("nosra-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.to_string_lossy().into_owned()
+    }
+
+    fn relay_msg(e: &Event) -> String {
+        format!("[\"EVENT\",\"s\",{}]", e.as_json())
+    }
+
+    #[test]
+    fn channel_roundtrip() {
+        let store = Store::open(&tmpdir("chan"), 64 * 1024 * 1024).unwrap();
+        let alice = Keys::generate();
+        let bob = Keys::generate();
+        let create = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"nostr-dev","about":"dev chat","picture":""}"#)
+            .finalize(&alice)
+            .unwrap();
+        let cid = create.id.to_hex();
+        store.ingest_relay_message(&relay_msg(&create)).unwrap();
+
+        let update = EventBuilder::new(Kind::ChannelMetadata, r#"{"about":"Nostr 開発の雑談"}"#)
+            .tag(Tag::parse(["e", &cid]).unwrap())
+            .custom_created_at(Timestamp::from(create.created_at.as_secs() + 1))
+            .finalize(&alice)
+            .unwrap();
+        store.ingest_relay_message(&relay_msg(&update)).unwrap();
+        // a kind 41 from someone else must be ignored
+        let fake = EventBuilder::new(Kind::ChannelMetadata, r#"{"name":"hijacked"}"#)
+            .tag(Tag::parse(["e", &cid]).unwrap())
+            .custom_created_at(Timestamp::from(create.created_at.as_secs() + 2))
+            .finalize(&bob)
+            .unwrap();
+        store.ingest_relay_message(&relay_msg(&fake)).unwrap();
+
+        let mut ids: Vec<String> = vec![];
+        for i in 0..5u64 {
+            let mut b = EventBuilder::new(Kind::ChannelMessage, format!("msg {i}"))
+                .tag(Tag::parse(["e", &cid, "", "root"]).unwrap())
+                .custom_created_at(Timestamp::from(1_700_000_000 + i));
+            if i == 4 {
+                b = b.tag(Tag::parse(["e", &ids[0], "", "reply"]).unwrap());
+            }
+            let m = b.finalize(if i % 2 == 0 { &alice } else { &bob }).unwrap();
+            ids.push(m.id.to_hex());
+            store.ingest_relay_message(&relay_msg(&m)).unwrap();
+            // duplicates are dropped by nostrdb
+            store.ingest_relay_message(&relay_msg(&m)).unwrap();
+        }
+        // a message with a bad signature must not be stored
+        let mut bad: serde_json::Value = serde_json::from_str(
+            &EventBuilder::new(Kind::ChannelMessage, "forged").tag(Tag::parse(["e", &cid, "", "root"]).unwrap()).finalize(&bob).unwrap().as_json(),
+        )
+        .unwrap();
+        bad["content"] = "tampered".into();
+        store.ingest_relay_message(&format!("[\"EVENT\",\"s\",{bad}]")).unwrap();
+
+        let f = format!("{{\"kinds\":[42],\"#e\":[\"{cid}\"]}}");
+        assert!(store.wait_for(&f, 5, Duration::from_secs(5)));
+        assert!(store.wait_for(&format!("{{\"kinds\":[41],\"authors\":[\"{}\"]}}", alice.public_key().to_hex()), 1, Duration::from_secs(5)));
+        std::thread::sleep(Duration::from_millis(200));
+
+        let msgs = store.channel_messages(&cid, 50, None).unwrap();
+        assert_eq!(msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["msg 0", "msg 1", "msg 2", "msg 3", "msg 4"]);
+        assert_eq!(msgs[4].reply_to.as_deref(), Some(ids[0].as_str()));
+        let last2 = store.channel_messages(&cid, 2, None).unwrap();
+        assert_eq!(last2.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["msg 3", "msg 4"]);
+        let older = store.channel_messages(&cid, 2, Some(1_700_000_003)).unwrap();
+        assert_eq!(older.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["msg 1", "msg 2"]);
+
+        let info = store.channel_info(&cid).unwrap().unwrap();
+        assert_eq!(info.name, "nostr-dev");
+        assert_eq!(info.about, "Nostr 開発の雑談");
+        assert_eq!(info.creator, alice.public_key().to_hex());
+    }
+}
