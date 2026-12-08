@@ -1,0 +1,86 @@
+import SwiftUI
+
+struct MeView: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @State private var secret = ""
+    @State private var error: String?
+    @State private var newNsec: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let npub = model.npub {
+                    Section("アカウント") {
+                        Text(npub).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        if let n = newNsec {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("秘密鍵（必ず控えてください）").font(.caption.bold()).foregroundStyle(.red)
+                                Text(n).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            }
+                        }
+                        Button("ログアウト", role: .destructive) { model.logout(); newNsec = nil }
+                    }
+                } else {
+                    Section("はじめる") {
+                        Button("鍵を作る") {
+                            do { try model.createKey(); newNsec = Keychain.load() } catch { self.error = "\(error)" }
+                        }
+                        SecureField("nsec でログイン", text: $secret)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("ログイン") {
+                            do { try model.login(secret); secret = "" } catch { self.error = "鍵を読めませんでした" }
+                        }
+                        .disabled(secret.isEmpty)
+                        if let e = error { Text(e).foregroundStyle(.red).font(.footnote) }
+                        Text("秘密鍵はこの端末の Keychain にだけ保存されます").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section("設定") {
+                    NavigationLink("表示") { DisplaySettingsView() }
+                    NavigationLink("クラスタ") { ClusterView() }
+                }
+                Section { LabeledContent("nosra core", value: coreVersion()) }
+            }
+            .navigationTitle("自分")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// Design v0.2/v0.3 screen 9.
+struct DisplaySettingsView: View {
+    @EnvironmentObject var settings: Settings
+    private let labels = ["小", "やや小", "標準", "大", "特大"]
+
+    var body: some View {
+        List {
+            Section("文字サイズ") {
+                VStack(spacing: 8) {
+                    Slider(value: Binding(get: { Double(settings.fontStep) }, set: { settings.fontStep = Int($0.rounded()) }), in: 0...4, step: 1)
+                    HStack { ForEach(0..<5) { i in Text(labels[i]).font(.caption).foregroundStyle(i == settings.fontStep ? Theme.accent : .secondary); if i < 4 { Spacer() } } }
+                }
+                Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
+            }
+            Section("プレビュー") {
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", replyTo: nil, mine: false), showHeader: true, settings: settings)
+            }
+            Section("投稿のしかた") {
+                Picker("", selection: $settings.chatComposer) {
+                    Text("下の入力欄から（チャット式）").tag(true)
+                    Text("＋ボタンで投稿画面を開く").tag(false)
+                }.pickerStyle(.inline).labelsHidden()
+            }
+            Section("時刻の表示") {
+                Picker("", selection: $settings.relativeTime) {
+                    Text("絶対時刻（21:02:15）").tag(false)
+                    Text("相対時刻（3分前）").tag(true)
+                }.pickerStyle(.inline).labelsHidden()
+                Toggle("秒まで表示", isOn: $settings.showSeconds)
+                Toggle("24時間表記", isOn: $settings.use24h)
+            }
+        }
+        .navigationTitle("表示")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

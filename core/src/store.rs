@@ -112,6 +112,59 @@ impl Store {
         Ok(Some(ChannelInfo { id: c.id, creator: c.pubkey, created_at: c.created_at, name: meta.0, about: meta.1, picture: meta.2 }))
     }
 
+    /// Channels that have recent messages, newest activity first.
+    /// Scans the newest `scan` kind 42 messages; cheap on nostrdb (no copies).
+    pub fn active_channels(&self, scan: i32, max: usize) -> Result<Vec<ChannelSummary>, StoreError> {
+        let f = Filter::from_json(&format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"limit\":{scan}}}"))?;
+        let txn = Transaction::new(&self.ndb)?;
+        let mut by_channel: std::collections::HashMap<String, ChannelSummary> = std::collections::HashMap::new();
+        for r in self.ndb.query(&txn, &[f], scan)? {
+            let n = &r.note;
+            let Some(cid) = root_channel(n) else { continue };
+            let e = by_channel.entry(cid.clone()).or_insert_with(|| ChannelSummary {
+                id: cid,
+                last_at: 0,
+                last_pubkey: String::new(),
+                last_content: String::new(),
+                recent_count: 0,
+            });
+            e.recent_count += 1;
+            if n.created_at() > e.last_at {
+                e.last_at = n.created_at();
+                e.last_pubkey = hex::encode(n.pubkey());
+                e.last_content = n.content().chars().take(120).collect();
+            }
+        }
+        let mut v: Vec<ChannelSummary> = by_channel.into_values().collect();
+        v.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        v.truncate(max);
+        Ok(v)
+    }
+
+    /// Display name from the author's kind 0 (nostrdb indexes profiles).
+    pub fn display_name(&self, pubkey_hex: &str) -> Option<String> {
+        let pk: [u8; 32] = hex::decode(pubkey_hex).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let p = self.ndb.get_profile_by_pubkey(&txn, &pk).ok()?;
+        let rec = p.record();
+        let prof = rec.profile()?;
+        prof.display_name().filter(|s| !s.is_empty()).or(prof.name()).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    pub fn picture(&self, pubkey_hex: &str) -> Option<String> {
+        let pk: [u8; 32] = hex::decode(pubkey_hex).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let p = self.ndb.get_profile_by_pubkey(&txn, &pk).ok()?;
+        p.record().profile()?.picture().filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// Number of stored notes matching a filter (bounded by `max`).
+    pub fn count(&self, filter_json: &str, max: i32) -> usize {
+        let Ok(f) = Filter::from_json(filter_json) else { return 0 };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return 0 };
+        self.ndb.query(&txn, &[f], max).map(|v| v.len()).unwrap_or(0)
+    }
+
     /// Wait (bounded) until the ingester threads have written `n` notes matching `filter_json`.
     /// Test helper; ingestion is asynchronous.
     pub fn wait_for(&self, filter_json: &str, n: usize, timeout: Duration) -> bool {
@@ -124,6 +177,34 @@ impl Store {
         }
         false
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSummary {
+    pub id: String,
+    pub last_at: u64,
+    pub last_pubkey: String,
+    pub last_content: String,
+    pub recent_count: u32,
+}
+
+/// The channel a kind 42 belongs to: the `e` tag marked "root", else the first `e`.
+fn root_channel(n: &Note<'_>) -> Option<String> {
+    let mut first = None;
+    for t in n.tags().iter() {
+        if t.count() < 2 || t.get_str(0) != Some("e") {
+            continue;
+        }
+        let id = match t.get(1)?.variant() {
+            nostrdb::NdbStrVariant::Id(id) => hex::encode(id),
+            nostrdb::NdbStrVariant::Str(s) => s.to_string(),
+        };
+        if t.count() >= 4 && t.get_str(3) == Some("root") {
+            return Some(id);
+        }
+        first.get_or_insert(id);
+    }
+    first
 }
 
 fn parse_channel_meta(content: &str) -> (String, String, String) {

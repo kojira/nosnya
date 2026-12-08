@@ -1,6 +1,9 @@
 //! nosra core: Nostr protocol, storage and relay selection for the iOS app.
 
 pub mod cluster;
+pub mod discovery;
+pub mod engine;
+pub mod relay;
 pub mod store;
 
 uniffi::setup_scaffolding!();
