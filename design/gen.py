@@ -74,7 +74,7 @@ s2=f'''<div class="nav" style="gap:10px;padding-bottom:8px;border-bottom:.5px so
 {m("#4F6BD8","K","ken","#7FA2FF",'スクショ<div class="img"></div>',"21:07:42")}
 </div>
 <div style="position:absolute;right:14px;bottom:12px;background:var(--bg3);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)">↓ 新着 3</div></div>
-<div style="flex:none;padding:6px 14px 0;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--tx2)"><span style="display:inline-flex;gap:5px;align-items:center;padding:3px 9px;border-radius:10px;background:var(--acbg);color:var(--ac2);font-weight:700">◎ jp-cluster に広げる</span><span>r.kojira.io・x.kojira.io に送信</span></div><div class="composer"><div class="ibtn">{ic("plus")}</div><div class="in">nostr-dev へメッセージ</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div><div class="home"></div>'''
+<div style="flex:none;padding:6px 14px 0;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--tx2)"><span style="display:inline-flex;gap:5px;align-items:center;padding:3px 9px;border-radius:10px;background:var(--acbg);color:var(--ac2);font-weight:700;white-space:nowrap">◎ jp-cluster</span><span>空いている 3 台に送信（r・x・n）</span></div><div class="composer"><div class="ibtn">{ic("plus")}</div><div class="in">nostr-dev へメッセージ</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div><div class="home"></div>'''
 
 # 3 Channel info
 s3=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><div class="t small" style="flex:1">チャンネル情報</div><div style="width:20px"></div></div>
@@ -102,7 +102,7 @@ s4=f'''<div class="nav"><div class="t">タイムライン</div><div class="ibtn"
 {post("#4F6BD8","K","ken","@ken.btc","20:57:40","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:120px'></div>",5,3,41,"2.1k")}
 {post("#2E9E7A","ゆ","ゆき","@yuki","21:06:12","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
 </div>
-<div style="flex:none;padding:6px 14px 0;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--tx2)"><span style="display:inline-flex;gap:5px;align-items:center;padding:3px 9px;border-radius:10px;background:var(--acbg);color:var(--ac2);font-weight:700">◎ jp-cluster に広げる</span><span>r.kojira.io・x.kojira.io に送信</span></div><div class="composer" style="padding-bottom:8px"><div class="ibtn">{ic("plus")}</div><div class="in">いまどうしてる？</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div>
+<div style="flex:none;padding:6px 14px 0;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--tx2)"><span style="display:inline-flex;gap:5px;align-items:center;padding:3px 9px;border-radius:10px;background:var(--acbg);color:var(--ac2);font-weight:700;white-space:nowrap">◎ jp-cluster</span><span>空いている 3 台に送信（r・x・n）</span></div><div class="composer" style="padding-bottom:8px"><div class="ibtn">{ic("plus")}</div><div class="in">いまどうしてる？</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div>
 {tabbar(1)}'''
 
 # 5 Notifications
@@ -184,16 +184,19 @@ s10=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><d
 <div class="body">
 <div class="group" style="margin-top:6px"><div class="cell" style="display:block;line-height:1.5">
 <div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px;font-weight:800">jp-cluster</span><span class="tag" style="background:var(--acbg);color:var(--ac2)">参加中</span></div>
-<div style="font-size:13px;color:var(--tx2);margin-top:4px">互いに了解したリレー 3 台が、印の付いた投稿を取り込み合っています。3 台のうち近くて空いている所につなぐだけで、クラスタ全体を読み書きできます。</div></div></div>
-<div class="sec">メンバー（自己申告を確認済み）</div><div class="group">
+<div style="font-size:13px;color:var(--tx2);margin-top:4px">互いに了解したリレー 3 台が、印の付いた投稿を取り込み合っています。その中で空いている 3 台につなぐだけで、クラスタ全体を読み書きできます。</div></div></div>
+<div class="sec">メンバー（空いている順・上から 3 台につなぐ）</div><div class="group">
 {mem("r.kojira.io","15","接続中","var(--ok)","load 15 · 起点 · ✓ self 署名")}
 {mem("x.kojira.io","25","接続中","var(--ok)","load 25 · ✓ self 署名")}
-{mem("n.kojira.io","85","控える","var(--zap)","load 85 · 混雑のため送信しない")}
+{mem("n.kojira.io","40","接続中","var(--ok)","load 40 · ✓ self 署名")}
+{mem("relay.example.jp","60","待機","var(--tx3)","load 60 · 4 番目に空いている")}
 </div>
-<div class="sec">候補にならなかったリレー</div><div class="group">
-{mem("relay.example.jp","0","対象外","var(--tx3)","相互の peer がない")}
+<div class="sec">使わないリレー</div><div class="group">
+{mem("busy.example.jp","85","控える","var(--zap)","load 85 · 混雑")}
 </div>
-<div class="sec">投稿</div><div class="group">
+<div class="sec">設定</div><div class="group">
+<div class="cell"><div style="flex:1">クラスタを使う</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div>
+<div class="cell"><div style="flex:1">つなぐ台数</div><span style="color:var(--tx2)">3 ›</span></div>
 <div class="cell"><div style="flex:1">投稿に C タグを付けて広げる</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div>
 <div class="cell"><div style="flex:1">プロフィールとリレーリストも広げる</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div>
 <div class="cell"><div style="flex:1">起点のリレー</div><span style="color:var(--tx2)">r.kojira.io ›</span></div></div>
@@ -208,11 +211,11 @@ screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャ
 (s6,'6. 自分（プロフィール）','kind 0、NIP-05、フォロー数、参加しているチャンネル。'),
 (s7,'7. はじめの画面','鍵を作る／nsec で入る／npub で見るだけ。'),
 (s8,'8. リレーと保存','NIP-65 のリレー、接続数の上限、nostrdb の使用量とキャッシュ。'),
-(s10,'10. クラスタ（relay-discovery）','kind 30166 の自己申告を #C で集め、NIP-11 の self で署名を確かめ、相互 peer のリレーだけをメンバーにする。load 80 以上・social を断るリレーは避け、2〜3 台を選んでつなぐ。'),
+(s10,'10. クラスタ（relay-discovery）','kind 30166 の自己申告を #C で集め、NIP-11 の self で署名を確かめ、相互 peer のリレーだけをメンバーにする。既定でオン。load 80 以上・social を断るリレーを除き、load が低い順に 3 台を選んでつなぐ。'),
 (s9,'9. 表示の設定','文字サイズを5段階から選ぶ（iOS の設定に合わせることもできる）。投稿は下の入力欄から（既定）か＋ボタンかを選ぶ。時刻は絶対時刻・秒まで表示が既定で、相対時刻は選択式。'),
 (s2,'2\'. チャンネル（ライトモード）','同じ画面の明るい配色。端末の設定に合わせて切り替える。')]
 html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosra 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
-html+='<h1>nosra — 画面デザイン v0.4</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
+html+='<h1>nosra — 画面デザイン v0.5</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
 for i,(s,c,d) in enumerate(screens):
     html+=phone(s,c,d,light=(i==10))
 html+='</div></body></html>'
