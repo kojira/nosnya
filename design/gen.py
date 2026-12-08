@@ -35,12 +35,12 @@ def phone(inner,cap,desc,light=False):
     return f'<div><div class="phone {"light" if light else ""}">{status()}{inner}</div><div class="cap">{cap}<span>{desc}</span></div></div>'
 
 # 1 Channel list
-chans=[('#8B7CFF22','🦀','nostr-dev','jack: NIP-29 との違い、まとめたよ','2分',12,True),
-('#3DD68C22','🍵','雑談','ゆき: 今日は寒いね〜','5分',3,True),
-('#FFB64822','⚡','zap-lounge','ken: 21 sats ありがとう！','18分',0,False),
-('#FF6B6B22','🎮','ゲーム部','あお: 今夜やる人〜？','1時間',0,False),
-('#4FA3FF22','📷','写真','画像','3時間',0,False),
-('#B3A9FF22','🌙','夜更かし','みなみ: おやすみ','昨日',0,False)]
+chans=[('#8B7CFF22','🦀','nostr-dev','jack: NIP-29 との違い、まとめたよ','21:07:42',12,True),
+('#3DD68C22','🍵','雑談','ゆき: 今日は寒いね〜','21:04:10',3,True),
+('#FFB64822','⚡','zap-lounge','ken: 21 sats ありがとう！','20:51:33',0,False),
+('#FF6B6B22','🎮','ゲーム部','あお: 今夜やる人〜？','20:12:05',0,False),
+('#4FA3FF22','📷','写真','画像','18:30:21',0,False),
+('#B3A9FF22','🌙','夜更かし','みなみ: おやすみ','12/07 23:41:08',0,False)]
 L=''
 for i,(bg,e,n,p,t,u,live) in enumerate(chans):
     if i==0: L+='<div class="sec">参加中</div>'
@@ -64,14 +64,14 @@ s2=f'''<div class="nav" style="gap:10px;padding-bottom:8px;border-bottom:.5px so
 <div class="ibtn">{ic("pin")}</div><div class="ibtn">{ic("info")}</div></div>
 <div class="body"><div class="msgs">
 <div class="day">今日</div>
-{m("#E0794B","J","jack","#FF9C6E","NIP-28 と NIP-29 の違い、まとめたよ。28 はリレーに依存しないのが良いところ","21:02")}
+{m("#E0794B","J","jack","#FF9C6E","NIP-28 と NIP-29 の違い、まとめたよ。28 はリレーに依存しないのが良いところ","21:02:15")}
 {m("#E0794B","J","","","",'',True).replace('<div class="bub"></div>','')[:0]}
 <div class="msg"><div style="width:30px"></div><div class="bub">モデレーションは kind 43/44 でクライアント側</div></div>
 <div class="reacts"><span class="rc on">🔥 5</span><span class="rc">👍 2</span><span class="rc"><span class="emoji"></span> 3</span></div>
-{m("#2E9E7A","ゆ","ゆき","#3DD68C",'<div class="reply">jack: モデレーションは kind 43/44…</div>なるほど、じゃあ非表示はローカルで持つ感じか <span class="emoji"></span>',"21:04")}
+{m("#2E9E7A","ゆ","ゆき","#3DD68C",'<div class="reply">jack: モデレーションは kind 43/44…</div>なるほど、じゃあ非表示はローカルで持つ感じか <span class="emoji"></span>',"21:04:10")}
 <div class="msg mine"><div class="bub"><span class="ment">@jack</span> nosra でもミュートはローカル＋NIP-51 で同期する予定です</div></div>
 <div class="reacts" style="justify-content:flex-end"><span class="rc">👀 1</span></div>
-{m("#4F6BD8","K","ken","#7FA2FF",'スクショ<div class="img"></div>',"21:07")}
+{m("#4F6BD8","K","ken","#7FA2FF",'スクショ<div class="img"></div>',"21:07:42")}
 </div>
 <div style="position:absolute;right:14px;bottom:12px;background:var(--bg3);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)">↓ 新着 3</div></div>
 <div class="composer"><div class="ibtn">{ic("plus")}</div><div class="in">nostr-dev へメッセージ</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div><div class="home"></div>'''
@@ -98,9 +98,9 @@ def post(c,t,n,h,tm,tx,r,rp,l,z):
 s4=f'''<div class="nav"><div class="t">タイムライン</div><div class="ibtn">{ic("search")}</div></div>
 <div class="chips"><div class="chip on">フォロー</div><div class="chip">グローバル</div><div class="chip">リスト: 開発者</div></div>
 <div class="body">
-{post("#2E9E7A","ゆ","ゆき","@yuki","3分","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
-{post("#4F6BD8","K","ken","@ken.btc","12分","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:150px'></div>",5,3,41,"2.1k")}
-{post("#C2458B","み","みなみ","@minami","40分","新しいリレー立てました。日本向け、無料です",8,12,66,"500")}
+{post("#2E9E7A","ゆ","ゆき","@yuki","21:06:12","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
+{post("#4F6BD8","K","ken","@ken.btc","20:57:40","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:150px'></div>",5,3,41,"2.1k")}
+{post("#C2458B","み","みなみ","@minami","20:29:03","新しいリレー立てました。日本向け、無料です",8,12,66,"500")}
 </div>
 <div style="position:absolute;right:18px;bottom:104px;width:56px;height:56px;border-radius:28px;background:var(--ac);display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(139,124,255,.45)">{ic("plus","ico")}</div>
 {tabbar(1)}'''
@@ -111,11 +111,11 @@ def nt(k,c,t,txt,sub,tm):
 s5=f'''<div class="nav"><div class="t">通知</div><div class="ibtn">{ic("gear")}</div></div>
 <div class="chips"><div class="chip on">すべて</div><div class="chip">メンション</div><div class="chip">チャンネル</div><div class="chip">⚡ Zap</div></div>
 <div class="body">
-{nt("💬","#E0794B","J","<b>jack</b> が <b>#nostr-dev</b> であなたに返信","nosra いいね、TestFlight 待ってる","2分")}
-{nt("⚡","#4F6BD8","K","<b>ken</b> が 210 sats を Zap","スクショ助かりました","8分")}
-{nt("🔥","#2E9E7A","ゆ","<b>ゆき</b> と他 4人がリアクション","nosra でもミュートはローカル＋NIP-51…","15分")}
-{nt("🔁","#C2458B","み","<b>みなみ</b> がリポスト","Rust と Swift の FFI、UniFFI が楽","1時間")}
-{nt("👋","#8B7CFF","あ","<b>あお</b> があなたをフォロー","","3時間")}
+{nt("💬","#E0794B","J","<b>jack</b> が <b>#nostr-dev</b> であなたに返信","nosra いいね、TestFlight 待ってる","21:07:42")}
+{nt("⚡","#4F6BD8","K","<b>ken</b> が 210 sats を Zap","スクショ助かりました","21:01:19")}
+{nt("🔥","#2E9E7A","ゆ","<b>ゆき</b> と他 4人がリアクション","nosra でもミュートはローカル＋NIP-51…","20:54:57")}
+{nt("🔁","#C2458B","み","<b>みなみ</b> がリポスト","Rust と Swift の FFI、UniFFI が楽","20:10:44")}
+{nt("👋","#8B7CFF","あ","<b>あお</b> があなたをフォロー","","18:22:30")}
 </div>{tabbar(2)}'''
 
 # 6 Profile
@@ -127,7 +127,7 @@ s6=f'''<div class="cover" style="margin-top:-54px;height:170px"></div>
 <div style="margin-top:8px;line-height:1.5">nosra を作っています 🦀 Swift + Rust</div>
 <div style="margin-top:8px;font-size:14px;color:var(--tx2)"><b style="color:var(--tx)">312</b> フォロー　<b style="color:var(--tx)">1,204</b> フォロワー　<b style="color:var(--tx)">9</b> チャンネル</div></div>
 <div class="seg"><div class="on">投稿</div><div>チャンネル</div><div>リアクション</div></div>
-<div class="body">{post("#6F5FF0","こ","kojira","@kojira","1日","nosra の画面デザイン作り中。パブリックチャット中心にします",6,4,52,"1k")}</div>{tabbar(3)}'''
+<div class="body">{post("#6F5FF0","こ","kojira","@kojira","12/07 20:15:33","nosra の画面デザイン作り中。パブリックチャット中心にします",6,4,52,"1k")}</div>{tabbar(3)}'''
 
 # 7 Onboarding
 s7=f'''<div class="body" style="display:flex;flex-direction:column;align-items:center;padding:0 28px">
@@ -156,6 +156,24 @@ s8=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><di
 <div class="cell"><div style="flex:1">画像キャッシュ</div><span style="color:var(--tx2)">118 MB</span></div>
 <div class="cell" style="color:var(--red)">キャッシュを消す</div></div></div>'''
 
+
+s9=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><div class="t small" style="flex:1">表示</div><div style="width:20px"></div></div>
+<div class="body"><div class="sec">文字サイズ</div><div class="group">
+<div class="cell" style="flex-direction:column;align-items:stretch;gap:12px">
+<div style="display:flex;justify-content:space-between;align-items:flex-end"><span style="font-size:12px">あ</span><span style="font-size:14px">あ</span><span style="font-size:16px;color:var(--ac);font-weight:800">あ</span><span style="font-size:19px">あ</span><span style="font-size:23px">あ</span></div>
+<div style="height:4px;border-radius:2px;background:var(--bg3);position:relative"><div style="width:50%;height:4px;border-radius:2px;background:var(--ac)"></div><div style="position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:24px;height:24px;border-radius:12px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.4)"></div></div>
+<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--tx3)"><span>小</span><span>やや小</span><span style="color:var(--ac2)">標準</span><span>大</span><span>特大</span></div></div>
+<div class="cell"><div style="flex:1">iOS の文字サイズに合わせる</div><div style="width:50px;height:30px;border-radius:15px;background:var(--bg3);position:relative"><div style="position:absolute;left:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div></div>
+<div class="sec">プレビュー</div><div class="group"><div class="cell" style="display:block">
+<div class="msg" style="margin:0">{av("#E0794B","J")}<div class="bub" style="background:var(--bg3)"><div class="who" style="color:#FF9C6E">jack<span class="tm">21:02:15</span></div>文字の大きさはここで確かめられます</div></div></div></div>
+<div class="sec">時刻の表示</div><div class="group">
+<div class="cell"><div style="flex:1">絶対時刻（21:02:15）</div><span style="color:var(--ac);font-weight:700">✓</span></div>
+<div class="cell"><div style="flex:1">相対時刻（3分前）</div></div>
+<div class="cell"><div style="flex:1">秒まで表示</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div>
+<div class="cell"><div style="flex:1">24時間表記</div><div style="width:50px;height:30px;border-radius:15px;background:var(--ok);position:relative"><div style="position:absolute;right:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div></div>
+<div style="font-size:12px;color:var(--tx3);padding:0 20px">今日の発言は時刻だけ、それより前は日付も付けます（12/07 23:41:08）。</div>
+<div class="sec">テーマ</div><div class="group"><div class="cell"><div style="flex:1">外観</div><span style="color:var(--tx2)">端末に合わせる ›</span></div></div></div>'''
+
 screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャンネルを最後の発言順に並べる。緑の点は直近に発言があったチャンネル。「見つける」でフォロー中の人がいるチャンネルを探せる。'),
 (s2,'2. チャンネル','チャット中心の主画面。連続した発言はまとめて表示。返信の引用、リアクション（カスタム絵文字も可）、画像を扱う。下に新着ボタン。'),
 (s3,'3. チャンネル情報','kind 40/41 のメタデータ、作成者、使っているリレーとその状態、共有用の nevent。'),
@@ -164,10 +182,11 @@ screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャ
 (s6,'6. 自分（プロフィール）','kind 0、NIP-05、フォロー数、参加しているチャンネル。'),
 (s7,'7. はじめの画面','鍵を作る／nsec で入る／npub で見るだけ。'),
 (s8,'8. リレーと保存','NIP-65 のリレー、接続数の上限、nostrdb の使用量とキャッシュ。'),
+(s9,'9. 表示の設定','文字サイズを5段階から選ぶ（iOS の設定に合わせることもできる）。時刻は絶対時刻・秒まで表示が既定で、相対時刻は選択式。'),
 (s2,'2\'. チャンネル（ライトモード）','同じ画面の明るい配色。端末の設定に合わせて切り替える。')]
 html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosra 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
-html+='<h1>nosra — 画面デザイン v0.1</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
+html+='<h1>nosra — 画面デザイン v0.2</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
 for i,(s,c,d) in enumerate(screens):
-    html+=phone(s,c,d,light=(i==8))
+    html+=phone(s,c,d,light=(i==9))
 html+='</div></body></html>'
 open('index.html','w').write(html)

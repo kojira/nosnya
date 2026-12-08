@@ -23,7 +23,7 @@ h1{font-size:28px;margin-bottom:6px;letter-spacing:.5px}
 .bat{width:26px;height:12px;border:1.5px solid var(--tx);border-radius:4px;position:relative;opacity:.9}
 .bat:after{content:"";position:absolute;inset:1.5px;right:5px;background:var(--tx);border-radius:1.5px}
 .nav{flex:none;padding:6px 20px 10px;display:flex;align-items:center;gap:12px}
-.nav .t{font-size:32px;font-weight:800;letter-spacing:-.5px;flex:1}
+.nav .t{font-size:22px;font-weight:800;letter-spacing:-.3px;flex:1}
 .nav .t.small{font-size:17px;font-weight:700;text-align:center}
 .ibtn{width:36px;height:36px;border-radius:18px;background:var(--bg3);display:grid;place-items:center;color:var(--tx);flex:none}
 .ibtn svg,.tab svg,.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -42,7 +42,7 @@ h1{font-size:28px;margin-bottom:6px;letter-spacing:.5px}
 .chan .ci{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:24px;flex:none}
 .chan .m{flex:1;min-width:0}
 .chan .n{display:flex;justify-content:space-between;font-weight:700;font-size:16px}
-.chan .n small{font-weight:400;color:var(--tx3);font-size:13px}
+.chan .n small{font-weight:400;color:var(--tx3);font-size:12px;font-variant-numeric:tabular-nums}
 .chan .p{color:var(--tx2);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .chan .meta{display:flex;justify-content:space-between;align-items:center;margin-top:2px}
 .unread{background:var(--ac);color:#fff;font-size:12px;font-weight:700;border-radius:10px;padding:1px 7px;margin-left:8px}
@@ -53,7 +53,7 @@ h1{font-size:28px;margin-bottom:6px;letter-spacing:.5px}
 .msg .av{width:30px;height:30px;font-size:13px}
 .bub{background:var(--bg3);border-radius:18px;padding:8px 12px;max-width:270px;line-height:1.45;font-size:15px}
 .bub .who{font-size:12px;font-weight:700;margin-bottom:2px}
-.bub .tm{font-size:11px;color:var(--tx3);margin-left:6px}
+.bub .tm{font-size:11px;font-variant-numeric:tabular-nums;color:var(--tx3);margin-left:6px}
 .cont{margin-top:2px;margin-left:38px}
 .mine{justify-content:flex-end}
 .mine .bub{background:var(--mine);color:#fff;border-bottom-right-radius:6px}
