@@ -1,18 +1,41 @@
 import SwiftUI
 
+/// All known public channels, newest activity first. Rows are paged in from the
+/// Rust index; when the end is reached, older channels are requested from relays.
 struct ChannelListView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var channels: [ChannelRow] = []
+    @State private var shown = 60
+    @State private var version: UInt64 = .max
+    @State private var exhausted = false
+    @State private var loadingOlder = false
     @State private var path: [String] = []
+
+    private let page = 60
 
     var body: some View {
         NavigationStack(path: $path) {
-            List(channels, id: \.id) { ch in
-                NavigationLink(value: ch.id) {
-                    ChannelRowView(ch: ch)
+            List {
+                ForEach(channels, id: \.id) { ch in
+                    NavigationLink(value: ch.id) { ChannelRowView(ch: ch) }
+                        .listRowBackground(Color.clear)
+                        .onAppear { if ch.id == channels.last?.id { more() } }
                 }
-                .listRowBackground(Color.clear)
+                if !channels.isEmpty {
+                    HStack {
+                        Spacer()
+                        if exhausted {
+                            Text("これより古いチャンネルはありません").font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                        }
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .onAppear(perform: more)
+                }
             }
             .listStyle(.plain)
             .overlay {
@@ -24,7 +47,12 @@ struct ChannelListView: View {
                 }
             }
             .navigationTitle("チャット")
-            .navigationBarTitleDisplayMode(.inline)   // design v0.2: no large titles
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("\(channels.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { id in
                 let ch = channels.first { $0.id == id }
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
@@ -35,19 +63,53 @@ struct ChannelListView: View {
                 }
             }
         }
-        .onAppear(perform: reload)
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onAppear {
+            reload(force: true)
+            // measurement hook: keep paging the list to its end
+            if UserDefaults.standard.bool(forKey: "autoScrollList") {
+                Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { t in
+                    Task { @MainActor in
+                        more()
+                        if exhausted { t.invalidate(); print("list exhausted at \(channels.count)") }
+                    }
+                }
+            }
+        }
+        .onChange(of: model.tick) { _, _ in reload(force: false) }
     }
 
-    private func reload() {
-        let next = model.engine.channels(max: 60)
+    /// Show the next page from the index; ask relays for older channels when the index runs out.
+    private func more() {
+        let total = Int(model.engine.channelCount())
+        if shown < total {
+            shown = min(shown + page, total)
+            reload(force: true)
+        } else if !exhausted, !loadingOlder {
+            loadingOlder = true
+            exhausted = !model.engine.loadOlderChannels()
+            let before = total
+            // results arrive asynchronously through the index; give up the spinner after a while
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
+                loadingOlder = false
+                if Int(model.engine.channelCount()) == before { exhausted = true }
+            }
+        }
+    }
+
+    private func reload(force: Bool) {
+        let v = model.engine.channelsVersion()
+        guard force || v != version else { return }
+        version = v
+        let next = model.engine.channels(offset: 0, limit: UInt32(shown))
         if next != channels { channels = next }
-        // UI test hook: -openFirstChannel YES opens the busiest channel once data arrives
-        if path.isEmpty, UserDefaults.standard.bool(forKey: "openFirstChannel"),
-           let c = (UserDefaults.standard.string(forKey: "openChannelNamed").flatMap { n in channels.first { $0.name == n } })
-                ?? channels.max(by: { $0.recentCount < $1.recentCount }) {
-            UserDefaults.standard.set(false, forKey: "openFirstChannel")
-            path = [c.id]
+        if exhausted, Int(model.engine.channelCount()) > channels.count { exhausted = false }
+        // UI test hook: -openFirstChannel YES [-openChannelNamed name]
+        if path.isEmpty, UserDefaults.standard.bool(forKey: "openFirstChannel"), !channels.isEmpty {
+            let name = UserDefaults.standard.string(forKey: "openChannelNamed")
+            if let c = name.flatMap({ n in channels.first { $0.name == n } }) ?? (name == nil ? channels.first : nil) {
+                UserDefaults.standard.set(false, forKey: "openFirstChannel")
+                path = [c.id]
+            }
         }
     }
 }
@@ -74,7 +136,7 @@ struct ChannelRowView: View {
                     if Date().timeIntervalSince1970 - Double(ch.lastAt) < 600 {
                         Circle().fill(Theme.ok).frame(width: 7, height: 7)
                     }
-                    Text("\(ch.lastAuthor): \(ch.lastContent)")
+                    Text(ch.lastAuthor.isEmpty ? (ch.about.isEmpty ? "まだ発言がありません" : ch.about) : "\(ch.lastAuthor): \(ch.lastContent)")
                         .font(.system(size: settings.bodySize - 1)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

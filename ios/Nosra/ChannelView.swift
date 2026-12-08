@@ -12,10 +12,26 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
+    /// true while the window ends at the newest message (new messages are appended)
+    @State private var atLatest = true
+    @State private var olderState: OlderState = .idle
+    @State private var version = ""
+
+    enum OlderState { case idle, fetching, none }
+
+    /// Messages kept on screen at most; older/newer pages are dropped from the other end.
+    static let window = 600
+    static let pageSize: UInt32 = 100
 
     var body: some View {
         VStack(spacing: 0) {
-            MessageList(messages: messages, settings: settings, onReply: { replyTo = $0 })
+            MessageList(
+                messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
+                onReply: { replyTo = $0 },
+                onTop: loadOlder,
+                onBottom: loadNewer,
+                onJumpLatest: jumpToLatest
+            )
             composer
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -85,14 +101,90 @@ struct ChannelView: View {
         }
     }
 
-    @State private var version = ""
-
     private func reload() {
         // cheap check first; only copy messages across the FFI when something changed
-        let v = model.engine.channelVersion(channelId: channelId, limit: 200)
+        let v = model.engine.channelVersion(channelId: channelId, limit: Self.pageSize)
         guard v != version else { return }
         version = v
-        messages = model.engine.messages(channelId: channelId, limit: 200, before: nil)
+        if messages.isEmpty {
+            messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: nil)
+            return
+        }
+        if atLatest {
+            // append what is new after the last message we show; refresh names/pictures
+            let last = messages.last?.createdAt ?? 0
+            var seen = Set(messages.map(\.id))
+            let add = model.engine.messagesAfter(channelId: channelId, after: last > 0 ? last - 1 : 0, limit: 500)
+                .filter { seen.insert($0.id).inserted }
+            var next = messages + add
+            if next.count > Self.window { next.removeFirst(next.count - Self.window) ; olderState = .idle }
+            messages = refreshed(next)
+        } else {
+            messages = refreshed(messages)
+        }
+        if olderState == .fetching { olderState = .idle; loadOlder() }
+    }
+
+    /// Re-read the visible range so names/pictures that arrived later are applied.
+    private func refreshed(_ list: [Message42]) -> [Message42] {
+        guard let first = list.first else { return list }
+        let fresh = model.engine.messagesAfter(channelId: channelId, after: first.createdAt > 0 ? first.createdAt - 1 : 0, limit: UInt32(list.count + 50))
+        let byId = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return list.map { byId[$0.id] ?? $0 }
+    }
+
+    /// Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays.
+    private func loadOlder() {
+        guard olderState != .none, let first = messages.first else { return }
+        let older = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: first.createdAt)
+        // same-second messages: before is exclusive, so pick up the rest of that second
+        let sameSecond = model.engine.messagesAfter(channelId: channelId, after: first.createdAt - 1, limit: 200)
+            .filter { $0.createdAt == first.createdAt }
+        var seen = Set(messages.map(\.id))
+        let add = (older + sameSecond).filter { seen.insert($0.id).inserted }
+        if add.isEmpty {
+            if olderState == .idle {
+                olderState = model.engine.loadOlderMessages(channelId: channelId, before: first.createdAt) ? .fetching : .none
+                if olderState == .fetching {
+                    // relays answered with nothing new: stop after a timeout
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
+                        if olderState == .fetching, model.engine.messages(channelId: channelId, limit: 1, before: messages.first?.createdAt ?? 0).isEmpty {
+                            olderState = model.engine.loadOlderMessages(channelId: channelId, before: messages.first?.createdAt ?? 0) ? .idle : .none
+                        }
+                    }
+                }
+            }
+            return
+        }
+        var next = add.sorted { $0.createdAt < $1.createdAt } + messages
+        if next.count > Self.window {
+            next.removeLast(next.count - Self.window)
+            atLatest = false
+        }
+        messages = next
+    }
+
+    /// Append a newer page when the window does not reach the latest message.
+    private func loadNewer() {
+        guard !atLatest, let last = messages.last else { return }
+        let newer = model.engine.messagesAfter(channelId: channelId, after: last.createdAt, limit: Self.pageSize)
+        let same = model.engine.messagesAfter(channelId: channelId, after: last.createdAt - 1, limit: 200)
+            .filter { $0.createdAt == last.createdAt }
+        var seen = Set(messages.map(\.id))
+        let add = (same + newer).filter { seen.insert($0.id).inserted }
+        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
+        var next = messages + add
+        if next.count > Self.window {
+            next.removeFirst(next.count - Self.window)
+            if olderState == .none { olderState = .idle }
+        }
+        messages = next
+    }
+
+    private func jumpToLatest() {
+        atLatest = true
+        olderState = .idle
+        messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: nil)
     }
 }
 
@@ -130,93 +222,194 @@ struct ClusterChip: View {
 }
 
 /// UICollectionView-backed list: only visible cells exist; diffable updates.
+/// Keeps the visible message in place when older messages are prepended.
 struct MessageList: UIViewRepresentable {
     let messages: [Message42]
     let settings: Settings
+    let olderState: ChannelView.OlderState
+    let followsLatest: Bool
     let onReply: (Message42) -> Void
+    let onTop: () -> Void
+    let onBottom: () -> Void
+    let onJumpLatest: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> UICollectionView {
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
         var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
         cfg.showsSeparators = false
         cfg.backgroundColor = .systemBackground
+        cfg.headerMode = .supplementary
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        if UserDefaults.standard.bool(forKey: "autoScrollBench") {
-            // measurement hook: scroll to the top and back a few times
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                var n = 0
-                Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { t in
-                    let maxY = max(0, cv.contentSize.height - cv.bounds.height)
-                    let phase = n / 80
-                    let k = CGFloat(n % 80) / 79
-                    cv.contentOffset.y = phase % 2 == 0 ? maxY * (1 - k) : maxY * k
-                    n += 1
-                    if n > 80 * 6 { t.invalidate() }
-                }
-            }
-        }
         cv.keyboardDismissMode = .interactive
         cv.delegate = context.coordinator
+        cv.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(cv)
+        NSLayoutConstraint.activate([
+            cv.topAnchor.constraint(equalTo: container.topAnchor), cv.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            cv.leadingAnchor.constraint(equalTo: container.leadingAnchor), cv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        let co = context.coordinator
+        co.cv = cv
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in
-            guard let c = context.coordinator.rows[id] else { return }
+            guard let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(m: c.message, showHeader: c.showHeader, settings: context.coordinator.settings ?? Settings.shared)
+                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
             }
             .margins(.vertical, c.showHeader ? 5 : 1)
             cell.backgroundConfiguration = .clear()
         }
-        context.coordinator.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { cell, _, _ in
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: co.olderState) }
+            cell.backgroundConfiguration = .clear()
+        }
+        co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
             cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
         }
-        return cv
+        co.dataSource?.supplementaryViewProvider = { cv, kind, ip in
+            cv.dequeueConfiguredReusableSupplementary(using: header, for: ip)
+        }
+        // "↓ 最新へ" button
+        let jump = UIButton(configuration: {
+            var c = UIButton.Configuration.filled()
+            c.title = "↓ 最新へ"
+            c.baseBackgroundColor = .secondarySystemBackground
+            c.baseForegroundColor = .label
+            c.cornerStyle = .capsule
+            return c
+        }())
+        jump.translatesAutoresizingMaskIntoConstraints = false
+        jump.isHidden = true
+        jump.addAction(UIAction { _ in co.jumpToLatest() }, for: .touchUpInside)
+        container.addSubview(jump)
+        NSLayoutConstraint.activate([
+            jump.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            jump.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+        ])
+        co.jumpButton = jump
+        if UserDefaults.standard.bool(forKey: "autoScrollBench") {
+            // measurement hook: scroll to the top repeatedly (pages older history in)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                var n = 0
+                Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { t in
+                    cv.setContentOffset(CGPoint(x: 0, y: -cv.adjustedContentInset.top), animated: false)
+                    co.scrollViewDidScroll(cv)
+                    n += 1
+                    if n > 200 { t.invalidate() }
+                }
+            }
+        }
+        return container
     }
 
-    func updateUIView(_ cv: UICollectionView, context: Context) {
+    func updateUIView(_ view: UIView, context: Context) {
         let co = context.coordinator
+        guard let cv = co.cv else { return }
         co.settings = settings
         co.onReply = onReply
+        co.onTop = onTop
+        co.onBottom = onBottom
+        co.onJumpLatest = onJumpLatest
+        co.followsLatest = followsLatest
+        if co.olderState != olderState {
+            co.olderState = olderState
+            if let ds = co.dataSource, !co.ids.isEmpty {
+                var snap = ds.snapshot()
+                snap.reloadSections([0])
+                ds.apply(snap, animatingDifferences: false)
+            }
+        }
         var rows: [String: Coordinator.Row] = [:]
         var prev: Message42?
         for m in messages {
-            let grouped = prev.map { $0.pubkey == m.pubkey && m.createdAt - $0.createdAt < 300 && m.replyTo == nil } ?? false
+            let grouped = prev.map { $0.pubkey == m.pubkey && m.createdAt >= $0.createdAt && m.createdAt - $0.createdAt < 300 && m.replyTo == nil } ?? false
             rows[m.id] = .init(message: m, showHeader: !grouped)
             prev = m
         }
         let ids = messages.map(\.id)
-        guard ids != co.ids || co.fontStep != settings.fontStep else { return }
+        let changedRows = ids.filter { id in co.rows[id].map { $0.message != rows[id]!.message || $0.showHeader != rows[id]!.showHeader } ?? false }
+        guard ids != co.ids || co.fontStep != settings.fontStep || !changedRows.isEmpty else { return }
         let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
         let first = co.ids.isEmpty
         let changedLayout = co.fontStep != settings.fontStep
+        // anchor: keep the first visible message at the same screen position
+        let anchor: (id: String, offset: CGFloat)? = {
+            guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count,
+                  let attr = cv.layoutAttributesForItem(at: ip) else { return nil }
+            return (co.ids[ip.item], attr.frame.minY - cv.contentOffset.y)
+        }()
+        let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
         co.rows = rows
         co.ids = ids
         co.fontStep = settings.fontStep
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0])
         snap.appendItems(ids)
-        if changedLayout { snap.reconfigureItems(ids) }
-        co.dataSource?.apply(snap, animatingDifferences: !first) {
-            guard (first || atBottom), !ids.isEmpty else { return }
-            // self-sizing cells settle over a few layout passes; pin to the bottom after each
-            let last = IndexPath(item: ids.count - 1, section: 0)
-            cv.layoutIfNeeded()
-            cv.scrollToItem(at: last, at: .bottom, animated: false)
-            DispatchQueue.main.async {
+        if changedLayout { snap.reconfigureItems(ids) } else if !changedRows.isEmpty { snap.reconfigureItems(changedRows) }
+        co.applying = true
+        co.dataSource?.apply(snap, animatingDifferences: false) {
+            defer { co.applying = false }
+            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
+                let last = IndexPath(item: ids.count - 1, section: 0)
                 cv.layoutIfNeeded()
-                cv.scrollToItem(at: last, at: .bottom, animated: !first)
+                cv.scrollToItem(at: last, at: .bottom, animated: false)
+                DispatchQueue.main.async {
+                    cv.layoutIfNeeded()
+                    cv.scrollToItem(at: last, at: .bottom, animated: false)
+                }
+            } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
+                cv.layoutIfNeeded()
+                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
+                    cv.contentOffset.y = attr.frame.minY - a.offset
+                }
             }
+            co.updateJump()
         }
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {
         struct Row { let message: Message42; let showHeader: Bool }
+        weak var cv: UICollectionView?
+        weak var jumpButton: UIButton?
         var dataSource: UICollectionViewDiffableDataSource<Int, String>?
         var rows: [String: Row] = [:]
         var ids: [String] = []
         var fontStep = -1
         var settings: Settings?
+        var olderState: ChannelView.OlderState = .idle
+        var followsLatest = true
+        var applying = false
         var onReply: ((Message42) -> Void)?
+        var onTop: (() -> Void)?
+        var onBottom: (() -> Void)?
+        var onJumpLatest: (() -> Void)?
+
+        func scrollViewDidScroll(_ sv: UIScrollView) {
+            guard !applying, !ids.isEmpty else { return }
+            let y = sv.contentOffset.y + sv.adjustedContentInset.top
+            if y < sv.bounds.height * 1.5 { DispatchQueue.main.async { self.onTop?() } }
+            if sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5, !followsLatest {
+                DispatchQueue.main.async { self.onBottom?() }
+            }
+            updateJump()
+        }
+
+        func updateJump() {
+            guard let cv else { return }
+            let far = cv.contentOffset.y + cv.bounds.height < cv.contentSize.height - cv.bounds.height * 2
+            jumpButton?.isHidden = !(far || !followsLatest)
+        }
+
+        func jumpToLatest() {
+            if followsLatest, let cv, !ids.isEmpty {
+                cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true)
+            } else {
+                ids = []          // treat the next update as a fresh load (scrolls to bottom)
+                onJumpLatest?()
+            }
+        }
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
             guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
@@ -227,6 +420,22 @@ struct MessageList: UIViewRepresentable {
                 ])
             })
         }
+    }
+}
+
+struct HistoryHeader: View {
+    let state: ChannelView.OlderState
+    var body: some View {
+        HStack {
+            Spacer()
+            switch state {
+            case .none: Text("ここがチャンネルの始まりです").font(.footnote).foregroundStyle(.secondary)
+            case .fetching: HStack(spacing: 6) { ProgressView(); Text("リレーから過去の発言を取得中").font(.footnote).foregroundStyle(.secondary) }
+            case .idle: ProgressView()
+            }
+            Spacer()
+        }
+        .padding(.vertical, 10)
     }
 }
 

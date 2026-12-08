@@ -113,6 +113,14 @@ pub struct Engine {
     chan_meta: Mutex<HashMap<String, Option<crate::store::ChannelInfo>>>,
     /// bumped whenever profiles / channel metadata arrive
     meta_gen: std::sync::atomic::AtomicU64,
+    index: Mutex<crate::chanindex::ChannelIndex>,
+    /// bumped whenever the channel index changes
+    index_gen: std::sync::atomic::AtomicU64,
+    /// oldest point the relays were asked about for the channel list
+    list_cursor: Mutex<Option<u64>>,
+    /// channel id -> oldest point the relays were asked about (None = no more)
+    history_cursor: Mutex<HashMap<String, Option<u64>>>,
+    loading: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -177,19 +185,39 @@ impl Engine {
             pictures: Mutex::new(HashMap::new()),
             chan_meta: Mutex::new(HashMap::new()),
             meta_gen: std::sync::atomic::AtomicU64::new(0),
+            index: Mutex::new(Default::default()),
+            index_gen: std::sync::atomic::AtomicU64::new(0),
+            list_cursor: Mutex::new(None),
+            history_cursor: Mutex::new(HashMap::new()),
+            loading: Mutex::new(Default::default()),
         });
+        // channel index from what nostrdb already has (all channels, not only recent)
+        {
+            let mut ix = engine.index.lock().unwrap();
+            let _ = engine.store.scan_channel_notes(crate::store::KIND_CHANNEL_CREATE, 100_000, |n| ix.apply(n));
+            let _ = engine.store.scan_channel_notes(crate::store::KIND_CHANNEL_MESSAGE, 200_000, |n| ix.apply(n));
+        }
         // nostrdb ingests on its own threads; its subscriptions tell us about new notes
         {
-            let msg_sub = engine.store.subscribe_kinds(&[42])?;
-            let meta_sub = engine.store.subscribe_kinds(&[0, 40, 41])?;
+            let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
+            let meta_sub = engine.store.subscribe_kinds(&[0, 41])?;
             let weak = Arc::downgrade(&engine);
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
                 loop {
                     tick.tick().await;
                     let Some(e) = weak.upgrade() else { return };
-                    let msgs = e.store.poll_new(msg_sub, 256);
-                    let meta = e.store.poll_new(meta_sub, 256);
+                    let notes = e.store.poll_channel_notes(msg_sub, 1024);
+                    let msgs = notes.len();
+                    let created = notes.iter().any(|n| n.is_create);
+                    if msgs > 0 {
+                        let mut ix = e.index.lock().unwrap();
+                        for n in notes {
+                            ix.apply(n);
+                        }
+                        e.index_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    let meta = e.store.poll_new(meta_sub, 256) + usize::from(created);
                     if meta > 0 {
                         e.names.lock().unwrap().clear();
                         e.pictures.lock().unwrap().clear();
@@ -299,23 +327,55 @@ impl Engine {
 
     // ---- chat ----
 
-    pub fn channels(&self, max: u32) -> Vec<ChannelRow> {
-        let Ok(list) = self.store.active_channels(3000, max as usize) else { return vec![] };
-        list.into_iter()
+    /// A page of all known channels, most recently active first.
+    pub fn channels(&self, offset: u32, limit: u32) -> Vec<ChannelRow> {
+        let page = self.index.lock().unwrap().page(offset as usize, limit as usize);
+        page.into_iter()
             .map(|s| {
                 let info = self.channel_meta(&s.id);
                 ChannelRow {
                     name: info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", &s.id[..8])),
                     about: info.as_ref().map(|i| i.about.clone()).unwrap_or_default(),
                     picture: info.as_ref().map(|i| i.picture.clone()).unwrap_or_default(),
-                    last_author: self.name_of(&s.last_pubkey),
+                    last_author: if s.last_pubkey.is_empty() { String::new() } else { self.name_of(&s.last_pubkey) },
                     id: s.id,
                     last_at: s.last_at,
                     last_content: s.last_content,
-                    recent_count: s.recent_count,
+                    recent_count: 0,
                 }
             })
             .collect()
+    }
+
+    pub fn channel_count(&self) -> u32 {
+        self.index.lock().unwrap().len() as u32
+    }
+
+    /// Changes whenever the channel list or names/pictures change.
+    pub fn channels_version(&self) -> u64 {
+        self.index_gen.load(std::sync::atomic::Ordering::Acquire) * 1_000_003 + self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Ask relays for older channels (kind 40 and 42 before the oldest we know).
+    /// Returns false when relays have nothing older.
+    pub fn load_older_channels(self: Arc<Self>) -> bool {
+        if !self.loading.lock().unwrap().insert("list".into()) {
+            return true;
+        }
+        let until = {
+            let c = *self.list_cursor.lock().unwrap();
+            c.or_else(|| self.index.lock().unwrap().oldest()).unwrap_or_else(|| Timestamp::now().as_secs())
+        };
+        let me = self.clone();
+        self.rt.spawn(async move {
+            let f40 = serde_json::json!({"kinds": [40], "until": until, "limit": 200}).to_string();
+            let f42 = serde_json::json!({"kinds": [42], "until": until, "limit": 500}).to_string();
+            let (n, oldest) = me.pool.query(&[f40, f42], Duration::from_secs(10)).await;
+            *me.list_cursor.lock().unwrap() = if n == 0 { Some(0) } else { oldest.map(|o| o.saturating_sub(1)) };
+            me.loading.lock().unwrap().remove("list");
+            me.fetch_missing_meta();
+        });
+        until > 0
     }
 
     /// Change token for a channel: differs whenever its newest messages change.
@@ -327,22 +387,38 @@ impl Engine {
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
     pub fn messages(&self, channel_id: String, limit: u32, before: Option<u64>) -> Vec<Message42> {
-        let me = self.my_pubkey();
-        self.store
-            .channel_messages(&channel_id, limit, before)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|m| Message42 {
-                author: self.name_of(&m.pubkey),
-                picture: self.picture_of(&m.pubkey),
-                mine: me.as_deref() == Some(m.pubkey.as_str()),
-                id: m.id,
-                pubkey: m.pubkey,
-                created_at: m.created_at,
-                content: m.content,
-                reply_to: m.reply_to,
-            })
-            .collect()
+        let rows = self.store.channel_messages(&channel_id, limit, before).unwrap_or_default();
+        self.to_rows(rows)
+    }
+
+
+    pub fn messages_after(&self, channel_id: String, after: u64, limit: u32) -> Vec<Message42> {
+        let rows = self.store.channel_messages_after(&channel_id, after, limit, Timestamp::now().as_secs()).unwrap_or_default();
+        self.to_rows(rows)
+    }
+
+    /// Ask relays for messages older than `before` in this channel. The result
+    /// lands in nostrdb; the UI pages it in with `messages(before:)`.
+    /// Returns false when relays have no older messages.
+    pub fn load_older_messages(self: Arc<Self>, channel_id: String, before: u64) -> bool {
+        let key = format!("h:{channel_id}");
+        if let Some(None) = self.history_cursor.lock().unwrap().get(&channel_id) {
+            return false;
+        }
+        if !self.loading.lock().unwrap().insert(key.clone()) {
+            return true;
+        }
+        let me = self.clone();
+        self.rt.spawn(async move {
+            let f = serde_json::json!({"kinds": [42], "#e": [channel_id], "until": before, "limit": 200}).to_string();
+            let (n, oldest) = me.pool.query(&[f], Duration::from_secs(10)).await;
+            // n counts the boundary message too (relays treat until as inclusive)
+            let more = n > 1;
+            me.history_cursor.lock().unwrap().insert(channel_id.clone(), if more { oldest } else { None });
+            me.loading.lock().unwrap().remove(&key);
+            me.fetch_missing_meta();
+        });
+        true
     }
 
     /// Subscribe to one channel's messages and fetch older ones.
@@ -397,6 +473,22 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn to_rows(&self, rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {
+        let me = self.my_pubkey();
+        rows.into_iter()
+            .map(|m| Message42 {
+                author: self.name_of(&m.pubkey),
+                picture: self.picture_of(&m.pubkey),
+                mine: me.as_deref() == Some(m.pubkey.as_str()),
+                id: m.id,
+                pubkey: m.pubkey,
+                created_at: m.created_at,
+                content: m.content,
+                reply_to: m.reply_to,
+            })
+            .collect()
+    }
+
     fn picture_of(&self, pubkey: &str) -> Option<String> {
         if let Some(p) = self.pictures.lock().unwrap().get(pubkey) {
             return p.clone();
@@ -448,16 +540,18 @@ impl Engine {
 
     /// Ask relays for channel metadata and profiles we do not have yet.
     fn fetch_missing_meta(&self) {
-        let Ok(list) = self.store.active_channels(3000, 100) else { return };
+        let list = self.index.lock().unwrap().page(0, 300);
         let mut ids = vec![];
         let mut authors = std::collections::BTreeSet::new();
-        for s in &list {
+        for s in list.iter().take(300) {
             if self.channel_meta(&s.id).is_none() {
                 ids.push(s.id.clone());
             }
-            if self.store.display_name(&s.last_pubkey).is_none() {
+            if !s.last_pubkey.is_empty() && self.store.display_name(&s.last_pubkey).is_none() {
                 authors.insert(s.last_pubkey.clone());
             }
+        }
+        for s in list.iter().take(30) {
             for m in self.store.channel_messages(&s.id, 50, None).unwrap_or_default() {
                 if !self.names.lock().unwrap().contains_key(&m.pubkey) && self.store.display_name(&m.pubkey).is_none() {
                     authors.insert(m.pubkey);
@@ -469,8 +563,10 @@ impl Engine {
         self.chan_meta.lock().unwrap().clear();
         let mut filters = vec![];
         if !ids.is_empty() {
-            filters.push(serde_json::json!({"ids": ids}).to_string());
-            filters.push(serde_json::json!({"kinds": [41], "#e": ids}).to_string());
+            for chunk in ids.chunks(100) {
+                filters.push(serde_json::json!({"ids": chunk}).to_string());
+                filters.push(serde_json::json!({"kinds": [41], "#e": chunk}).to_string());
+            }
         }
         if !authors.is_empty() {
             let a: Vec<String> = authors.into_iter().take(300).collect();

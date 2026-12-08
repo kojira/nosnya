@@ -78,17 +78,7 @@ impl Store {
     pub fn channel_messages(&self, channel_id: &str, limit: u32, before: Option<u64>) -> Result<Vec<ChannelMessage>, StoreError> {
         let until = before.map(|u| format!(",\"until\":{u}")).unwrap_or_default();
         let f = format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{limit}{until}}}");
-        Ok(self
-            .query_json(&f, limit as i32)?
-            .into_iter()
-            .map(|n| ChannelMessage {
-                reply_to: n.tags.iter().find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply")).and_then(|t| t.get(1).cloned()),
-                id: n.id,
-                pubkey: n.pubkey,
-                created_at: n.created_at,
-                content: n.content,
-            })
-            .collect())
+        Ok(self.query_json(&f, limit as i32)?.into_iter().map(to_message).collect())
     }
 
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
@@ -166,6 +156,67 @@ impl Store {
         p.record().profile()?.picture().filter(|s| !s.is_empty()).map(str::to_string)
     }
 
+    /// Messages strictly after `after` (exclusive), oldest first, at most `limit`.
+    /// nostrdb returns the newest N of a range, so the range is grown from `after`
+    /// until it holds about `limit` notes; nothing in between is skipped.
+    pub fn channel_messages_after(&self, channel_id: &str, after: u64, limit: u32, now: u64) -> Result<Vec<ChannelMessage>, StoreError> {
+        let count = |until: u64| -> usize {
+            self.count(
+                &format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"since\":{},\"until\":{until},\"limit\":{}}}", after + 1, limit + 1),
+                limit as i32 + 1,
+            )
+        };
+        let mut good = 0u64; // span known to hold <= limit
+        let mut span = 64u64;
+        loop {
+            let until = after + 1 + span;
+            if count(until) > limit as usize {
+                break;
+            }
+            good = span;
+            if until > now + 60 {
+                break;
+            }
+            span *= 2;
+        }
+        if good == 0 {
+            // more than `limit` within 64 s: narrow down
+            span = 32;
+            while span > 1 && count(after + 1 + span) > limit as usize {
+                span /= 2;
+            }
+            good = span;
+        }
+        let f = format!(
+            "{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"since\":{},\"until\":{},\"limit\":{limit}}}",
+            after + 1,
+            after + 1 + good
+        );
+        Ok(self.query_json(&f, limit as i32)?.into_iter().map(to_message).collect())
+    }
+
+    /// Newest `max` notes of kinds 40/42 for building the channel index.
+    pub fn scan_channel_notes(&self, kind: u64, max: i32, mut f: impl FnMut(ChannelNote)) -> Result<(), StoreError> {
+        let filter = Filter::from_json(&format!("{{\"kinds\":[{kind}],\"limit\":{max}}}"))?;
+        let txn = Transaction::new(&self.ndb)?;
+        for r in self.ndb.query(&txn, &[filter], max)? {
+            if let Some(c) = ChannelNote::from_note(&r.note) {
+                f(c);
+            }
+        }
+        Ok(())
+    }
+
+    /// New kind 40/42 notes on a subscription, as channel index updates.
+    pub fn poll_channel_notes(&self, sub: nostrdb::Subscription, max: u32) -> Vec<ChannelNote> {
+        let keys = self.ndb.poll_for_notes(sub, max);
+        if keys.is_empty() {
+            return vec![];
+        }
+        let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
+        keys.into_iter().filter_map(|k| self.ndb.get_note_by_key(&txn, k).ok()).filter_map(|n| ChannelNote::from_note(&n)).collect()
+    }
+
     /// nostrdb subscription for new notes of these kinds (no polling of the DB).
     pub fn subscribe_kinds(&self, kinds: &[u64]) -> Result<nostrdb::Subscription, StoreError> {
         let f = Filter::from_json(&serde_json::json!({ "kinds": kinds }).to_string())?;
@@ -195,6 +246,44 @@ impl Store {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+}
+
+fn to_message(n: OwnedNote) -> ChannelMessage {
+    ChannelMessage {
+        reply_to: n.tags.iter().find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply")).and_then(|t| t.get(1).cloned()),
+        id: n.id,
+        pubkey: n.pubkey,
+        created_at: n.created_at,
+        content: n.content,
+    }
+}
+
+/// What the channel index needs from a kind 40 (creation) or 42 (message).
+#[derive(Debug, Clone)]
+pub struct ChannelNote {
+    pub channel: String,
+    pub created_at: u64,
+    pub is_create: bool,
+    pub pubkey: String,
+    pub content: String,
+}
+
+impl ChannelNote {
+    fn from_note(n: &Note<'_>) -> Option<Self> {
+        let k = n.kind() as u64;
+        let channel = match k {
+            KIND_CHANNEL_CREATE => hex::encode(n.id()),
+            KIND_CHANNEL_MESSAGE => root_channel(n)?,
+            _ => return None,
+        };
+        Some(Self {
+            channel,
+            created_at: n.created_at(),
+            is_create: k == KIND_CHANNEL_CREATE,
+            pubkey: hex::encode(n.pubkey()),
+            content: if k == KIND_CHANNEL_MESSAGE { n.content().chars().take(120).collect() } else { String::new() },
+        })
     }
 }
 

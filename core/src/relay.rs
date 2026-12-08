@@ -35,6 +35,17 @@ enum Cmd {
     Stop,
 }
 
+/// Replies to a one-shot query, per relay.
+#[derive(Debug)]
+pub enum QueryReply {
+    /// created_at of an event (the event itself goes into nostrdb)
+    Event(u64),
+    /// end of stored events from this relay
+    Eose,
+}
+
+type Pending = Arc<Mutex<BTreeMap<String, mpsc::UnboundedSender<QueryReply>>>>;
+
 struct Handle {
     tx: mpsc::UnboundedSender<Cmd>,
     status: Arc<Mutex<RelayStatus>>,
@@ -51,11 +62,21 @@ pub struct RelayPool {
     subs: Arc<Mutex<BTreeMap<String, String>>>,
     /// called whenever a relay changes state
     on_change: Arc<dyn Fn() + Send + Sync>,
+    pending: Pending,
+    next_query: std::sync::atomic::AtomicU64,
 }
 
 impl RelayPool {
     pub fn new(rt: tokio::runtime::Handle, store: Arc<Store>, on_change: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self { rt, store, relays: Mutex::new(BTreeMap::new()), subs: Arc::new(Mutex::new(BTreeMap::new())), on_change }
+        Self {
+            rt,
+            store,
+            relays: Mutex::new(BTreeMap::new()),
+            subs: Arc::new(Mutex::new(BTreeMap::new())),
+            on_change,
+            pending: Arc::new(Mutex::new(BTreeMap::new())),
+            next_query: std::sync::atomic::AtomicU64::new(1),
+        }
     }
 
     /// Connect to exactly these relays: start new ones, stop the others.
@@ -80,7 +101,7 @@ impl RelayPool {
                 backoff_until: None,
                 last_error: None,
             }));
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone()));
+            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone()));
             relays.insert(url.clone(), Handle { tx, status });
         }
         drop(relays);
@@ -107,6 +128,48 @@ impl RelayPool {
     /// One-shot request: sent to connected relays now, not replayed on reconnect.
     pub fn request_once(&self, sub_id: &str, filters: &[String]) {
         self.broadcast(&format!("[\"REQ\",{},{}]", json_str(sub_id), filters.join(",")));
+    }
+
+    /// One-shot query to every connected relay; waits for EOSE from all of them
+    /// (or `timeout`). Events are stored in nostrdb as usual. Returns
+    /// (number of events received, oldest created_at seen).
+    pub async fn query(&self, filters: &[String], timeout: Duration) -> (usize, Option<u64>) {
+        let id = format!("q{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        self.pending.lock().unwrap().insert(id.clone(), tx);
+        let targets: Vec<mpsc::UnboundedSender<Cmd>> = self
+            .relays
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|h| h.status.lock().unwrap().state == ConnState::Connected)
+            .map(|h| h.tx.clone())
+            .collect();
+        let msg = format!("[\"REQ\",{},{}]", json_str(&id), filters.join(","));
+        let mut waiting = 0;
+        for t in &targets {
+            if t.send(Cmd::Send(msg.clone())).is_ok() {
+                waiting += 1;
+            }
+        }
+        let (mut n, mut oldest) = (0usize, None::<u64>);
+        let deadline = tokio::time::Instant::now() + timeout;
+        while waiting > 0 {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Some(QueryReply::Event(t))) => {
+                    n += 1;
+                    oldest = Some(oldest.map_or(t, |o| o.min(t)));
+                }
+                Ok(Some(QueryReply::Eose)) => waiting -= 1,
+                _ => break,
+            }
+        }
+        self.pending.lock().unwrap().remove(&id);
+        let close = format!("[\"CLOSE\",{}]", json_str(&id));
+        for t in &targets {
+            let _ = t.send(Cmd::Send(close.clone()));
+        }
+        (n, oldest)
     }
 
     pub fn unsubscribe(&self, sub_id: &str) {
@@ -152,6 +215,7 @@ async fn run_relay(
     store: Arc<Store>,
     subs: Arc<Mutex<BTreeMap<String, String>>>,
     on_change: Arc<dyn Fn() + Send + Sync>,
+    pending: Pending,
 ) {
     let mut backoff = Duration::from_secs(1);
     let set = |f: &dyn Fn(&mut RelayStatus)| {
@@ -197,7 +261,7 @@ async fn run_relay(
                             }
                         },
                         msg = r.next() => match msg {
-                            Some(Ok(Message::Text(t))) => handle_message(t.as_str(), &store, &status),
+                            Some(Ok(Message::Text(t))) => handle_message(t.as_str(), &store, &status, &pending),
                             Some(Ok(Message::Close(_))) | None => break,
                             Some(Ok(_)) => {}
                             Some(Err(e)) => {
@@ -232,9 +296,34 @@ async fn run_relay(
     }
 }
 
-fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>) {
+/// Sub id of `["EVENT","<id>",...]` / `["EOSE","<id>"]` without parsing the event.
+fn sub_id_of(text: &str, prefix: &str) -> Option<String> {
+    let rest = text.strip_prefix(prefix)?.trim_start().strip_prefix(',')?.trim_start().strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+fn created_at_of(text: &str) -> Option<u64> {
+    let i = text.find("\"created_at\"")? + 12;
+    let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
+    rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
+}
+
+fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending) {
     if text.starts_with("[\"EVENT\"") {
         let _ = store.ingest_relay_message(text);
+        if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
+            if let Some(tx) = pending.lock().unwrap().get(&id) {
+                if let Some(t) = created_at_of(text) {
+                    let _ = tx.send(QueryReply::Event(t));
+                }
+            }
+        }
+    } else if text.starts_with("[\"EOSE\"") {
+        if let Some(id) = sub_id_of(text, "[\"EOSE\"") {
+            if let Some(tx) = pending.lock().unwrap().get(&id) {
+                let _ = tx.send(QueryReply::Eose);
+            }
+        }
     } else if text.starts_with("[\"OK\"") {
         // ["OK", <id>, false, "rate-limited: ..."]
         if let Ok(serde_json::Value::Array(a)) = serde_json::from_str::<serde_json::Value>(text) {
@@ -246,5 +335,18 @@ fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>) {
                 s.last_error = Some(reason.to_string());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_sub_id_and_created_at() {
+        let e = r#"["EVENT", "q12",{"id":"x","created_at": 1700000123,"kind":42}]"#;
+        assert_eq!(sub_id_of(e, "[\"EVENT\"").as_deref(), Some("q12"));
+        assert_eq!(created_at_of(e), Some(1700000123));
+        assert_eq!(sub_id_of(r#"["EOSE","q3"]"#, "[\"EOSE\"").as_deref(), Some("q3"));
     }
 }
