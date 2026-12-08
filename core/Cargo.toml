@@ -1,0 +1,37 @@
+[package]
+name = "nosra-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "lib"]
+name = "nosra_core"
+
+[dependencies]
+uniffi = "0.29"
+nostr = { version = "0.45", default-features = false, features = ["std"] }
+nostrdb = "0.9"
+sha2 = "0.10"
+hex = "0.4"
+url = "2"
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+uniffi = { version = "0.29", features = ["bindgen"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+bindgen-cli = ["uniffi/cli"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

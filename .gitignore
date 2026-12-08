@@ -1,0 +1,8 @@
+core/target/
+ios/Generated/
+ios/Nosra.xcodeproj/
+ios/Nosra/Core/nosra_core.swift
+ios/Nosra/Info.plist
+DerivedData/
+.DS_Store
+*.xcuserstate
