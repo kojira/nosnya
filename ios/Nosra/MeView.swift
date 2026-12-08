@@ -40,7 +40,10 @@ struct MeView: View {
                     NavigationLink("表示") { DisplaySettingsView() }
                     NavigationLink("クラスタ") { ClusterView() }
                 }
-                Section { LabeledContent("nosra core", value: coreVersion()) }
+                Section {
+                    LabeledContent("nosra core", value: coreVersion())
+                    MemoryRow()
+                }
             }
             .navigationTitle("自分")
             .navigationBarTitleDisplayMode(.inline)
@@ -82,5 +85,25 @@ struct DisplaySettingsView: View {
         }
         .navigationTitle("表示")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Shows phys_footprint (the number iOS uses for memory limits).
+struct MemoryRow: View {
+    @State private var mb = MemoryRow.footprintMB()
+    let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+    var body: some View {
+        LabeledContent("メモリ", value: String(format: "%.1f MB", mb))
+            .monospacedDigit()
+            .onReceive(timer) { _ in mb = Self.footprintMB() }
+    }
+
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 }
