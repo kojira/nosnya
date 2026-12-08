@@ -85,7 +85,13 @@ struct ChannelView: View {
         }
     }
 
+    @State private var version = ""
+
     private func reload() {
+        // cheap check first; only copy messages across the FFI when something changed
+        let v = model.engine.channelVersion(channelId: channelId, limit: 200)
+        guard v != version else { return }
+        version = v
         messages = model.engine.messages(channelId: channelId, limit: 200, before: nil)
     }
 }
@@ -93,9 +99,20 @@ struct ChannelView: View {
 /// "◎ jp-cluster  空いている 3 台に送信（r・x・n）" (design v0.5)
 struct ClusterChip: View {
     @EnvironmentObject var model: AppModel
+    @State private var info: ClusterInfo?
 
     var body: some View {
-        let info = model.engine.clusterInfo()
+        Group {
+            if let info { chip(info) }
+        }
+        .onAppear { info = model.engine.clusterInfo() }
+        .onChange(of: model.tick) { _, _ in
+            let n = model.engine.clusterInfo()
+            if n != info { info = n }
+        }
+    }
+
+    @ViewBuilder private func chip(_ info: ClusterInfo) -> some View {
         let active = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
         let hosts = active.map { URL(string: $0.url)?.host?.split(separator: ".").first.map(String.init) ?? $0.url }
         HStack(spacing: 6) {
@@ -109,7 +126,6 @@ struct ClusterChip: View {
             Spacer()
         }
         .padding(.horizontal, 14)
-        .id(model.tick)
     }
 }
 
@@ -127,6 +143,20 @@ struct MessageList: UIViewRepresentable {
         cfg.backgroundColor = .systemBackground
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        if UserDefaults.standard.bool(forKey: "autoScrollBench") {
+            // measurement hook: scroll to the top and back a few times
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                var n = 0
+                Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { t in
+                    let maxY = max(0, cv.contentSize.height - cv.bounds.height)
+                    let phase = n / 80
+                    let k = CGFloat(n % 80) / 79
+                    cv.contentOffset.y = phase % 2 == 0 ? maxY * (1 - k) : maxY * k
+                    n += 1
+                    if n > 80 * 6 { t.invalidate() }
+                }
+            }
+        }
         cv.keyboardDismissMode = .interactive
         cv.delegate = context.coordinator
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in

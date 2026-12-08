@@ -40,7 +40,8 @@ struct ChannelListView: View {
     }
 
     private func reload() {
-        channels = model.engine.channels(max: 60)
+        let next = model.engine.channels(max: 60)
+        if next != channels { channels = next }
         // UI test hook: -openFirstChannel YES opens the busiest channel once data arrives
         if path.isEmpty, UserDefaults.standard.bool(forKey: "openFirstChannel"),
            let c = (UserDefaults.standard.string(forKey: "openChannelNamed").flatMap { n in channels.first { $0.name == n } })

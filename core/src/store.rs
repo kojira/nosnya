@@ -91,6 +91,14 @@ impl Store {
             .collect())
     }
 
+    /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
+    pub fn channel_head(&self, channel_id: &str, max: i32) -> (u64, usize) {
+        let Ok(f) = Filter::from_json(&format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{max}}}")) else { return (0, 0) };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return (0, 0) };
+        let Ok(v) = self.ndb.query(&txn, &[f], max) else { return (0, 0) };
+        (v.iter().map(|r| r.note.created_at()).max().unwrap_or(0), v.len())
+    }
+
     /// Channel metadata: the kind 40 content, overridden by the newest kind 41
     /// from the same author (NIP-28).
     pub fn channel_info(&self, channel_id: &str) -> Result<Option<ChannelInfo>, StoreError> {
@@ -156,6 +164,17 @@ impl Store {
         let txn = Transaction::new(&self.ndb).ok()?;
         let p = self.ndb.get_profile_by_pubkey(&txn, &pk).ok()?;
         p.record().profile()?.picture().filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// nostrdb subscription for new notes of these kinds (no polling of the DB).
+    pub fn subscribe_kinds(&self, kinds: &[u64]) -> Result<nostrdb::Subscription, StoreError> {
+        let f = Filter::from_json(&serde_json::json!({ "kinds": kinds }).to_string())?;
+        Ok(self.ndb.subscribe(&[f])?)
+    }
+
+    /// Number of new notes on a subscription since the last call (keys are dropped).
+    pub fn poll_new(&self, sub: nostrdb::Subscription, max: u32) -> usize {
+        self.ndb.poll_for_notes(sub, max).len()
     }
 
     /// Number of stored notes matching a filter (bounded by `max`).

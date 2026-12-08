@@ -109,7 +109,15 @@ pub struct Engine {
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
     pictures: Mutex<HashMap<String, Option<String>>>,
+    /// channel id -> metadata (cleared when kind 40/41 arrive)
+    chan_meta: Mutex<HashMap<String, Option<crate::store::ChannelInfo>>>,
+    /// bumped whenever profiles / channel metadata arrive
+    meta_gen: std::sync::atomic::AtomicU64,
 }
+
+/// Upper bound for the small per-engine caches. When exceeded the cache is
+/// simply cleared: entries are cheap to rebuild from nostrdb.
+const CACHE_MAX: usize = 2000;
 
 fn install_crypto() {
     static ONCE: OnceLock<()> = OnceLock::new();
@@ -148,23 +156,6 @@ impl Engine {
         }
         let d2 = dirty.clone();
         let pool = Arc::new(RelayPool::new(rt.handle().clone(), store.clone(), Arc::new(move || d2.store(true, std::sync::atomic::Ordering::Release))));
-        // nostrdb ingests on its own threads; poll for new notes cheaply
-        {
-            let store = store.clone();
-            let dirty = dirty.clone();
-            rt.spawn(async move {
-                let mut last = 0usize;
-                let mut tick = tokio::time::interval(Duration::from_millis(250));
-                loop {
-                    tick.tick().await;
-                    let n = store.count("{\"kinds\":[0,40,41,42],\"limit\":5000}", 5000);
-                    if n != last {
-                        last = n;
-                        dirty.store(true, std::sync::atomic::Ordering::Release);
-                    }
-                }
-            });
-        }
         let engine = Arc::new(Self {
             rt,
             store,
@@ -184,7 +175,33 @@ impl Engine {
             observer,
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
+            chan_meta: Mutex::new(HashMap::new()),
+            meta_gen: std::sync::atomic::AtomicU64::new(0),
         });
+        // nostrdb ingests on its own threads; its subscriptions tell us about new notes
+        {
+            let msg_sub = engine.store.subscribe_kinds(&[42])?;
+            let meta_sub = engine.store.subscribe_kinds(&[0, 40, 41])?;
+            let weak = Arc::downgrade(&engine);
+            engine.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(100));
+                loop {
+                    tick.tick().await;
+                    let Some(e) = weak.upgrade() else { return };
+                    let msgs = e.store.poll_new(msg_sub, 256);
+                    let meta = e.store.poll_new(meta_sub, 256);
+                    if meta > 0 {
+                        e.names.lock().unwrap().clear();
+                        e.pictures.lock().unwrap().clear();
+                        e.chan_meta.lock().unwrap().clear();
+                        e.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    if msgs + meta > 0 {
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+            });
+        }
         Ok(engine)
     }
 
@@ -286,7 +303,7 @@ impl Engine {
         let Ok(list) = self.store.active_channels(3000, max as usize) else { return vec![] };
         list.into_iter()
             .map(|s| {
-                let info = self.store.channel_info(&s.id).ok().flatten();
+                let info = self.channel_meta(&s.id);
                 ChannelRow {
                     name: info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", &s.id[..8])),
                     about: info.as_ref().map(|i| i.about.clone()).unwrap_or_default(),
@@ -299,6 +316,13 @@ impl Engine {
                 }
             })
             .collect()
+    }
+
+    /// Change token for a channel: differs whenever its newest messages change.
+    pub fn channel_version(&self, channel_id: String, limit: u32) -> String {
+        let (t, n) = self.store.channel_head(&channel_id, limit as i32);
+        let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{t}:{n}:{g}")
     }
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
@@ -379,9 +403,26 @@ impl Engine {
         }
         let p = self.store.picture(pubkey);
         if p.is_some() {
-            self.pictures.lock().unwrap().insert(pubkey.to_string(), p.clone());
+            let mut c = self.pictures.lock().unwrap();
+            if c.len() >= CACHE_MAX {
+                c.clear();
+            }
+            c.insert(pubkey.to_string(), p.clone());
         }
         p
+    }
+
+    fn channel_meta(&self, id: &str) -> Option<crate::store::ChannelInfo> {
+        if let Some(m) = self.chan_meta.lock().unwrap().get(id) {
+            return m.clone();
+        }
+        let m = self.store.channel_info(id).ok().flatten();
+        let mut c = self.chan_meta.lock().unwrap();
+        if c.len() >= CACHE_MAX {
+            c.clear();
+        }
+        c.insert(id.to_string(), m.clone());
+        m
     }
 
     fn name_of(&self, pubkey: &str) -> String {
@@ -390,7 +431,11 @@ impl Engine {
         }
         match self.store.display_name(pubkey) {
             Some(n) => {
-                self.names.lock().unwrap().insert(pubkey.to_string(), n.clone());
+                let mut c = self.names.lock().unwrap();
+                if c.len() >= CACHE_MAX {
+                    c.clear();
+                }
+                c.insert(pubkey.to_string(), n.clone());
                 n
             }
             None => PublicKey::from_hex(pubkey)
@@ -407,7 +452,7 @@ impl Engine {
         let mut ids = vec![];
         let mut authors = std::collections::BTreeSet::new();
         for s in &list {
-            if self.store.channel_info(&s.id).ok().flatten().is_none() {
+            if self.channel_meta(&s.id).is_none() {
                 ids.push(s.id.clone());
             }
             if self.store.display_name(&s.last_pubkey).is_none() {
@@ -421,6 +466,7 @@ impl Engine {
         }
         self.names.lock().unwrap().clear();
         self.pictures.lock().unwrap().clear();
+        self.chan_meta.lock().unwrap().clear();
         let mut filters = vec![];
         if !ids.is_empty() {
             filters.push(serde_json::json!({"ids": ids}).to_string());
