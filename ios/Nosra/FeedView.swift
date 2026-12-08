@@ -1,0 +1,368 @@
+import SwiftUI
+import UIKit
+
+/// Timeline / notifications: chat-style (newest at the bottom), a window of at
+/// most `window` rows paged in both directions, history fetched from relays.
+struct FeedView: View {
+    let feed: String          // "home" | "global" | "notifications"
+    let composer: Bool
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @State private var rows: [FeedRow] = []
+    @State private var atLatest = true
+    @State private var olderState: ChannelView.OlderState = .idle
+    @State private var version = ""
+    @State private var text = ""
+    @State private var replyTo: FeedRow?
+    @State private var error: String?
+
+    static let window = 600
+    static let pageSize: UInt32 = 100
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.npub == nil && feed != "global" {
+                Spacer()
+                Text("「自分」で鍵を設定すると表示されます").foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                FeedList(rows: rows, settings: settings, olderState: olderState, followsLatest: atLatest,
+                         onReply: { replyTo = $0 }, onReact: react,
+                         onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
+            }
+            if composer && settings.chatComposer { composerBar }
+        }
+        .onAppear {
+            model.engine.openFeed(name: feed)
+            version = ""
+            rows = []
+            reload()
+        }
+        .onDisappear { model.engine.closeFeed(name: feed) }
+        .onChange(of: model.tick) { _, _ in reload() }
+        .onChange(of: model.npub) { _, _ in rows = []; version = ""; model.engine.openFeed(name: feed); reload() }
+    }
+
+    private var composerBar: some View {
+        VStack(spacing: 6) {
+            ClusterChip()
+            if let r = replyTo {
+                HStack {
+                    Rectangle().fill(Theme.accent).frame(width: 3)
+                    Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                }
+                .frame(height: 22).padding(.horizontal, 14)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "いまどうしてる？", text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(.system(size: settings.bodySize))
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Capsule().fill(Color(.tertiarySystemFill)))
+                    .disabled(model.npub == nil)
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
+                }
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.npub == nil)
+            }
+            .padding(.horizontal, 10)
+            if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(.top, 6).padding(.bottom, 8)
+        .background(.bar)
+    }
+
+    private func send() {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        do {
+            let sent = try model.engine.postNote(content: body, replyTo: replyTo?.id)
+            text = ""; replyTo = nil
+            error = sent.isEmpty ? "接続中のリレーがありません。つながったら自動で送ります" : nil
+            jumpToLatest()
+        } catch { self.error = "\(error)" }
+    }
+
+    private func react(_ r: FeedRow) {
+        _ = try? model.engine.react(noteId: r.id, author: r.pubkey, content: "+")
+    }
+
+    private func reload() {
+        let v = model.engine.feedVersion(name: feed)
+        guard v != version else { return }
+        version = v
+        if rows.isEmpty {
+            rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
+            return
+        }
+        if atLatest, let last = rows.last {
+            var seen = Set(rows.map(\.id))
+            let add = model.engine.feedAfter(name: feed, after: last.createdAt > 0 ? last.createdAt - 1 : 0, limit: 500).filter { seen.insert($0.id).inserted }
+            var next = rows + add
+            if next.count > Self.window { next.removeFirst(next.count - Self.window); olderState = .idle }
+            rows = next
+        }
+        if olderState == .fetching { olderState = .idle; loadOlder() }
+    }
+
+    private func loadOlder() {
+        guard olderState != .none, let first = rows.first else { return }
+        let older = model.engine.feed(name: feed, limit: Self.pageSize, before: first.createdAt)
+        let same = model.engine.feedAfter(name: feed, after: first.createdAt - 1, limit: 200).filter { $0.createdAt == first.createdAt }
+        var seen = Set(rows.map(\.id))
+        let add = (older + same).filter { seen.insert($0.id).inserted }
+        if add.isEmpty {
+            if olderState == .idle {
+                olderState = model.engine.loadOlderFeed(name: feed, before: first.createdAt) ? .fetching : .none
+                if olderState == .fetching {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
+                        if olderState == .fetching { olderState = .idle }
+                    }
+                }
+            }
+            return
+        }
+        var next = add.sorted { $0.createdAt < $1.createdAt } + rows
+        if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false }
+        rows = next
+    }
+
+    private func loadNewer() {
+        guard !atLatest, let last = rows.last else { return }
+        let newer = model.engine.feedAfter(name: feed, after: last.createdAt, limit: Self.pageSize)
+        let same = model.engine.feedAfter(name: feed, after: last.createdAt - 1, limit: 200).filter { $0.createdAt == last.createdAt }
+        var seen = Set(rows.map(\.id))
+        let add = (same + newer).filter { seen.insert($0.id).inserted }
+        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
+        var next = rows + add
+        if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
+        rows = next
+    }
+
+    private func jumpToLatest() {
+        atLatest = true
+        olderState = .idle
+        rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
+    }
+}
+
+struct FeedList: UIViewRepresentable {
+    let rows: [FeedRow]
+    let settings: Settings
+    let olderState: ChannelView.OlderState
+    let followsLatest: Bool
+    let onReply: (FeedRow) -> Void
+    let onReact: (FeedRow) -> Void
+    let onTop: () -> Void
+    let onBottom: () -> Void
+    let onJumpLatest: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
+        cfg.showsSeparators = true
+        cfg.backgroundColor = .systemBackground
+        cfg.headerMode = .supplementary
+        let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
+        cv.keyboardDismissMode = .interactive
+        cv.delegate = context.coordinator
+        cv.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(cv)
+        NSLayoutConstraint.activate([
+            cv.topAnchor.constraint(equalTo: container.topAnchor), cv.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            cv.leadingAnchor.constraint(equalTo: container.leadingAnchor), cv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        let co = context.coordinator
+        co.cv = cv
+        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in
+            guard let r = co.byId[id] else { return }
+            cell.contentConfiguration = UIHostingConfiguration {
+                FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(r) }, onReact: { co.onReact?(r) })
+            }
+            .margins(.vertical, 8)
+            cell.backgroundConfiguration = .clear()
+        }
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { cell, _, _ in
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: co.olderState) }
+            cell.backgroundConfiguration = .clear()
+        }
+        co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
+            cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
+        }
+        co.dataSource?.supplementaryViewProvider = { cv, _, ip in cv.dequeueConfiguredReusableSupplementary(using: header, for: ip) }
+        let jump = UIButton(configuration: {
+            var c = UIButton.Configuration.filled()
+            c.title = "↓ 最新へ"; c.baseBackgroundColor = .secondarySystemBackground; c.baseForegroundColor = .label; c.cornerStyle = .capsule
+            return c
+        }())
+        jump.translatesAutoresizingMaskIntoConstraints = false
+        jump.isHidden = true
+        jump.addAction(UIAction { _ in co.jumpToLatest() }, for: .touchUpInside)
+        container.addSubview(jump)
+        NSLayoutConstraint.activate([
+            jump.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            jump.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+        ])
+        co.jumpButton = jump
+        return container
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let co = context.coordinator
+        guard let cv = co.cv else { return }
+        co.settings = settings
+        co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest
+        co.followsLatest = followsLatest
+        if co.olderState != olderState {
+            co.olderState = olderState
+            if let ds = co.dataSource, !co.ids.isEmpty {
+                var snap = ds.snapshot(); snap.reloadSections([0]); ds.apply(snap, animatingDifferences: false)
+            }
+        }
+        let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let ids = rows.map(\.id).reduce(into: [String]()) { acc, id in if acc.last != id && !acc.contains(id) { acc.append(id) } }
+        let changed = ids.filter { co.byId[$0].map { $0 != byId[$0.id] } ?? false }
+        guard ids != co.ids || co.fontStep != settings.fontStep || !changed.isEmpty else { return }
+        let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
+        let first = co.ids.isEmpty
+        let relayout = co.fontStep != settings.fontStep
+        let anchor: (id: String, offset: CGFloat)? = {
+            guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
+            return (co.ids[ip.item], a.frame.minY - cv.contentOffset.y)
+        }()
+        let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
+        co.byId = byId; co.ids = ids; co.fontStep = settings.fontStep
+        var snap = NSDiffableDataSourceSnapshot<Int, String>()
+        snap.appendSections([0]); snap.appendItems(ids)
+        if relayout { snap.reconfigureItems(ids) } else if !changed.isEmpty { snap.reconfigureItems(changed) }
+        co.applying = true
+        co.dataSource?.apply(snap, animatingDifferences: false) {
+            defer { co.applying = false }
+            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
+                let last = IndexPath(item: ids.count - 1, section: 0)
+                cv.layoutIfNeeded(); cv.scrollToItem(at: last, at: .bottom, animated: false)
+                DispatchQueue.main.async { cv.layoutIfNeeded(); cv.scrollToItem(at: last, at: .bottom, animated: false) }
+            } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
+                cv.layoutIfNeeded()
+                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.contentOffset.y = attr.frame.minY - a.offset }
+            }
+            co.updateJump()
+        }
+    }
+
+    final class Coordinator: NSObject, UICollectionViewDelegate {
+        weak var cv: UICollectionView?
+        weak var jumpButton: UIButton?
+        var dataSource: UICollectionViewDiffableDataSource<Int, String>?
+        var byId: [String: FeedRow] = [:]
+        var ids: [String] = []
+        var fontStep = -1
+        var settings: Settings?
+        var olderState: ChannelView.OlderState = .idle
+        var followsLatest = true
+        var applying = false
+        var onReply: ((FeedRow) -> Void)?
+        var onReact: ((FeedRow) -> Void)?
+        var onTop: (() -> Void)?
+        var onBottom: (() -> Void)?
+        var onJumpLatest: (() -> Void)?
+
+        func scrollViewDidScroll(_ sv: UIScrollView) {
+            guard !applying, !ids.isEmpty else { return }
+            if sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5 { DispatchQueue.main.async { self.onTop?() } }
+            if sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5, !followsLatest {
+                DispatchQueue.main.async { self.onBottom?() }
+            }
+            updateJump()
+        }
+
+        func updateJump() {
+            guard let cv else { return }
+            let far = cv.contentOffset.y + cv.bounds.height < cv.contentSize.height - cv.bounds.height * 2
+            jumpButton?.isHidden = !(far || !followsLatest)
+        }
+
+        func jumpToLatest() {
+            if followsLatest, let cv, !ids.isEmpty {
+                cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true)
+            } else { ids = []; onJumpLatest?() }
+        }
+
+        func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+            guard let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
+            return UIContextMenuConfiguration(actionProvider: { _ in
+                UIMenu(children: [
+                    UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
+                    UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
+                    UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
+                ])
+            })
+        }
+    }
+}
+
+struct FeedRowView: View {
+    let r: FeedRow
+    let settings: Settings
+    let onReply: () -> Void
+    let onReact: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RemoteImage(url: r.picture, size: 40) {
+                Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let badge { Text(badge).font(.system(size: 13)) }
+                    Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
+                if !r.content.isEmpty && r.kind != 7 {
+                    Text(r.content).font(.system(size: settings.bodySize)).textSelection(.enabled)
+                }
+                if let t = r.targetContent, !t.isEmpty {
+                    Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(r.kind == 6 ? 8 : 3)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                }
+                if r.kind == 1 {
+                    HStack(spacing: 28) {
+                        Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        Button(action: onReact) { Image(systemName: "heart") }
+                    }
+                    .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var badge: String? {
+        switch r.kind {
+        case 6: return "🔁"
+        case 7: return r.content == "+" || r.content.isEmpty ? "❤️" : String(r.content.prefix(2))
+        case 42: return "💬"
+        case 9735: return "⚡"
+        default: return nil
+        }
+    }
+
+    private var action: String? {
+        switch r.kind {
+        case 6: return "リポスト"
+        case 7: return "リアクション"
+        case 42: return "チャンネルで"
+        case 9735: return "Zap"
+        default: return r.target != nil ? "返信" : nil
+        }
+    }
+}

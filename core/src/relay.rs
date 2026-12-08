@@ -64,7 +64,12 @@ pub struct RelayPool {
     on_change: Arc<dyn Fn() + Send + Sync>,
     pending: Pending,
     next_query: std::sync::atomic::AtomicU64,
+    /// our events not yet accepted (OK true) by any relay: id -> EVENT message
+    outbox: Outbox,
 }
+
+/// Events waiting for an OK from at least one relay; resent on (re)connect.
+pub type Outbox = Arc<Mutex<BTreeMap<String, String>>>;
 
 impl RelayPool {
     pub fn new(rt: tokio::runtime::Handle, store: Arc<Store>, on_change: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -76,6 +81,7 @@ impl RelayPool {
             on_change,
             pending: Arc::new(Mutex::new(BTreeMap::new())),
             next_query: std::sync::atomic::AtomicU64::new(1),
+            outbox: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -101,7 +107,7 @@ impl RelayPool {
                 backoff_until: None,
                 last_error: None,
             }));
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone()));
+            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone(), self.outbox.clone()));
             relays.insert(url.clone(), Handle { tx, status });
         }
         drop(relays);
@@ -179,8 +185,16 @@ impl RelayPool {
 
     /// Send a signed event to every relay that is connected and not backing off.
     /// Returns the urls it was sent to.
+    /// Number of our events no relay has accepted yet.
+    pub fn unsent(&self) -> usize {
+        self.outbox.lock().unwrap().len()
+    }
+
     pub fn publish(&self, event_json: &str) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
+        if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
+            self.outbox.lock().unwrap().insert(id, msg.clone());
+        }
         let now = Instant::now();
         let relays = self.relays.lock().unwrap();
         let mut sent = vec![];
@@ -216,6 +230,7 @@ async fn run_relay(
     subs: Arc<Mutex<BTreeMap<String, String>>>,
     on_change: Arc<dyn Fn() + Send + Sync>,
     pending: Pending,
+    outbox: Outbox,
 ) {
     let mut backoff = Duration::from_secs(1);
     let set = |f: &dyn Fn(&mut RelayStatus)| {
@@ -236,12 +251,14 @@ async fn run_relay(
                 });
                 backoff = Duration::from_secs(1);
                 let (mut w, mut r) = ws.split();
-                let reqs: Vec<String> = subs
+                let mut reqs: Vec<String> = subs
                     .lock()
                     .unwrap()
                     .iter()
                     .map(|(id, body)| format!("[\"REQ\",{},{body}]", json_str(id)))
                     .collect();
+                // resend our events that no relay has accepted yet
+                reqs.extend(outbox.lock().unwrap().values().cloned());
                 let mut ok = true;
                 for q in reqs {
                     if w.send(Message::text(q)).await.is_err() {
@@ -261,7 +278,7 @@ async fn run_relay(
                             }
                         },
                         msg = r.next() => match msg {
-                            Some(Ok(Message::Text(t))) => handle_message(t.as_str(), &store, &status, &pending),
+                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &store, &status, &pending, &outbox); on_change(); }
                             Some(Ok(Message::Close(_))) | None => break,
                             Some(Ok(_)) => {}
                             Some(Err(e)) => {
@@ -308,7 +325,7 @@ fn created_at_of(text: &str) -> Option<u64> {
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
 }
 
-fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending) {
+fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox) {
     if text.starts_with("[\"EVENT\"") {
         let _ = store.ingest_relay_message(text);
         if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
@@ -329,6 +346,14 @@ fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pendin
         if let Ok(serde_json::Value::Array(a)) = serde_json::from_str::<serde_json::Value>(text) {
             let accepted = a.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
             let reason = a.get(3).and_then(|v| v.as_str()).unwrap_or("");
+            let id = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
+            // accepted, or a duplicate the relay already has: done
+            if accepted || reason.starts_with("duplicate:") {
+                outbox.lock().unwrap().remove(id);
+            } else if reason.starts_with("invalid:") || reason.starts_with("pow:") {
+                // will never be accepted; do not retry forever
+                outbox.lock().unwrap().remove(id);
+            }
             if !accepted && (reason.starts_with("rate-limited:") || reason.starts_with("blocked:")) {
                 let mut s = status.lock().unwrap();
                 s.backoff_until = Some(Instant::now() + SEND_BACKOFF);

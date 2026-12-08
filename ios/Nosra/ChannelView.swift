@@ -431,7 +431,7 @@ struct HistoryHeader: View {
             switch state {
             case .none: Text("ここがチャンネルの始まりです").font(.footnote).foregroundStyle(.secondary)
             case .fetching: HStack(spacing: 6) { ProgressView(); Text("リレーから過去の発言を取得中").font(.footnote).foregroundStyle(.secondary) }
-            case .idle: ProgressView()
+            case .idle: Color.clear.frame(height: 20)
             }
             Spacer()
         }

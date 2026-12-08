@@ -18,17 +18,22 @@ struct NosraApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    // UI test hook: -startTab N
+    @State private var tab = UserDefaults.standard.integer(forKey: "startTab")
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             ChannelListView()
-                .tabItem { Label("チャット", systemImage: "bubble.left") }
-            PlaceholderView(title: "タイムライン", text: "次の段階で作ります")
-                .tabItem { Label("タイムライン", systemImage: "house") }
-            PlaceholderView(title: "通知", text: "次の段階で作ります")
-                .tabItem { Label("通知", systemImage: "bell") }
+                .tabItem { Label("チャット", systemImage: "bubble.left") }.tag(0)
+            TimelineView()
+                .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
+            NavigationStack {
+                FeedView(feed: "notifications", composer: false)
+                    .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
+            }
+            .tabItem { Label("通知", systemImage: "bell") }.tag(2)
             MeView()
-                .tabItem { Label("自分", systemImage: "person") }
+                .tabItem { Label("自分", systemImage: "person") }.tag(3)
         }
     }
 }
@@ -41,6 +46,32 @@ struct PlaceholderView: View {
             Text(text).foregroundStyle(.secondary)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+struct TimelineView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var feed = "home"
+
+    var body: some View {
+        NavigationStack {
+            FeedView(feed: model.npub == nil ? "global" : feed, composer: true)
+                .id(model.npub == nil ? "global" : feed)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        if model.npub == nil {
+                            Text("グローバル").font(.headline)
+                        } else {
+                            Picker("", selection: $feed) {
+                                Text("フォロー").tag("home")
+                                Text("グローバル").tag("global")
+                            }
+                            .pickerStyle(.segmented).frame(width: 220)
+                        }
+                    }
+                }
         }
     }
 }

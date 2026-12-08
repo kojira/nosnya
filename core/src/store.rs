@@ -81,6 +81,63 @@ impl Store {
         Ok(self.query_json(&f, limit as i32)?.into_iter().map(to_message).collect())
     }
 
+    /// Generic "chat feed" query: newest `limit` notes matching `base` (a filter
+    /// JSON object without limit/until/since), oldest first. `before` exclusive.
+    pub fn feed(&self, base: &serde_json::Value, limit: u32, before: Option<u64>) -> Result<Vec<FeedNote>, StoreError> {
+        let mut f = base.clone();
+        f["limit"] = limit.into();
+        if let Some(b) = before {
+            f["until"] = b.into();
+        }
+        Ok(self.query_json(&f.to_string(), limit as i32)?.into_iter().map(FeedNote::from).collect())
+    }
+
+    /// Notes after `after` (exclusive) for a feed, oldest first, without gaps.
+    pub fn feed_after(&self, base: &serde_json::Value, after: u64, limit: u32, now: u64) -> Result<Vec<FeedNote>, StoreError> {
+        let count = |until: u64| -> usize {
+            let mut f = base.clone();
+            f["since"] = (after + 1).into();
+            f["until"] = until.into();
+            f["limit"] = (limit + 1).into();
+            self.count(&f.to_string(), limit as i32 + 1)
+        };
+        let mut good = 0u64;
+        let mut span = 64u64;
+        loop {
+            let until = after + 1 + span;
+            if count(until) > limit as usize {
+                break;
+            }
+            good = span;
+            if until > now + 60 {
+                break;
+            }
+            span *= 2;
+        }
+        if good == 0 {
+            span = 32;
+            while span > 1 && count(after + 1 + span) > limit as usize {
+                span /= 2;
+            }
+            good = span;
+        }
+        let mut f = base.clone();
+        f["since"] = (after + 1).into();
+        f["until"] = (after + 1 + good).into();
+        f["limit"] = limit.into();
+        Ok(self.query_json(&f.to_string(), limit as i32)?.into_iter().map(FeedNote::from).collect())
+    }
+
+    /// Follow list (kind 3) of `pubkey`: followed pubkeys in hex.
+    pub fn follows(&self, pubkey: &str) -> Vec<String> {
+        let f = format!("{{\"kinds\":[3],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
+        self.query_json(&f, 1)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("p")).filter_map(|t| t.get(1).cloned()).filter(|p| p.len() == 64).collect())
+            .unwrap_or_default()
+    }
+
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
     pub fn channel_head(&self, channel_id: &str, max: i32) -> (u64, usize) {
         let Ok(f) = Filter::from_json(&format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{max}}}")) else { return (0, 0) };
@@ -249,6 +306,23 @@ impl Store {
     }
 }
 
+/// A note for a generic feed (timeline, notifications).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedNote {
+    pub id: String,
+    pub pubkey: String,
+    pub created_at: u64,
+    pub kind: u32,
+    pub content: String,
+    pub tags: Vec<Vec<String>>,
+}
+
+impl From<OwnedNote> for FeedNote {
+    fn from(n: OwnedNote) -> Self {
+        Self { id: n.id, pubkey: n.pubkey, created_at: n.created_at, kind: n.kind, content: n.content, tags: n.tags }
+    }
+}
+
 fn to_message(n: OwnedNote) -> ChannelMessage {
     ChannelMessage {
         reply_to: n.tags.iter().find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply")).and_then(|t| t.get(1).cloned()),
@@ -325,6 +399,7 @@ struct OwnedNote {
     id: String,
     pubkey: String,
     created_at: u64,
+    kind: u32,
     content: String,
     tags: Vec<Vec<String>>,
 }
@@ -350,6 +425,7 @@ impl From<&Note<'_>> for OwnedNote {
             id: hex::encode(n.id()),
             pubkey: hex::encode(n.pubkey()),
             created_at: n.created_at(),
+            kind: n.kind(),
             content: n.content().to_string(),
             tags,
         }

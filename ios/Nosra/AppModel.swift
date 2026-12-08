@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     }
 
     func logout() {
+        engine.logout()
         Keychain.delete()
         npub = nil
     }

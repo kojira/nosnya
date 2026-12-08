@@ -52,6 +52,23 @@ pub struct Message42 {
     pub mine: bool,
 }
 
+/// One row of a generic feed (timeline / notifications).
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct FeedRow {
+    pub id: String,
+    pub pubkey: String,
+    pub author: String,
+    pub picture: Option<String>,
+    pub created_at: u64,
+    pub kind: u32,
+    pub content: String,
+    /// for reactions / reposts / replies: the note they point at
+    pub target: Option<String>,
+    /// short text of the target note, when we have it
+    pub target_content: Option<String>,
+    pub mine: bool,
+}
+
 #[derive(uniffi::Record, Clone)]
 pub struct ChannelRow {
     pub id: String,
@@ -121,6 +138,9 @@ pub struct Engine {
     /// channel id -> oldest point the relays were asked about (None = no more)
     history_cursor: Mutex<HashMap<String, Option<u64>>>,
     loading: Mutex<std::collections::HashSet<String>>,
+    fallback: Mutex<Vec<String>>,
+    /// pubkeys whose kind 0 we already asked for (bounded)
+    asked_profiles: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -190,6 +210,8 @@ impl Engine {
             list_cursor: Mutex::new(None),
             history_cursor: Mutex::new(HashMap::new()),
             loading: Mutex::new(Default::default()),
+            fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
+            asked_profiles: Mutex::new(Default::default()),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -233,6 +255,16 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Relays used when no cluster member is usable. Call before `start`.
+    pub fn set_fallback_relays(&self, urls: Vec<String>) {
+        *self.fallback.lock().unwrap() = urls;
+    }
+
+    /// Cluster on/off before `start` without triggering discovery.
+    pub fn configure_cluster(&self, enabled: bool) {
+        self.cluster.lock().unwrap().enabled = enabled;
+    }
+
     pub fn set_observer(&self, observer: Arc<dyn Observer>) {
         *self.observer.lock().unwrap() = Some(observer);
     }
@@ -240,7 +272,7 @@ impl Engine {
     /// Start: connect to fallback relays at once, then refine with cluster discovery
     /// every 5 minutes. Subscribes to public chat.
     pub fn start(self: Arc<Self>) {
-        let fallback: Vec<String> = FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect();
+        let fallback = self.fallback_relays();
         self.pool.set_relays(&fallback);
         self.pool.subscribe(
             "chat",
@@ -310,7 +342,13 @@ impl Engine {
         let k = Keys::parse(secret.trim())?;
         let npub = k.public_key().to_bech32()?;
         *self.keys.lock().unwrap() = Some(k);
+        self.subscribe_me();
         Ok(npub)
+    }
+
+    pub fn logout(&self) {
+        *self.keys.lock().unwrap() = None;
+        self.pool.unsubscribe("me");
     }
 
     /// Generate a key pair. Returns the nsec (Swift stores it in the Keychain).
@@ -318,6 +356,7 @@ impl Engine {
         let k = Keys::generate();
         let nsec = k.secret_key().to_bech32()?;
         *self.keys.lock().unwrap() = Some(k);
+        self.subscribe_me();
         Ok(nsec)
     }
 
@@ -442,17 +481,95 @@ impl Engine {
         if let Some(r) = reply_to.as_deref() {
             tags.push(Tag::parse(["e", r, relay_hint.as_str(), "reply"])?);
         }
-        let (on, name) = {
-            let c = self.cluster.lock().unwrap();
-            (c.enabled, c.name.clone())
-        };
-        if on {
-            tags.push(Tag::parse([cluster::CLUSTER_TAG, name.as_str()])?);
+
+        self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
+    }
+
+    // ---- feeds: "home" (follows), "global", "notifications" ----
+
+    /// Newest `limit` rows of a feed, oldest first. `before`: page back (exclusive).
+    pub fn feed(&self, name: String, limit: u32, before: Option<u64>) -> Vec<FeedRow> {
+        let Some(base) = self.feed_filter(&name) else { return vec![] };
+        let rows = self.store.feed(&base, limit, before).unwrap_or_default();
+        self.feed_rows(rows)
+    }
+
+    /// Rows after `after` (exclusive), oldest first.
+    pub fn feed_after(&self, name: String, after: u64, limit: u32) -> Vec<FeedRow> {
+        let Some(base) = self.feed_filter(&name) else { return vec![] };
+        let rows = self.store.feed_after(&base, after, limit, Timestamp::now().as_secs()).unwrap_or_default();
+        self.feed_rows(rows)
+    }
+
+    /// Change token: newest created_at + count of the head of the feed + meta generation.
+    pub fn feed_version(&self, name: String) -> String {
+        let Some(base) = self.feed_filter(&name) else { return String::new() };
+        let head = self.store.feed(&base, 50, None).unwrap_or_default();
+        let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{}:{}:{g}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+    }
+
+    /// Subscribe a feed on the relays (live) and fetch its recent history.
+    pub fn open_feed(&self, name: String) {
+        if let Some(mut f) = self.feed_filter(&name) {
+            f["limit"] = 200.into();
+            self.pool.subscribe(&format!("feed-{name}"), &[f.to_string()]);
         }
-        let ev = EventBuilder::new(Kind::ChannelMessage, content).tags(tags).finalize(&keys)?;
-        let json = ev.as_json();
-        self.store.ingest_own_event(&json)?;
-        Ok(self.pool.publish(&json))
+    }
+
+    pub fn close_feed(&self, name: String) {
+        self.pool.unsubscribe(&format!("feed-{name}"));
+    }
+
+    /// Ask relays for feed rows older than `before`. Returns false when there are none.
+    pub fn load_older_feed(self: Arc<Self>, name: String, before: u64) -> bool {
+        let key = format!("f:{name}");
+        if let Some(None) = self.history_cursor.lock().unwrap().get(&key) {
+            if self.store.feed(&self.feed_filter(&name).unwrap_or_default(), 1, Some(before)).map(|v| v.is_empty()).unwrap_or(true) {
+                return false;
+            }
+        }
+        if !self.loading.lock().unwrap().insert(key.clone()) {
+            return true;
+        }
+        let me = self.clone();
+        self.rt.spawn(async move {
+            if let Some(mut f) = me.feed_filter(&name) {
+                f["until"] = before.into();
+                f["limit"] = 200.into();
+                let (n, oldest) = me.pool.query(&[f.to_string()], Duration::from_secs(10)).await;
+                me.history_cursor.lock().unwrap().insert(key.clone(), if n > 1 { oldest } else { None });
+            }
+            me.loading.lock().unwrap().remove(&key);
+            me.fetch_missing_meta();
+        });
+        true
+    }
+
+    /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
+    pub fn post_note(&self, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosraError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+        let mut tags = vec![];
+        if let Some(r) = reply_to.as_deref() {
+            tags.push(Tag::parse(["e", r, "", "reply"])?);
+            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
+                tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
+            }
+        }
+        let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
+        Ok(ev)
+    }
+
+    /// React to a note (kind 7). `content` is "+" or an emoji.
+    pub fn react(&self, note_id: String, author: String, content: String) -> Result<Vec<String>, NosraError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+        let tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?];
+        self.finish(EventBuilder::new(Kind::Reaction, content), tags, &keys)
+    }
+
+    /// Our events that no relay has accepted yet (shown as "送信待ち").
+    pub fn unsent_count(&self) -> u32 {
+        self.pool.unsent() as u32
     }
 
     pub fn author_name(&self, pubkey: String) -> String {
@@ -473,7 +590,90 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// Own profile, follow list, relay list, and anything that mentions us.
+    fn subscribe_me(&self) {
+        let Some(me) = self.my_pubkey() else { return };
+        self.pool.subscribe(
+            "me",
+            &[
+                serde_json::json!({"kinds": [0, 3, 10002], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me], "limit": 200}).to_string(),
+            ],
+        );
+    }
+
+    /// Base filter (no limit/since/until) of a named feed.
+    fn feed_filter(&self, name: &str) -> Option<serde_json::Value> {
+        match name {
+            "global" => Some(serde_json::json!({"kinds": [1, 6]})),
+            "home" => {
+                let me = self.my_pubkey()?;
+                let mut authors = self.store.follows(&me);
+                authors.push(me);
+                Some(serde_json::json!({"kinds": [1, 6], "authors": authors}))
+            }
+            "notifications" => {
+                let me = self.my_pubkey()?;
+                Some(serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me]}))
+            }
+            _ => None,
+        }
+    }
+
+    fn feed_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
+        self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
+        let me = self.my_pubkey();
+        rows.into_iter()
+            .filter(|n| me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6)
+            .map(|n| {
+                let target = match n.kind {
+                    6 | 7 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
+                    _ => n
+                        .tags
+                        .iter()
+                        .find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply"))
+                        .and_then(|t| t.get(1).cloned()),
+                };
+                let target_content = target.as_ref().and_then(|t| {
+                    if n.kind == 6 && !n.content.is_empty() {
+                        // repost embeds the original
+                        return serde_json::from_str::<serde_json::Value>(&n.content).ok()?.get("content")?.as_str().map(|s| s.chars().take(200).collect());
+                    }
+                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| x.content.chars().take(200).collect())
+                });
+                FeedRow {
+                    author: self.name_of(&n.pubkey),
+                    picture: self.picture_of(&n.pubkey),
+                    mine: me.as_deref() == Some(n.pubkey.as_str()),
+                    id: n.id,
+                    pubkey: n.pubkey,
+                    created_at: n.created_at,
+                    kind: n.kind,
+                    content: if n.kind == 6 { String::new() } else { n.content },
+                    target,
+                    target_content,
+                }
+            })
+            .collect()
+    }
+
+    /// Add the cluster tag (when on), sign, store locally and publish.
+    fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, keys: &Keys) -> Result<Vec<String>, NosraError> {
+        let (on, name) = {
+            let c = self.cluster.lock().unwrap();
+            (c.enabled, c.name.clone())
+        };
+        if on {
+            tags.push(Tag::parse([cluster::CLUSTER_TAG, name.as_str()])?);
+        }
+        let ev = b.tags(tags).finalize(keys)?;
+        let json = ev.as_json();
+        self.store.ingest_own_event(&json)?;
+        Ok(self.pool.publish(&json))
+    }
+
     fn to_rows(&self, rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {
+        self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let me = self.my_pubkey();
         rows.into_iter()
             .map(|m| Message42 {
@@ -487,6 +687,10 @@ impl Engine {
                 reply_to: m.reply_to,
             })
             .collect()
+    }
+
+    fn fallback_relays(&self) -> Vec<String> {
+        self.fallback.lock().unwrap().clone()
     }
 
     fn picture_of(&self, pubkey: &str) -> Option<String> {
@@ -538,6 +742,26 @@ impl Engine {
         }
     }
 
+    /// Ask relays for profiles (kind 0) of these authors that we do not have.
+    fn fetch_profiles<'a>(&self, pubkeys: impl IntoIterator<Item = &'a str>) {
+        let mut want: Vec<String> = vec![];
+        {
+            let mut asked = self.asked_profiles.lock().unwrap();
+            if asked.len() > 20_000 {
+                asked.clear();
+            }
+            for p in pubkeys {
+                if p.len() == 64 && !asked.contains(p) && self.store.display_name(p).is_none() {
+                    asked.insert(p.to_string());
+                    want.push(p.to_string());
+                }
+            }
+        }
+        for chunk in want.chunks(200) {
+            self.pool.request_once("prof", &[serde_json::json!({"kinds": [0], "authors": chunk}).to_string()]);
+        }
+    }
+
     /// Ask relays for channel metadata and profiles we do not have yet.
     fn fetch_missing_meta(&self) {
         let list = self.index.lock().unwrap().page(0, 300);
@@ -582,7 +806,7 @@ impl Engine {
             let c = self.cluster.lock().unwrap();
             (c.enabled, c.name.clone(), c.seed.clone(), c.n)
         };
-        let fallback: Vec<String> = FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect();
+        let fallback = self.fallback_relays();
         if !enabled {
             self.pool.set_relays(&fallback);
             let mut c = self.cluster.lock().unwrap();
