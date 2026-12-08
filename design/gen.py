@@ -97,12 +97,12 @@ def post(c,t,n,h,tm,tx,r,rp,l,z):
 <div class="acts"><span>{ic("reply")}{r}</span><span>{ic("rp")}{rp}</span><span>{ic("heart")}{l}</span><span style="color:var(--zap)">{ic("zap")}{z}</span></div></div></div>'''
 s4=f'''<div class="nav"><div class="t">タイムライン</div><div class="ibtn">{ic("search")}</div></div>
 <div class="chips"><div class="chip on">フォロー</div><div class="chip">グローバル</div><div class="chip">リスト: 開発者</div></div>
-<div class="body">
-{post("#2E9E7A","ゆ","ゆき","@yuki","21:06:12","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
-{post("#4F6BD8","K","ken","@ken.btc","20:57:40","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:150px'></div>",5,3,41,"2.1k")}
+<div class="body" style="display:flex;flex-direction:column;justify-content:flex-end">
 {post("#C2458B","み","みなみ","@minami","20:29:03","新しいリレー立てました。日本向け、無料です",8,12,66,"500")}
+{post("#4F6BD8","K","ken","@ken.btc","20:57:40","<span class='ment'>#nostr</span> のチャンネル、思ったより盛り上がってる。<span class='ment'>nostr-dev</span> おすすめ<div class='img' style='width:290px;height:120px'></div>",5,3,41,"2.1k")}
+{post("#2E9E7A","ゆ","ゆき","@yuki","21:06:12","朝ごはんにおにぎり作った <span class='emoji'></span>",2,0,14,"210")}
 </div>
-<div style="position:absolute;right:18px;bottom:104px;width:56px;height:56px;border-radius:28px;background:var(--ac);display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(139,124,255,.45)">{ic("plus","ico")}</div>
+<div class="composer" style="padding-bottom:8px"><div class="ibtn">{ic("plus")}</div><div class="in">いまどうしてる？</div><div class="ibtn">{ic("smile")}</div><div class="send">{ic("send","ico")}</div></div>
 {tabbar(1)}'''
 
 # 5 Notifications
@@ -166,6 +166,9 @@ s9=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><di
 <div class="cell"><div style="flex:1">iOS の文字サイズに合わせる</div><div style="width:50px;height:30px;border-radius:15px;background:var(--bg3);position:relative"><div style="position:absolute;left:2px;top:2px;width:26px;height:26px;border-radius:13px;background:#fff"></div></div></div></div>
 <div class="sec">プレビュー</div><div class="group"><div class="cell" style="display:block">
 <div class="msg" style="margin:0">{av("#E0794B","J")}<div class="bub" style="background:var(--bg3)"><div class="who" style="color:#FF9C6E">jack<span class="tm">21:02:15</span></div>文字の大きさはここで確かめられます</div></div></div></div>
+<div class="sec">投稿のしかた</div><div class="group">
+<div class="cell"><div style="flex:1">下の入力欄から（チャット式）</div><span style="color:var(--ac);font-weight:700">✓</span></div>
+<div class="cell"><div style="flex:1">＋ボタンで投稿画面を開く</div></div></div>
 <div class="sec">時刻の表示</div><div class="group">
 <div class="cell"><div style="flex:1">絶対時刻（21:02:15）</div><span style="color:var(--ac);font-weight:700">✓</span></div>
 <div class="cell"><div style="flex:1">相対時刻（3分前）</div></div>
@@ -177,15 +180,15 @@ s9=f'''<div class="nav"><div style="color:var(--ac)">{ic("back","ico")}</div><di
 screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャンネルを最後の発言順に並べる。緑の点は直近に発言があったチャンネル。「見つける」でフォロー中の人がいるチャンネルを探せる。'),
 (s2,'2. チャンネル','チャット中心の主画面。連続した発言はまとめて表示。返信の引用、リアクション（カスタム絵文字も可）、画像を扱う。下に新着ボタン。'),
 (s3,'3. チャンネル情報','kind 40/41 のメタデータ、作成者、使っているリレーとその状態、共有用の nevent。'),
-(s4,'4. タイムライン','kind 1 のフォロー／グローバル／リスト。補助的な位置づけ。'),
+(s4,'4. タイムライン','kind 1 のフォロー／グローバル／リスト。Discord のように新しい投稿が下に来て、下の入力欄からそのまま投稿する（既定）。＋ボタン式は設定で選べる。'),
 (s5,'5. 通知','メンション・チャンネルでの返信・リアクション・Zap・フォローを種類ごとに絞り込める。'),
 (s6,'6. 自分（プロフィール）','kind 0、NIP-05、フォロー数、参加しているチャンネル。'),
 (s7,'7. はじめの画面','鍵を作る／nsec で入る／npub で見るだけ。'),
 (s8,'8. リレーと保存','NIP-65 のリレー、接続数の上限、nostrdb の使用量とキャッシュ。'),
-(s9,'9. 表示の設定','文字サイズを5段階から選ぶ（iOS の設定に合わせることもできる）。時刻は絶対時刻・秒まで表示が既定で、相対時刻は選択式。'),
+(s9,'9. 表示の設定','文字サイズを5段階から選ぶ（iOS の設定に合わせることもできる）。投稿は下の入力欄から（既定）か＋ボタンかを選ぶ。時刻は絶対時刻・秒まで表示が既定で、相対時刻は選択式。'),
 (s2,'2\'. チャンネル（ライトモード）','同じ画面の明るい配色。端末の設定に合わせて切り替える。')]
 html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosra 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
-html+='<h1>nosra — 画面デザイン v0.2</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
+html+='<h1>nosra — 画面デザイン v0.3</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
 for i,(s,c,d) in enumerate(screens):
     html+=phone(s,c,d,light=(i==9))
 html+='</div></body></html>'
