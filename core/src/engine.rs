@@ -18,6 +18,22 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosra";
 
+/// Who signs our events.
+#[derive(Clone)]
+pub enum Signer {
+    Local(Keys),
+    Remote(Arc<crate::nip46::RemoteSigner>),
+}
+
+impl Signer {
+    fn pubkey(&self) -> PublicKey {
+        match self {
+            Signer::Local(k) => k.public_key(),
+            Signer::Remote(r) => r.user_pubkey(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum NosraError {
     #[error("{0}")]
@@ -54,6 +70,12 @@ pub struct Message42 {
     pub reply_preview: Option<String>,
     pub reactions: Vec<ReactionCount>,
     pub mine: bool,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct SigningStatus {
+    pub waiting: u32,
+    pub last_error: Option<String>,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -135,7 +157,7 @@ pub struct Engine {
     rt: tokio::runtime::Runtime,
     store: Arc<Store>,
     pool: Arc<RelayPool>,
-    keys: Mutex<Option<Keys>>,
+    keys: Mutex<Option<Signer>>,
     cluster: Arc<Mutex<ClusterState>>,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
@@ -155,6 +177,10 @@ pub struct Engine {
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
+    pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
+    /// events handed to the remote signer and not yet signed
+    signing_arc: Arc<std::sync::atomic::AtomicUsize>,
+    sign_error_arc: Arc<Mutex<Option<String>>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -226,6 +252,9 @@ impl Engine {
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
+            pending_connect: Mutex::new(None),
+            signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            sign_error_arc: Arc::new(Mutex::new(None)),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -355,9 +384,77 @@ impl Engine {
     pub fn login(&self, secret: String) -> Result<String, NosraError> {
         let k = Keys::parse(secret.trim())?;
         let npub = k.public_key().to_bech32()?;
-        *self.keys.lock().unwrap() = Some(k);
+        *self.keys.lock().unwrap() = Some(Signer::Local(k));
         self.subscribe_me();
         Ok(npub)
+    }
+
+    /// NIP-46: pair with a `bunker://` URI. Blocks until the signer answers
+    /// (call off the main thread). Returns the session JSON to keep in the Keychain.
+    pub fn login_bunker(&self, uri: String) -> Result<String, NosraError> {
+        let h = self.rt.handle().clone();
+        let s = self.rt.block_on(crate::nip46::connect_bunker(&h, &uri)).map_err(NosraError::Msg)?;
+        Ok(self.use_remote(s))
+    }
+
+    /// NIP-46 client-initiated pairing: returns a `nostrconnect://` URI to show
+    /// (QR code / open in the signer app). Then call `wait_nostrconnect`.
+    pub fn begin_nostrconnect(&self, relays: Vec<String>) -> Result<String, NosraError> {
+        let relays: Vec<String> = if relays.is_empty() { crate::nip46::DEFAULT_CONNECT_RELAYS.iter().map(|s| s.to_string()).collect() } else { relays };
+        let (uri, handle) = crate::nip46::start_nostrconnect(self.rt.handle(), relays).map_err(NosraError::Msg)?;
+        *self.pending_connect.lock().unwrap() = Some(handle);
+        Ok(uri)
+    }
+
+    /// Blocks (up to 5 minutes) until a signer accepts the nostrconnect URI.
+    /// Returns the session JSON.
+    pub fn wait_nostrconnect(&self) -> Result<String, NosraError> {
+        let h = self.pending_connect.lock().unwrap().take().ok_or_else(|| NosraError::Msg("接続を始めていません".into()))?;
+        let s = self.rt.block_on(h).map_err(|e| NosraError::Msg(e.to_string()))?.map_err(NosraError::Msg)?;
+        Ok(self.use_remote(s))
+    }
+
+    pub fn cancel_nostrconnect(&self) {
+        if let Some(h) = self.pending_connect.lock().unwrap().take() {
+            h.abort();
+        }
+    }
+
+    /// Restore a NIP-46 session saved earlier. Returns the npub.
+    pub fn restore_remote(&self, session_json: String) -> Result<String, NosraError> {
+        let sess: crate::nip46::Session = serde_json::from_str(&session_json).map_err(|e| NosraError::Msg(e.to_string()))?;
+        let r = crate::nip46::restore(self.rt.handle(), &sess).map_err(NosraError::Msg)?;
+        let npub = r.user_pubkey().to_bech32()?;
+        *self.keys.lock().unwrap() = Some(Signer::Remote(Arc::new(r)));
+        self.subscribe_me();
+        Ok(npub)
+    }
+
+    /// "local" | "remote" | "none"
+    pub fn signer_kind(&self) -> String {
+        match &*self.keys.lock().unwrap() {
+            Some(Signer::Local(_)) => "local",
+            Some(Signer::Remote(_)) => "remote",
+            None => "none",
+        }
+        .into()
+    }
+
+    /// Approval URL sent by the remote signer, if it asked for one.
+    pub fn signer_auth_url(&self) -> Option<String> {
+        match &*self.keys.lock().unwrap() {
+            Some(Signer::Remote(r)) => r.auth_url.lock().unwrap().clone(),
+            _ => None,
+        }
+    }
+
+    /// Posts waiting for the remote signer, and the last signing error.
+    pub fn signing_status(&self) -> SigningStatus {
+        SigningStatus { waiting: self.signing_arc.load(std::sync::atomic::Ordering::Acquire) as u32, last_error: self.sign_error_arc.lock().unwrap().clone() }
+    }
+
+    pub fn npub(&self) -> Option<String> {
+        self.keys.lock().unwrap().as_ref().and_then(|k| k.pubkey().to_bech32().ok())
     }
 
     pub fn logout(&self) {
@@ -369,13 +466,13 @@ impl Engine {
     pub fn generate_key(&self) -> Result<String, NosraError> {
         let k = Keys::generate();
         let nsec = k.secret_key().to_bech32()?;
-        *self.keys.lock().unwrap() = Some(k);
+        *self.keys.lock().unwrap() = Some(Signer::Local(k));
         self.subscribe_me();
         Ok(nsec)
     }
 
     pub fn my_pubkey(&self) -> Option<String> {
-        self.keys.lock().unwrap().as_ref().map(|k| k.public_key().to_hex())
+        self.keys.lock().unwrap().as_ref().map(|k| k.pubkey().to_hex())
     }
 
     // ---- chat ----
@@ -681,7 +778,10 @@ impl Engine {
     }
 
     /// Add the cluster tag (when on), sign, store locally and publish.
-    fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, keys: &Keys) -> Result<Vec<String>, NosraError> {
+    /// Add the cluster tag (when on), sign, store locally and publish.
+    /// With a remote signer this returns at once (empty list) and finishes in
+    /// the background when the user approves in the signer app.
+    fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
         let (on, name) = {
             let c = self.cluster.lock().unwrap();
             (c.enabled, c.name.clone())
@@ -689,10 +789,52 @@ impl Engine {
         if on {
             tags.push(Tag::parse([cluster::CLUSTER_TAG, name.as_str()])?);
         }
-        let ev = b.tags(tags).finalize(keys)?;
-        let json = ev.as_json();
-        self.store.ingest_own_event(&json)?;
-        Ok(self.pool.publish(&json))
+        let b = b.tags(tags);
+        match signer {
+            Signer::Local(keys) => {
+                let ev = b.finalize(keys)?;
+                let json = ev.as_json();
+                self.store.ingest_own_event(&json)?;
+                Ok(self.pool.publish(&json))
+            }
+            Signer::Remote(r) => {
+                let unsigned = b.finalize_unsigned(r.user_pubkey());
+                let r = r.clone();
+                let store = self.store.clone();
+                let pool = self.pool.clone();
+                self.signing_arc.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                let me_err = self.sign_error_handle();
+                let counter = self.signing_handle();
+                self.rt.spawn(async move {
+                    match r.sign(unsigned).await {
+                        Ok(ev) => {
+                            let json = ev.as_json();
+                            let _ = store.ingest_own_event(&json);
+                            pool.publish(&json);
+                            *me_err.lock().unwrap() = None;
+                        }
+                        Err(e) => *me_err.lock().unwrap() = Some(e),
+                    }
+                    counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                });
+                Ok(vec![])
+            }
+        }
+    }
+
+    fn sign_error_handle(&self) -> Arc<Mutex<Option<String>>> {
+        self.sign_error_arc.clone()
+    }
+
+    fn signing_handle(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        self.signing_arc.clone()
+    }
+
+    fn use_remote(&self, s: crate::nip46::RemoteSigner) -> String {
+        let session = serde_json::to_string(&s.session()).unwrap_or_default();
+        *self.keys.lock().unwrap() = Some(Signer::Remote(Arc::new(s)));
+        self.subscribe_me();
+        session
     }
 
     fn to_rows(&self, rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {

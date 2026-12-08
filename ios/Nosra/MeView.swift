@@ -6,6 +6,8 @@ struct MeView: View {
     @State private var secret = ""
     @State private var error: String?
     @State private var newNsec: String?
+    // UI test hook: -testBunker <uri> opens the NIP-46 screen with it filled in
+    @State private var openRemote = UserDefaults.standard.string(forKey: "testBunker") != nil
 
     var body: some View {
         NavigationStack {
@@ -13,6 +15,7 @@ struct MeView: View {
                 if let npub = model.npub {
                     Section("アカウント") {
                         Text(npub).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        LabeledContent("署名", value: model.engine.signerKind() == "remote" ? "署名アプリ（NIP-46）" : "この端末の鍵")
                         if let n = newNsec {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("秘密鍵（必ず控えてください）").font(.caption.bold()).foregroundStyle(.red)
@@ -26,7 +29,14 @@ struct MeView: View {
                         Button("鍵を作る") {
                             do { try model.createKey(); newNsec = Keychain.load() } catch { self.error = "\(error)" }
                         }
-                        SecureField("nsec でログイン", text: $secret)
+                    }
+                    Section {
+                        NavigationLink("署名アプリでログイン（NIP-46）") { RemoteLoginView() }
+                    } footer: {
+                        Text("秘密鍵を nosra に渡さずに使えます。nsec.app、Amber、nak bunker などの署名アプリで承認します。")
+                    }
+                    Section("nsec でログイン") {
+                        SecureField("nsec1…", text: $secret)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button("ログイン") {
                             do { try model.login(secret); secret = "" } catch { self.error = "鍵を読めませんでした" }
@@ -45,6 +55,7 @@ struct MeView: View {
                     MemoryRow()
                 }
             }
+            .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
             .navigationTitle("自分")
             .navigationBarTitleDisplayMode(.inline)
         }

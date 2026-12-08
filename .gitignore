@@ -6,3 +6,4 @@ ios/Nosra/Info.plist
 DerivedData/
 .DS_Store
 *.xcuserstate
+ios/Nosra/Nosra.entitlements

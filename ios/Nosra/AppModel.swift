@@ -24,25 +24,53 @@ final class AppModel: ObservableObject {
         })
         if let nsec = Keychain.load() {
             npub = try? engine.login(secret: nsec)
+        } else if let session = Keychain.load(account: Keychain.nip46Account) {
+            npub = try? engine.restoreRemote(sessionJson: session)
         }
         engine.start()
     }
 
+    /// NIP-46 with a bunker:// URI (network round trip; runs off the main thread).
+    func loginBunker(_ uri: String) async throws {
+        let engine = self.engine
+        let session = try await Task.detached { try engine.loginBunker(uri: uri.trimmingCharacters(in: .whitespacesAndNewlines)) }.value
+        Keychain.delete()
+        Keychain.save(session, account: Keychain.nip46Account)
+        npub = engine.npub()
+    }
+
+    /// NIP-46 client-initiated: returns the nostrconnect:// URI to show.
+    func beginNostrConnect() throws -> String {
+        try engine.beginNostrconnect(relays: [])
+    }
+
+    func waitNostrConnect() async throws {
+        let engine = self.engine
+        let session = try await Task.detached { try engine.waitNostrconnect() }.value
+        Keychain.delete()
+        Keychain.save(session, account: Keychain.nip46Account)
+        npub = engine.npub()
+    }
+
     func login(_ secret: String) throws {
         let n = try engine.login(secret: secret)
+        Keychain.delete(account: Keychain.nip46Account)
         Keychain.save(secret.trimmingCharacters(in: .whitespacesAndNewlines))
         npub = n
     }
 
     func createKey() throws {
         let nsec = try engine.generateKey()
+        Keychain.delete(account: Keychain.nip46Account)
         Keychain.save(nsec)
         npub = try engine.login(secret: nsec)
     }
 
     func logout() {
+        engine.cancelNostrconnect()
         engine.logout()
         Keychain.delete()
+        Keychain.delete(account: Keychain.nip46Account)
         npub = nil
     }
 }
@@ -62,11 +90,11 @@ final class Settings: ObservableObject {
 }
 
 enum Keychain {
-    private static let account = "nsec"
+    static let nip46Account = "nip46-session"
     private static let service = "io.kojira.nosra"
 
-    static func save(_ value: String) {
-        delete()
+    static func save(_ value: String, account: String = "nsec") {
+        delete(account: account)
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -77,7 +105,7 @@ enum Keychain {
         SecItemAdd(q as CFDictionary, nil)
     }
 
-    static func load() -> String? {
+    static func load(account: String = "nsec") -> String? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -89,7 +117,7 @@ enum Keychain {
         return String(data: d, encoding: .utf8)
     }
 
-    static func delete() {
+    static func delete(account: String = "nsec") {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

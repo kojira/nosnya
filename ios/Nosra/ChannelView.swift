@@ -59,6 +59,7 @@ struct ChannelView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            SigningBanner()
             ClusterChip()
             if let r = replyTo {
                 HStack {

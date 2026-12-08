@@ -45,6 +45,7 @@ struct FeedView: View {
 
     private var composerBar: some View {
         VStack(spacing: 6) {
+            SigningBanner()
             ClusterChip()
             if let r = replyTo {
                 HStack {

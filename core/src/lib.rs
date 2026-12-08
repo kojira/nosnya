@@ -3,6 +3,7 @@
 pub mod chanindex;
 pub mod cluster;
 pub mod content;
+pub mod nip46;
 pub mod discovery;
 pub mod engine;
 pub mod relay;

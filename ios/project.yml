@@ -17,6 +17,11 @@ targets:
     dependencies:
       - framework: Generated/NosraCore.xcframework
         embed: false
+    entitlements:
+      path: Nosra/Nosra.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.kojira.nosra
     info:
       path: Nosra/Info.plist
       properties:
