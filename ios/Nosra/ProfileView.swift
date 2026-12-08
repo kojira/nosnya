@@ -37,6 +37,7 @@ struct ProfileView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var aboutExpanded = false
+    @State private var copied = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,6 +47,17 @@ struct ProfileView: View {
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            if let p {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { UIPasteboard.general.string = p.npub } label: { Label("npub をコピー", systemImage: "doc.on.doc") }
+                        Button { UIPasteboard.general.string = p.pubkey } label: { Label("公開鍵（hex）をコピー", systemImage: "number") }
+                        ShareLink(item: "nostr:\(p.npub)") { Label("共有", systemImage: "square.and.arrow.up") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+        }
         .onAppear {
             model.engine.openProfile(pubkey: pubkey)
             reload()
@@ -84,8 +96,22 @@ struct ProfileView: View {
                     if !p.nip05.isEmpty {
                         Text(p.nip05.hasPrefix("_@") ? String(p.nip05.dropFirst(2)) : p.nip05).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Text(shortNpub(p.npub)).font(.system(.caption, design: .monospaced)).foregroundStyle(.tertiary)
-                        .onTapGesture { UIPasteboard.general.string = p.npub }
+                    Button {
+                        UIPasteboard.general.string = p.npub
+                        withAnimation { copied = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withAnimation { copied = false } }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(shortNpub(p.npub)).font(.system(.caption, design: .monospaced))
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.caption2)
+                            if copied { Text("コピーしました").font(.caption2) }
+                        }
+                        .foregroundStyle(copied ? Theme.ok : .secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color(.tertiarySystemFill)))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
                 }
                 Spacer()
                 if !p.isMe && model.npub != nil {
