@@ -326,6 +326,9 @@ struct FeedRowView: View {
                     Spacer(minLength: 4)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
+                if settings.showVia, let c = r.client {
+                    Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                }
                 if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
                 if !r.segments.isEmpty {
                     RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)

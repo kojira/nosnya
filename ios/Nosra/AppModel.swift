@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         engine = try! Engine(dataDir: dir.path)
+        engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setObserver(observer: ChangeRelay { [weak self] in
             Task { @MainActor in self?.tick &+= 1 }
         })
@@ -84,6 +85,10 @@ final class Settings: ObservableObject {
     @AppStorage("showSeconds") var showSeconds = true
     @AppStorage("use24h") var use24h = true
     @AppStorage("chatComposer") var chatComposer = true
+    /// show "via <client>" on posts (NIP-89 client tag)
+    @AppStorage("showVia") var showVia = true
+    /// add ["client","nosra"] to our posts
+    @AppStorage("sendVia") var sendVia = true
 
     static let sizes: [CGFloat] = [13, 14, 15, 17, 20]
     var bodySize: CGFloat { Self.sizes[max(0, min(4, fontStep))] }

@@ -77,13 +77,21 @@ struct DisplaySettingsView: View {
                 Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
             }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], mine: false), showHeader: true, settings: settings)
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosra", mine: false), showHeader: true, settings: settings)
             }
             Section("投稿のしかた") {
                 Picker("", selection: $settings.chatComposer) {
                     Text("下の入力欄から（チャット式）").tag(true)
                     Text("＋ボタンで投稿画面を開く").tag(false)
                 }.pickerStyle(.inline).labelsHidden()
+            }
+            Section {
+                Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
+                Toggle("自分の投稿に via nosra を付ける", isOn: $settings.sendVia)
+            } header: {
+                Text("via")
+            } footer: {
+                Text("投稿に含まれる client タグ（NIP-89）を表示します。")
             }
             Section("時刻の表示") {
                 Picker("", selection: $settings.relativeTime) {

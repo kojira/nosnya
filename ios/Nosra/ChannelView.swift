@@ -473,6 +473,9 @@ struct MessageRow: View {
                     HStack(spacing: 6) {
                         Text(m.author).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.color(for: m.pubkey)).lineLimit(1)
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                        if settings.showVia, let c = m.client {
+                            Text("via \(c)").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
+                        }
                     }
                 }
                 if let r = m.replyPreview {
@@ -490,6 +493,13 @@ struct MessageRow: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 18).fill(m.mine ? Theme.mine : Theme.bubble))
             if !m.mine { Spacer(minLength: 40) }
+        }
+        if m.mine && showHeader {
+            HStack(spacing: 4) {
+                Text(TimeFormat.string(m.createdAt, settings: settings)).monospacedDigit()
+                if settings.showVia, let c = m.client { Text("via \(c)") }
+            }
+            .font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         if !m.reactions.isEmpty {
             ReactionBar(reactions: m.reactions, alignTrailing: m.mine)

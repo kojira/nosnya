@@ -68,13 +68,26 @@ fn post_message_reaches_relay() {
     assert!(got.contains("こんにちは nosra"));
     assert!(got.contains(r#"["e",""#) && got.contains("root"));
     assert!(!got.contains(r#"["C","#));
+    assert!(got.contains(r#"["client","nosra"]"#), "client tag sent by default");
+    let mine = e.messages(cid.clone(), 10, None);
+    assert_eq!(mine[0].client.as_deref(), Some("nosra"));
+
+    // client tag can be turned off
+    e.set_send_client_tag(false);
+    e.post_message(cid.clone(), "via なし".into(), None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let q = Command::new(nak()).args(["req", "-k", "42", "-e", &cid, &url]).output().unwrap();
+    let line = String::from_utf8_lossy(&q.stdout).lines().find(|l| l.contains("via なし")).unwrap().to_string();
+    assert!(!line.contains(r#""client""#));
+    e.set_send_client_tag(true);
 
     // reply carries both markers
     let reply_to = mine[0].id.clone();
     e.post_message(cid.clone(), "返信".into(), Some(reply_to.clone())).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let msgs = e.messages(cid.clone(), 10, None);
-    assert_eq!(msgs.last().unwrap().reply_to.as_deref(), Some(reply_to.as_str()));
+    let reply = msgs.iter().find(|m| m.content == "返信").unwrap();
+    assert_eq!(reply.reply_to.as_deref(), Some(reply_to.as_str()));
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(e.unsent_count(), 0, "relay accepted everything");
 

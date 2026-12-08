@@ -17,6 +17,17 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosra";
+/// NIP-89 client name added to our events.
+pub const CLIENT_NAME: &str = "nosra";
+
+/// NIP-89 `["client", name, ...]` of an event.
+fn client_of(tags: &[Vec<String>]) -> Option<String> {
+    tags.iter()
+        .find(|t| t.first().map(String::as_str) == Some("client"))
+        .and_then(|t| t.get(1))
+        .map(|s| s.trim().chars().take(40).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
 
 /// Who signs our events.
 #[derive(Clone)]
@@ -69,6 +80,8 @@ pub struct Message42 {
     /// author and first line of the message replied to, when stored
     pub reply_preview: Option<String>,
     pub reactions: Vec<ReactionCount>,
+    /// NIP-89 `client` tag of the event ("via …")
+    pub client: Option<String>,
     pub mine: bool,
 }
 
@@ -102,6 +115,8 @@ pub struct FeedRow {
     pub target: Option<String>,
     /// short text of the target note, when we have it
     pub target_content: Option<String>,
+    /// NIP-89 `client` tag of the event ("via …")
+    pub client: Option<String>,
     pub mine: bool,
 }
 
@@ -181,6 +196,7 @@ pub struct Engine {
     /// events handed to the remote signer and not yet signed
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
     sign_error_arc: Arc<Mutex<Option<String>>>,
+    send_client_tag: std::sync::atomic::AtomicBool,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -255,6 +271,7 @@ impl Engine {
             pending_connect: Mutex::new(None),
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
+            send_client_tag: std::sync::atomic::AtomicBool::new(true),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -306,6 +323,11 @@ impl Engine {
     /// Cluster on/off before `start` without triggering discovery.
     pub fn configure_cluster(&self, enabled: bool) {
         self.cluster.lock().unwrap().enabled = enabled;
+    }
+
+    /// Add `["client","nosra"]` (NIP-89) to our events. On by default.
+    pub fn set_send_client_tag(&self, on: bool) {
+        self.send_client_tag.store(on, std::sync::atomic::Ordering::Release);
     }
 
     pub fn set_observer(&self, observer: Arc<dyn Observer>) {
@@ -775,6 +797,7 @@ impl Engine {
                     created_at: n.created_at,
                     kind: n.kind,
                     content: if n.kind == 6 { String::new() } else { n.content },
+                    client: client_of(&n.tags),
                     target,
                     target_content,
                 }
@@ -793,6 +816,9 @@ impl Engine {
         };
         if on {
             tags.push(Tag::parse([cluster::CLUSTER_TAG, name.as_str()])?);
+        }
+        if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
+            tags.push(Tag::parse(["client", CLIENT_NAME])?);
         }
         let b = b.tags(tags);
         match signer {
@@ -888,6 +914,7 @@ impl Engine {
                     reply_to: m.reply_to,
                     reply_preview,
                     reactions,
+                    client: client_of(&m.tags),
                 }
             })
             .collect()

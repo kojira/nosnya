@@ -11,6 +11,7 @@ struct NosraApp: App {
                 .environmentObject(model)
                 .environmentObject(settings)
                 .tint(Theme.accent)
+                .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
         }
     }
@@ -52,7 +53,7 @@ struct PlaceholderView: View {
 
 struct TimelineView: View {
     @EnvironmentObject var model: AppModel
-    @State private var feed = "home"
+    @State private var feed = UserDefaults.standard.string(forKey: "startFeed") ?? "home"
 
     var body: some View {
         NavigationStack {
