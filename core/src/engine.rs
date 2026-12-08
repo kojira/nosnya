@@ -44,6 +44,8 @@ pub struct Message42 {
     pub id: String,
     pub pubkey: String,
     pub author: String,
+    /// kind 0 picture URL, if known
+    pub picture: Option<String>,
     pub created_at: u64,
     pub content: String,
     pub reply_to: Option<String>,
@@ -106,6 +108,7 @@ pub struct Engine {
     cluster: Arc<Mutex<ClusterState>>,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
+    pictures: Mutex<HashMap<String, Option<String>>>,
 }
 
 fn install_crypto() {
@@ -180,6 +183,7 @@ impl Engine {
             })),
             observer,
             names: Mutex::new(HashMap::new()),
+            pictures: Mutex::new(HashMap::new()),
         });
         Ok(engine)
     }
@@ -306,6 +310,7 @@ impl Engine {
             .into_iter()
             .map(|m| Message42 {
                 author: self.name_of(&m.pubkey),
+                picture: self.picture_of(&m.pubkey),
                 mine: me.as_deref() == Some(m.pubkey.as_str()),
                 id: m.id,
                 pubkey: m.pubkey,
@@ -368,6 +373,17 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn picture_of(&self, pubkey: &str) -> Option<String> {
+        if let Some(p) = self.pictures.lock().unwrap().get(pubkey) {
+            return p.clone();
+        }
+        let p = self.store.picture(pubkey);
+        if p.is_some() {
+            self.pictures.lock().unwrap().insert(pubkey.to_string(), p.clone());
+        }
+        p
+    }
+
     fn name_of(&self, pubkey: &str) -> String {
         if let Some(n) = self.names.lock().unwrap().get(pubkey) {
             return n.clone();
@@ -404,6 +420,7 @@ impl Engine {
             }
         }
         self.names.lock().unwrap().clear();
+        self.pictures.lock().unwrap().clear();
         let mut filters = vec![];
         if !ids.is_empty() {
             filters.push(serde_json::json!({"ids": ids}).to_string());

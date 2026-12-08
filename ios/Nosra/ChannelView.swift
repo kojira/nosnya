@@ -4,6 +4,7 @@ import UIKit
 struct ChannelView: View {
     let channelId: String
     let name: String
+    var picture: String? = nil
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var messages: [Message42] = []
@@ -17,8 +18,19 @@ struct ChannelView: View {
             MessageList(messages: messages, settings: settings, onReply: { replyTo = $0 })
             composer
         }
-        .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    RemoteImage(url: picture, size: 28) {
+                        Theme.color(for: channelId).opacity(0.22)
+                            .overlay(Text(String(name.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.color(for: channelId)))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text(name).font(.headline).lineLimit(1)
+                }
+            }
+        }
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
             model.engine.openChannel(channelId: channelId)
@@ -198,8 +210,11 @@ struct MessageRow: View {
             if m.mine { Spacer(minLength: 50) }
             if !m.mine {
                 if showHeader {
-                    Circle().fill(Theme.color(for: m.pubkey)).frame(width: 30, height: 30)
-                        .overlay(Text(String(m.author.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(.white))
+                    RemoteImage(url: m.picture, size: 30) {
+                        Theme.color(for: m.pubkey)
+                            .overlay(Text(String(m.author.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(.white))
+                    }
+                    .clipShape(Circle())
                 } else {
                     Color.clear.frame(width: 30, height: 1)
                 }

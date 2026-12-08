@@ -21,12 +21,16 @@ targets:
       path: Nosra/Info.plist
       properties:
         CFBundleDisplayName: nosra
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.kojira.nosra
+        DEVELOPMENT_TEAM: Y54739FKV4
+        CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
         OTHER_LDFLAGS: ["-lc++"]
         ARCHS: arm64

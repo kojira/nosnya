@@ -26,7 +26,8 @@ struct ChannelListView: View {
             .navigationTitle("チャット")
             .navigationBarTitleDisplayMode(.inline)   // design v0.2: no large titles
             .navigationDestination(for: String.self) { id in
-                ChannelView(channelId: id, name: channels.first { $0.id == id }?.name ?? "")
+                let ch = channels.first { $0.id == id }
+                ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -56,10 +57,11 @@ struct ChannelRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Theme.color(for: ch.id).opacity(0.22))
-                .frame(width: 48, height: 48)
-                .overlay(Text(String(ch.name.prefix(1))).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.color(for: ch.id)))
+            RemoteImage(url: ch.picture.isEmpty ? nil : ch.picture, size: 48) {
+                Theme.color(for: ch.id).opacity(0.22)
+                    .overlay(Text(String(ch.name.prefix(1))).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.color(for: ch.id)))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(ch.name).font(.system(size: settings.bodySize + 1, weight: .bold)).lineLimit(1)
