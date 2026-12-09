@@ -15,6 +15,8 @@ pub enum Segment {
     Mention { pubkey: String, label: String },
     /// note / nevent → event id hex, plus relay hints from nevent
     Quote { id: String, relays: Vec<String> },
+    /// naddr → addressable event (kind, author, d identifier), plus relay hints
+    Addr { kind: u32, pubkey: String, identifier: String, relays: Vec<String> },
     Hashtag { tag: String },
 }
 
@@ -91,6 +93,12 @@ fn decode_ref(bech: &str) -> Option<Segment> {
         Nip19::Profile(p) => Some(Segment::Mention { pubkey: p.public_key.to_hex(), label: String::new() }),
         Nip19::EventId(id) => Some(Segment::Quote { id: id.to_hex(), relays: vec![] }),
         Nip19::Event(e) => Some(Segment::Quote { id: e.event_id.to_hex(), relays: e.relays.iter().map(|r| r.to_string()).collect() }),
+        Nip19::Coordinate(c) => Some(Segment::Addr {
+            kind: c.coordinate.kind.as_u16() as u32,
+            pubkey: c.coordinate.public_key.to_hex(),
+            identifier: c.coordinate.identifier.clone(),
+            relays: c.relays.iter().map(|r| r.to_string()).collect(),
+        }),
         _ => None,
     }
 }
@@ -173,6 +181,20 @@ mod tests {
         let note = EventId::from_hex(&id).unwrap().to_bech32().unwrap();
         let segs = parse(&format!("許された！\nnostr:{note}"), &[]);
         assert_eq!(segs[1], Segment::Quote { id: id.clone(), relays: vec![] });
+    }
+
+    #[test]
+    fn naddr() {
+        let segs = parse("nostr:naddr1qqdhxenc94ek7mn89acxzun50ykkx6rpdaej66nfdenkcegzyqs6c22krdw7jrxuyxv4lsrsw5ju67xg55kcwus6k6qa84sf683d7qcyqqq82lsgmw9g2", &[]);
+        assert_eq!(
+            segs[0],
+            Segment::Addr {
+                kind: 30078,
+                pubkey: "21ac29561b5de90cdc21995fc0707525cd78c8a52d87721ab681d3d609d1e2df".into(),
+                identifier: "sfx-song/party-chaos-jingle".into(),
+                relays: vec![]
+            }
+        );
     }
 
     #[test]

@@ -268,3 +268,24 @@ fn live_profile_extra_fields() {
     let j = e.event_json(p.event_id.unwrap()).unwrap();
     assert!(j.contains("\"kind\": 0"));
 }
+
+#[test]
+#[ignore]
+fn live_naddr() {
+    let dir = std::env::temp_dir().join(format!("nosra-na-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(3));
+    let args = (30078u32, "21ac29561b5de90cdc21995fc0707525cd78c8a52d87721ab681d3d609d1e2df".to_string(), "sfx-song/party-chaos-jingle".to_string());
+    assert!(e.addressable(args.0, args.1.clone(), args.2.clone(), vec![]).is_none());
+    let mut got = None;
+    for _ in 0..40 {
+        got = e.addressable(args.0, args.1.clone(), args.2.clone(), vec![]);
+        if got.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let a = got.expect("fetched");
+    println!("{} / {} / {} / {}", a.kind, a.author, a.title, a.summary);
+    assert_eq!(a.title, "わっしょいバカ騒ぎ！");
+}

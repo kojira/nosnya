@@ -161,6 +161,29 @@ struct SearchState {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct AddrSummary {
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct AddrEvent {
+    pub id: String,
+    pub kind: u32,
+    pub pubkey: String,
+    pub author: String,
+    pub picture: Option<String>,
+    pub identifier: String,
+    pub created_at: u64,
+    /// title / name tag, or "title" / "name" in JSON content, else the d identifier
+    pub title: String,
+    /// summary tag, description, or the start of the text content
+    pub summary: String,
+    /// for long-form articles (30023): the content as segments
+    pub segments: Vec<crate::content::Segment>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct YoRow {
     pub id: String,
     /// the other person (sender of a received Yo, recipient of a sent one)
@@ -1419,6 +1442,62 @@ impl Engine {
         None
     }
 
+    /// Title / summary of any stored event (for the event card of non-text kinds).
+    pub fn event_summary(&self, id: String) -> Option<AddrSummary> {
+        let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
+        Some(AddrSummary { title: addr_title(&n), summary: addr_summary(&n) })
+    }
+
+    /// An addressable event (naddr: kind + author + d). Newest stored one, or
+    /// None while it is fetched from relays and the naddr hints (observer fires).
+    pub fn addressable(&self, kind: u32, pubkey: String, identifier: String, relays: Vec<String>) -> Option<AddrEvent> {
+        let f = serde_json::json!({"kinds": [kind], "authors": [pubkey], "#d": [identifier]});
+        if let Some(n) = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last()) {
+            let title = addr_title(&n);
+            let summary = addr_summary(&n);
+            let row = self.feed_rows(vec![n.clone()]).into_iter().next();
+            return Some(AddrEvent {
+                id: n.id,
+                kind,
+                author: self.name_of(&pubkey),
+                picture: self.picture_of(&pubkey),
+                pubkey,
+                identifier,
+                created_at: n.created_at,
+                title,
+                summary,
+                segments: if kind == 30023 { row.map(|r| r.segments).unwrap_or_default() } else { vec![] },
+            });
+        }
+        let key = format!("addr:{kind}:{pubkey}:{identifier}");
+        {
+            let mut asked = self.asked_notes.lock().unwrap();
+            if !asked.insert(key) {
+                return None;
+            }
+        }
+        let fs = f.to_string();
+        self.pool.request_once("addr", &[fs.clone()]);
+        let ours = self.pool.urls();
+        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
+        // the author's own write relays are the best bet for their events
+        let extra: Vec<String> = extra
+            .into_iter()
+            .chain(self.store.relay_list(&pubkey).unwrap_or_default().into_iter().filter(|(_, _, w)| *w).map(|(u, _, _)| u).filter(|u| !ours.contains(u)).take(3))
+            .collect();
+        if !extra.is_empty() {
+            let store = self.store.clone();
+            let dirty = self.dirty.clone();
+            self.rt.spawn(async move {
+                for url in extra {
+                    let _ = fetch_once(&url, &fs, &store).await;
+                }
+                dirty.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
+        None
+    }
+
     /// Open Graph preview of a link. Returns the cached preview, or None while
     /// it loads (the observer fires when it is ready) or when the page has none.
     pub fn link_preview(&self, url: String) -> Option<crate::ogp::LinkPreview> {
@@ -1495,6 +1574,35 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
     }
     let _ = ws.close(None).await;
     Ok(())
+}
+
+fn tag_value(tags: &[Vec<String>], name: &str) -> Option<String> {
+    tags.iter().find(|t| t.first().map(String::as_str) == Some(name)).and_then(|t| t.get(1).cloned()).filter(|v| !v.trim().is_empty())
+}
+
+/// Best human title for an addressable event.
+fn addr_title(n: &crate::store::FeedNote) -> String {
+    let json = serde_json::from_str::<serde_json::Value>(&n.content).ok();
+    tag_value(&n.tags, "title")
+        .or_else(|| tag_value(&n.tags, "name"))
+        .or_else(|| json.as_ref().and_then(|j| j.get("title").or(j.get("name"))?.as_str().map(str::to_string)))
+        .or_else(|| tag_value(&n.tags, "d"))
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect()
+}
+
+fn addr_summary(n: &crate::store::FeedNote) -> String {
+    let json = serde_json::from_str::<serde_json::Value>(&n.content).ok();
+    tag_value(&n.tags, "summary")
+        .or_else(|| tag_value(&n.tags, "description"))
+        .or_else(|| json.as_ref().and_then(|j| j.get("description").or(j.get("summary"))?.as_str().map(str::to_string)))
+        .or_else(|| if json.is_none() { Some(n.content.clone()) } else { None })
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// kind 0 `birthday`: an object {"year"?, "month"?, "day"?} (numbers or numeric
