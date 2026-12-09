@@ -17,6 +17,8 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosnya";
+/// Upper bound of relays opened from a NIP-65 list (lists can be long).
+pub const MAX_NIP65_RELAYS: usize = 8;
 /// Relays that support NIP-50 search (asked in parallel; results land in nostrdb).
 pub const SEARCH_RELAYS: [&str; 4] = ["wss://search.nos.today/", "wss://r.kojira.io/", "wss://x.kojira.io/", "wss://nostr.wine/"];
 
@@ -386,6 +388,8 @@ impl Engine {
         {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
+            let relay_sub = engine.store.subscribe_kinds(&[10002])?;
+            let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
             let weak = Arc::downgrade(&engine);
@@ -410,6 +414,13 @@ impl Engine {
                         e.pictures.lock().unwrap().clear();
                         e.chan_meta.lock().unwrap().clear();
                         e.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    // our relay list changed: re-pick relays when the cluster is off
+                    let me_now = e.my_pubkey();
+                    let switched = me_now != last_me;
+                    last_me = me_now;
+                    if (e.store.poll_new(relay_sub, 16) > 0 || switched) && !e.cluster.lock().unwrap().enabled {
+                        e.clone().refresh_cluster();
                     }
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
@@ -1736,6 +1747,26 @@ impl Engine {
             .collect()
     }
 
+    /// Relays from our NIP-65 list: write relays first (where our posts must
+    /// go), then read relays, de-duplicated, at most MAX_NIP65_RELAYS.
+    fn nip65_relays(&self) -> Option<Vec<String>> {
+        let me = self.my_pubkey()?;
+        let list = self.store.relay_list(&me)?;
+        let mut out: Vec<String> = vec![];
+        for (u, _, w) in &list {
+            if *w && !out.contains(u) {
+                out.push(u.clone());
+            }
+        }
+        for (u, r, _) in &list {
+            if *r && !out.contains(u) {
+                out.push(u.clone());
+            }
+        }
+        out.truncate(MAX_NIP65_RELAYS);
+        Some(out)
+    }
+
     fn fallback_relays(&self) -> Vec<String> {
         self.fallback.lock().unwrap().clone()
     }
@@ -1863,11 +1894,20 @@ impl Engine {
         };
         let fallback = self.fallback_relays();
         if !enabled {
-            self.pool.set_relays(&fallback);
+            // cluster off: the user's own NIP-65 relays, else the defaults
+            let (relays, status) = match self.nip65_relays() {
+                Some(r) if !r.is_empty() => {
+                    let n = r.len();
+                    (r, format!("クラスタはオフ。あなたのリレーリスト（NIP-65）の {n} 台を使用"))
+                }
+                _ if self.my_pubkey().is_some() => (fallback, "クラスタはオフ。リレーリスト（NIP-65）が見つからないため、既定のリレーを使用".to_string()),
+                _ => (fallback, "クラスタはオフ。既定のリレーを使用".to_string()),
+            };
+            self.pool.set_relays(&relays);
             let mut c = self.cluster.lock().unwrap();
             c.using_cluster = false;
             c.active.clear();
-            c.status = "クラスタはオフ".into();
+            c.status = status;
             return;
         }
         let mut collected = Collected::default();

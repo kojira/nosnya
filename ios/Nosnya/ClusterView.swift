@@ -20,7 +20,7 @@ struct ClusterView: View {
                         Text(info.status).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Section(info.usingCluster ? "メンバー（空いている順・上から 3 台につなぐ）" : "接続中のリレー") {
+                Section(info.usingCluster ? "メンバー（空いている順・上から 3 台につなぐ）" : (info.enabled ? "接続中のリレー" : "接続中のリレー（リレーリスト）")) {
                     ForEach(info.relays, id: \.url) { r in
                         RelayRowView(r: r)
                     }
@@ -35,7 +35,7 @@ struct ClusterView: View {
                     Button("申告を読み直す") { model.engine.refreshCluster() }
                 }
                 Section {
-                    Text("申告が取れないときは既定のリレーを使います。つなぎ替えは load の差が 15 以上開いたときと、接続できなくなったときだけです。")
+                    Text("クラスタをオフにすると、あなたのリレーリスト（NIP-65）のリレーにつなぎます（書き込み用を優先して最大 8 台）。リレーリストが無いときと、クラスタの申告が取れないときは既定のリレーを使います。つなぎ替えは load の差が 15 以上開いたときと、接続できなくなったときだけです。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
