@@ -115,11 +115,18 @@ struct ModerationMenu: View {
 /// Settings → ミュート
 struct MuteSettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
     @State private var list = MuteList(people: [], words: [])
     @State private var word = ""
 
     var body: some View {
         Form {
+            Section {
+                Toggle("フォロー外からのリンク付きリプライを隠す", isOn: $settings.hideStrangerLinks)
+                    .onChange(of: settings.hideStrangerLinks) { _, v in model.engine.setHideStrangerLinks(on: v) }
+            } footer: {
+                Text("フォローしていない人からの返信・メンションで、URL が入っているものを、通知・スレッド・タイムラインに出しません。捨て鍵のスパム（エアドロップの偽ページなど）よけです。")
+            }
             Section {
                 ForEach(list.people, id: \.pubkey) { p in
                     HStack {
