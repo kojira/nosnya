@@ -21,7 +21,7 @@ pub struct PayEndpoint {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into()
+    ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into()
 }
 
 fn get_json(url: &str) -> Result<serde_json::Value, String> {
@@ -215,7 +215,7 @@ pub async fn nwc_call(uri: &NostrWalletConnectUri, req: Request, timeout: Durati
     use tokio_tungstenite::tungstenite::Message;
     let relay = uri.relays.first().ok_or("接続文字列にリレーがありません")?.to_string();
     // NIP-44 if the wallet says so in its info event, else NIP-04
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async(relay.as_str()))
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(10), crate::tls::connect_ws(relay.as_str()))
         .await
         .map_err(|_| "ウォレットのリレーにつながりません（時間切れ）")?
         .map_err(|e| format!("ウォレットのリレーにつながりません: {e}"))?;

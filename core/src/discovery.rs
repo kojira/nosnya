@@ -20,7 +20,7 @@ pub struct Collected {
 /// Ask `seed` for kind 30166 with `#C: [cluster]` (or all if `cluster` is None)
 /// and kind 10166, until EOSE or timeout. Events with bad signatures are dropped.
 pub async fn fetch_reports(seed: &str, cluster: Option<&str>, out: &mut Collected) -> Result<(), String> {
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(8), tokio_tungstenite::connect_async(seed))
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(8), crate::tls::connect_ws(seed))
         .await
         .map_err(|_| "timeout".to_string())?
         .map_err(|e| e.to_string())?;
@@ -71,7 +71,7 @@ pub async fn fetch_reports(seed: &str, cluster: Option<&str>, out: &mut Collecte
 /// NIP-11 `self` of a relay (cached by the caller). Blocking; run off the async threads.
 pub fn fetch_nip11_self(relay_url: &str) -> Option<String> {
     let http = relay_url.replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
         .timeout_global(Some(Duration::from_secs(6)))
         .build()
         .into();

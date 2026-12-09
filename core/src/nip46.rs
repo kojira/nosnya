@@ -129,7 +129,7 @@ fn spawn_transport(
         rt.spawn(async move {
             let mut backoff = Duration::from_secs(1);
             loop {
-                if let Ok(Ok((ws, _))) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async(url.as_str())).await {
+                if let Ok(Ok((ws, _))) = tokio::time::timeout(Duration::from_secs(10), crate::tls::connect_ws(url.as_str())).await {
                     backoff = Duration::from_secs(1);
                     let (mut w, mut r) = ws.split();
                     let since = Timestamp::now().as_secs().saturating_sub(10);
