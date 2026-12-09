@@ -47,11 +47,6 @@ struct ChannelListView: View {
                 }
             }
             .navigationTitle("チャット")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("\(channels.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
             .navigationBarTitleDisplayMode(.inline)
             .profileNavigation(path: $path)
             .navigationDestination(for: String.self) { id in
@@ -59,6 +54,9 @@ struct ChannelListView: View {
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink(value: SearchRoute()) { Image(systemName: "magnifyingglass") }
+                }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
         }

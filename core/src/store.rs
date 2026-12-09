@@ -250,6 +250,12 @@ impl Store {
         })
     }
 
+    /// nostrdb profile index search (name / display name prefix).
+    pub fn search_profiles(&self, query: &str, limit: u32) -> Vec<String> {
+        let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
+        self.ndb.search_profile(&txn, query, limit).map(|v| v.into_iter().map(hex::encode).collect()).unwrap_or_default()
+    }
+
     pub fn picture(&self, pubkey_hex: &str) -> Option<String> {
         let pk: [u8; 32] = hex::decode(pubkey_hex).ok()?.try_into().ok()?;
         let txn = Transaction::new(&self.ndb).ok()?;

@@ -147,3 +147,25 @@ fn live_ogp() {
         println!("{u}: {:?}", p.as_ref().map(|p| (&p.title, &p.site, p.image.as_deref().map(|i| &i[..i.len().min(60)]))));
     }
 }
+
+#[test]
+#[ignore]
+fn live_search() {
+    let dir = std::env::temp_dir().join(format!("nosra-sr-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let t = e.search("ラーメン".into(), "notes".into(), None);
+    let p = e.search("kojira".into(), "people".into(), None);
+    let kj = "npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd";
+    let a = e.search("nostr".into(), "notes".into(), Some(kj.into()));
+    std::thread::sleep(Duration::from_secs(12));
+    let n = e.search_notes(t);
+    println!("notes: {} done={}", n.items.len(), n.done);
+    for r in n.items.iter().take(3) { println!("  {} {}", r.author, r.content.chars().take(40).collect::<String>()); }
+    let pe = e.search_people(p);
+    println!("people: {} done={}", pe.items.len(), pe.done);
+    for r in pe.items.iter().take(5) { println!("  {} {}", r.name, r.nip05); }
+    let an = e.search_notes(a);
+    println!("kojira's notes with 'nostr': {}", an.items.len());
+    assert!(an.items.iter().all(|r| r.pubkey == "b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f"));
+    assert!(!n.items.is_empty() && !pe.items.is_empty());
+}

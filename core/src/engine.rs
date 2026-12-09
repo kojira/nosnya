@@ -17,6 +17,9 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosra";
+/// Relays that support NIP-50 search (asked in parallel; results land in nostrdb).
+pub const SEARCH_RELAYS: [&str; 4] = ["wss://search.nos.today/", "wss://r.kojira.io/", "wss://x.kojira.io/", "wss://nostr.wine/"];
+
 /// Overlap when resuming a subscription from the newest cached note (seconds).
 const SINCE_OVERLAP: u64 = 600;
 
@@ -111,6 +114,29 @@ pub struct Profile {
     pub is_me: bool,
     /// about text split into segments (links, mentions, hashtags)
     pub about_segments: Vec<crate::content::Segment>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct NoteSearch {
+    pub items: Vec<FeedRow>,
+    /// all search relays answered (or timed out)
+    pub done: bool,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct PeopleSearch {
+    pub items: Vec<Profile>,
+    pub done: bool,
+}
+
+#[derive(Clone)]
+struct SearchState {
+    ids: Vec<String>,
+    done: bool,
+    #[allow(dead_code)]
+    kind: String,
+    query: String,
+    author: Option<String>,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -238,6 +264,8 @@ pub struct Engine {
     ogp_enabled: std::sync::atomic::AtomicBool,
     /// uploads made in this session: url -> blob (for NIP-92 imeta tags)
     media: Mutex<HashMap<String, crate::blossom::UploadedBlob>>,
+    searches: Arc<Mutex<HashMap<u64, SearchState>>>,
+    search_seq: std::sync::atomic::AtomicU64,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -320,6 +348,8 @@ impl Engine {
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
             media: Mutex::new(HashMap::new()),
+            searches: Arc::new(Mutex::new(HashMap::new())),
+            search_seq: std::sync::atomic::AtomicU64::new(0),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -813,6 +843,95 @@ impl Engine {
         v
     }
 
+    // ---- search (NIP-50) ----
+
+    /// Start a search on the search relays. `kind`: "notes" (kind 1) or
+    /// "people" (kind 0). `author`: limit notes to one pubkey (profile search).
+    /// Returns a token; poll `search_results(token)` (observer fires as results arrive).
+    pub fn search(&self, query: String, kind: String, author: Option<String>) -> u64 {
+        let token = self.search_seq.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        let q = query.trim().to_string();
+        let kinds: Vec<u32> = if kind == "people" { vec![0] } else { vec![1] };
+        let mut f = serde_json::json!({"kinds": kinds, "search": q, "limit": 100});
+        if let Some(a) = author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
+            f["authors"] = serde_json::json!([a.to_hex()]);
+        }
+        self.searches.lock().unwrap().insert(token, SearchState { ids: vec![], done: false, kind: kind.clone(), query: q.clone(), author: author.clone() });
+        let searches = self.searches.clone();
+        let store = self.store.clone();
+        let dirty = self.dirty.clone();
+        let filter = f.to_string();
+        let relays: Vec<String> = SEARCH_RELAYS.iter().map(|s| s.to_string()).collect();
+        self.rt.spawn(async move {
+            let mut tasks = vec![];
+            for url in relays {
+                let (searches, store, dirty, filter) = (searches.clone(), store.clone(), dirty.clone(), filter.clone());
+                tasks.push(tokio::spawn(async move {
+                    let _ = search_relay(&url, &filter, &store, |id| {
+                        if let Some(s) = searches.lock().unwrap().get_mut(&token) {
+                            if !s.ids.contains(&id) {
+                                s.ids.push(id);
+                            }
+                        }
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    })
+                    .await;
+                }));
+            }
+            for t in tasks {
+                let _ = t.await;
+            }
+            if let Some(s) = searches.lock().unwrap().get_mut(&token) {
+                s.done = true;
+            }
+            dirty.store(true, std::sync::atomic::Ordering::Release);
+        });
+        token
+    }
+
+    /// Results so far: notes newest first. Includes matches from the local cache.
+    pub fn search_notes(&self, token: u64) -> NoteSearch {
+        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return NoteSearch { items: vec![], done: true } };
+        let mut ids = s.ids.clone();
+        // local cache: nostrdb full-text search over what we already have
+        let mut local = serde_json::json!({"kinds": [1], "search": s.query});
+        if let Some(a) = s.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
+            local["authors"] = serde_json::json!([a.to_hex()]);
+        }
+        for n in self.store.feed(&local, 100, None).unwrap_or_default() {
+            if !ids.contains(&n.id) {
+                ids.push(n.id);
+            }
+        }
+        let mut rows = if ids.is_empty() { vec![] } else { self.store.feed(&serde_json::json!({"ids": ids}), ids.len() as u32, None).unwrap_or_default() };
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        NoteSearch { items: self.feed_rows(rows), done: s.done }
+    }
+
+    /// People matching the query: relay results plus nostrdb's profile index.
+    pub fn search_people(&self, token: u64) -> PeopleSearch {
+        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return PeopleSearch { items: vec![], done: true } };
+        let mut pks: Vec<String> = vec![];
+        // an npub / hex typed directly
+        if let Ok(p) = PublicKey::parse(s.query.trim()) {
+            pks.push(p.to_hex());
+        }
+        for id in &s.ids {
+            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
+                if !pks.contains(&n.pubkey) {
+                    pks.push(n.pubkey);
+                }
+            }
+        }
+        for p in self.store.search_profiles(&s.query, 30) {
+            if !pks.contains(&p) {
+                pks.push(p);
+            }
+        }
+        self.fetch_profiles(pks.iter().map(String::as_str));
+        PeopleSearch { items: pks.into_iter().take(100).map(|p| self.profile(p)).collect(), done: s.done }
+    }
+
     /// For a kind 42: the channel it belongs to.
     pub fn channel_of(&self, id: String) -> Option<String> {
         let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
@@ -1016,6 +1135,29 @@ impl Engine {
     pub fn author_picture(&self, pubkey: String) -> Option<String> {
         self.store.picture(&pubkey)
     }
+}
+
+/// One NIP-50 REQ on a search relay; each event is stored and its id reported.
+async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl FnMut(String)) -> Result<(), String> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), tokio_tungstenite::connect_async(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
+    ws.send(Message::text(format!("[\"REQ\",\"s\",{filter}]"))).await.map_err(|e| e.to_string())?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        let Message::Text(t) = m else { continue };
+        if t.starts_with("[\"EOSE\"") || t.starts_with("[\"CLOSED\"") {
+            break;
+        }
+        if t.starts_with("[\"EVENT\"") {
+            let _ = store.ingest_relay_message(t.as_str());
+            if let Some(id) = serde_json::from_str::<serde_json::Value>(t.as_str()).ok().and_then(|v| v.get(2)?.get("id")?.as_str().map(str::to_string)) {
+                found(id);
+            }
+        }
+    }
+    let _ = ws.close(None).await;
+    Ok(())
 }
 
 /// NIP-10: the thread root of a note (marked root, else first `e`).

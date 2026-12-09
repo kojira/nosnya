@@ -95,6 +95,10 @@ struct TimelineView: View {
                         UserDefaults.standard.removeObject(forKey: "openProfile")
                         path.append(ProfileRoute(pubkey: pk))
                     }
+                    if path.isEmpty, UserDefaults.standard.string(forKey: "testSearch") != nil {
+                        let a = UserDefaults.standard.string(forKey: "testSearchAuthor")
+                        path.append(SearchRoute(author: a, authorName: a == nil ? nil : "kojira"))
+                    }
                     if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openNote") {
                         UserDefaults.standard.removeObject(forKey: "openNote")
                         path.append(NoteRoute(id: id))
@@ -102,6 +106,9 @@ struct TimelineView: View {
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink(value: SearchRoute()) { Image(systemName: "magnifyingglass") }
+                    }
                     ToolbarItem(placement: .topBarTrailing) { SignalButton() }
                     ToolbarItem(placement: .principal) {
                         if model.npub == nil {

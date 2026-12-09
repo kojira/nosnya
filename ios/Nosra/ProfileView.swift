@@ -28,6 +28,7 @@ extension View {
             .environment(\.openNote, OpenNoteAction { id in path.wrappedValue.append(NoteRoute(id: id)) })
             .navigationDestination(for: ProfileRoute.self) { r in ProfileView(pubkey: r.pubkey) }
             .navigationDestination(for: NoteRoute.self) { r in NoteView(id: r.id) }
+            .navigationDestination(for: SearchRoute.self) { r in SearchView(author: r.author, authorName: r.authorName) }
     }
 }
 
@@ -51,6 +52,11 @@ struct ProfileView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if let p {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: SearchRoute(author: p.pubkey, authorName: p.name)) {
+                        Image(systemName: "magnifyingglass")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { UIPasteboard.general.string = p.npub } label: { Label("npub をコピー", systemImage: "doc.on.doc") }
