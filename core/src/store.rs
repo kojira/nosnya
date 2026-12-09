@@ -173,6 +173,14 @@ impl Store {
         )
     }
 
+    /// Raw JSON of a stored event, as nostrdb has it (signed, verified).
+    pub fn event_json(&self, id: &str) -> Option<String> {
+        let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let n = self.ndb.get_note_by_id(&txn, &id).ok()?;
+        n.json().ok()
+    }
+
     /// Follow list (kind 3) of `pubkey`: followed pubkeys in hex.
     pub fn follows(&self, pubkey: &str) -> Vec<String> {
         let f = format!("{{\"kinds\":[3],\"authors\":[\"{pubkey}\"],\"limit\":1}}");

@@ -445,3 +445,25 @@ fn backoff_give_up_and_late_delivery() {
     assert!(String::from_utf8_lossy(&q.stdout).contains("B が落ちている間の投稿"), "late delivery to B");
     assert_eq!(e.unsent_count(), 0);
 }
+
+#[test]
+#[ignore]
+fn event_json_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("nosra-ej-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+    e.generate_key().unwrap();
+    e.post_note("json \"quote\" テスト\nline2".into(), None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let me = e.my_pubkey().unwrap();
+    let id = e.feed(format!("user:{me}"), 1, None)[0].id.clone();
+    let j = e.event_json(id.clone()).unwrap();
+    println!("{j}");
+    let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+    assert_eq!(v["id"], id);
+    assert!(j.starts_with("{\n  \"id\""));
+    // what we show is the real signed event
+    let ev = Event::from_json(&j).unwrap();
+    assert!(ev.verify().is_ok());
+}
