@@ -272,13 +272,14 @@ struct FeedList: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+        let container = KeepBottomContainer()
         var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
         cfg.showsSeparators = true
         cfg.backgroundColor = .systemBackground
         cfg.headerMode = .supplementary
         let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
         cv.keyboardDismissMode = .interactive
+        container.scrollView = cv
         // the system "scroll to top" would page older history in again and again
         cv.scrollsToTop = false
         cv.delegate = context.coordinator
@@ -409,6 +410,7 @@ struct FeedList: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
+            (sv.superview as? KeepBottomContainer)?.scrolled()
             guard !applying, !ids.isEmpty else { return }
             if sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5 { DispatchQueue.main.async { self.onTop?() } }
             if sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5, !followsLatest {

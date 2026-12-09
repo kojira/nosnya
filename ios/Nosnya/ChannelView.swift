@@ -323,7 +323,7 @@ struct MessageList: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+        let container = KeepBottomContainer()
         var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
         cfg.showsSeparators = false
         cfg.backgroundColor = .systemBackground
@@ -354,6 +354,7 @@ struct MessageList: UIViewRepresentable {
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.keyboardDismissMode = .interactive
+        container.scrollView = cv
         cv.scrollsToTop = false
         cv.delegate = context.coordinator
         cv.translatesAutoresizingMaskIntoConstraints = false
@@ -521,6 +522,7 @@ struct MessageList: UIViewRepresentable {
         var blurImages = false
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
+            (sv.superview as? KeepBottomContainer)?.scrolled()
             guard !applying, !ids.isEmpty else { return }
             let y = sv.contentOffset.y + sv.adjustedContentInset.top
             if y < sv.bounds.height * 1.5 { DispatchQueue.main.async { self.onTop?() } }
