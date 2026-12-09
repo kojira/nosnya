@@ -71,6 +71,7 @@ struct ChannelView: View {
                 .frame(height: 22).padding(.horizontal, 14)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                AttachButton { url in text = text.isEmpty ? url : text + (text.hasSuffix("\n") || text.hasSuffix(" ") ? "" : "\n") + url }
                 TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "\(name) へメッセージ", text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))

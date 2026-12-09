@@ -119,6 +119,10 @@ final class Settings: ObservableObject {
     @AppStorage("sendVia") var sendVia = true
     /// Open Graph cards for links
     @AppStorage("linkPreviews") var linkPreviews = true
+    /// Blossom server for image uploads
+    @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
+    /// Compression.rawValue
+    @AppStorage("imageCompression") var imageCompression = 1
 
     static let sizes: [CGFloat] = [13, 14, 15, 17, 20]
     var bodySize: CGFloat { Self.sizes[max(0, min(4, fontStep))] }

@@ -233,6 +233,8 @@ pub struct Engine {
     /// set when a link preview finishes loading (picked up by the change ticker)
     dirty: Arc<std::sync::atomic::AtomicBool>,
     ogp_enabled: std::sync::atomic::AtomicBool,
+    /// uploads made in this session: url -> blob (for NIP-92 imeta tags)
+    media: Mutex<HashMap<String, crate::blossom::UploadedBlob>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -314,6 +316,7 @@ impl Engine {
             ogp: crate::ogp::Ogp::new(),
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
+            media: Mutex::new(HashMap::new()),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -670,6 +673,7 @@ impl Engine {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
+        tags.extend(self.imeta_tags(&content));
         if let Some(r) = reply_to.as_deref() {
             tags.push(Tag::parse(["e", r, relay_hint.as_str(), "reply"])?);
         }
@@ -750,6 +754,7 @@ impl Engine {
                 tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
             }
         }
+        tags.extend(self.imeta_tags(&content));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
     }
@@ -857,6 +862,29 @@ impl Engine {
 
     pub fn set_link_previews(&self, on: bool) {
         self.ogp_enabled.store(on, std::sync::atomic::Ordering::Release);
+    }
+
+    // ---- media (Blossom) ----
+
+    /// Upload an already-compressed image to the Blossom server. Blocks until
+    /// done (call from a background task). With a NIP-46 signer, the user
+    /// approves the upload authorization in the signer app.
+    pub fn upload_media(&self, data: Vec<u8>, mime: String, server: String) -> Result<crate::blossom::UploadedBlob, NosraError> {
+        let server = crate::blossom::normalize_server(&server).ok_or_else(|| NosraError::Msg("サーバーの URL が正しくありません".into()))?;
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("鍵を設定してください".into()))?;
+        let sha = crate::blossom::sha256_hex(&data);
+        let unsigned = crate::blossom::auth_event(signer.pubkey(), &sha, data.len() as u64, &server);
+        let auth = match &signer {
+            Signer::Local(k) => unsigned.finalize(k).map_err(|e| NosraError::Msg(e.to_string()))?,
+            Signer::Remote(r) => {
+                let r = r.clone();
+                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosraError::Msg)?
+            }
+            Signer::ReadOnly(_) => return Err(NosraError::Msg("閲覧専用のため投稿できません".into())),
+        };
+        let blob = crate::blossom::put(&server, &data, &mime, &auth).map_err(NosraError::Msg)?;
+        self.media.lock().unwrap().insert(blob.url.clone(), blob.clone());
+        Ok(blob)
     }
 
     /// Our events that no relay has accepted yet (shown as "送信待ち").
@@ -1010,6 +1038,16 @@ impl Engine {
     /// the background when the user approves in the signer app.
     fn finish_plain(&self, b: EventBuilder, tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
         self.sign_and_publish(b.tags(tags), signer)
+    }
+
+    /// NIP-92 `imeta` tags for media we uploaded that appear in `content`.
+    fn imeta_tags(&self, content: &str) -> Vec<Tag> {
+        let media = self.media.lock().unwrap();
+        media
+            .values()
+            .filter(|b| content.contains(&b.url))
+            .filter_map(|b| Tag::parse(["imeta", format!("url {}", b.url).as_str(), format!("m {}", b.mime).as_str(), format!("x {}", b.sha256).as_str(), format!("size {}", b.size).as_str()]).ok())
+            .collect()
     }
 
     fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {

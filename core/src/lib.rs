@@ -1,5 +1,6 @@
 //! nosra core: Nostr protocol, storage and relay selection for the iOS app.
 
+pub mod blossom;
 pub mod chanindex;
 pub mod cluster;
 pub mod content;

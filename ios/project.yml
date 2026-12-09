@@ -31,6 +31,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: 投稿する画像を選ぶために使います
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.kojira.nosra
