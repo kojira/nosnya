@@ -58,6 +58,8 @@ extension View {
 
 struct ProfileView: View {
     let pubkey: String
+    /// false when shown as a tab's root (the 自分 tab), so the tab bar stays
+    var hidesTabBar = true
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var p: Profile?
@@ -77,7 +79,7 @@ struct ProfileView: View {
         }
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if let p {
                 ToolbarItem(placement: .topBarTrailing) {

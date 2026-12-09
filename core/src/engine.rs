@@ -2149,7 +2149,11 @@ impl Engine {
                 authors.push(me);
                 Some(serde_json::json!({"kinds": [1, 6], "authors": authors}))
             }
-            u if u.starts_with("user:") => Some(serde_json::json!({"kinds": [1, 6], "authors": [&u[5..]]})),
+            u if u.starts_with("user:") => {
+                // accepts hex or npub
+                let pk = PublicKey::parse(&u[5..]).map(|p| p.to_hex()).unwrap_or_else(|_| u[5..].to_string());
+                Some(serde_json::json!({"kinds": [1, 6], "authors": [pk]}))
+            }
             "notifications" => {
                 let me = self.my_pubkey()?;
                 Some(serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me]}))
