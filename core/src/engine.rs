@@ -996,6 +996,17 @@ impl Engine {
         self.quoted_note(id, vec![])
     }
 
+    /// Relays this event was received from (and, for our own, the relays that accepted it).
+    pub fn seen_on(&self, id: String) -> Vec<String> {
+        let mut v = self.store.seen_on(&id);
+        for u in self.pool.accepted_by(&id) {
+            if !v.contains(&u) {
+                v.push(u);
+            }
+        }
+        v
+    }
+
     /// The person an event is addressed to: its single `p` tag (reactions, Yo).
     pub fn event_recipient(&self, id: String) -> Option<String> {
         let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
@@ -1476,7 +1487,7 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
             break;
         }
         if t.starts_with("[\"EVENT\"") {
-            let _ = store.ingest_relay_message(t.as_str());
+            let _ = store.ingest_from(t.as_str(), url);
             if let Some(id) = serde_json::from_str::<serde_json::Value>(t.as_str()).ok().and_then(|v| v.get(2)?.get("id")?.as_str().map(str::to_string)) {
                 found(id);
             }
@@ -1546,7 +1557,7 @@ async fn fetch_once(url: &str, filter: &str, store: &Store) -> Result<(), String
             break;
         }
         if t.starts_with("[\"EVENT\"") {
-            let _ = store.ingest_relay_message(t.as_str());
+            let _ = store.ingest_from(t.as_str(), url);
         }
     }
     let _ = ws.close(None).await;
