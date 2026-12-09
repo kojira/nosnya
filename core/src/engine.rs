@@ -120,6 +120,10 @@ pub struct Profile {
     pub event_id: Option<String>,
     /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
     pub status: Option<String>,
+    /// kind 0 `birthday` ({year?, month?, day?}) as text, e.g. "8月25日" / "1990年8月25日"
+    pub birthday: Option<String>,
+    /// today is the birthday
+    pub birthday_today: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -1273,7 +1277,12 @@ impl Engine {
         let opt = |s: &str| if s.is_empty() { None } else { Some(s.to_string()) };
         // the whole kind 0 content: nostrdb's profile index keeps only some fields
         let latest = self.store.feed(&serde_json::json!({"kinds": [0], "authors": [pk]}), 1, None).ok().and_then(|v| v.into_iter().last());
-        let shown = ["name", "display_name", "displayName", "about", "picture", "banner", "website", "nip05", "lud16"];
+        let shown = ["name", "display_name", "displayName", "about", "picture", "banner", "website", "nip05", "lud16", "birthday"];
+        let birthday = latest
+            .as_ref()
+            .and_then(|n| serde_json::from_str::<serde_json::Value>(&n.content).ok())
+            .and_then(|v| v.get("birthday").cloned())
+            .and_then(|b| format_birthday(&b));
         let extra: Vec<ProfileField> = latest
             .as_ref()
             .and_then(|n| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&n.content).ok())
@@ -1304,7 +1313,13 @@ impl Engine {
             })
             .map(|n| n.content.trim().to_string())
             .filter(|c| !c.is_empty());
+        let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
+            let (tm, td) = local_month_day();
+            Some(tm) == *m && Some(td) == *d
+        });
         Profile {
+            birthday: birthday.map(|(_, _, s)| s),
+            birthday_today,
             status,
             extra,
             event_id: latest.map(|n| n.id),
@@ -1469,6 +1484,34 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
     }
     let _ = ws.close(None).await;
     Ok(())
+}
+
+/// kind 0 `birthday`: an object {"year"?, "month"?, "day"?} (numbers or numeric
+/// strings). Returns (month, day, display text) when at least month or year is set.
+fn format_birthday(b: &serde_json::Value) -> Option<(Option<u32>, Option<u32>, String)> {
+    let num = |k: &str| -> Option<u32> {
+        let v = b.get(k)?;
+        v.as_u64().map(|x| x as u32).or_else(|| v.as_str()?.trim().parse().ok())
+    };
+    let (y, m, d) = (num("year").filter(|y| (1..=9999).contains(y)), num("month").filter(|m| (1..=12).contains(m)), num("day").filter(|d| (1..=31).contains(d)));
+    let text = match (y, m, d) {
+        (Some(y), Some(m), Some(d)) => format!("{y}年{m}月{d}日"),
+        (None, Some(m), Some(d)) => format!("{m}月{d}日"),
+        (Some(y), Some(m), None) => format!("{y}年{m}月"),
+        (None, Some(m), None) => format!("{m}月"),
+        (Some(y), None, _) => format!("{y}年"),
+        _ => return None,
+    };
+    Some((m, d, text))
+}
+
+/// Today's (month, day) in the device's local time zone (iOS sets TZ for the process).
+fn local_month_day() -> (u32, u32) {
+    // localtime_r: offset-aware without pulling in a date crate
+    let t = Timestamp::now().as_secs() as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    ((tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
 
 /// NIP-10: the thread root of a note (marked root, else first `e`).
@@ -2069,5 +2112,22 @@ impl Engine {
         } else {
             format!("{name} の相互 peer がまだないため、既定のリレーを使用")
         };
+    }
+}
+
+#[cfg(test)]
+mod birthday_tests {
+    use super::format_birthday;
+    use serde_json::json;
+
+    #[test]
+    fn formats() {
+        assert_eq!(format_birthday(&json!({"month": 8, "day": 25})).unwrap().2, "8月25日");
+        assert_eq!(format_birthday(&json!({"year": 1990, "month": 8, "day": 25})).unwrap().2, "1990年8月25日");
+        assert_eq!(format_birthday(&json!({"month": "12", "day": "9"})).unwrap().2, "12月9日");
+        assert_eq!(format_birthday(&json!({"year": 2000})).unwrap().2, "2000年");
+        assert!(format_birthday(&json!({"day": 3})).is_none());
+        assert!(format_birthday(&json!({"month": 13, "day": 40})).is_none());
+        assert!(format_birthday(&json!("1990-08-25")).is_none());
     }
 }
