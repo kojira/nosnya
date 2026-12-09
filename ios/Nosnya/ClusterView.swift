@@ -28,7 +28,7 @@ struct ClusterView: View {
                 Section("設定") {
                     Toggle("クラスタを使う", isOn: Binding(
                         get: { info.enabled },
-                        set: { model.engine.setClusterEnabled(enabled: $0); reload() }
+                        set: { Settings.shared.useCluster = $0; model.engine.setClusterEnabled(enabled: $0); reload() }
                     ))
                     LabeledContent("つなぐ台数", value: "3")
                     LabeledContent("起点のリレー", value: URL(string: info.seed)?.host ?? info.seed)
