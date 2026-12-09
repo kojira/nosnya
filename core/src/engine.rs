@@ -160,6 +160,22 @@ struct SearchState {
     pages: u32,
 }
 
+#[derive(uniffi::Record, Clone, PartialEq, Default)]
+pub struct EditableProfile {
+    pub name: String,
+    pub display_name: String,
+    pub about: String,
+    pub picture: String,
+    pub banner: String,
+    pub website: String,
+    pub nip05: String,
+    pub lud16: String,
+    /// 0 = not set
+    pub birth_year: u32,
+    pub birth_month: u32,
+    pub birth_day: u32,
+}
+
 #[derive(uniffi::Record, Clone, PartialEq)]
 pub struct CategoryCount {
     pub name: String,
@@ -1506,6 +1522,64 @@ impl Engine {
 
     // ---- profiles ----
 
+    /// Our current kind 0 fields for the edit screen. Asks relays first (up to 4 s)
+    /// so we edit the newest version, not a stale cached one.
+    pub fn my_profile_fields(&self) -> Result<EditableProfile, NosnyaError> {
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let f = serde_json::json!({"kinds": [0], "authors": [me], "limit": 1}).to_string();
+        let pool = self.pool.clone();
+        self.rt.block_on(async move { pool.query(&[f], Duration::from_secs(4)).await });
+        let m = self.my_kind0(&me);
+        let g = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let birthday = m.get("birthday").cloned().unwrap_or_default();
+        let bnum = |k: &str| birthday.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        Ok(EditableProfile {
+            name: g("name"),
+            display_name: { let d = g("display_name"); if d.is_empty() { g("displayName") } else { d } },
+            about: g("about"),
+            picture: g("picture"),
+            banner: g("banner"),
+            website: g("website"),
+            nip05: g("nip05"),
+            lud16: g("lud16"),
+            birth_year: bnum("year"),
+            birth_month: bnum("month"),
+            birth_day: bnum("day"),
+        })
+    }
+
+    /// Publish kind 0 with these fields. Other fields of the current kind 0 are kept as they are.
+    pub fn update_profile(&self, p: EditableProfile) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = signer.pubkey().to_hex();
+        let mut m = self.my_kind0(&me);
+        let mut set = |k: &str, v: &str| {
+            let v = v.trim();
+            if v.is_empty() { m.remove(k); } else { m.insert(k.to_string(), serde_json::Value::String(v.to_string())); }
+        };
+        set("name", &p.name);
+        set("display_name", &p.display_name);
+        set("about", &p.about);
+        set("picture", &p.picture);
+        set("banner", &p.banner);
+        set("website", &p.website);
+        set("nip05", &p.nip05);
+        set("lud16", &p.lud16);
+        m.remove("displayName");
+        if p.birth_month >= 1 && p.birth_month <= 12 && p.birth_day >= 1 && p.birth_day <= 31 {
+            let mut b = serde_json::Map::new();
+            if p.birth_year > 0 { b.insert("year".into(), p.birth_year.into()); }
+            b.insert("month".into(), p.birth_month.into());
+            b.insert("day".into(), p.birth_day.into());
+            m.insert("birthday".into(), serde_json::Value::Object(b));
+        } else {
+            m.remove("birthday");
+        }
+        let r = self.finish_plain(EventBuilder::new(Kind::Metadata, serde_json::Value::Object(m).to_string()), vec![], &signer);
+        self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+
     /// Profile screen data. Fetches kind 0 / kind 3 from relays when missing.
     pub fn profile(&self, pubkey: String) -> Profile {
         let pk = match PublicKey::parse(&pubkey) {
@@ -1897,6 +1971,15 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn my_kind0(&self, me: &str) -> serde_json::Map<String, serde_json::Value> {
+        self.store
+            .feed(&serde_json::json!({"kinds": [0], "authors": [me]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .and_then(|n| serde_json::from_str(&n.content).ok())
+            .unwrap_or_default()
+    }
+
     fn channel_row(&self, s: crate::chanindex::Entry) -> ChannelRow {
         let info = self.channel_meta(&s.id);
         let labels = self.labels();
