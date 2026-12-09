@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     /// a tab's button was tapped while that tab was already selected
     let tabReselected = PassthroughSubject<Int, Never>()
     @Published var npub: String?
+    /// emoji picker request (presented from the app root, see ReactionPickerHost)
+    @Published var reactionTarget: ReactionTarget?
     let settings = Settings.shared
 
     init() {
