@@ -937,3 +937,53 @@ fn local_mute_not_published() {
     e2.set_muted_local(other.public_key().to_hex(), false).unwrap();
     assert_eq!(e2.mute_state(other.public_key().to_hex()), "");
 }
+
+/// Reposting / quoting a channel message (kind 42): looked up by id, any kind.
+#[test]
+#[ignore]
+fn repost_and_quote_chat_message() {
+    let port = 11650 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let ch = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"t"}"#).finalize(&me).unwrap();
+    let msg = EventBuilder::new(Kind::ChannelMessage, "チャットの発言").tag(Tag::parse(["e", ch.id.to_hex().as_str(), "", "root"]).unwrap()).finalize(&me).unwrap();
+    for ev in [&ch, &msg] {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nosnya-rqc-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.open_channel(ch.id.to_hex());
+    std::thread::sleep(Duration::from_secs(2));
+    let id = msg.id.to_hex();
+    e.repost(id.clone()).unwrap();
+    e.quote_note(id.clone(), "ほーん".into(), false).unwrap();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(1));
+    let rows = e.feed("global".into(), 50, None);
+    let rp = rows.iter().find(|r| r.kind == 16).expect("generic repost row in the feed");
+    let o = rp.reposted.as_ref().expect("original resolved");
+    assert_eq!(o.id, id);
+    // quote card lookup
+    let q = e.quoted_note(id.clone(), vec![]).expect("quoted chat message");
+    assert_eq!(q.kind, 42);
+    assert!(q.content.contains("チャットの発言"));
+    // a fresh engine (original not stored) fetches it by id from relays
+    let dir2 = std::env::temp_dir().join(format!("nosnya-rqc2-{}", std::process::id()));
+    let e2 = Engine::new(dir2.to_string_lossy().into_owned()).unwrap();
+    e2.set_fallback_relays(vec![url.clone()]);
+    e2.configure_cluster(false);
+    e2.clone().start();
+    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = e2.quoted_note(id.clone(), vec![]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(e2.quoted_note(id, vec![]).is_some(), "fetched by id without a kind filter");
+}
