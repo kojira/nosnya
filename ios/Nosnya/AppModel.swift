@@ -32,6 +32,8 @@ final class AppModel: ObservableObject {
         AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
+        // UI test hook: -testDefaultEmoji 🍣
+        if let e = UserDefaults.standard.string(forKey: "testDefaultEmoji") { Settings.shared.defaultReaction = ReactionChoice(content: e) }
         // UI test hook: -testClusterOff YES
         if UserDefaults.standard.bool(forKey: "testClusterOff") { engine.configureCluster(enabled: false) }
         // UI test hook: -testRelays "wss://a,wss://b" (cluster off)
