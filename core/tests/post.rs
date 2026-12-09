@@ -723,3 +723,50 @@ fn repost_and_quote() {
     let r = rows.iter().find(|r| r.kind == 6).expect("repost row");
     assert_eq!(r.reposted.as_ref().map(|o| o.id.clone()), Some(id));
 }
+
+/// A deleted note (NIP-09) disappears from the timeline and from reposts of it.
+#[test]
+#[ignore]
+fn deleted_note_hidden_even_when_reposted() {
+    let port = 11450 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let alice = Keys::generate();
+    let bob = Keys::generate();
+    let note = EventBuilder::new(Kind::TextNote, "あとで消す投稿").finalize(&alice).unwrap();
+    // an old-style repost by someone else that embeds the full note
+    let rp = EventBuilder::new(Kind::Repost, note.as_json())
+        .tag(Tag::parse(["e", note.id.to_hex().as_str(), url.as_str()]).unwrap())
+        .tag(Tag::parse(["p", alice.public_key().to_hex().as_str()]).unwrap())
+        .custom_created_at(Timestamp::from(note.created_at.as_secs() + 1))
+        .finalize(&bob)
+        .unwrap();
+    let del = EventBuilder::new(Kind::EventDeletion, "").tag(Tag::parse(["e", note.id.to_hex().as_str()]).unwrap()).finalize(&alice).unwrap();
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    };
+    send(&note);
+    send(&rp);
+    let dir = std::env::temp_dir().join(format!("nosnya-del-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(2));
+    let rows = e.feed("global".into(), 50, None);
+    assert!(rows.iter().any(|r| r.id == note.id.to_hex()));
+    assert!(rows.iter().any(|r| r.kind == 6 && r.reposted.is_some()));
+    // the author deletes it
+    send(&del);
+    e.close_feed("global".into());
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(2));
+    let rows = e.feed("global".into(), 50, None);
+    assert!(!rows.iter().any(|r| r.id == note.id.to_hex()), "deleted note still shown");
+    let r = rows.iter().find(|r| r.kind == 6).expect("repost row");
+    assert!(r.reposted.is_none(), "the repost must not show the deleted note from its embedded copy");
+}
