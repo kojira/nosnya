@@ -181,11 +181,12 @@ struct ProfileView: View {
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {
                     Button { editing = true } label: {
-                        Text("編集").font(.subheadline.bold())
+                        Image(systemName: "pencil").font(.subheadline.bold())
                             .padding(.horizontal, 14).padding(.vertical, 7)
                             .background(Capsule().fill(Color(.tertiarySystemFill)))
                             .foregroundStyle(Color.primary)
                     }
+                    .accessibilityLabel("プロフィールを編集")
                 }
                 if !p.isMe && model.npub != nil {
                     Button {

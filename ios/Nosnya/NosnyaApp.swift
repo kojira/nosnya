@@ -99,8 +99,10 @@ struct RootView: View {
             if UserDefaults.standard.string(forKey: "quoteTest") != nil {
                 QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
             }
-            MeView()
+            MyProfileTab(openSettings: { tab = 4 })
                 .tabItem { Image(systemName: "person.crop.circle").accessibilityLabel("自分") }.tag(3)
+            MeView()
+                .tabItem { Image(systemName: "gearshape").accessibilityLabel("設定") }.tag(4)
         }
     }
 }
@@ -113,6 +115,32 @@ struct PlaceholderView: View {
             Text(text).foregroundStyle(.secondary)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// "自分" tab: our own profile (with the edit button). Not logged in: points to settings.
+struct MyProfileTab: View {
+    let openSettings: () -> Void
+    @EnvironmentObject var model: AppModel
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if let npub = model.npub {
+                    ProfileView(pubkey: npub).id(npub)
+                } else {
+                    VStack(spacing: 14) {
+                        Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 52)).foregroundStyle(.secondary)
+                        Button { openSettings() } label: { Label("鍵を設定する", systemImage: "gearshape") }
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
+                    }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
+            .profileNavigation(path: $path)
         }
     }
 }
