@@ -142,7 +142,8 @@ struct FeedView: View {
     }
 
     private func react(_ r: FeedRow) {
-        _ = try? model.engine.react(noteId: r.id, author: r.pubkey, content: "+")
+        let c = settings.defaultReaction
+        _ = try? model.engine.reactWith(noteId: r.id, author: r.pubkey, content: c.content, emojiUrl: c.url)
     }
 
     private func reload() {
@@ -294,6 +295,7 @@ struct FeedList: UIViewRepresentable {
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
+                    .environmentObject(Settings.shared)
             }
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
@@ -464,7 +466,12 @@ struct FeedRowView: View {
                 HStack(spacing: 6) {
                     if r.kind == 7, let u = r.emojiUrl {
                         RemoteImage(url: u, size: 18) { Text(r.content).font(.caption2) }
-                    } else if let badge { Text(badge).font(.system(size: 13)) }
+                    } else if r.kind == 7, !(r.content == "+" || r.content.isEmpty) {
+                        // a reaction's own emoji is content, not an icon
+                        Text(String(r.content.prefix(2))).font(.system(size: 13))
+                    } else if let sym = badgeSymbol {
+                        Image(systemName: sym.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(sym.1)
+                    }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -484,7 +491,7 @@ struct FeedRowView: View {
                 if r.kind == 1 {
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                        Button(action: onReact) { Image(systemName: "heart") }
+                        ReactionButtons(noteId: r.id, author: r.pubkey)
                     }
                     .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
                 }
@@ -493,12 +500,13 @@ struct FeedRowView: View {
         .padding(.horizontal, 4)
     }
 
-    private var badge: String? {
+    /// Line icons in the same style as the reply / like buttons.
+    private var badgeSymbol: (String, Color)? {
         switch r.kind {
-        case 6: return "🔁"
-        case 7: return r.content == "+" || r.content.isEmpty ? "❤️" : String(r.content.prefix(2))
-        case 42: return "💬"
-        case 9735: return "⚡"
+        case 6: return ("arrow.2.squarepath", Theme.ok)
+        case 7: return ("heart.fill", .pink)
+        case 42: return ("bubble.left.fill", Theme.accent)
+        case 9735: return ("bolt.fill", Theme.zap)
         default: return nil
         }
     }

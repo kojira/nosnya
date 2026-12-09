@@ -13,6 +13,7 @@ struct ChannelView: View {
     @State private var error: String?
     @State private var replyTo: Message42?
     @StateObject private var tray = AttachmentTray()
+    @State private var pickFor: Message42?
     /// true while the window ends at the newest message (new messages are appended)
     @State private var atLatest = true
     @State private var olderState: OlderState = .idle
@@ -29,7 +30,11 @@ struct ChannelView: View {
             MessageList(
                 messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
                 onReply: { replyTo = $0 },
-                onReact: { m in _ = try? model.engine.react(noteId: m.id, author: m.pubkey, content: "+") },
+                onReact: { m in
+                    let c = settings.defaultReaction
+                    _ = try? model.engine.reactWith(noteId: m.id, author: m.pubkey, content: c.content, emojiUrl: c.url)
+                },
+                onPickReaction: { pickFor = $0 },
                 onTop: loadOlder,
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
@@ -56,6 +61,15 @@ struct ChannelView: View {
             reload()
         }
         .onDisappear { model.engine.closeChannel(channelId: channelId) }
+        .sheet(item: Binding(get: { pickFor.map { PickTarget(id: $0.id, author: $0.pubkey) } }, set: { if $0 == nil { pickFor = nil } })) { t in
+            NavigationStack {
+                EmojiPicker { c in
+                    _ = try? model.engine.reactWith(noteId: t.id, author: t.author, content: c.content, emojiUrl: c.url)
+                    settings.noteUsed(c)
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .onChange(of: model.tick) { _, _ in reload() }
     }
 
@@ -239,6 +253,7 @@ struct MessageList: UIViewRepresentable {
     let followsLatest: Bool
     let onReply: (Message42) -> Void
     let onReact: (Message42) -> Void
+    var onPickReaction: (Message42) -> Void = { _ in }
     let onTop: () -> Void
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
@@ -271,6 +286,7 @@ struct MessageList: UIViewRepresentable {
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
+                    .environmentObject(Settings.shared)
             }
             .margins(.vertical, c.showHeader ? 5 : 1)
             cell.backgroundConfiguration = .clear()
@@ -324,6 +340,7 @@ struct MessageList: UIViewRepresentable {
         co.settings = settings
         co.onReply = onReply
         co.onReact = onReact
+        co.onPickReaction = onPickReaction
         co.onTop = onTop
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
@@ -400,6 +417,7 @@ struct MessageList: UIViewRepresentable {
         var applying = false
         var onReply: ((Message42) -> Void)?
         var onReact: ((Message42) -> Void)?
+        var onPickReaction: ((Message42) -> Void)?
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
@@ -436,7 +454,8 @@ struct MessageList: UIViewRepresentable {
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
-                    UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
+                    UIAction(title: "\(Settings.shared.defaultReaction.label) でリアクション", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
+                    UIAction(title: "絵文字を選んでリアクション", image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
                 ])
             })
@@ -550,3 +569,5 @@ struct ReactionBar: View {
         }
     }
 }
+
+struct PickTarget: Identifiable { let id: String; let author: String }

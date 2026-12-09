@@ -46,6 +46,9 @@ struct RootView: View {
                 .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
             NotificationsTab()
             .tabItem { Label("通知", systemImage: "bell") }.tag(2)
+            if UserDefaults.standard.bool(forKey: "pickerTest") {
+                NavigationStack { EmojiPicker { _ in } }.tabItem { Label("e", systemImage: "face.smiling") }.tag(8)
+            }
             if UserDefaults.standard.string(forKey: "quoteTest") != nil {
                 QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
             }

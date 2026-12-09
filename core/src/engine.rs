@@ -145,6 +145,14 @@ struct SearchState {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct CustomEmoji {
+    pub shortcode: String,
+    pub url: String,
+    /// title of the emoji set it came from ("" for the user's own list)
+    pub set: String,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct SigningStatus {
     pub waiting: u32,
     pub last_error: Option<String>,
@@ -365,7 +373,7 @@ impl Engine {
         // nostrdb ingests on its own threads; its subscriptions tell us about new notes
         {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
-            let meta_sub = engine.store.subscribe_kinds(&[0, 41])?;
+            let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
             let weak = Arc::downgrade(&engine);
@@ -970,10 +978,69 @@ impl Engine {
 
     /// React to a note (kind 7). `content` is "+" or an emoji.
     pub fn react(&self, note_id: String, author: String, content: String) -> Result<Vec<String>, NosraError> {
+        self.react_with(note_id, author, content, None)
+    }
+
+    /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
+    /// and its image URL (NIP-30 `emoji` tag).
+    pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosraError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
         let kind = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.kind).unwrap_or(1);
-        let tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?];
+        let mut tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?];
+        if let Some(url) = emoji_url.filter(|u| u.starts_with("http")) {
+            let code = content.trim_matches(':');
+            tags.push(Tag::parse(["emoji", code, url.as_str()])?);
+        }
         self.finish(EventBuilder::new(Kind::Reaction, content), tags, &keys)
+    }
+
+    /// The user's custom emoji (NIP-51 kind 10030: inline `emoji` tags plus the
+    /// kind 30030 sets it references). Fetches missing sets; observer fires.
+    pub fn my_emojis(&self) -> Vec<CustomEmoji> {
+        let Some(me) = self.my_pubkey() else { return vec![] };
+        let Some(list) = self.store.feed(&serde_json::json!({"kinds": [10030], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last()) else {
+            return vec![];
+        };
+        let mut out: Vec<CustomEmoji> = vec![];
+        let mut push = |code: &str, url: &str, set: &str, out: &mut Vec<CustomEmoji>| {
+            if !code.is_empty() && url.starts_with("http") && !out.iter().any(|e| e.shortcode == code && e.url == url) {
+                out.push(CustomEmoji { shortcode: code.into(), url: url.into(), set: set.into() });
+            }
+        };
+        for t in list.tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
+            push(t.get(1).map(String::as_str).unwrap_or(""), t.get(2).map(String::as_str).unwrap_or(""), "", &mut out);
+        }
+        let mut missing = vec![];
+        for a in list.tags.iter().filter(|t| t.first().map(String::as_str) == Some("a")).filter_map(|t| t.get(1)) {
+            // "30030:<pubkey>:<d>"
+            let parts: Vec<&str> = a.splitn(3, ':').collect();
+            if parts.len() != 3 || parts[0] != "30030" {
+                continue;
+            }
+            let set = self.store.feed(&serde_json::json!({"kinds": [30030], "authors": [parts[1]], "#d": [parts[2]]}), 1, None).ok().and_then(|v| v.into_iter().last());
+            match set {
+                Some(set) => {
+                    let title = set.tags.iter().find(|t| t.first().map(String::as_str) == Some("title")).and_then(|t| t.get(1).cloned()).unwrap_or_else(|| parts[2].to_string());
+                    for t in set.tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
+                        push(t.get(1).map(String::as_str).unwrap_or(""), t.get(2).map(String::as_str).unwrap_or(""), &title, &mut out);
+                    }
+                }
+                None => missing.push((parts[1].to_string(), parts[2].to_string())),
+            }
+        }
+        if !missing.is_empty() {
+            let mut asked = self.asked_notes.lock().unwrap();
+            let fs: Vec<String> = missing
+                .iter()
+                .filter(|(p, d)| asked.insert(format!("30030:{p}:{d}")))
+                .map(|(p, d)| serde_json::json!({"kinds": [30030], "authors": [p], "#d": [d]}).to_string())
+                .collect();
+            drop(asked);
+            for chunk in fs.chunks(20) {
+                self.pool.request_once("emoji", chunk);
+            }
+        }
+        out
     }
 
     /// Number of relays currently connected.
@@ -1301,7 +1368,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10002], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10002, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );

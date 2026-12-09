@@ -1,3 +1,4 @@
+import CryptoKit
 import ImageIO
 import SwiftUI
 import UIKit
@@ -15,6 +16,8 @@ actor ImageLoader {
         return c
     }()
     private var inflight: [String: Task<UIImage?, Never>] = [:]
+    /// at most 6 downloads at a time (opening the emoji picker starts hundreds)
+    private let gate = AsyncGate(limit: 6)
     private let dir: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("img")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -36,10 +39,17 @@ actor ImageLoader {
         let key = "\(px)|\(url)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await t.value }
-        let file = dir.appendingPathComponent(String(key.hashValue, radix: 36, uppercase: false).replacingOccurrences(of: "-", with: "m"))
+        // stable across launches (String.hashValue is randomized per process)
+        let name = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let file = dir.appendingPathComponent(name)
         let session = self.session
+        let gate = self.gate
         let t = Task<UIImage?, Never>.detached(priority: .utility) {
-            if let d = try? Data(contentsOf: file), let img = UIImage(data: d) { return img }
+            // decode straight to bitmap at the target size (UIImage(data:) decodes lazily,
+            // keeping the file data and a full-size bitmap around)
+            if let d = try? Data(contentsOf: file), let img = Self.downsample(d, maxPixel: px) { return img }
+            await gate.wait()
+            defer { Task { await gate.signal() } }
             guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
                   let (data, resp) = try? await session.data(from: u),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
@@ -95,5 +105,23 @@ struct RemoteImage<Placeholder: View>: View {
             guard let url, !url.isEmpty else { image = nil; return }
             image = await ImageLoader.shared.image(url, px: px)
         }
+    }
+}
+
+/// Minimal async semaphore.
+actor AsyncGate {
+    private let limit: Int
+    private var running = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    func wait() async {
+        if running < limit { running += 1; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func signal() {
+        if waiters.isEmpty { running -= 1 } else { waiters.removeFirst().resume() }
     }
 }

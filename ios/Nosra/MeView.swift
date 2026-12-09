@@ -119,6 +119,13 @@ struct DisplaySettingsView: View {
                 Text("「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。")
             }
             Section {
+                DefaultReactionSetting()
+            } header: {
+                Text("リアクション")
+            } footer: {
+                Text("投稿の下の ♡ ボタン（左）で送るリアクションです。右の 😊 ボタンでは、毎回絵文字を選べます。カスタム絵文字も選べます。")
+            }
+            Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
                 Toggle("自分の投稿に via nosra を付ける", isOn: $settings.sendVia)

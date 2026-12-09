@@ -191,3 +191,24 @@ fn live_search_paging() {
     }
     assert!(last > 150, "paging brought more results");
 }
+
+#[test]
+#[ignore]
+fn live_custom_emoji() {
+    let dir = std::env::temp_dir().join(format!("nosra-em-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    let mut n = 0;
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_secs(1));
+        n = e.my_emojis().len();
+        if n > 50 { break; }
+    }
+    let em = e.my_emojis();
+    let sets: std::collections::BTreeSet<_> = em.iter().map(|x| x.set.clone()).collect();
+    println!("emojis {n}, sets {}: {:?}", sets.len(), sets.iter().take(5).collect::<Vec<_>>());
+    for x in em.iter().take(3) { println!("  :{}: {}", x.shortcode, x.url); }
+    assert!(n > 0);
+}

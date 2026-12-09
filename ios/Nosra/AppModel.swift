@@ -134,6 +134,9 @@ final class Settings: ObservableObject {
     @AppStorage("imageCompression") var imageCompression = 1
     /// tapping the timeline tab again: 0 = jump to latest, 1 = go back in time
     @AppStorage("tabReselect") var tabReselect = 0
+    /// default reaction (JSON of ReactionChoice) and recently used reactions
+    @AppStorage("defaultReaction") var defaultReactionJSON = ""
+    @AppStorage("recentReactions") var recentReactionsJSON = "[]"
     /// how far one "go back" step goes, in minutes
     @AppStorage("timeTravelMinutes") var timeTravelMinutes = 60
 

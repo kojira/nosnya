@@ -116,8 +116,7 @@ struct NoteView: View {
             if !reactions.isEmpty { ReactionBar(reactions: reactions, alignTrailing: false) }
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
-                Button { react(n, "+") } label: { Label("いいね", systemImage: reactions.contains { $0.mine } ? "heart.fill" : "heart") }
-                    .tint(reactions.contains { $0.mine } ? .pink : nil)
+                ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
                 ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
             }
             .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(.secondary)
