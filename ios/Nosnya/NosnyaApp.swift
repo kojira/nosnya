@@ -129,7 +129,7 @@ struct MyProfileTab: View {
         NavigationStack(path: $path) {
             Group {
                 if let npub = model.npub {
-                    ProfileView(pubkey: npub).id(npub)
+                    ProfileView(pubkey: model.engine.myPubkey() ?? npub, hidesTabBar: false).id(npub)
                 } else {
                     VStack(spacing: 14) {
                         Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 52)).foregroundStyle(.secondary)
