@@ -212,3 +212,25 @@ fn live_custom_emoji() {
     for x in em.iter().take(3) { println!("  :{}: {}", x.shortcode, x.url); }
     assert!(n > 0);
 }
+
+#[test]
+#[ignore]
+fn live_channel_search() {
+    let dir = std::env::temp_dir().join(format!("nosra-chs-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(10));
+    let before = e.search_channels("麻雀".into(), 50);
+    std::thread::sleep(Duration::from_secs(10));
+    let after = e.search_channels("麻雀".into(), 50);
+    println!("麻雀: {} -> {}", before.len(), after.len());
+    for c in after.iter().take(5) { println!("  {} | {}", c.name, c.about.chars().take(30).collect::<String>()); }
+    assert!(!after.is_empty());
+    assert!(after.iter().all(|c| c.name.contains("麻雀") || c.about.contains("麻雀")));
+    // cost of a search over the whole index (called on change ticks)
+    for _ in 0..3 { e.clone().load_older_channels(); std::thread::sleep(Duration::from_secs(5)); }
+    let t = std::time::Instant::now();
+    for _ in 0..10 { e.search_channels("ス".into(), 200); }
+    println!("index {} channels, search {:?}/call", e.channel_count(), t.elapsed() / 10);
+}

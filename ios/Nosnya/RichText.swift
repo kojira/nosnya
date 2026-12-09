@@ -175,35 +175,25 @@ struct InlineImage: View {
     }
 }
 
-/// Full-screen viewer: swipe left / right between the post's images,
-/// pinch or double-tap to zoom, tap (when not zoomed) or swipe down to close.
+/// Full-screen viewer (UIKit, so the gestures cooperate):
+/// - swipe left / right between the post's images
+/// - pinch in / out and double-tap to zoom; pan while zoomed
+/// - swipe up or down to close, also while zoomed once the image edge is reached
+/// - single tap toggles the controls
 struct ImageGallery: View {
     let urls: [String]
     let start: Int
     @Environment(\.dismiss) private var dismiss
     @State private var page = 0
-    @State private var drag: CGFloat = 0
-    @State private var zoomed = false
+    @State private var chrome = true
+    @State private var fade: CGFloat = 1
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(1 - min(0.6, Double(abs(drag)) / 600.0)).ignoresSafeArea()
-            TabView(selection: $page) {
-                ForEach(Array(urls.enumerated()), id: \.offset) { i, u in
-                    ZoomableImage(url: u, zoomed: $zoomed, onTap: { if !zoomed { dismiss() } })
-                        .tag(i)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .offset(y: drag)
-            // swipe down to close (only when not zoomed, so panning works)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20)
-                    .onChanged { v in if !zoomed, abs(v.translation.height) > abs(v.translation.width) { drag = max(0, v.translation.height) } }
-                    .onEnded { v in
-                        if !zoomed, v.translation.height > 140 { dismiss() } else { withAnimation(.spring) { drag = 0 } }
-                    }
-            )
+            Color.black.opacity(fade).ignoresSafeArea()
+            GalleryPager(urls: urls, start: start, page: $page, fade: $fade,
+                         onClose: { dismiss() }, onTap: { withAnimation(.easeOut(duration: 0.15)) { chrome.toggle() } })
+                .ignoresSafeArea()
             HStack {
                 if urls.count > 1 {
                     Text("\(page + 1) / \(urls.count)").font(.subheadline.monospacedDigit().bold()).foregroundStyle(.white)
@@ -216,53 +206,227 @@ struct ImageGallery: View {
                 }
             }
             .padding(.horizontal).padding(.top, 8)
-            .opacity(drag > 0 ? 0 : 1)
+            .opacity(chrome && fade > 0.95 ? 1 : 0)
         }
         .statusBarHidden()
+        .presentationBackground(.clear)
         .onAppear { page = min(max(0, start), max(0, urls.count - 1)) }
     }
 }
 
-private struct ZoomableImage: View {
-    let url: String
-    @Binding var zoomed: Bool
-    let onTap: () -> Void
-    @State private var image: UIImage?
-    @State private var scale: CGFloat = 1
-    @State private var base: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
+/// Horizontal paging scroll view holding one zoomable page per image.
+/// Layout happens in layoutSubviews, so it works whenever the size settles.
+final class PagerView: UIScrollView, UIScrollViewDelegate {
+    var pages: [ZoomPage] = []
+    var startIndex = 0
+    var onPage: ((Int) -> Void)?
+    private var laidOutFor: CGSize = .zero
+    private var current = 0
 
-    var body: some View {
-        GeometryReader { g in
-            ZStack {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .scaleEffect(scale)
-                        .offset(offset)
-                        .frame(width: g.size.width, height: g.size.height)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { scale = max(1, min(5, base * $0)) }
-                                .onEnded { _ in base = scale; if scale <= 1.01 { reset() } else { zoomed = true } }
-                        )
-                        .simultaneousGesture(scale > 1 ? DragGesture()
-                            .onChanged { v in offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height) }
-                            .onEnded { _ in lastOffset = offset } : nil)
-                        .onTapGesture(count: 2) { withAnimation(.spring) { if scale > 1 { reset() } else { scale = 2.5; base = 2.5; zoomed = true } } }
-                        .onTapGesture(count: 1) { onTap() }
-                } else {
-                    ProgressView().tint(.white)
-                }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isPagingEnabled = true
+        showsHorizontalScrollIndicator = false
+        backgroundColor = .clear
+        contentInsetAdjustmentBehavior = .never
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setPages(_ p: [ZoomPage], start: Int) {
+        pages.forEach { $0.removeFromSuperview() }
+        pages = p
+        p.forEach { addSubview($0) }
+        startIndex = min(max(0, start), max(0, p.count - 1))
+        current = startIndex
+        laidOutFor = .zero
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width > 0, size != laidOutFor else { return }
+        laidOutFor = size
+        for (i, p) in pages.enumerated() {
+            p.frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
+            p.relayout()
+        }
+        contentSize = CGSize(width: size.width * CGFloat(pages.count), height: size.height)
+        contentOffset = CGPoint(x: CGFloat(current) * size.width, y: 0)
+    }
+
+    func scrollViewDidScroll(_ sv: UIScrollView) {
+        guard bounds.width > 0 else { return }
+        let i = Int((contentOffset.x / bounds.width).rounded())
+        if i != current, i >= 0, i < pages.count {
+            current = i
+            onPage?(i)
+            for (j, p) in pages.enumerated() where j != i { p.resetZoom() }
+        }
+    }
+}
+
+private struct GalleryPager: UIViewRepresentable {
+    let urls: [String]
+    let start: Int
+    @Binding var page: Int
+    @Binding var fade: CGFloat
+    let onClose: () -> Void
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> PagerView {
+        let pager = PagerView()
+        let pages = urls.map { url -> ZoomPage in
+            let z = ZoomPage(url: url)
+            z.onTap = { onTap() }
+            z.onDismissProgress = { p in fade = 1 - min(0.8, p) }
+            z.onDismiss = { onClose() }
+            return z
+        }
+        pager.setPages(pages, start: start)
+        pager.onPage = { i in page = i }
+        return pager
+    }
+
+    func updateUIView(_ pager: PagerView, context: Context) {}
+}
+
+/// One image: a zooming UIScrollView. Vertical drag past the edge closes.
+final class ZoomPage: UIView, UIScrollViewDelegate {
+    let url: String
+    private let zoom = UIScrollView()
+    private let imageView = UIImageView()
+    private let spinner = UIActivityIndicatorView(style: .large)
+    var onTap: (() -> Void)?
+    var onDismiss: (() -> Void)?
+    var onDismissProgress: ((CGFloat) -> Void)?
+    private var task: Task<Void, Never>?
+    private var dismissPan: UIPanGestureRecognizer!
+
+    init(url: String) {
+        self.url = url
+        super.init(frame: .zero)
+        zoom.delegate = self
+        zoom.maximumZoomScale = 5
+        zoom.minimumZoomScale = 1
+        zoom.showsVerticalScrollIndicator = false
+        zoom.showsHorizontalScrollIndicator = false
+        zoom.contentInsetAdjustmentBehavior = .never
+        zoom.decelerationRate = .fast
+        addSubview(zoom)
+        imageView.contentMode = .scaleAspectFit
+        zoom.addSubview(imageView)
+        spinner.color = .white
+        addSubview(spinner)
+        spinner.startAnimating()
+
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        double.numberOfTapsRequired = 2
+        addGestureRecognizer(double)
+        let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
+        single.require(toFail: double)
+        addGestureRecognizer(single)
+        dismissPan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        dismissPan.delegate = self
+        addGestureRecognizer(dismissPan)
+
+        task = Task { [weak self] in
+            guard let self else { return }
+            let img = await ImageLoader.shared.image(url, px: 2048)
+            await MainActor.run {
+                self.spinner.stopAnimating()
+                self.imageView.image = img
+                self.relayout()
             }
         }
-        .task(id: url) { image = await ImageLoader.shared.image(url, px: 2048) }
-        .onDisappear { reset() }
     }
 
-    private func reset() {
-        scale = 1; base = 1; offset = .zero; lastOffset = .zero; zoomed = false
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { task?.cancel() }
+
+    private var laidOut: CGSize = .zero
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != laidOut { laidOut = bounds.size; relayout() }
     }
+
+    func relayout() {
+        zoom.frame = bounds
+        spinner.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        zoom.zoomScale = 1
+        guard let img = imageView.image, img.size.width > 0, bounds.width > 0 else { return }
+        let s = min(bounds.width / img.size.width, bounds.height / img.size.height)
+        let size = CGSize(width: img.size.width * s, height: img.size.height * s)
+        imageView.frame = CGRect(origin: .zero, size: size)
+        zoom.contentSize = size
+        center()
+        // allow zooming until the image's own pixels fill the screen, at least 3x
+        zoom.maximumZoomScale = max(3, min(8, 1 / s * 2))
+    }
+
+    func resetZoom() { if zoom.zoomScale != 1 { zoom.setZoomScale(1, animated: false) } }
+
+    private func center() {
+        let w = imageView.frame.width, h = imageView.frame.height
+        zoom.contentInset = UIEdgeInsets(top: max(0, (bounds.height - h) / 2), left: max(0, (bounds.width - w) / 2),
+                                         bottom: max(0, (bounds.height - h) / 2), right: max(0, (bounds.width - w) / 2))
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
+
+    @objc private func singleTap() { onTap?() }
+
+    @objc private func doubleTap(_ g: UITapGestureRecognizer) {
+        if zoom.zoomScale > 1.01 {
+            zoom.setZoomScale(1, animated: true)
+        } else {
+            let p = g.location(in: imageView)
+            let scale: CGFloat = 2.5
+            let w = zoom.bounds.width / scale, h = zoom.bounds.height / scale
+            zoom.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
+        }
+    }
+
+    /// Vertical drag closes; while zoomed only when the image is at its top / bottom edge.
+    @objc private func pan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self)
+        switch g.state {
+        case .changed:
+            zoom.transform = CGAffineTransform(translationX: 0, y: t.y)
+            onDismissProgress?(abs(t.y) / 500)
+        case .ended, .cancelled:
+            let v = g.velocity(in: self).y
+            if abs(t.y) > 120 || abs(v) > 900 {
+                UIView.animate(withDuration: 0.18, animations: {
+                    self.zoom.transform = CGAffineTransform(translationX: 0, y: (t.y + v * 0.1) >= 0 ? self.bounds.height : -self.bounds.height)
+                }) { _ in self.onDismiss?() }
+            } else {
+                UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0) {
+                    self.zoom.transform = .identity
+                }
+                onDismissProgress?(0)
+            }
+        default: break
+        }
+    }
+}
+
+extension ZoomPage: UIGestureRecognizerDelegate {
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === dismissPan, let pan = g as? UIPanGestureRecognizer else { return super.gestureRecognizerShouldBegin(g) }
+        let v = pan.velocity(in: self)
+        guard abs(v.y) > abs(v.x) * 1.3 else { return false }   // horizontal: paging / panning
+        if zoom.zoomScale <= 1.01 { return true }
+        // zoomed: only when there is nothing more to scroll in that direction
+        let top = zoom.contentOffset.y <= -zoom.contentInset.top + 1
+        let bottom = zoom.contentOffset.y >= zoom.contentSize.height - zoom.bounds.height + zoom.contentInset.bottom - 1
+        return (v.y > 0 && top) || (v.y < 0 && bottom)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
 /// Open Graph card for a link (title, site, image). Data comes from the Rust

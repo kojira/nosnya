@@ -10,6 +10,7 @@ pub mod discovery;
 pub mod engine;
 pub mod relay;
 pub mod store;
+pub mod webp;
 
 uniffi::setup_scaffolding!();
 
@@ -24,4 +25,10 @@ pub fn note_bech32(id: String) -> Result<String, engine::NosnyaError> {
     use nostr::prelude::*;
     let e = EventId::from_hex(&id).map_err(|e| engine::NosnyaError::Msg(e.to_string()))?;
     e.to_bech32().map_err(|e| engine::NosnyaError::Msg(e.to_string()))
+}
+
+/// Encode RGBA pixels to WebP, embedding the ICC colour profile (if any).
+#[uniffi::export]
+pub fn encode_webp(rgba: Vec<u8>, width: u32, height: u32, quality: f32, icc: Vec<u8>) -> Result<Vec<u8>, engine::NosnyaError> {
+    webp::encode_rgba(&rgba, width, height, quality, &icc).map_err(|e| engine::NosnyaError::Msg(e.to_string()))
 }

@@ -626,6 +626,54 @@ impl Engine {
             .collect()
     }
 
+    /// Channels whose name (or about) contains `query`, most recently active first.
+    /// Also asks the search relays for channel names (kind 40 / 41), so channels
+    /// we have not seen yet show up as they arrive (observer fires).
+    pub fn search_channels(&self, query: String, limit: u32) -> Vec<ChannelRow> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return self.channels(0, limit);
+        }
+        {
+            let mut asked = self.asked_notes.lock().unwrap();
+            if asked.insert(format!("chsearch:{q}")) {
+                let f = serde_json::json!({"kinds": [40, 41], "search": query.trim(), "limit": 100}).to_string();
+                let store = self.store.clone();
+                let dirty = self.dirty.clone();
+                let relays: Vec<String> = SEARCH_RELAYS.iter().map(|s| s.to_string()).collect();
+                self.rt.spawn(async move {
+                    for url in relays {
+                        let _ = search_relay(&url, &f, &store, |_| {}).await;
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                });
+            }
+        }
+        let ids = self.index.lock().unwrap().ids();
+        let mut out = vec![];
+        for id in ids {
+            let Some(info) = self.channel_meta(&id) else { continue };
+            if info.name.to_lowercase().contains(&q) || info.about.to_lowercase().contains(&q) {
+                if let Some(e) = self.index.lock().unwrap().get(&id) {
+                    out.push(ChannelRow {
+                        id: id.clone(),
+                        name: info.name.clone(),
+                        about: info.about.clone(),
+                        picture: info.picture.clone(),
+                        last_at: e.last_at,
+                        last_author: if e.last_pubkey.is_empty() { String::new() } else { self.name_of(&e.last_pubkey) },
+                        last_content: e.last_content,
+                        recent_count: 0,
+                    });
+                }
+            }
+            if out.len() >= limit as usize {
+                break;
+            }
+        }
+        out
+    }
+
     pub fn channel_count(&self) -> u32 {
         self.index.lock().unwrap().len() as u32
     }
@@ -1002,7 +1050,7 @@ impl Engine {
             return vec![];
         };
         let mut out: Vec<CustomEmoji> = vec![];
-        let mut push = |code: &str, url: &str, set: &str, out: &mut Vec<CustomEmoji>| {
+        let push = |code: &str, url: &str, set: &str, out: &mut Vec<CustomEmoji>| {
             if !code.is_empty() && url.starts_with("http") && !out.iter().any(|e| e.shortcode == code && e.url == url) {
                 out.push(CustomEmoji { shortcode: code.into(), url: url.into(), set: set.into() });
             }

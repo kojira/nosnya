@@ -11,18 +11,29 @@ struct ChannelListView: View {
     @State private var exhausted = false
     @State private var loadingOlder = false
     @State private var path = NavigationPath()
+    /// chat tab search: filters channels by title (and about)
+    @State private var query = ""
+    @State private var found: [ChannelRow] = []
+    @State private var searchedAt: UInt64 = 0
 
     private let page = 60
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var rows: [ChannelRow] { searching ? found : channels }
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(channels, id: \.id) { ch in
+                ForEach(rows, id: \.id) { ch in
                     NavigationLink(value: ch.id) { ChannelRowView(ch: ch) }
                         .listRowBackground(Color.clear)
-                        .onAppear { if ch.id == channels.last?.id { more() } }
+                        .onAppear { if !searching, ch.id == channels.last?.id { more() } }
                 }
-                if !channels.isEmpty {
+                if searching {
+                    Text(found.isEmpty ? "「\(query)」のチャンネルを探しています…" : "\(found.count) 件")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else if !channels.isEmpty {
                     HStack {
                         Spacer()
                         if exhausted {
@@ -38,8 +49,10 @@ struct ChannelListView: View {
                 }
             }
             .listStyle(.plain)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "チャンネル名で絞り込む")
+            .onChange(of: query) { _, _ in runSearch() }
             .overlay {
-                if channels.isEmpty {
+                if channels.isEmpty && !searching {
                     VStack(spacing: 8) {
                         ProgressView()
                         Text("リレーから読み込み中…").font(.footnote).foregroundStyle(.secondary)
@@ -50,7 +63,7 @@ struct ChannelListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .profileNavigation(path: $path)
             .navigationDestination(for: String.self) { id in
-                let ch = channels.first { $0.id == id }
+                let ch = channels.first { $0.id == id } ?? found.first { $0.id == id }
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
                     .navActions(NavActions(path: $path))
             }
@@ -73,7 +86,20 @@ struct ChannelListView: View {
                 }
             }
         }
-        .onChange(of: model.tick) { _, _ in reload(force: false) }
+        .onChange(of: model.tick) { _, _ in
+            reload(force: false)
+            // only re-run when channels or their names changed
+            if searching, model.engine.channelsVersion() != searchedAt {
+                searchedAt = model.engine.channelsVersion()
+                let n = model.engine.searchChannels(query: query, limit: 200)
+                if n != found { found = n }
+            }
+        }
+    }
+
+    private func runSearch() {
+        searchedAt = model.engine.channelsVersion()
+        found = searching ? model.engine.searchChannels(query: query, limit: 200) : []
     }
 
     /// Show the next page from the index; ask relays for older channels when the index runs out.

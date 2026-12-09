@@ -14,15 +14,18 @@ enum Compression: Int, CaseIterable, Identifiable {
         case .low: return "低画質（長辺 1024px・軽い）"
         case .medium: return "標準（長辺 1600px）"
         case .high: return "高画質（長辺 2560px）"
-        case .original: return "元の大きさ（JPEG 再圧縮のみ）"
+        case .original: return "元の大きさ（WebP 再圧縮のみ）"
         }
     }
     var maxPixel: Int? { [1024, 1600, 2560, nil][rawValue] }
-    var quality: CGFloat { [0.6, 0.75, 0.85, 0.9][rawValue] }
+    /// WebP quality (0-100)
+    var quality: Float { [70, 80, 88, 92][rawValue] }
 }
 
 enum ImageCompressor {
-    /// Returns JPEG data (GIFs are passed through to keep animation).
+    /// Resize with ImageIO and encode WebP in Rust (libwebp), embedding the
+    /// photo's ICC profile so wide-gamut (Display P3) colours survive.
+    /// GIFs are passed through to keep animation. EXIF / GPS are not copied.
     static func compress(_ data: Data, type: UTType?, level: Compression) -> (Data, String)? {
         if type?.conforms(to: .gif) == true { return (data, "image/gif") }
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
@@ -37,12 +40,35 @@ enum ImageCompressor {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        let out = NSMutableData()
-        guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        // no metadata is copied: GPS and other EXIF are dropped
-        CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: level.quality] as CFDictionary)
-        guard CGImageDestinationFinalize(dst) else { return nil }
-        return (out as Data, "image/jpeg")
+        // keep the source colour space (P3 stays P3); fall back to sRGB
+        let space = cg.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let icc = (space.copyICCData() as Data?) ?? Data()
+        let width = cg.width, height = cg.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard ok else { return nil }
+        unpremultiply(&rgba)
+        guard let webp = try? encodeWebp(rgba: Data(rgba), width: UInt32(width), height: UInt32(height), quality: level.quality, icc: icc) else { return nil }
+        return (webp, "image/webp")
+    }
+
+    /// CGContext gives premultiplied alpha; WebP wants straight alpha.
+    private static func unpremultiply(_ px: inout [UInt8]) {
+        var i = 0
+        while i < px.count {
+            let a = Int(px[i + 3])
+            if a != 0 && a != 255 {
+                px[i] = UInt8(min(255, Int(px[i]) * 255 / a))
+                px[i + 1] = UInt8(min(255, Int(px[i + 1]) * 255 / a))
+                px[i + 2] = UInt8(min(255, Int(px[i + 2]) * 255 / a))
+            }
+            i += 4
+        }
     }
 }
 
@@ -272,7 +298,7 @@ struct MediaSettingsView: View {
             } header: {
                 Text("画像の圧縮")
             } footer: {
-                Text("送る前にこの端末で縮小して JPEG に変換します。位置情報などのメタデータは消します。GIF はそのまま送ります。")
+                Text("送る前にこの端末で縮小して WebP に変換します。写真の色の範囲（Display P3 など）はカラープロファイルごと残します。位置情報などのメタデータは消します。GIF はそのまま送ります。")
             }
         }
         .navigationTitle("画像の投稿")

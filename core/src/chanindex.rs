@@ -64,6 +64,16 @@ impl ChannelIndex {
         self.order.iter().skip(offset).take(limit).filter_map(|id| self.by_id.get(id).cloned()).collect()
     }
 
+    /// All channel ids, most recently active first.
+    pub fn ids(&mut self) -> Vec<String> {
+        self.sort();
+        self.order.clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Entry> {
+        self.by_id.get(id).cloned()
+    }
+
     /// Oldest activity time we know of (for asking relays for older channels).
     pub fn oldest(&mut self) -> Option<u64> {
         self.sort();
