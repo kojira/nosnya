@@ -15,6 +15,4 @@
     <path d="M512 596 Q512 640 470 640 Q440 640 436 612"/>
     <path d="M512 596 Q512 640 554 640 Q584 640 588 612"/>
   </g>
-  <circle cx="370" cy="588" r="32" fill="#FF8FB1" opacity="0.45"/>
-  <circle cx="654" cy="588" r="32" fill="#FF8FB1" opacity="0.45"/>
 </svg>

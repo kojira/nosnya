@@ -20,6 +20,4 @@
     <path d="M818 560 a90 90 0 0 1 0 110" stroke-width="30"/>
     <path d="M874 520 a150 150 0 0 1 0 190" stroke-width="30"/>
   </g>
-  <circle cx="378" cy="580" r="30" fill="#FF8FB1" opacity="0.45"/>
-  <circle cx="646" cy="580" r="30" fill="#FF8FB1" opacity="0.45"/>
 </svg>

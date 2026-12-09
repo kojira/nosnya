@@ -24,7 +24,4 @@
     <path d="M694 600 L834 580" stroke-width="24"/>
     <path d="M694 640 L828 666" stroke-width="24"/>
   </g>
-  <!-- cheeks -->
-  <circle cx="360" cy="580" r="34" fill="#FF8FB1" opacity="0.45"/>
-  <circle cx="664" cy="580" r="34" fill="#FF8FB1" opacity="0.45"/>
 </svg>
