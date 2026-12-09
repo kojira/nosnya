@@ -118,6 +118,8 @@ pub struct Profile {
     pub extra: Vec<ProfileField>,
     /// id of the kind 0 event shown (for "JSON を表示")
     pub event_id: Option<String>,
+    /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
+    pub status: Option<String>,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -1290,7 +1292,20 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
+        // NIP-38 general status
+        let now = Timestamp::now().as_secs();
+        let status = self
+            .store
+            .feed(&serde_json::json!({"kinds": [30315], "authors": [pk], "#d": ["general"]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .filter(|n| {
+                !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("expiration") && t.get(1).and_then(|x| x.parse::<u64>().ok()).is_some_and(|x| x <= now))
+            })
+            .map(|n| n.content.trim().to_string())
+            .filter(|c| !c.is_empty());
         Profile {
+            status,
             extra,
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
@@ -1317,6 +1332,7 @@ impl Engine {
             &key,
             &[
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
+                serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general"]}).to_string(),
                 self.with_since(serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100})),
             ],
         );

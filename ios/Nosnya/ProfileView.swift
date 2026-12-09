@@ -133,6 +133,10 @@ struct ProfileView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name).font(.title3.bold()).lineLimit(2)
+                    if let st = p.status {
+                        // NIP-38 user status
+                        Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     if !p.username.isEmpty && p.username != p.name {
                         Text("@\(p.username)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -173,9 +177,15 @@ struct ProfileView: View {
                 }
             }
             if !p.aboutSegments.isEmpty {
-                RichContent(segments: p.aboutSegments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent)
-                    .lineLimit(aboutExpanded ? 30 : 3)
-                    .onTapGesture { withAnimation { aboutExpanded.toggle() } }
+                // the whole about text: links stay links, no OG card in the profile
+                let long = p.about.count > 280 || p.about.filter({ $0 == "\n" }).count > 10
+                InlineText(segments: p.aboutSegments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent)
+                    .lineLimit(long && !aboutExpanded ? 10 : nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                if long {
+                    Button(aboutExpanded ? "閉じる" : "続きを読む") { withAnimation { aboutExpanded.toggle() } }
+                        .font(.footnote.bold())
+                }
             }
             if let f = p.following { Text("**\(f)** フォロー").font(.footnote) }
             // every kind 0 field, one per row, selectable
