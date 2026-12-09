@@ -839,3 +839,53 @@ fn mute_and_report() {
     assert!(reps.iter().any(|r| r["tags"].as_array().unwrap().iter().any(|t| t[0] == "e" && t[2] == "spam")));
     assert!(reps.iter().any(|r| r["tags"].as_array().unwrap().iter().any(|t| t[0] == "p" && t[2] == "impersonation")));
 }
+
+/// Link spam: replies / mentions with a URL from people we do not follow are hidden.
+#[test]
+#[ignore]
+fn stranger_link_replies_hidden() {
+    let port = 11550 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let friend = Keys::generate();
+    let spammer = Keys::generate();
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    };
+    // I follow `friend`
+    send(&EventBuilder::new(Kind::ContactList, "").tag(Tag::parse(["p", friend.public_key().to_hex().as_str()]).unwrap()).finalize(&me).unwrap());
+    let mine = EventBuilder::new(Kind::TextNote, "投稿したよ").finalize(&me).unwrap();
+    send(&mine);
+    let reply = |k: &Keys, text: &str| EventBuilder::new(Kind::TextNote, text)
+        .tag(Tag::parse(["e", mine.id.to_hex().as_str(), "", "root"]).unwrap())
+        .tag(Tag::parse(["p", me.public_key().to_hex().as_str()]).unwrap())
+        .finalize(k).unwrap();
+    let spam = reply(&spammer, "Claim your airdrop! https://free-airdrop.example/claim");
+    let spam2 = reply(&spammer, "free-nostr-gift.xyz で受け取って");
+    let ok1 = reply(&spammer, "いい投稿ですね");
+    let ok2 = reply(&friend, "これ見て https://example.com/a");
+    for ev in [&spam, &spam2, &ok1, &ok2] { send(ev); }
+    let dir = std::env::temp_dir().join(format!("nosnya-sl-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    e.open_feed("notifications".into());
+    std::thread::sleep(Duration::from_secs(2));
+    let notifs: Vec<String> = e.feed("notifications".into(), 50, None).into_iter().map(|r| r.content).collect();
+    println!("{notifs:?}");
+    assert_eq!(notifs.len(), 2, "{notifs:?}");
+    assert!(notifs.iter().all(|c| !c.contains("airdrop") && !c.contains("gift")));
+    assert_eq!(e.unread_notifications(0), 2);
+    let replies: Vec<String> = e.replies(mine.id.to_hex(), 50).into_iter().map(|r| r.content).collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    // the setting turns it off
+    e.set_hide_stranger_links(false);
+    assert_eq!(e.feed("notifications".into(), 50, None).len(), 4);
+}

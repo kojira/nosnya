@@ -36,6 +36,7 @@ final class AppModel: ObservableObject {
         AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
+        engine.setHideStrangerLinks(on: Settings.shared.hideStrangerLinks)
         engine.configureCluster(enabled: Settings.shared.useCluster)
         // UI test hook: -testDefaultEmoji 🍣
         if let e = UserDefaults.standard.string(forKey: "testDefaultEmoji") { Settings.shared.defaultReaction = ReactionChoice(content: e) }
@@ -161,6 +162,8 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// hide replies / mentions with links from people we do not follow (spam)
+    @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered
     @AppStorage("quoteNotify") var quoteNotify = true
     /// chat: speech bubbles (LINE-like) instead of the timeline look

@@ -389,6 +389,8 @@ pub struct Engine {
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
     sign_error_arc: Arc<Mutex<Option<String>>>,
     send_client_tag: std::sync::atomic::AtomicBool,
+    /// hide replies / mentions with a link from people we do not follow (spam)
+    hide_stranger_links: std::sync::atomic::AtomicBool,
     /// relays answered our kind 3 query (so "no list" really means empty)
     contacts_checked: Arc<std::sync::atomic::AtomicBool>,
     /// bumped when notes / reactions arrive (feeds show target text from them)
@@ -505,6 +507,7 @@ impl Engine {
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
+            hide_stranger_links: std::sync::atomic::AtomicBool::new(true),
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             note_gen: std::sync::atomic::AtomicU64::new(0),
             ogp: crate::ogp::Ogp::new(),
@@ -592,6 +595,13 @@ impl Engine {
     }
 
     /// Add `["client","nosnya"]` (NIP-89) to our events. On by default.
+    /// Hide replies and mentions that contain a URL from people we do not
+    /// follow (link spam from throwaway keys). On by default.
+    pub fn set_hide_stranger_links(&self, on: bool) {
+        self.hide_stranger_links.store(on, std::sync::atomic::Ordering::Release);
+        self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     pub fn set_send_client_tag(&self, on: bool) {
         self.send_client_tag.store(on, std::sync::atomic::Ordering::Release);
     }
@@ -1162,11 +1172,15 @@ impl Engine {
     pub fn unread_notifications(&self, since: u64) -> u32 {
         let (Some(base), Some(me)) = (self.feed_filter("notifications"), self.my_pubkey()) else { return 0 };
         let now = Timestamp::now().as_secs();
+        let stranger_link = self.stranger_link_filter();
+        let mutes = self.mutes();
         self.store
             .feed_after(&base, since, 100, now + 60)
             .unwrap_or_default()
             .into_iter()
             .filter(|n| n.pubkey != me)
+            .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
+            .filter(|n| !mutes.hides(&n.pubkey, &n.content))
             .count() as u32
     }
 
@@ -2147,6 +2161,24 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
     Ok(())
 }
 
+/// http(s) URL in text, also written without a scheme like "example.com/path".
+fn has_web_link(content: &str) -> bool {
+    let c = content.to_lowercase();
+    if c.contains("http://") || c.contains("https://") {
+        return true;
+    }
+    // bare domains: word.tld/ or word.tld followed by end / space
+    c.split(|ch: char| ch.is_whitespace() || "()[]<>「」".contains(ch)).any(|w| {
+        let w = w.trim_matches(|ch: char| ".,!?。、".contains(ch));
+        let host = w.split('/').next().unwrap_or("");
+        !host.starts_with("nostr:")
+            && host.contains('.')
+            && !host.contains('@')
+            && host.rsplit('.').next().is_some_and(|tld| (2..=10).contains(&tld.len()) && tld.chars().all(|ch| ch.is_ascii_alphabetic()))
+            && host.split('.').all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
+    })
+}
+
 fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
     const TYPES: [&str; 7] = ["nudity", "malware", "profanity", "illegal", "spam", "impersonation", "other"];
     TYPES.iter().copied().find(|x| *x == t).ok_or_else(|| NosnyaError::Msg("通報の種類が正しくありません".into()))
@@ -2258,6 +2290,25 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// A predicate for link spam: a kind 1 that replies to something or tags
+    /// us, has an http(s) URL, and comes from someone we do not follow.
+    fn stranger_link_filter(&self) -> impl Fn(&str, u32, &str, &[Vec<String>]) -> bool {
+        let on = self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire);
+        let me = self.my_pubkey();
+        let follows: std::collections::HashSet<String> = me.as_ref().map(|m| self.store.follows(m).into_iter().collect()).unwrap_or_default();
+        move |pubkey: &str, kind: u32, content: &str, tags: &[Vec<String>]| -> bool {
+            if !on || kind != 1 || me.as_deref() == Some(pubkey) || follows.contains(pubkey) {
+                return false;
+            }
+            let reply_or_mention = tags.iter().any(|t| match t.first().map(String::as_str) {
+                Some("e") => true,
+                Some("p") => me.as_deref() == t.get(1).map(String::as_str),
+                _ => false,
+            });
+            reply_or_mention && has_web_link(content)
+        }
+    }
+
     fn edit_mute_list(&self, f: impl FnOnce(&mut Vec<Vec<String>>)) -> Result<Vec<String>, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let me = signer.pubkey().to_hex();
@@ -2587,7 +2638,9 @@ impl Engine {
         }
         let me = self.my_pubkey();
         let mutes = self.mutes();
+        let stranger_link = self.stranger_link_filter();
         rows.into_iter()
+            .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
             .filter(|n| !mutes.hides(&n.pubkey, &n.content))
             // reposts of a muted person's note
@@ -3057,5 +3110,21 @@ mod birthday_tests {
         assert!(format_birthday(&json!({"day": 3})).is_none());
         assert!(format_birthday(&json!({"month": 13, "day": 40})).is_none());
         assert!(format_birthday(&json!("1990-08-25")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::has_web_link;
+
+    #[test]
+    fn links() {
+        assert!(has_web_link("claim now https://airdrop.example/x"));
+        assert!(has_web_link("go to free-airdrop.xyz/claim"));
+        assert!(has_web_link("visit nostr-gift.com"));
+        assert!(!has_web_link("おはよう"));
+        assert!(!has_web_link("nostr:npub1abc を見て"));
+        assert!(!has_web_link("ver 1.2.3 です"));
+        assert!(!has_web_link("kojira@example.com"));
     }
 }
