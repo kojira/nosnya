@@ -289,3 +289,30 @@ fn live_naddr() {
     println!("{} / {} / {} / {}", a.kind, a.author, a.title, a.summary);
     assert_eq!(a.title, "わっしょいバカ騒ぎ！");
 }
+
+#[test]
+#[ignore]
+fn live_categories() {
+    let dir = std::env::temp_dir().join(format!("nosra-cat-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    std::thread::sleep(Duration::from_secs(12));
+    let cats = e.channel_categories();
+    println!("{:?}", cats.iter().map(|c| format!("{}:{}", c.name, c.count)).collect::<Vec<_>>());
+    assert!(cats.iter().any(|c| c.name == "技術・開発" && c.count > 10));
+    let t = e.channels_in_category("雑談".into(), false);
+    std::thread::sleep(Duration::from_secs(5));
+    let t = if t.iter().all(|r| r.name.starts_with('#')) { e.channels_in_category("雑談".into(), false) } else { t };
+    println!("雑談: {:?}", t.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
+    assert!(t.iter().all(|r| !r.nsfw));
+    assert!(e.channels_in_category("成人向け".into(), false).is_empty());
+    assert!(e.channels_in_category("成人向け".into(), true).len() > 50);
+    let joined = e.joined_channels();
+    println!("joined {}: {:?}", joined.len(), joined.iter().take(5).map(|r| r.name.clone()).collect::<Vec<_>>());
+    assert!(joined.len() >= 10);
+    // the global list never contains blocked channels and marks adult ones
+    let all = e.channels(0, 2000);
+    println!("all {} nsfw {}", all.len(), all.iter().filter(|r| r.nsfw).count());
+}

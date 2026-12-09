@@ -150,7 +150,18 @@ struct InlineText: View {
 }
 
 /// Thumbnail with a fixed max size; tap opens full screen.
+private struct BlurImagesKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// blur inline images until tapped (adult channels)
+    var blurImages: Bool {
+        get { self[BlurImagesKey.self] }
+        set { self[BlurImagesKey.self] = newValue }
+    }
+}
+
 struct InlineImage: View {
+    @Environment(\.blurImages) private var blurImages
+    @State private var revealed = false
     let url: String
     /// all images of the post, for swiping in the full-screen viewer
     var all: [String] = []
@@ -165,8 +176,10 @@ struct InlineImage: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
                     .frame(maxWidth: 240, maxHeight: 240, alignment: .leading)
+                    .blur(radius: blurImages && !revealed ? 24 : 0)
+                    .overlay { if blurImages && !revealed { Label("タップで表示", systemImage: "eye.slash").font(.caption.bold()).foregroundStyle(.white) } }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .onTapGesture { showFull = true }
+                    .onTapGesture { if blurImages && !revealed { withAnimation { revealed = true } } else { showFull = true } }
             } else if failed {
                 Link(destination: URL(string: url) ?? URL(string: "about:blank")!) {
                     Label("画像を開けませんでした", systemImage: "photo").font(.caption)

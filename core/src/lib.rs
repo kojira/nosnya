@@ -4,6 +4,7 @@ pub mod blossom;
 pub mod chanindex;
 pub mod cluster;
 pub mod content;
+pub mod curation;
 pub mod nip46;
 pub mod ogp;
 pub mod discovery;

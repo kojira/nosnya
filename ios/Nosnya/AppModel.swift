@@ -156,6 +156,10 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// show adult (nsfw-labelled) channels in lists and categories
+    @AppStorage("showAdultChannels") var showAdultChannels = false
+    /// blur icons / images of channels you have not joined
+    @AppStorage("blurUnjoined") var blurUnjoined = true
     /// tapping the timeline tab again: 0 = jump to latest, 1 = go back in time
     @AppStorage("tabReselect") var tabReselect = 0
     /// default reaction (JSON of ReactionChoice) and recently used reactions
