@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build a release archive with a release Xcode and upload it to App Store
-# Connect for TestFlight internal testing only.
+# Connect for TestFlight. The build can go to internal and external groups
+# (external groups need Beta App Review once per version).
 # Usage: scripts/publish-testflight.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,10 +25,9 @@ cat > build/ExportTestFlight.plist <<P
 <key>teamID</key><string>$TEAM</string>
 <key>manageAppVersionAndBuildNumber</key><false/>
 <key>uploadSymbols</key><true/>
-<key>testFlightInternalTestingOnly</key><true/>
 </dict></plist>
 P
 xcodebuild -exportArchive -archivePath build/TF.xcarchive -exportPath build/tf \
   -exportOptionsPlist build/ExportTestFlight.plist -allowProvisioningUpdates 2>&1 | grep -E "Upload|EXPORT|error|Progress 100" || true
 VER=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/TF.xcarchive/Info.plist)
-echo "uploaded $VER build $BUILD ($(git rev-parse --short HEAD)) to App Store Connect (TestFlight internal)"
+echo "uploaded $VER build $BUILD ($(git rev-parse --short HEAD)) to App Store Connect (TestFlight)"
