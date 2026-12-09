@@ -10,8 +10,10 @@ struct MeView: View {
     // UI test hook: -testBunker <uri> opens the NIP-46 screen with it filled in
     @State private var openRemote = UserDefaults.standard.string(forKey: "testBunker") != nil
 
+    @State private var path = NavigationPath()
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let npub = model.npub {
                     Section("アカウント") {
@@ -56,6 +58,17 @@ struct MeView: View {
                         Text("秘密鍵はこの端末の Keychain にだけ保存されます").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if model.npub != nil {
+                    Section {
+                        NavigationLink {
+                            YoListView().navActions(NavActions(path: $path))
+                        } label: {
+                            HStack { Image("yo").resizable().frame(width: 28, height: 28); Text("Yo") }
+                        }
+                    } footer: {
+                        Text("プロフィール画面の「Yo!」で、相手に Yo を送れます（nostr-yo 方式）。")
+                    }
+                }
                 Section("設定") {
                     NavigationLink("表示") { DisplaySettingsView() }
                     NavigationLink("画像の投稿") { MediaSettingsView() }
@@ -67,6 +80,7 @@ struct MeView: View {
                 }
             }
             .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
+            .profileNavigation(path: $path)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .navigationTitle("自分")
             .navigationBarTitleDisplayMode(.inline)

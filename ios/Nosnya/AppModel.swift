@@ -48,6 +48,12 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "readonlyNpub")
             if let nsec = try? engine.generateKey() { Keychain.save(nsec) }
         }
+        // UI test hook: -testNsec <nsec> logs in with that key
+        if let k = UserDefaults.standard.string(forKey: "testNsec") {
+            Keychain.delete(); Keychain.delete(account: Keychain.nip46Account)
+            UserDefaults.standard.removeObject(forKey: "readonlyNpub")
+            Keychain.save(k)
+        }
         if let nsec = Keychain.load() {
             npub = try? engine.login(secret: nsec)
         } else if let session = Keychain.load(account: Keychain.nip46Account) {

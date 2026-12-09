@@ -11,6 +11,7 @@ pub mod engine;
 pub mod relay;
 pub mod store;
 pub mod webp;
+pub mod yo;
 
 uniffi::setup_scaffolding!();
 
