@@ -24,8 +24,8 @@ struct RichContent: View {
             if hasText {
                 InlineText(segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
             }
-            ForEach(images.prefix(4), id: \.self) { url in
-                InlineImage(url: url)
+            ForEach(Array(images.prefix(4).enumerated()), id: \.offset) { i, url in
+                InlineImage(url: url, all: Array(images), index: i)
             }
             // one card for the first link, like most clients
             if settings.linkPreviews, images.isEmpty, let first = links.first {
@@ -141,6 +141,9 @@ struct InlineText: View {
 /// Thumbnail with a fixed max size; tap opens full screen.
 struct InlineImage: View {
     let url: String
+    /// all images of the post, for swiping in the full-screen viewer
+    var all: [String] = []
+    var index: Int = 0
     @State private var image: UIImage?
     @State private var failed = false
     @State private var showFull = false
@@ -166,22 +169,99 @@ struct InlineImage: View {
             image = await ImageLoader.shared.image(url, px: Int(240 * scale))
             failed = image == nil
         }
-        .fullScreenCover(isPresented: $showFull) { FullImage(url: url) }
+        .fullScreenCover(isPresented: $showFull) {
+            ImageGallery(urls: all.isEmpty ? [url] : all, start: index)
+        }
     }
 }
 
-struct FullImage: View {
-    let url: String
+/// Full-screen viewer: swipe left / right between the post's images,
+/// pinch or double-tap to zoom, tap (when not zoomed) or swipe down to close.
+struct ImageGallery: View {
+    let urls: [String]
+    let start: Int
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
+    @State private var page = 0
+    @State private var drag: CGFloat = 0
+    @State private var zoomed = false
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if let image { Image(uiImage: image).resizable().scaledToFit() } else { ProgressView() }
+        ZStack(alignment: .top) {
+            Color.black.opacity(1 - min(0.6, Double(abs(drag)) / 600.0)).ignoresSafeArea()
+            TabView(selection: $page) {
+                ForEach(Array(urls.enumerated()), id: \.offset) { i, u in
+                    ZoomableImage(url: u, zoomed: $zoomed, onTap: { if !zoomed { dismiss() } })
+                        .tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .offset(y: drag)
+            // swipe down to close (only when not zoomed, so panning works)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 20)
+                    .onChanged { v in if !zoomed, abs(v.translation.height) > abs(v.translation.width) { drag = max(0, v.translation.height) } }
+                    .onEnded { v in
+                        if !zoomed, v.translation.height > 140 { dismiss() } else { withAnimation(.spring) { drag = 0 } }
+                    }
+            )
+            HStack {
+                if urls.count > 1 {
+                    Text("\(page + 1) / \(urls.count)").font(.subheadline.monospacedDigit().bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.white.opacity(0.18)))
+                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.18)))
+                }
+            }
+            .padding(.horizontal).padding(.top, 8)
+            .opacity(drag > 0 ? 0 : 1)
         }
-        .onTapGesture { dismiss() }
-        .task { image = await ImageLoader.shared.image(url, px: 2048) }
+        .statusBarHidden()
+        .onAppear { page = min(max(0, start), max(0, urls.count - 1)) }
+    }
+}
+
+private struct ZoomableImage: View {
+    let url: String
+    @Binding var zoomed: Bool
+    let onTap: () -> Void
+    @State private var image: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .frame(width: g.size.width, height: g.size.height)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { scale = max(1, min(5, base * $0)) }
+                                .onEnded { _ in base = scale; if scale <= 1.01 { reset() } else { zoomed = true } }
+                        )
+                        .simultaneousGesture(scale > 1 ? DragGesture()
+                            .onChanged { v in offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height) }
+                            .onEnded { _ in lastOffset = offset } : nil)
+                        .onTapGesture(count: 2) { withAnimation(.spring) { if scale > 1 { reset() } else { scale = 2.5; base = 2.5; zoomed = true } } }
+                        .onTapGesture(count: 1) { onTap() }
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+        }
+        .task(id: url) { image = await ImageLoader.shared.image(url, px: 2048) }
+        .onDisappear { reset() }
+    }
+
+    private func reset() {
+        scale = 1; base = 1; offset = .zero; lastOffset = .zero; zoomed = false
     }
 }
 

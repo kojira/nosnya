@@ -46,6 +46,10 @@ struct RootView: View {
                 .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
             NotificationsTab()
             .tabItem { Label("通知", systemImage: "bell") }.tag(2)
+            if UserDefaults.standard.bool(forKey: "galleryTest") {
+                ImageGallery(urls: ["https://share.yabu.me/b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f/cb162e140a6c35e14eb9e5bbbef1fd88bf73be2c3ccf79b4e9247002ade4de90.webp", "https://nostter.app/logo.png", "https://opengraph.githubassets.com/1/kojira/nosnya"], start: UserDefaults.standard.integer(forKey: "galleryStart"))
+                    .tabItem { Label("g", systemImage: "photo") }.tag(7)
+            }
             if UserDefaults.standard.bool(forKey: "pickerTest") {
                 NavigationStack { EmojiPicker { _ in } }.tabItem { Label("e", systemImage: "face.smiling") }.tag(8)
             }
