@@ -82,11 +82,11 @@ struct RootView: View {
             if new == 2 { markNotificationsSeen() }
         })) {
             ChannelListView()
-                .tabItem { Label("チャット", systemImage: "bubble.left") }.tag(0)
+                .tabItem { Image(systemName: "bubble.left.and.bubble.right").accessibilityLabel("チャット") }.tag(0)
             TimelineView()
-                .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
+                .tabItem { Image(systemName: "house").accessibilityLabel("タイムライン") }.tag(1)
             NotificationsTab()
-            .tabItem { Label("通知", systemImage: "bell") }.tag(2)
+            .tabItem { Image(systemName: "bell").accessibilityLabel("通知") }.tag(2)
             .badge(unread == 0 ? nil : (unread >= 100 ? "99+" : "\(unread)"))
             if UserDefaults.standard.bool(forKey: "galleryTest") {
                 ImageGallery(urls: ["https://share.yabu.me/b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f/cb162e140a6c35e14eb9e5bbbef1fd88bf73be2c3ccf79b4e9247002ade4de90.webp", "https://nostter.app/logo.png", "https://opengraph.githubassets.com/1/kojira/nosnya"], start: UserDefaults.standard.integer(forKey: "galleryStart"))
@@ -100,7 +100,7 @@ struct RootView: View {
                 QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
             }
             MeView()
-                .tabItem { Label("自分", systemImage: "person") }.tag(3)
+                .tabItem { Image(systemName: "person.crop.circle").accessibilityLabel("自分") }.tag(3)
         }
     }
 }
