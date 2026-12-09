@@ -118,6 +118,7 @@ struct DisplaySettingsView: View {
             } footer: {
                 Text("「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。")
             }
+            Section("アプリアイコン") { AppIconPicker() }
             Section {
                 DefaultReactionSetting()
             } header: {
@@ -165,5 +166,30 @@ struct MemoryRow: View {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+}
+
+struct AppIconPicker: View {
+    @State private var current = UIApplication.shared.alternateIconName
+    private let icons: [(String?, String, String)] = [(nil, "AppIcon-v3-preview", "シグナル"), ("AppIcon-v1", "AppIcon-v1-preview", "クラスタ"), ("AppIcon-v2", "AppIcon-v2-preview", "n")]
+
+    var body: some View {
+        HStack(spacing: 18) {
+            ForEach(icons, id: \.2) { icon in
+                Button {
+                    UIApplication.shared.setAlternateIconName(icon.0) { _ in current = UIApplication.shared.alternateIconName }
+                } label: {
+                    VStack(spacing: 6) {
+                        Image(icon.1).resizable().frame(width: 60, height: 60)
+                            .clipShape(RoundedRectangle(cornerRadius: 13))
+                            .overlay(RoundedRectangle(cornerRadius: 13).stroke(current == icon.0 ? Theme.accent : .clear, lineWidth: 3))
+                        Text(icon.2).font(.caption2).foregroundStyle(current == icon.0 ? Theme.accent : .secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
     }
 }

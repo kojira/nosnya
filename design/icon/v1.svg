@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B1640"/>
+      <stop offset="0.55" stop-color="#3A2A8F"/>
+      <stop offset="1" stop-color="#0E5A63"/>
+    </linearGradient>
+    <linearGradient id="bub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B3A9FF"/>
+      <stop offset="0.5" stop-color="#8B7CFF"/>
+      <stop offset="1" stop-color="#3DD6C4"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#8B7CFF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#8B7CFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <!-- speech bubble -->
+  <path d="M512 196c-178 0-322 118-322 264 0 87 51 164 130 212l-24 118c-3 15 13 26 26 18l132-80c19 3 38 4 58 4 178 0 322-118 322-264S690 196 512 196z" fill="url(#bub)"/>
+  <!-- three relay dots linked (cluster) -->
+  <g stroke="#1B1640" stroke-width="22" stroke-linecap="round" opacity="0.9">
+    <line x1="392" y1="500" x2="512" y2="380"/>
+    <line x1="512" y1="380" x2="632" y2="500"/>
+    <line x1="392" y1="500" x2="632" y2="500"/>
+  </g>
+  <g fill="#1B1640">
+    <circle cx="512" cy="380" r="52"/>
+    <circle cx="392" cy="500" r="52"/>
+    <circle cx="632" cy="500" r="52"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="512" cy="380" r="26"/>
+    <circle cx="392" cy="500" r="26"/>
+    <circle cx="632" cy="500" r="26"/>
+  </g>
+</svg>

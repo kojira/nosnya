@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#0B0C0F"/>
+      <stop offset="1" stop-color="#211B4D"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C9C1FF"/>
+      <stop offset="0.5" stop-color="#8B7CFF"/>
+      <stop offset="1" stop-color="#3DD6C4"/>
+    </linearGradient>
+    <filter id="g" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="28" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g filter="url(#g)">
+    <!-- bubble outline -->
+    <path d="M512 214c-170 0-306 112-306 252 0 82 47 155 122 201l-20 112c-2 12 11 21 21 15l126-76c18 3 37 4 57 4 170 0 306-112 306-252S682 214 512 214z" fill="none" stroke="url(#ink)" stroke-width="44" stroke-linejoin="round"/>
+    <!-- signal arcs inside: relays talking -->
+    <g fill="none" stroke="url(#ink)" stroke-width="40" stroke-linecap="round">
+      <path d="M432 546a90 90 0 0 1 0-160"/>
+      <path d="M592 386a90 90 0 0 1 0 160"/>
+      <path d="M372 600a170 170 0 0 1 0-268"/>
+      <path d="M652 332a170 170 0 0 1 0 268"/>
+    </g>
+    <circle cx="512" cy="466" r="40" fill="url(#ink)"/>
+  </g>
+</svg>
