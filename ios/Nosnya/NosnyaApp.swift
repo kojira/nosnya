@@ -11,6 +11,7 @@ struct NosnyaApp: App {
                 .environmentObject(model)
                 .environmentObject(settings)
                 .tint(Theme.accent)
+                .modifier(ReactionPickerHost(model: model, settings: settings))
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
@@ -36,6 +37,16 @@ struct RootView: View {
     }
 
     private var tabs: some View {
+        tabsInner.task {
+            // UI test hook: -testRowPicker YES opens the root picker as a timeline row would
+            if UserDefaults.standard.bool(forKey: "testRowPicker") {
+                try? await Task.sleep(for: .seconds(6))
+                model.reactionTarget = ReactionTarget(noteId: String(repeating: "a", count: 64), author: String(repeating: "b", count: 64))
+            }
+        }
+    }
+
+    private var tabsInner: some View {
         TabView(selection: Binding(get: { tab }, set: { new in
             if new == tab { model.tabReselected.send(new) }
             tab = new

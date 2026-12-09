@@ -13,7 +13,6 @@ struct ChannelView: View {
     @State private var error: String?
     @State private var replyTo: Message42?
     @StateObject private var tray = AttachmentTray()
-    @State private var pickFor: Message42?
     @State private var scrollToken = 0
     /// after posting: scroll to our message when it shows up
     @State private var awaitingMine = false
@@ -37,7 +36,7 @@ struct ChannelView: View {
                     let c = settings.defaultReaction
                     _ = try? model.engine.reactWith(noteId: m.id, author: m.pubkey, content: c.content, emojiUrl: c.url)
                 },
-                onPickReaction: { pickFor = $0 },
+                onPickReaction: { m in model.reactionTarget = ReactionTarget(noteId: m.id, author: m.pubkey) },
                 scrollToken: scrollToken,
                 onTop: loadOlder,
                 onBottom: loadNewer,
@@ -65,15 +64,7 @@ struct ChannelView: View {
             reload()
         }
         .onDisappear { model.engine.closeChannel(channelId: channelId) }
-        .sheet(item: Binding(get: { pickFor.map { PickTarget(id: $0.id, author: $0.pubkey) } }, set: { if $0 == nil { pickFor = nil } })) { t in
-            NavigationStack {
-                EmojiPicker { c in
-                    _ = try? model.engine.reactWith(noteId: t.id, author: t.author, content: c.content, emojiUrl: c.url)
-                    settings.noteUsed(c)
-                }
-            }
-            .presentationDetents([.medium, .large])
-        }
+
         .onChange(of: model.tick) { _, _ in reload() }
     }
 
@@ -592,4 +583,3 @@ struct ReactionBar: View {
     }
 }
 
-struct PickTarget: Identifiable { let id: String; let author: String }

@@ -196,7 +196,6 @@ struct ReactionButtons: View {
     var reacted: Bool = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
-    @State private var picking = false
     @State private var sent: ReactionChoice?
 
     var body: some View {
@@ -210,7 +209,11 @@ struct ReactionButtons: View {
                         .opacity((reacted || sent != nil) ? 1 : 0.75)
                 }
             }
-            Button { picking = true } label: {
+            // the picker is presented by the app root (ReactionPickerHost): a sheet owned
+            // by a list cell is torn down when the keyboard makes the list reconfigure
+            Button {
+                model.reactionTarget = ReactionTarget(noteId: noteId, author: author) { c in sent = c }
+            } label: {
                 if let s = sent, s != settings.defaultReaction {
                     ReactionGlyph(choice: s, size: 18)
                 } else {
@@ -220,10 +223,6 @@ struct ReactionButtons: View {
         }
         .buttonStyle(.borderless)
         .disabled(model.npub == nil || model.engine.signerKind() == "readonly")
-        .sheet(isPresented: $picking) {
-            NavigationStack { EmojiPicker { send($0) } }
-                .presentationDetents([.medium, .large])
-        }
     }
 
     private func send(_ c: ReactionChoice) {
@@ -232,5 +231,35 @@ struct ReactionButtons: View {
             sent = c
             settings.noteUsed(c)
         } catch {}
+    }
+}
+
+/// What the root-level emoji picker reacts to.
+struct ReactionTarget: Identifiable {
+    let id = UUID()
+    let noteId: String
+    let author: String
+    var onSent: (ReactionChoice) -> Void = { _ in }
+}
+
+/// Presents the emoji picker for `model.reactionTarget`, from the app root.
+struct ReactionPickerHost: ViewModifier {
+    @ObservedObject var model: AppModel
+    @ObservedObject var settings: Settings
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.reactionTarget) { t in
+            NavigationStack {
+                EmojiPicker { c in
+                    if (try? model.engine.reactWith(noteId: t.noteId, author: t.author, content: c.content, emojiUrl: c.url)) != nil {
+                        settings.noteUsed(c)
+                        t.onSent(c)
+                    }
+                }
+            }
+            .environmentObject(model)
+            .environmentObject(settings)
+            .presentationDetents([.medium, .large])
+        }
     }
 }
