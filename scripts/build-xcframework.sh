@@ -3,6 +3,7 @@
 # with UniFFI Swift bindings. Usage: scripts/build-xcframework.sh [debug|release]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/xcode-env.sh
 PROFILE="${1:-release}"
 FLAG=""; [ "$PROFILE" = release ] && FLAG="--release"
 OUT=ios/Generated

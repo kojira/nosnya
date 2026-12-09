@@ -7,6 +7,7 @@
 #   https://mac.mesh:8448/mesh    -> <dist>/mesh/...  (same local server, other host)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/xcode-env.sh
 DIST="$1"; shift; BASES=("$@")
 scripts/build-xcframework.sh release
 cd ios
