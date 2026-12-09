@@ -1571,11 +1571,12 @@ impl Engine {
 
     /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
     /// and its image URL (NIP-30 `emoji` tag).
-    /// NIP-18 repost (kind 6) of a kind 1 note: the original JSON in content, e and p tags.
+    /// Repost (kind 6 / 16): content is always empty. The original note is
+    /// referred to only by its `e` tag (with a relay hint) and `p` tag; its JSON
+    /// is never copied into content.
     pub fn repost(&self, note_id: String) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
-        let raw = self.store.event_json(&note_id).and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()).map(|v| v.to_string()).unwrap_or_default();
         let relay = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", note_id.as_str(), relay.as_str()])?, Tag::parse(["p", orig.pubkey.as_str()])?];
         // NIP-18: other kinds are a generic repost (kind 16) with a k tag
@@ -1585,7 +1586,7 @@ impl Engine {
             tags.push(Tag::parse(["k", orig.kind.to_string().as_str()])?);
             Kind::GenericRepost
         };
-        self.finish(EventBuilder::new(kind, raw), tags, &keys)
+        self.finish(EventBuilder::new(kind, ""), tags, &keys)
     }
 
     /// Quote a note (NIP-18): kind 1 with `nostr:nevent…` at the end and a `q` tag.
@@ -2331,9 +2332,6 @@ impl Engine {
                 asked.clear();
             }
             for n in &rows {
-                if n.kind == 6 {
-                    continue;
-                }
                 for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
                     if let Some(id) = t.get(1).filter(|id| id.len() == 64) {
                         if !asked.contains(id) && self.store.count(&serde_json::json!({"ids": [id]}).to_string(), 1) == 0 {
@@ -2359,10 +2357,6 @@ impl Engine {
                     _ => None,
                 };
                 let target_content = target.as_ref().and_then(|t| {
-                    if n.kind == 6 && !n.content.is_empty() {
-                        // repost embeds the original
-                        return serde_json::from_str::<serde_json::Value>(&n.content).ok()?.get("content")?.as_str().map(|s| s.chars().take(200).collect());
-                    }
                     self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| x.content.chars().take(200).collect())
                 });
                 let mut segments = if n.kind == 6 || n.kind == 7 { vec![] } else { crate::content::parse(&n.content, &n.tags) };
@@ -2377,24 +2371,28 @@ impl Engine {
                     && crate::yo::parse_shape(7, &n.content, n.created_at, &n.pubkey, &n.tags, Timestamp::now().as_secs(), true)
                         .is_some_and(|y| me.as_deref() == Some(y.recipient.as_str()));
                 let zappable = *zap_cache.entry(n.pubkey.clone()).or_insert_with(|| self.zap_address(n.pubkey.clone()).is_some());
-                // kind 6: the original note (embedded JSON, else from the store)
+                // kind 6: the original note, looked up by its e tag (fetched from
+                // relays like any target). Content of others' reposts is not trusted
+                // or stored; only when the original cannot be found yet is an
+                // embedded copy (signature checked) used for display.
                 let reposted = if n.kind == 6 {
-                    let orig = serde_json::from_str::<serde_json::Value>(&n.content)
-                        .ok()
-                        .and_then(|v| Event::from_json(v.to_string()).ok())
-                        .filter(|ev| ev.verify().is_ok() && ev.kind == Kind::TextNote)
-                        .map(|ev| {
-                            let _ = self.store.ingest_own_event(&ev.as_json());
-                            crate::store::FeedNote {
-                                id: ev.id.to_hex(),
-                                pubkey: ev.pubkey.to_hex(),
-                                created_at: ev.created_at.as_secs(),
-                                kind: 1,
-                                content: ev.content.clone(),
-                                tags: ev.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
-                            }
-                        })
-                        .or_else(|| target.as_ref().and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next()));
+                    let orig = target
+                        .as_ref()
+                        .and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next())
+                        .or_else(|| {
+                            serde_json::from_str::<serde_json::Value>(&n.content)
+                                .ok()
+                                .and_then(|v| Event::from_json(v.to_string()).ok())
+                                .filter(|ev| ev.verify().is_ok() && ev.kind == Kind::TextNote && Some(ev.id.to_hex()) == target)
+                                .map(|ev| crate::store::FeedNote {
+                                    id: ev.id.to_hex(),
+                                    pubkey: ev.pubkey.to_hex(),
+                                    created_at: ev.created_at.as_secs(),
+                                    kind: 1,
+                                    content: ev.content.clone(),
+                                    tags: ev.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
+                                })
+                        });
                     orig.and_then(|o| self.feed_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
                         id: r.id,
                         pubkey: r.pubkey,

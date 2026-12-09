@@ -691,8 +691,8 @@ fn repost_and_quote() {
     let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
     let evs: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let rp = evs.iter().find(|v| v["kind"] == 6).expect("repost");
-    let inner: serde_json::Value = serde_json::from_str(rp["content"].as_str().unwrap()).unwrap();
-    assert_eq!(inner["id"], id.as_str());
+    assert_eq!(rp["content"], "", "the original is never copied into the repost");
+    assert!(rp["tags"].as_array().unwrap().iter().any(|t| t[0] == "e" && t[1] == id.as_str()));
     let quotes: Vec<_> = evs.iter().filter(|v| v["kind"] == 1).collect();
     assert_eq!(quotes.len(), 2);
     for qv in &quotes {
