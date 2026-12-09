@@ -66,6 +66,8 @@ struct ProfileView: View {
     @State private var aboutExpanded = false
     @State private var copied = false
     @State private var jsonFor: JSONTarget?
+    @State private var celebrating = false
+    @State private var celebrated = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -100,6 +102,17 @@ struct ProfileView: View {
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
+        // their birthday: cats float up (once per opening of the profile)
+        .overlay {
+            if celebrating { BirthdayCats().transition(.opacity) }
+        }
+        .onChange(of: p?.birthdayToday) { _, today in
+            if today == true && !celebrated {
+                celebrated = true
+                celebrating = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { celebrating = false }
+            }
+        }
         .onChange(of: model.tick) { _, _ in reload() }
     }
 
@@ -195,6 +208,12 @@ struct ProfileView: View {
                 }
                 if !p.lud16.isEmpty {
                     fieldRow(icon: "bolt.fill", label: nil) { Text(p.lud16).textSelection(.enabled) }
+                }
+                if let b = p.birthday {
+                    fieldRow(icon: "birthday.cake", label: nil) {
+                        Text(p.birthdayToday ? "\(b)（今日が誕生日！🎉）" : b)
+                    }
+                    .onTapGesture { if p.birthdayToday { celebrating = false; DispatchQueue.main.async { celebrating = true; DispatchQueue.main.asyncAfter(deadline: .now() + 6) { celebrating = false } } } }
                 }
                 ForEach(p.extra, id: \.key) { f in
                     fieldRow(icon: nil, label: f.key) {
