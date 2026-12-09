@@ -191,6 +191,7 @@ struct DefaultReactionSetting: View {
 
 /// The two reaction buttons under a post: default (♡ / chosen emoji) and picker.
 struct ReactionButtons: View {
+    nonisolated(unsafe) static var testPressed = false
     let noteId: String
     let author: String
     var reacted: Bool = false
@@ -200,13 +201,16 @@ struct ReactionButtons: View {
 
     var body: some View {
         HStack(spacing: 22) {
+            // always an outlined ♡ until pressed; after that it shows what was sent
+            // (a filled pink ♡ for ❤️ / "+", otherwise that emoji), so it is clear
+            // whether this post has been reacted to
             Button { send(settings.defaultReaction) } label: {
-                if settings.defaultReaction == .like {
-                    Image(systemName: (reacted || sent != nil) ? "heart.fill" : "heart")
-                        .foregroundStyle((reacted || sent != nil) ? Color.pink : Color.secondary)
+                if let s = sent, s != .like, s.content != "❤️" {
+                    ReactionGlyph(choice: s, size: 18)
+                } else if sent != nil || reacted {
+                    Image(systemName: "heart.fill").foregroundStyle(Color.pink)
                 } else {
-                    ReactionGlyph(choice: settings.defaultReaction, size: 18)
-                        .opacity((reacted || sent != nil) ? 1 : 0.75)
+                    Image(systemName: "heart").foregroundStyle(Color.secondary)
                 }
             }
             // the picker is presented by the app root (ReactionPickerHost): a sheet owned
@@ -214,15 +218,18 @@ struct ReactionButtons: View {
             Button {
                 model.reactionTarget = ReactionTarget(noteId: noteId, author: author) { c in sent = c }
             } label: {
-                if let s = sent, s != settings.defaultReaction {
-                    ReactionGlyph(choice: s, size: 18)
-                } else {
-                    Image(systemName: "face.smiling").foregroundStyle(.secondary)
-                }
+                Image(systemName: "face.smiling").foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.borderless)
         .disabled(model.npub == nil || model.engine.signerKind() == "readonly")
+        .task {
+            // UI test hook: -testPressHeart YES presses ♡ on the first row that appears
+            if UserDefaults.standard.bool(forKey: "testPressHeart"), !ReactionButtons.testPressed {
+                ReactionButtons.testPressed = true
+                sent = settings.defaultReaction
+            }
+        }
     }
 
     private func send(_ c: ReactionChoice) {

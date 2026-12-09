@@ -138,7 +138,7 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("リアクション")
             } footer: {
-                Text("投稿の下の ♡ ボタン（左）で送るリアクションです。右の 😊 ボタンでは、毎回絵文字を選べます。カスタム絵文字も選べます。")
+                Text("投稿の下の ♡ ボタンで送るリアクションです。ボタンは ♡ のままで、押すと送ったリアクションに変わります。😊 ボタンでは、毎回絵文字を選べます（カスタム絵文字も選べます）。")
             }
             Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
