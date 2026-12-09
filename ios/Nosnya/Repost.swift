@@ -1,0 +1,85 @@
+import SwiftUI
+
+struct QuoteTarget: Identifiable {
+    let noteId: String
+    let author: String
+    let preview: String
+    var id: String { noteId }
+}
+
+/// 🔁: choose リポスト or 引用.
+struct RepostButton: View {
+    let noteId: String
+    let author: String
+    let preview: String
+    @EnvironmentObject var model: AppModel
+    @State private var done = false
+
+    var body: some View {
+        Menu {
+            Button { repost() } label: { Label("リポスト", systemImage: "arrow.2.squarepath") }
+            Button { model.quoteTarget = QuoteTarget(noteId: noteId, author: author, preview: preview) } label: {
+                Label("引用", systemImage: "quote.bubble")
+            }
+        } label: {
+            Image(systemName: "arrow.2.squarepath").foregroundStyle(done ? Theme.ok : .secondary)
+        }
+        .accessibilityLabel("リポスト")
+    }
+
+    private func repost() {
+        if (try? model.engine.repost(noteId: noteId)) != nil { done = true }
+    }
+}
+
+/// Quote composer. The "notify the author" choice is remembered.
+struct QuoteSheet: View {
+    let target: QuoteTarget
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
+                }
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(target.author).font(.footnote.bold())
+                        Text(target.preview).font(.footnote).foregroundStyle(.secondary).lineLimit(4)
+                    }
+                }
+                Section {
+                    Toggle(isOn: $settings.quoteNotify) {
+                        Label("元の投稿者に通知する", systemImage: settings.quoteNotify ? "bell" : "bell.slash")
+                    }
+                } footer: {
+                    Text(settings.quoteNotify ? "\(target.author) さんの通知に届きます（p タグを付けます）。" : "\(target.author) さんの通知には届きません（p タグを付けません）。この選択は次も使います。")
+                }
+                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            }
+            .navigationTitle("引用")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("投稿", action: send) }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func send() {
+        do {
+            _ = try model.engine.quoteNote(noteId: target.noteId, content: text, notify: settings.quoteNotify)
+            dismiss()
+        } catch {
+            self.error = "\(error)"
+        }
+    }
+}

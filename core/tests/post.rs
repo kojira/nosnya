@@ -661,3 +661,51 @@ fn wss_uses_platform_trust() {
     let ok = rt.block_on(nosnya_core::tls::connect_ws("wss://yabu.me/"));
     assert!(ok.is_ok(), "{:?}", ok.err());
 }
+
+#[test]
+#[ignore]
+fn repost_and_quote() {
+    let port = 11400 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let other = Keys::generate();
+    let orig = EventBuilder::new(Kind::TextNote, "元の投稿").finalize(&other).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    { use std::io::Write; c.stdin.take().unwrap().write_all(orig.as_json().as_bytes()).unwrap(); }
+    c.wait().unwrap();
+    let me = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-rq-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(2));
+    let id = orig.id.to_hex();
+    e.repost(id.clone()).unwrap();
+    e.quote_note(id.clone(), "これいい".into(), false).unwrap();
+    e.quote_note(id.clone(), "".into(), true).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let evs: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let rp = evs.iter().find(|v| v["kind"] == 6).expect("repost");
+    let inner: serde_json::Value = serde_json::from_str(rp["content"].as_str().unwrap()).unwrap();
+    assert_eq!(inner["id"], id.as_str());
+    let quotes: Vec<_> = evs.iter().filter(|v| v["kind"] == 1).collect();
+    assert_eq!(quotes.len(), 2);
+    for qv in &quotes {
+        assert!(qv["content"].as_str().unwrap().contains("nostr:nevent1"));
+        assert!(qv["tags"].as_array().unwrap().iter().any(|t| t[0] == "q" && t[1] == id.as_str()));
+    }
+    let has_p = |v: &serde_json::Value| v["tags"].as_array().unwrap().iter().any(|t| t[0] == "p");
+    let silent = quotes.iter().find(|v| v["content"].as_str().unwrap().starts_with("これいい")).unwrap();
+    assert!(!has_p(silent), "no p tag when not notifying");
+    let loud = quotes.iter().find(|v| v["content"].as_str().unwrap().starts_with("nostr:")).unwrap();
+    assert!(has_p(loud), "p tag when notifying");
+    // the repost shows the original in the feed
+    let rows = e.feed("global".into(), 50, None);
+    let r = rows.iter().find(|r| r.kind == 6).expect("repost row");
+    assert_eq!(r.reposted.as_ref().map(|o| o.id.clone()), Some(id));
+}
