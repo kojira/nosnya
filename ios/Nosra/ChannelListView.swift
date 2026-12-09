@@ -52,6 +52,7 @@ struct ChannelListView: View {
             .navigationDestination(for: String.self) { id in
                 let ch = channels.first { $0.id == id }
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
+                    .navActions(NavActions(path: $path))
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

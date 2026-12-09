@@ -7,3 +7,4 @@ DerivedData/
 .DS_Store
 *.xcuserstate
 ios/Nosra/Nosra.entitlements
+ios/build/

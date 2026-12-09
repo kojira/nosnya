@@ -20,15 +20,39 @@ extension EnvironmentValues {
 /// Navigation value for profiles (distinct from channel ids, which are Strings).
 struct ProfileRoute: Hashable { let pubkey: String }
 
+/// Actions that push onto a tab's NavigationStack.
+struct NavActions {
+    let profile: OpenProfileAction
+    let note: OpenNoteAction
+    init(path: Binding<NavigationPath>) {
+        profile = OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) }
+        note = OpenNoteAction { id in path.wrappedValue.append(NoteRoute(id: id)) }
+    }
+}
+
 extension View {
+    func navActions(_ a: NavActions) -> some View {
+        environment(\.openProfile, a.profile).environment(\.openNote, a.note)
+    }
+
     /// Make `openProfile` push onto this NavigationStack's path.
     func profileNavigation(path: Binding<NavigationPath>) -> some View {
-        self
-            .environment(\.openProfile, OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) })
-            .environment(\.openNote, OpenNoteAction { id in path.wrappedValue.append(NoteRoute(id: id)) })
-            .navigationDestination(for: ProfileRoute.self) { r in ProfileView(pubkey: r.pubkey) }
-            .navigationDestination(for: NoteRoute.self) { r in NoteView(id: r.id) }
-            .navigationDestination(for: SearchRoute.self) { r in SearchView(author: r.author, authorName: r.authorName) }
+        let openP = OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) }
+        let openN = OpenNoteAction { id in path.wrappedValue.append(NoteRoute(id: id)) }
+        // pushed screens do not reliably inherit environment values set here,
+        // so every destination gets the same actions explicitly
+        return self
+            .environment(\.openProfile, openP)
+            .environment(\.openNote, openN)
+            .navigationDestination(for: ProfileRoute.self) { r in
+                ProfileView(pubkey: r.pubkey).environment(\.openProfile, openP).environment(\.openNote, openN)
+            }
+            .navigationDestination(for: NoteRoute.self) { r in
+                NoteView(id: r.id).environment(\.openProfile, openP).environment(\.openNote, openN)
+            }
+            .navigationDestination(for: SearchRoute.self) { r in
+                SearchView(author: r.author, authorName: r.authorName).environment(\.openProfile, openP).environment(\.openNote, openN)
+            }
     }
 }
 

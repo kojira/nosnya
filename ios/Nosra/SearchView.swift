@@ -15,6 +15,7 @@ struct SearchView: View {
     @State private var notes: [FeedRow] = []
     @State private var people: [Profile] = []
     @State private var done = true
+    @State private var exhausted = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -29,7 +30,7 @@ struct SearchView: View {
                 .listRowSeparator(.hidden)
             }
             if token != nil {
-                if mode == "notes" {
+                if mode == "notes" || author != nil {
                     ForEach(notes, id: \.id) { r in
                         Button { openNote(r.id) } label: { noteRow(r) }.buttonStyle(.plain)
                     }
@@ -42,14 +43,18 @@ struct SearchView: View {
                     Spacer()
                     if !done {
                         ProgressView(); Text("リレーで検索中…").font(.footnote).foregroundStyle(.secondary)
-                    } else if (mode == "notes" ? notes.isEmpty : people.isEmpty) {
+                    } else if count == 0 {
                         Text("見つかりませんでした").font(.footnote).foregroundStyle(.secondary)
+                    } else if exhausted {
+                        Text("\(count) 件（これ以上ありません）").font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        Text("\(mode == "notes" ? notes.count : people.count) 件").font(.footnote).foregroundStyle(.secondary)
+                        ProgressView()
                     }
                     Spacer()
                 }
                 .listRowSeparator(.hidden)
+                // infinite scroll: reaching the bottom asks the relays for older matches
+                .onAppear { if done, !exhausted, count > 0 { loadMore() } }
             } else {
                 Text(author == nil ? "投稿の本文や、名前・NIP-05・npub で探せます" : "\(authorName ?? "このユーザー")さんの過去の投稿を探します")
                     .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
@@ -73,25 +78,42 @@ struct SearchView: View {
         }
     }
 
+    private var count: Int { (mode == "notes" || author != nil) ? notes.count : people.count }
+
+    private func loadMore() {
+        guard let t = token else { return }
+        if !model.engine.searchMore(token: t) { exhausted = true } else { done = false }
+    }
+
     private func run() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         notes = []; people = []
         done = false
+        exhausted = false
         token = model.engine.search(query: q, kind: author == nil ? mode : "notes", author: author)
         refresh()
     }
 
     private func refresh() {
         guard let t = token else { return }
+        defer {
+            // UI test hook: -testSearchTap YES opens the first result once results are in
+            if done, UserDefaults.standard.bool(forKey: "testSearchTap") {
+                UserDefaults.standard.set(false, forKey: "testSearchTap")
+                if mode == "notes", let r = notes.first { openNote(r.id) } else if let p = people.first { openProfile(p.pubkey) }
+            }
+        }
         if mode == "notes" || author != nil {
             let r = model.engine.searchNotes(token: t)
             if r.items != notes { notes = r.items }
             done = r.done
+            exhausted = r.exhausted
         } else {
             let r = model.engine.searchPeople(token: t)
             if r.items != people { people = r.items }
             done = r.done
+            exhausted = r.exhausted
         }
     }
 

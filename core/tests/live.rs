@@ -169,3 +169,25 @@ fn live_search() {
     assert!(an.items.iter().all(|r| r.pubkey == "b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f"));
     assert!(!n.items.is_empty() && !pe.items.is_empty());
 }
+
+#[test]
+#[ignore]
+fn live_search_paging() {
+    let dir = std::env::temp_dir().join(format!("nosra-sp-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let t = e.search("ラーメン".into(), "notes".into(), None);
+    let mut last = 0;
+    for page in 0..4 {
+        for _ in 0..60 {
+            if e.search_notes(t).done { break; }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let r = e.search_notes(t);
+        let oldest = r.items.last().map(|x| x.created_at).unwrap_or(0);
+        println!("page {page}: {} results, oldest {oldest}, exhausted={}", r.items.len(), r.exhausted);
+        assert!(r.items.len() >= last);
+        last = r.items.len();
+        if !e.search_more(t) { break; }
+    }
+    assert!(last > 150, "paging brought more results");
+}

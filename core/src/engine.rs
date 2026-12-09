@@ -121,22 +121,27 @@ pub struct NoteSearch {
     pub items: Vec<FeedRow>,
     /// all search relays answered (or timed out)
     pub done: bool,
+    /// no more pages
+    pub exhausted: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
 pub struct PeopleSearch {
     pub items: Vec<Profile>,
     pub done: bool,
+    pub exhausted: bool,
 }
 
 #[derive(Clone)]
 struct SearchState {
     ids: Vec<String>,
     done: bool,
-    #[allow(dead_code)]
     kind: String,
     query: String,
     author: Option<String>,
+    /// no older results on the relays
+    exhausted: bool,
+    pages: u32,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -851,47 +856,45 @@ impl Engine {
     pub fn search(&self, query: String, kind: String, author: Option<String>) -> u64 {
         let token = self.search_seq.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
         let q = query.trim().to_string();
-        let kinds: Vec<u32> = if kind == "people" { vec![0] } else { vec![1] };
-        let mut f = serde_json::json!({"kinds": kinds, "search": q, "limit": 100});
-        if let Some(a) = author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
-            f["authors"] = serde_json::json!([a.to_hex()]);
-        }
-        self.searches.lock().unwrap().insert(token, SearchState { ids: vec![], done: false, kind: kind.clone(), query: q.clone(), author: author.clone() });
-        let searches = self.searches.clone();
-        let store = self.store.clone();
-        let dirty = self.dirty.clone();
-        let filter = f.to_string();
-        let relays: Vec<String> = SEARCH_RELAYS.iter().map(|s| s.to_string()).collect();
-        self.rt.spawn(async move {
-            let mut tasks = vec![];
-            for url in relays {
-                let (searches, store, dirty, filter) = (searches.clone(), store.clone(), dirty.clone(), filter.clone());
-                tasks.push(tokio::spawn(async move {
-                    let _ = search_relay(&url, &filter, &store, |id| {
-                        if let Some(s) = searches.lock().unwrap().get_mut(&token) {
-                            if !s.ids.contains(&id) {
-                                s.ids.push(id);
-                            }
-                        }
-                        dirty.store(true, std::sync::atomic::Ordering::Release);
-                    })
-                    .await;
-                }));
-            }
-            for t in tasks {
-                let _ = t.await;
-            }
-            if let Some(s) = searches.lock().unwrap().get_mut(&token) {
-                s.done = true;
-            }
-            dirty.store(true, std::sync::atomic::Ordering::Release);
-        });
+        self.searches.lock().unwrap().insert(
+            token,
+            SearchState { ids: vec![], done: false, kind, query: q, author, exhausted: false, pages: 0 },
+        );
+        self.run_search_page(token, None);
         token
+    }
+
+    /// Infinite scroll: ask the search relays for results older than the oldest
+    /// one we have. Returns false when there are no more.
+    pub fn search_more(&self, token: u64) -> bool {
+        let until = {
+            let mut m = self.searches.lock().unwrap();
+            let Some(s) = m.get_mut(&token) else { return false };
+            if s.exhausted {
+                return false;
+            }
+            if !s.done {
+                return true; // a page is still loading
+            }
+            let oldest = if s.ids.is_empty() {
+                None
+            } else {
+                self.store.feed(&serde_json::json!({"ids": s.ids}), s.ids.len() as u32, None).ok().and_then(|v| v.iter().map(|n| n.created_at).min())
+            };
+            let Some(o) = oldest else {
+                s.exhausted = true;
+                return false;
+            };
+            s.done = false;
+            o
+        };
+        self.run_search_page(token, Some(until));
+        true
     }
 
     /// Results so far: notes newest first. Includes matches from the local cache.
     pub fn search_notes(&self, token: u64) -> NoteSearch {
-        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return NoteSearch { items: vec![], done: true } };
+        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return NoteSearch { items: vec![], done: true, exhausted: true } };
         let mut ids = s.ids.clone();
         // local cache: nostrdb full-text search over what we already have
         let mut local = serde_json::json!({"kinds": [1], "search": s.query});
@@ -905,12 +908,12 @@ impl Engine {
         }
         let mut rows = if ids.is_empty() { vec![] } else { self.store.feed(&serde_json::json!({"ids": ids}), ids.len() as u32, None).unwrap_or_default() };
         rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        NoteSearch { items: self.feed_rows(rows), done: s.done }
+        NoteSearch { items: self.feed_rows(rows), done: s.done, exhausted: s.exhausted }
     }
 
     /// People matching the query: relay results plus nostrdb's profile index.
     pub fn search_people(&self, token: u64) -> PeopleSearch {
-        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return PeopleSearch { items: vec![], done: true } };
+        let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return PeopleSearch { items: vec![], done: true, exhausted: true } };
         let mut pks: Vec<String> = vec![];
         // an npub / hex typed directly
         if let Ok(p) = PublicKey::parse(s.query.trim()) {
@@ -929,7 +932,8 @@ impl Engine {
             }
         }
         self.fetch_profiles(pks.iter().map(String::as_str));
-        PeopleSearch { items: pks.into_iter().take(100).map(|p| self.profile(p)).collect(), done: s.done }
+        let n = (s.pages.max(1) * 100) as usize;
+        PeopleSearch { items: pks.into_iter().take(n).map(|p| self.profile(p)).collect(), done: s.done, exhausted: s.exhausted }
     }
 
     /// For a kind 42: the channel it belongs to.
@@ -1208,6 +1212,54 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// One page of a search (100 per relay) on all search relays.
+    fn run_search_page(&self, token: u64, until: Option<u64>) {
+        let Some(st) = self.searches.lock().unwrap().get(&token).cloned() else { return };
+        let kinds: Vec<u32> = if st.kind == "people" { vec![0] } else { vec![1] };
+        let mut f = serde_json::json!({"kinds": kinds, "search": st.query, "limit": 100});
+        if let Some(a) = st.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
+            f["authors"] = serde_json::json!([a.to_hex()]);
+        }
+        if let Some(u) = until {
+            f["until"] = u.into();
+        }
+        let before = st.ids.len();
+        let searches = self.searches.clone();
+        let store = self.store.clone();
+        let dirty = self.dirty.clone();
+        let filter = f.to_string();
+        let relays: Vec<String> = SEARCH_RELAYS.iter().map(|s| s.to_string()).collect();
+        self.rt.spawn(async move {
+            let mut tasks = vec![];
+            for url in relays {
+                let (searches, store, dirty, filter) = (searches.clone(), store.clone(), dirty.clone(), filter.clone());
+                tasks.push(tokio::spawn(async move {
+                    let _ = search_relay(&url, &filter, &store, |id| {
+                        if let Some(s) = searches.lock().unwrap().get_mut(&token) {
+                            if !s.ids.contains(&id) {
+                                s.ids.push(id);
+                            }
+                        }
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    })
+                    .await;
+                }));
+            }
+            for t in tasks {
+                let _ = t.await;
+            }
+            if let Some(s) = searches.lock().unwrap().get_mut(&token) {
+                s.done = true;
+                s.pages += 1;
+                // nothing new on a follow-up page: no older matches on the relays
+                if s.ids.len() == before && until.is_some() {
+                    s.exhausted = true;
+                }
+            }
+            dirty.store(true, std::sync::atomic::Ordering::Release);
+        });
+    }
+
     /// Cache-first subscriptions: when nostrdb already has notes for this filter,
     /// ask relays only for what is newer than the newest cached one (minus a
     /// small overlap for clock skew and late arrivals). Older history is
