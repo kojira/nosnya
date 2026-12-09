@@ -693,12 +693,26 @@ fn repost_and_quote() {
     let rp = evs.iter().find(|v| v["kind"] == 6).expect("repost");
     assert_eq!(rp["content"], "", "the original is never copied into the repost");
     assert!(rp["tags"].as_array().unwrap().iter().any(|t| t[0] == "e" && t[1] == id.as_str()));
+    let e_tag = rp["tags"].as_array().unwrap().iter().find(|t| t[0] == "e").unwrap();
+    assert!(e_tag[2].as_str().unwrap().starts_with("ws"), "relay hint in the e tag: {e_tag}");
+    assert!(rp["tags"].as_array().unwrap().iter().any(|t| t[0] == "p" && t[1] == other.public_key().to_hex().as_str()));
     let quotes: Vec<_> = evs.iter().filter(|v| v["kind"] == 1).collect();
     assert_eq!(quotes.len(), 2);
     for qv in &quotes {
         assert!(qv["content"].as_str().unwrap().contains("nostr:nevent1"));
-        assert!(qv["tags"].as_array().unwrap().iter().any(|t| t[0] == "q" && t[1] == id.as_str()));
+        let q = qv["tags"].as_array().unwrap().iter().find(|t| t[0] == "q").expect("q tag").clone();
+        assert_eq!(q[1], id.as_str());
+        assert!(q[2].as_str().unwrap().starts_with("ws"), "relay hint in q: {q}");
+        assert_eq!(q[3], other.public_key().to_hex().as_str());
     }
+    // a plain post that mentions a note also gets a q tag (NIP-18)
+    let note1 = nostr::nips::nip19::ToBech32::to_bech32(&orig.id).unwrap();
+    e.post_note(format!("見て nostr:{note1}"), None).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let q2 = Command::new(nak()).args(["req", "-k", "1", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let mentioned = String::from_utf8_lossy(&q2.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).find(|v| v["content"].as_str().unwrap().starts_with("見て")).unwrap();
+    assert!(mentioned["tags"].as_array().unwrap().iter().any(|t| t[0] == "q" && t[1] == id.as_str()), "{mentioned}");
+    assert!(!mentioned["tags"].as_array().unwrap().iter().any(|t| t[0] == "e"), "a quote is not a reply");
     let has_p = |v: &serde_json::Value| v["tags"].as_array().unwrap().iter().any(|t| t[0] == "p");
     let silent = quotes.iter().find(|v| v["content"].as_str().unwrap().starts_with("これいい")).unwrap();
     assert!(!has_p(silent), "no p tag when not notifying");

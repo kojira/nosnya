@@ -1197,6 +1197,7 @@ impl Engine {
                 }
             }
         }
+        tags.extend(self.quote_tags(&content));
         tags.extend(self.imeta_tags(&content));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
@@ -1577,13 +1578,22 @@ impl Engine {
     pub fn repost(&self, note_id: String) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
-        let relay = self.pool.urls().into_iter().next().unwrap_or_default();
+        // NIP-18: the e tag MUST carry a relay where the note can be fetched
+        let relay = self.hint_relay(&note_id);
         let mut tags = vec![Tag::parse(["e", note_id.as_str(), relay.as_str()])?, Tag::parse(["p", orig.pubkey.as_str()])?];
         // NIP-18: other kinds are a generic repost (kind 16) with a k tag
         let kind = if orig.kind == 1 {
             Kind::Repost
         } else {
             tags.push(Tag::parse(["k", orig.kind.to_string().as_str()])?);
+            // replaceable / addressable: name the coordinate (a tag) so content can stay empty
+            let k = orig.kind;
+            let d = orig.tags.iter().find(|t| t.first().map(String::as_str) == Some("d")).and_then(|t| t.get(1)).cloned().unwrap_or_default();
+            if (10000..20000).contains(&k) || k == 0 || k == 3 {
+                tags.push(Tag::parse(["a", format!("{k}:{}:", orig.pubkey).as_str(), relay.as_str()])?);
+            } else if (30000..40000).contains(&k) {
+                tags.push(Tag::parse(["a", format!("{k}:{}:{d}", orig.pubkey).as_str(), relay.as_str()])?);
+            }
             Kind::GenericRepost
         };
         self.finish(EventBuilder::new(kind, ""), tags, &keys)
@@ -1596,11 +1606,13 @@ impl Engine {
         let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
         let id = EventId::from_hex(&note_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
         let author = PublicKey::from_hex(&orig.pubkey).map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        let relays: Vec<RelayUrl> = self.pool.urls().into_iter().take(2).filter_map(|u| RelayUrl::parse(&u).ok()).collect();
+        let hint = self.hint_relay(&note_id);
+        let relays: Vec<RelayUrl> = std::iter::once(hint.clone()).chain(self.pool.urls()).filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
         let nevent = Nip19Event::new(id).author(author).relays(relays).to_bech32().map_err(|e| NosnyaError::Msg(e.to_string()))?;
         let text = content.trim_end();
         let body = if text.is_empty() { format!("nostr:{nevent}") } else { format!("{text}\n\nnostr:{nevent}") };
-        let mut tags = vec![Tag::parse(["q", note_id.as_str(), "", orig.pubkey.as_str()])?];
+        // q tags (with relay hint and author) come from quote_tags(); p only when notifying
+        let mut tags = self.quote_tags(&body);
         if notify {
             tags.push(Tag::parse(["p", orig.pubkey.as_str()])?);
         }
@@ -2130,6 +2142,53 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// A relay to name in tags for `id`: one we received it from, else our first relay.
+    fn hint_relay(&self, id: &str) -> String {
+        let all: Vec<String> = self.store.seen_on(id).into_iter().chain(self.pool.accepted_by(id)).chain(self.pool.urls()).collect();
+        all.iter().find(|u| u.starts_with("wss://")).or_else(|| all.iter().find(|u| u.starts_with("ws://"))).cloned().unwrap_or_default()
+    }
+
+    /// NIP-18: every `nostr:note` / `nevent` / `naddr` in content becomes a `q` tag
+    /// `["q", <id or address>, <relay>, <author pubkey>]`.
+    fn quote_tags(&self, content: &str) -> Vec<Tag> {
+        let mut out: Vec<Tag> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for word in content.split(|c: char| c.is_whitespace() || "()[]<>「」、。,".contains(c)) {
+            let Some(b) = word.strip_prefix("nostr:") else { continue };
+            let b: String = b.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let tag = match Nip19::from_bech32(&b) {
+                Ok(Nip19::EventId(id)) => {
+                    let id = id.to_hex();
+                    let author = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.pubkey).unwrap_or_default();
+                    vec!["q".to_string(), id.clone(), self.hint_relay(&id), author]
+                }
+                Ok(Nip19::Event(e)) => {
+                    let id = e.event_id.to_hex();
+                    let relay = e.relays.first().map(|r| r.to_string()).unwrap_or_else(|| self.hint_relay(&id));
+                    let author = e
+                        .author
+                        .map(|a| a.to_hex())
+                        .or_else(|| self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.pubkey))
+                        .unwrap_or_default();
+                    vec!["q".to_string(), id, relay, author]
+                }
+                Ok(Nip19::Coordinate(c)) => {
+                    let addr = format!("{}:{}:{}", c.kind.as_u16(), c.public_key.to_hex(), c.identifier);
+                    vec!["q".to_string(), addr, c.relays.first().map(|r| r.to_string()).unwrap_or_default()]
+                }
+                _ => continue,
+            };
+            if seen.insert(tag[1].clone()) {
+                // drop a trailing empty pubkey slot
+                let tag: Vec<String> = if tag.len() == 4 && tag[3].is_empty() { tag[..3].to_vec() } else { tag };
+                if let Ok(t) = Tag::parse(tag) {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+
     fn my_kind0(&self, me: &str) -> serde_json::Map<String, serde_json::Value> {
         self.store
             .feed(&serde_json::json!({"kinds": [0], "authors": [me]}), 1, None)
