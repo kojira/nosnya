@@ -48,12 +48,38 @@ struct RootView: View {
                 model.reactionTarget = ReactionTarget(noteId: String(repeating: "a", count: 64), author: String(repeating: "b", count: 64))
             }
         }
+        .onChange(of: model.tick) { _, _ in refreshUnread() }
+        .onChange(of: model.npub) { _, _ in refreshUnread() }
+    }
+
+    /// notifications since the notification tab was last opened (red badge)
+    @State private var unread: UInt32 = 0
+
+    private func markNotificationsSeen() {
+        UserDefaults.standard.set(Int(Date().timeIntervalSince1970), forKey: seenKey)
+        unread = 0
+    }
+
+    private var seenKey: String { "notifSeenAt:" + (model.npub ?? "") }
+
+    private func refreshUnread() {
+        guard model.npub != nil else { unread = 0; return }
+        if tab == 2 { markNotificationsSeen(); return }
+        var seen = UserDefaults.standard.integer(forKey: seenKey)
+        if seen == 0 {
+            // first run for this account: start counting from now
+            seen = Int(Date().timeIntervalSince1970)
+            UserDefaults.standard.set(seen, forKey: seenKey)
+        }
+        let n = model.engine.unreadNotifications(since: UInt64(seen))
+        if n != unread { unread = n }
     }
 
     private var tabsInner: some View {
         TabView(selection: Binding(get: { tab }, set: { new in
             if new == tab { model.tabReselected.send(new) }
             tab = new
+            if new == 2 { markNotificationsSeen() }
         })) {
             ChannelListView()
                 .tabItem { Label("チャット", systemImage: "bubble.left") }.tag(0)
@@ -61,6 +87,7 @@ struct RootView: View {
                 .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
             NotificationsTab()
             .tabItem { Label("通知", systemImage: "bell") }.tag(2)
+            .badge(unread == 0 ? nil : (unread >= 100 ? "99+" : "\(unread)"))
             if UserDefaults.standard.bool(forKey: "galleryTest") {
                 ImageGallery(urls: ["https://share.yabu.me/b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f/cb162e140a6c35e14eb9e5bbbef1fd88bf73be2c3ccf79b4e9247002ade4de90.webp", "https://nostter.app/logo.png", "https://opengraph.githubassets.com/1/kojira/nosnya"], start: UserDefaults.standard.integer(forKey: "galleryStart"))
                     .tabItem { Label("g", systemImage: "photo") }.tag(7)

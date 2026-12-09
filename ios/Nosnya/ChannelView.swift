@@ -328,6 +328,29 @@ struct MessageList: UIViewRepresentable {
         cfg.showsSeparators = false
         cfg.backgroundColor = .systemBackground
         cfg.headerMode = .supplementary
+        let co0 = context.coordinator
+        // swipe right: reply, swipe left: pick a reaction (also in the long-press menu)
+        cfg.leadingSwipeActionsConfigurationProvider = { [weak co0] ip in
+            guard let co0, ip.item < co0.ids.count, let row = co0.rows[co0.ids[ip.item]] else { return nil }
+            let a = UIContextualAction(style: .normal, title: "返信") { _, _, done in co0.onReply?(row.message); done(true) }
+            a.image = UIImage(systemName: "arrowshape.turn.up.left")
+            a.backgroundColor = UIColor(Theme.accent)
+            let c = UISwipeActionsConfiguration(actions: [a])
+            c.performsFirstActionWithFullSwipe = true
+            return c
+        }
+        cfg.trailingSwipeActionsConfigurationProvider = { [weak co0] ip in
+            guard let co0, ip.item < co0.ids.count, let row = co0.rows[co0.ids[ip.item]] else { return nil }
+            let pick = UIContextualAction(style: .normal, title: "絵文字") { _, _, done in co0.onPickReaction?(row.message); done(true) }
+            pick.image = UIImage(systemName: "face.smiling")
+            pick.backgroundColor = .systemOrange
+            let fav = UIContextualAction(style: .normal, title: Settings.shared.defaultReaction.label) { _, _, done in co0.onReact?(row.message); done(true) }
+            fav.image = UIImage(systemName: "heart")
+            fav.backgroundColor = .systemPink
+            let c = UISwipeActionsConfiguration(actions: [fav, pick])
+            c.performsFirstActionWithFullSwipe = false
+            return c
+        }
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.keyboardDismissMode = .interactive
@@ -612,7 +635,7 @@ struct MessageRow: View {
             .font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         if !m.reactions.isEmpty {
-            ReactionBar(reactions: m.reactions, alignTrailing: m.mine)
+            ReactionBar(reactions: m.reactions, alignTrailing: m.mine, noteId: m.id, author: m.pubkey)
                 .padding(.leading, m.mine ? 0 : 38)
         }
     }
@@ -621,6 +644,9 @@ struct MessageRow: View {
 struct ReactionBar: View {
     let reactions: [ReactionCount]
     let alignTrailing: Bool
+    var noteId: String? = nil
+    var author: String? = nil
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         HStack(spacing: 4) {
@@ -637,6 +663,20 @@ struct ReactionBar: View {
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Capsule().fill(r.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
                 .overlay(Capsule().stroke(r.mine ? Theme.accent : Color(.separator), lineWidth: 0.5))
+                .contentShape(Capsule())
+                // tap a chip to add the same reaction
+                .onTapGesture {
+                    guard let noteId, let author, !r.mine else { return }
+                    _ = try? model.engine.reactWith(noteId: noteId, author: author, content: r.content, emojiUrl: r.url)
+                }
+            }
+            if let noteId, let author {
+                Button { model.reactionTarget = ReactionTarget(noteId: noteId, author: author) } label: {
+                    Image(systemName: "face.smiling").font(.system(size: 12)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Color(.secondarySystemBackground)))
+                }
+                .buttonStyle(.plain)
             }
             if !alignTrailing { Spacer() }
         }
