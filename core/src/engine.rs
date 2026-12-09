@@ -494,7 +494,7 @@ impl Engine {
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 9735])?;
             let weak = Arc::downgrade(&engine);
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -1135,7 +1135,15 @@ impl Engine {
     pub fn open_feed(&self, name: String) {
         if let Some(mut f) = self.feed_filter(&name) {
             f["limit"] = 200.into();
-            self.pool.subscribe(&format!("feed-{name}"), &[self.with_since(f)]);
+            // deletions (NIP-09) by the same people, so deleted notes disappear
+            let mut d = f.clone();
+            d["kinds"] = serde_json::json!([5]);
+            d.as_object_mut().map(|o| o.remove("#p"));
+            let mut filters = vec![self.with_since(f)];
+            if d.get("authors").is_some() || name == "global" {
+                filters.push(self.with_since(d));
+            }
+            self.pool.subscribe(&format!("feed-{name}"), &filters);
         }
     }
 
@@ -1573,8 +1581,11 @@ impl Engine {
     /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
     /// and its image URL (NIP-30 `emoji` tag).
     /// Repost (kind 6 / 16): content is always empty. The original note is
-    /// referred to only by its `e` tag (with a relay hint) and `p` tag; its JSON
-    /// is never copied into content.
+    /// referred to only by its `e` tag (with a relay hint) and `p` tag.
+    ///
+    /// NEVER copy the original event (JSON or text) into content, even though
+    /// NIP-18 suggests it: a copy inside someone else's event cannot be removed
+    /// by the author, so they could no longer delete their own note.
     pub fn repost(&self, note_id: String) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
@@ -1843,6 +1854,7 @@ impl Engine {
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
                 serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general"]}).to_string(),
                 self.with_since(serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100})),
+                self.with_since(serde_json::json!({"kinds": [5], "authors": [pubkey], "limit": 100})),
             ],
         );
     }
@@ -2142,6 +2154,11 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// NIP-09: the author published a kind 5 naming this event.
+    fn is_deleted(&self, id: &str, author: &str) -> bool {
+        self.store.count(&serde_json::json!({"kinds": [5], "authors": [author], "#e": [id], "limit": 1}).to_string(), 1) > 0
+    }
+
     /// A relay to name in tags for `id`: one we received it from, else our first relay.
     fn hint_relay(&self, id: &str) -> String {
         let all: Vec<String> = self.store.seen_on(id).into_iter().chain(self.pool.accepted_by(id)).chain(self.pool.urls()).collect();
@@ -2402,11 +2419,12 @@ impl Engine {
             }
             drop(asked);
             for chunk in want.chunks(150) {
-                self.pool.request_once("tgt", &[serde_json::json!({"ids": chunk}).to_string()]);
+                self.pool.request_once("tgt", &[serde_json::json!({"ids": chunk}).to_string(), serde_json::json!({"kinds": [5], "#e": chunk}).to_string()]);
             }
         }
         let me = self.my_pubkey();
         rows.into_iter()
+            .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
             .filter(|n| me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6)
             .map(|n| {
                 let target = match n.kind {
@@ -2431,27 +2449,14 @@ impl Engine {
                         .is_some_and(|y| me.as_deref() == Some(y.recipient.as_str()));
                 let zappable = *zap_cache.entry(n.pubkey.clone()).or_insert_with(|| self.zap_address(n.pubkey.clone()).is_some());
                 // kind 6: the original note, looked up by its e tag (fetched from
-                // relays like any target). Content of others' reposts is not trusted
-                // or stored; only when the original cannot be found yet is an
-                // embedded copy (signature checked) used for display.
+                // relays like any target). The repost's own content is never used:
+                // a copied note would stay visible after its author deleted it.
                 let reposted = if n.kind == 6 {
                     let orig = target
                         .as_ref()
                         .and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next())
-                        .or_else(|| {
-                            serde_json::from_str::<serde_json::Value>(&n.content)
-                                .ok()
-                                .and_then(|v| Event::from_json(v.to_string()).ok())
-                                .filter(|ev| ev.verify().is_ok() && ev.kind == Kind::TextNote && Some(ev.id.to_hex()) == target)
-                                .map(|ev| crate::store::FeedNote {
-                                    id: ev.id.to_hex(),
-                                    pubkey: ev.pubkey.to_hex(),
-                                    created_at: ev.created_at.as_secs(),
-                                    kind: 1,
-                                    content: ev.content.clone(),
-                                    tags: ev.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
-                                })
-                        });
+                        // never from the repost's content: a copy would outlive the author's deletion
+                        .filter(|o| !self.is_deleted(&o.id, &o.pubkey));
                     orig.and_then(|o| self.feed_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
                         id: r.id,
                         pubkey: r.pubkey,

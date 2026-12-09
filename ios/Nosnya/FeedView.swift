@@ -480,6 +480,14 @@ struct FeedRowView: View {
             GroupedNotificationView(rows: g, settings: settings)
         } else if r.kind == 6, let o = r.reposted {
             repost(o)
+        } else if r.kind == 6 {
+            // original deleted (NIP-09) or not found yet: never shown from a copy
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.2.squarepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
+                Text("\(r.author) がリポスト").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Text("・元の投稿は削除されたか、見つかりません").font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
+            }
+            .padding(.leading, 26).padding(.vertical, 2)
         } else {
             single
         }
