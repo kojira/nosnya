@@ -47,6 +47,7 @@ struct ChannelView: View {
                     Text(name).font(.headline).lineLimit(1)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) { SignalButton() }
         }
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
@@ -60,7 +61,6 @@ struct ChannelView: View {
     private var composer: some View {
         VStack(spacing: 6) {
             SigningBanner()
-            ClusterChip()
             if let r = replyTo {
                 HStack {
                     Rectangle().fill(Theme.accent).frame(width: 3)

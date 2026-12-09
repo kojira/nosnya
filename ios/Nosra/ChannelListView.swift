@@ -59,9 +59,7 @@ struct ChannelListView: View {
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { ClusterView() } label: { Image(systemName: "point.3.connected.trianglepath.dotted") }
-                }
+                ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
         }
         .onAppear {

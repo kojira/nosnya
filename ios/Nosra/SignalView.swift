@@ -1,0 +1,120 @@
+import SwiftUI
+
+/// Four-bar "signal strength" for relay connections, top right of each tab.
+/// Bars = share of target relays connected. Disconnected bars dim, and while
+/// reconnecting the bars sweep like a phone searching for signal.
+struct SignalButton: View {
+    @EnvironmentObject var model: AppModel
+    @State private var show = false
+    @State private var info: ClusterInfo?
+
+    var body: some View {
+        Button { show = true } label: {
+            SignalBars(level: level, connecting: connecting, ok: (info?.relays.isEmpty == false))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("リレー接続 \(connected)/\(total)")
+        .onAppear { info = model.engine.clusterInfo() }
+        .onChange(of: model.tick) { _, _ in
+            let n = model.engine.clusterInfo()
+            if n != info { info = n }
+        }
+        .sheet(isPresented: $show) {
+            NavigationStack { RelayStatusSheet() }
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var targets: [RelayRow] { (info?.relays ?? []).filter { $0.role == "active" || $0.role == "fallback" } }
+    private var total: Int { targets.count }
+    private var connected: Int { targets.filter { $0.state == "connected" }.count }
+    private var connecting: Bool { targets.contains { $0.state == "connecting" } }
+    /// 0...4 bars
+    private var level: Int {
+        guard total > 0 else { return 0 }
+        if connected == total { return 4 }
+        if connected == 0 { return 0 }
+        return max(1, Int((Double(connected) / Double(total) * 4).rounded(.down)))
+    }
+}
+
+struct SignalBars: View {
+    let level: Int
+    let connecting: Bool
+    let ok: Bool
+    @State private var sweep = 0
+
+    private let timer = Timer.publish(every: 0.35, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2.5) {
+            ForEach(0..<4) { i in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(color(i))
+                    .frame(width: 4, height: CGFloat(6 + i * 4))
+            }
+        }
+        .frame(width: 26, height: 22, alignment: .bottom)
+        .padding(.bottom, 2)
+        .animation(.easeInOut(duration: 0.25), value: level)
+        .animation(.easeInOut(duration: 0.2), value: sweep)
+        .onReceive(timer) { _ in if searching { sweep = (sweep + 1) % 5 } }
+    }
+
+    /// no relay connected yet but trying: animate like searching for signal
+    private var searching: Bool { level == 0 && (connecting || !ok) }
+
+    private func color(_ i: Int) -> Color {
+        if searching { return i < sweep ? Theme.ok.opacity(0.55) : Color.secondary.opacity(0.25) }
+        guard i < level else { return Color.secondary.opacity(0.25) }
+        switch level {
+        case 4: return Theme.ok
+        case 3, 2: return Theme.zap
+        default: return .red
+        }
+    }
+}
+
+/// Which relays we use and whether each one is connected.
+struct RelayStatusSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var info: ClusterInfo?
+
+    var body: some View {
+        List {
+            if let info {
+                Section {
+                    HStack {
+                        Text(info.usingCluster ? "◎ \(info.name)" : "既定のリレー").font(.headline)
+                        Spacer()
+                        let t = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
+                        Text("\(t.filter { $0.state == "connected" }.count)/\(t.count) 接続").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Text(info.status).font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("送受信に使うリレー") {
+                    ForEach(info.relays.filter { $0.role == "active" || $0.role == "fallback" }, id: \.url) { RelayRowView(r: $0) }
+                }
+                let others = info.relays.filter { $0.role != "active" && $0.role != "fallback" }
+                if !others.isEmpty {
+                    Section("待機・対象外") {
+                        ForEach(others, id: \.url) { RelayRowView(r: $0) }
+                    }
+                }
+                let unsent = model.engine.unsentCount()
+                if unsent > 0 {
+                    Section { Label("送信待ち \(unsent) 件（つながったら自動で送ります）", systemImage: "tray.and.arrow.up").font(.footnote) }
+                }
+                Section {
+                    NavigationLink("クラスタの設定") { ClusterView() }
+                }
+            }
+        }
+        .navigationTitle("リレー接続")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+        .onAppear { info = model.engine.clusterInfo() }
+        .onChange(of: model.tick) { _, _ in info = model.engine.clusterInfo() }
+    }
+}

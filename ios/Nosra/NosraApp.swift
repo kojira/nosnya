@@ -54,6 +54,7 @@ struct NotificationsTab: View {
         NavigationStack(path: $path) {
             FeedView(feed: "notifications", composer: false)
                 .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
                 .profileNavigation(path: $path)
         }
     }
@@ -78,6 +79,7 @@ struct TimelineView: View {
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { SignalButton() }
                     ToolbarItem(placement: .principal) {
                         if model.npub == nil {
                             Text("グローバル").font(.headline)

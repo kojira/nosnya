@@ -20,13 +20,24 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         engine = try! Engine(dataDir: dir.path)
         engine.setSendClientTag(on: Settings.shared.sendVia)
+        // UI test hook: -testRelays "wss://a,wss://b" (cluster off)
+        if let r = UserDefaults.standard.string(forKey: "testRelays") {
+            engine.setFallbackRelays(urls: r.split(separator: ",").map(String.init))
+            engine.configureCluster(enabled: false)
+        }
         engine.setObserver(observer: ChangeRelay { [weak self] in
             Task { @MainActor in self?.tick &+= 1 }
         })
+        // UI test hook: -resetLogin YES
+        if UserDefaults.standard.bool(forKey: "resetLogin") {
+            Keychain.delete(); Keychain.delete(account: Keychain.nip46Account)
+        }
         if let nsec = Keychain.load() {
             npub = try? engine.login(secret: nsec)
         } else if let session = Keychain.load(account: Keychain.nip46Account) {
             npub = try? engine.restoreRemote(sessionJson: session)
+        } else if let ro = UserDefaults.standard.string(forKey: "readonlyNpub") {
+            npub = try? engine.loginReadonly(npub: ro)
         }
         engine.start()
     }
@@ -54,6 +65,7 @@ final class AppModel: ObservableObject {
     }
 
     func login(_ secret: String) throws {
+        UserDefaults.standard.removeObject(forKey: "readonlyNpub")
         let n = try engine.login(secret: secret)
         Keychain.delete(account: Keychain.nip46Account)
         Keychain.save(secret.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -61,13 +73,24 @@ final class AppModel: ObservableObject {
     }
 
     func createKey() throws {
+        UserDefaults.standard.removeObject(forKey: "readonlyNpub")
         let nsec = try engine.generateKey()
         Keychain.delete(account: Keychain.nip46Account)
         Keychain.save(nsec)
         npub = try engine.login(secret: nsec)
     }
 
+    /// npub only (no posting).
+    func loginReadonly(_ npub: String) throws {
+        let n = try engine.loginReadonly(npub: npub)
+        Keychain.delete()
+        Keychain.delete(account: Keychain.nip46Account)
+        UserDefaults.standard.set(n, forKey: "readonlyNpub")
+        self.npub = n
+    }
+
     func logout() {
+        UserDefaults.standard.removeObject(forKey: "readonlyNpub")
         engine.cancelNostrconnect()
         engine.logout()
         Keychain.delete()

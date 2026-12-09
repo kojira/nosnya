@@ -4,6 +4,7 @@ struct MeView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var secret = ""
+    @State private var readonly = ""
     @State private var error: String?
     @State private var newNsec: String?
     // UI test hook: -testBunker <uri> opens the NIP-46 screen with it filled in
@@ -15,7 +16,7 @@ struct MeView: View {
                 if let npub = model.npub {
                     Section("アカウント") {
                         Text(npub).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                        LabeledContent("署名", value: model.engine.signerKind() == "remote" ? "署名アプリ（NIP-46）" : "この端末の鍵")
+                        LabeledContent("署名", value: ["remote": "署名アプリ（NIP-46）", "readonly": "見るだけ（npub）"][model.engine.signerKind()] ?? "この端末の鍵")
                         if let n = newNsec {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("秘密鍵（必ず控えてください）").font(.caption.bold()).foregroundStyle(.red)
@@ -35,6 +36,15 @@ struct MeView: View {
                     } footer: {
                         Text("秘密鍵を nosra に渡さずに使えます。nsec.app、Amber、nak bunker などの署名アプリで承認します。")
                     }
+                    Section {
+                        TextField("npub1…", text: $readonly)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .font(.system(.footnote, design: .monospaced))
+                        Button("見るだけで始める") {
+                            do { try model.loginReadonly(readonly); readonly = "" } catch { self.error = "npub を読めませんでした" }
+                        }
+                        .disabled(readonly.isEmpty)
+                    } header: { Text("npub で見るだけ") } footer: { Text("投稿やリアクションはできません。") }
                     Section("nsec でログイン") {
                         SecureField("nsec1…", text: $secret)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -56,6 +66,7 @@ struct MeView: View {
                 }
             }
             .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .navigationTitle("自分")
             .navigationBarTitleDisplayMode(.inline)
         }

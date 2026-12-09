@@ -106,3 +106,29 @@ fn live_reactions_and_segments() {
     println!("total reactions {total_rx}, emoji {emoji}, images {images}");
     assert!(total_rx > 0);
 }
+
+#[test]
+#[ignore]
+fn live_notifications_readonly() {
+    let dir = std::env::temp_dir().join(format!("nosra-nt-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    e.open_feed("notifications".into());
+    std::thread::sleep(Duration::from_secs(12));
+    let rows = e.feed("notifications".into(), 100, None);
+    println!("notifications {} version {}", rows.len(), e.feed_version("notifications".into()));
+    for r in rows.iter().rev().take(10) {
+        println!("  k{} {} target={:?} {}", r.kind, r.author, r.target.as_deref().map(|t| &t[..8]), r.content.chars().take(20).collect::<String>());
+    }
+    assert!(!rows.is_empty());
+    std::thread::sleep(Duration::from_secs(5));
+    let rows = e.feed("notifications".into(), 100, None);
+    let with = rows.iter().filter(|r| r.kind == 7 && r.target_content.is_some()).count();
+    let total = rows.iter().filter(|r| r.kind == 7).count();
+    println!("reactions with target text: {with}/{total} version {}", e.feed_version("notifications".into()));
+    for r in rows.iter().filter(|r| r.kind == 7).take(3) {
+        println!("  target={:?} text={:?}", r.target.as_deref().map(|t| &t[..8]), r.target_content);
+    }
+}

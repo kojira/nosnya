@@ -34,6 +34,8 @@ fn client_of(tags: &[Vec<String>]) -> Option<String> {
 pub enum Signer {
     Local(Keys),
     Remote(Arc<crate::nip46::RemoteSigner>),
+    /// npub only: can read, cannot post
+    ReadOnly(PublicKey),
 }
 
 impl Signer {
@@ -41,6 +43,7 @@ impl Signer {
         match self {
             Signer::Local(k) => k.public_key(),
             Signer::Remote(r) => r.user_pubkey(),
+            Signer::ReadOnly(p) => *p,
         }
     }
 }
@@ -139,6 +142,8 @@ pub struct FeedRow {
     pub target_content: Option<String>,
     /// NIP-89 `client` tag of the event ("via …")
     pub client: Option<String>,
+    /// kind 7 with a custom emoji: its image URL
+    pub emoji_url: Option<String>,
     pub mine: bool,
 }
 
@@ -214,6 +219,7 @@ pub struct Engine {
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
+    asked_notes: Mutex<std::collections::HashSet<String>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
     /// events handed to the remote signer and not yet signed
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
@@ -221,6 +227,8 @@ pub struct Engine {
     send_client_tag: std::sync::atomic::AtomicBool,
     /// relays answered our kind 3 query (so "no list" really means empty)
     contacts_checked: Arc<std::sync::atomic::AtomicBool>,
+    /// bumped when notes / reactions arrive (feeds show target text from them)
+    note_gen: std::sync::atomic::AtomicU64,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -292,11 +300,13 @@ impl Engine {
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
+            asked_notes: Mutex::new(Default::default()),
             pending_connect: Mutex::new(None),
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            note_gen: std::sync::atomic::AtomicU64::new(0),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -307,7 +317,9 @@ impl Engine {
         // nostrdb ingests on its own threads; its subscriptions tell us about new notes
         {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
-            let meta_sub = engine.store.subscribe_kinds(&[0, 7, 41])?;
+            let meta_sub = engine.store.subscribe_kinds(&[0, 41])?;
+            // notes / reactions: only change what rows show, no cache to clear
+            let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
             let weak = Arc::downgrade(&engine);
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -331,7 +343,11 @@ impl Engine {
                         e.chan_meta.lock().unwrap().clear();
                         e.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
-                    if msgs + meta > 0 {
+                    let notes_n = e.store.poll_new(note_sub, 1024);
+                    if notes_n > 0 {
+                        e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    if msgs + meta + notes_n > 0 {
                         dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                 }
@@ -482,6 +498,7 @@ impl Engine {
         match &*self.keys.lock().unwrap() {
             Some(Signer::Local(_)) => "local",
             Some(Signer::Remote(_)) => "remote",
+            Some(Signer::ReadOnly(_)) => "readonly",
             None => "none",
         }
         .into()
@@ -502,6 +519,15 @@ impl Engine {
 
     pub fn npub(&self) -> Option<String> {
         self.keys.lock().unwrap().as_ref().and_then(|k| k.pubkey().to_bech32().ok())
+    }
+
+    /// Read-only login with an npub (or hex). Returns the npub.
+    pub fn login_readonly(&self, npub: String) -> Result<String, NosraError> {
+        let p = PublicKey::parse(npub.trim())?;
+        let n = p.to_bech32()?;
+        *self.keys.lock().unwrap() = Some(Signer::ReadOnly(p));
+        self.subscribe_me();
+        Ok(n)
     }
 
     pub fn logout(&self) {
@@ -664,7 +690,9 @@ impl Engine {
     pub fn feed_version(&self, name: String) -> String {
         let Some(base) = self.feed_filter(&name) else { return String::new() };
         let head = self.store.feed(&base, 50, None).unwrap_or_default();
-        let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
+        // notifications show text of the notes they point at: refresh when notes arrive
+        let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
+            + if name == "notifications" { self.note_gen.load(std::sync::atomic::Ordering::Acquire) * 1_000_003 } else { 0 };
         format!("{}:{}:{g}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
@@ -881,6 +909,31 @@ impl Engine {
 
     fn feed_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
+        // notes that reactions / replies point at, so their text can be shown
+        {
+            let mut want = vec![];
+            let mut asked = self.asked_notes.lock().unwrap();
+            if asked.len() > 20_000 {
+                asked.clear();
+            }
+            for n in &rows {
+                if n.kind == 6 {
+                    continue;
+                }
+                for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
+                    if let Some(id) = t.get(1).filter(|id| id.len() == 64) {
+                        if !asked.contains(id) && self.store.count(&serde_json::json!({"ids": [id]}).to_string(), 1) == 0 {
+                            asked.insert(id.clone());
+                            want.push(id.clone());
+                        }
+                    }
+                }
+            }
+            drop(asked);
+            for chunk in want.chunks(150) {
+                self.pool.request_once("tgt", &[serde_json::json!({"ids": chunk}).to_string()]);
+            }
+        }
         let me = self.my_pubkey();
         rows.into_iter()
             .filter(|n| me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6)
@@ -906,7 +959,9 @@ impl Engine {
                         *label = self.name_of(pubkey);
                     }
                 }
+                let emoji_url = if n.kind == 7 { crate::content::emoji_map(&n.tags).get(n.content.trim_matches(':')).cloned() } else { None };
                 FeedRow {
+                    emoji_url,
                     segments,
                     author: self.name_of(&n.pubkey),
                     picture: self.picture_of(&n.pubkey),
@@ -948,6 +1003,7 @@ impl Engine {
 
     fn sign_and_publish(&self, b: EventBuilder, signer: &Signer) -> Result<Vec<String>, NosraError> {
         match signer {
+            Signer::ReadOnly(_) => Err(NosraError::Msg("閲覧専用のため投稿できません".into())),
             Signer::Local(keys) => {
                 let ev = b.finalize(keys)?;
                 let json = ev.as_json();

@@ -26,7 +26,7 @@ struct FeedView: View {
                 Text("「自分」で鍵を設定すると表示されます").foregroundStyle(.secondary)
                 Spacer()
             } else {
-                FeedList(rows: rows, settings: settings, olderState: olderState, followsLatest: atLatest,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest,
                          onReply: { replyTo = $0 }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
             }
@@ -46,7 +46,6 @@ struct FeedView: View {
     private var composerBar: some View {
         VStack(spacing: 6) {
             SigningBanner()
-            ClusterChip()
             if let r = replyTo {
                 HStack {
                     Rectangle().fill(Theme.accent).frame(width: 3)
@@ -94,6 +93,8 @@ struct FeedView: View {
     private func reload() {
         let v = model.engine.feedVersion(name: feed)
         guard v != version else { return }
+        // last part of the version is the meta/note generation: re-read visible rows when it changes
+        let metaChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
         if rows.isEmpty {
             rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
@@ -106,7 +107,16 @@ struct FeedView: View {
             if next.count > Self.window { next.removeFirst(next.count - Self.window); olderState = .idle }
             rows = next
         }
+        if metaChanged { rows = refreshed(rows) }
         if olderState == .fetching { olderState = .idle; loadOlder() }
+    }
+
+    /// Re-read the rows on screen (names, pictures, target text that arrived later).
+    private func refreshed(_ list: [FeedRow]) -> [FeedRow] {
+        guard let first = list.first else { return list }
+        let fresh = model.engine.feedAfter(name: feed, after: first.createdAt > 0 ? first.createdAt - 1 : 0, limit: UInt32(list.count + 50))
+        let byId = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return list.map { byId[$0.id] ?? $0 }
     }
 
     private func loadOlder() {
@@ -319,6 +329,14 @@ struct FeedRowView: View {
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
+        if let g = NotificationGroup.members[r.id] {
+            GroupedNotificationView(rows: g, settings: settings)
+        } else {
+            single
+        }
+    }
+
+    private var single: some View {
         HStack(alignment: .top, spacing: 10) {
             RemoteImage(url: r.picture, size: 40) {
                 Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
@@ -328,7 +346,9 @@ struct FeedRowView: View {
             .onTapGesture { openProfile(r.pubkey) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    if let badge { Text(badge).font(.system(size: 13)) }
+                    if r.kind == 7, let u = r.emojiUrl {
+                        RemoteImage(url: u, size: 18) { Text(r.content).font(.caption2) }
+                    } else if let badge { Text(badge).font(.system(size: 13)) }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -374,6 +394,137 @@ struct FeedRowView: View {
         case 42: return "チャンネルで"
         case 9735: return "Zap"
         default: return r.target != nil ? "返信" : nil
+        }
+    }
+}
+
+/// Damus-style grouping: consecutive reactions / reposts / zaps on the same
+/// note become one row ("A と B があなたの投稿にリアクションしました").
+enum NotificationGroup {
+    /// group key (first row id) -> rows in the group, newest last
+    @MainActor static var members: [String: [FeedRow]] = [:]
+
+    private static func groupable(_ r: FeedRow) -> Bool { [6, 7, 9735].contains(r.kind) && r.target != nil }
+
+    /// Returns one row per group. Reactions / reposts / zaps to the same note are
+    /// merged within a run of such notifications (a reply or mention ends the run),
+    /// like Damus. The group row takes the position of its newest event and is
+    /// keyed by its first id so the cell stays stable as the group grows.
+    @MainActor static func group(_ rows: [FeedRow]) -> [FeedRow] {
+        var out: [FeedRow] = []
+        var groups: [String: [FeedRow]] = [:]
+        var run: [String: [FeedRow]] = [:]      // "kind:target" -> rows in this run
+        var order: [String] = []                 // keys in order of their newest row
+        func flush() {
+            for k in order {
+                let g = run[k]!
+                var head = g.last!
+                head.id = g.first!.id
+                // the row must differ whenever any member changes, so the cell is reconfigured
+                let sig = g.map { "\($0.author)|\($0.picture ?? "")|\($0.emojiUrl ?? "")" }.joined().hashValue
+                head.content = "\(head.content)\u{1F}\(g.count)\u{1F}\(sig)"
+                groups[head.id] = g
+                out.append(head)
+            }
+            run = [:]
+            order = []
+        }
+        for r in rows {
+            if groupable(r) {
+                let k = "\(r.kind):\(r.target!)"
+                run[k, default: []].append(r)
+                order.removeAll { $0 == k }
+                order.append(k)
+            } else {
+                flush()
+                out.append(r)
+            }
+        }
+        flush()
+        members = groups
+        return out
+    }
+}
+
+struct GroupedNotificationView: View {
+    let rows: [FeedRow]
+    let settings: Settings
+    @Environment(\.openProfile) private var openProfile
+
+    var body: some View {
+        let people = uniquePeople
+        let last = rows.last!
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: last.kind == 6 ? "arrow.2.squarepath" : (last.kind == 9735 ? "bolt.fill" : "heart.fill"))
+                .font(.system(size: 20)).foregroundStyle(last.kind == 9735 ? Theme.zap : (last.kind == 6 ? Theme.ok : Color.pink))
+                .frame(width: 40)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: -6) {
+                    ForEach(people.prefix(8), id: \.pubkey) { p in
+                        RemoteImage(url: p.picture, size: 30) {
+                            Theme.color(for: p.pubkey).overlay(Text(String(p.author.prefix(1))).font(.system(size: 12, weight: .bold)).foregroundStyle(.white))
+                        }
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                        .onTapGesture { openProfile(p.pubkey) }
+                    }
+                    if people.count > 8 {
+                        Text("+\(people.count - 8)").font(.caption2.bold()).padding(.leading, 10).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(TimeFormat.string(last.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(sentence(people, last)).font(.system(size: settings.bodySize - 1))
+                if !reactionCounts.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(reactionCounts, id: \.0) { c in
+                            HStack(spacing: 2) {
+                                if let u = c.1 {
+                                    RemoteImage(url: u, size: settings.bodySize + 4) { Text(c.0).font(.caption2) }
+                                } else {
+                                    Text(c.0).font(.system(size: settings.bodySize))
+                                }
+                                if c.2 > 1 { Text("×\(c.2)").font(.system(size: settings.bodySize - 3)).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                }
+                if let t = rows.compactMap(\.targetContent).last, !t.isEmpty {
+                    Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var uniquePeople: [FeedRow] {
+        var seen = Set<String>()
+        return rows.reversed().filter { seen.insert($0.pubkey).inserted }
+    }
+
+    /// (display text, custom emoji url, count) per distinct reaction
+    private var reactionCounts: [(String, String?, Int)] {
+        guard rows.last?.kind == 7 else { return [] }
+        var counts: [(String, String?, Int)] = []
+        for r in rows {
+            let e = r.content == "+" || r.content.isEmpty ? "❤️" : r.content
+            if let i = counts.firstIndex(where: { $0.0 == e }) { counts[i].2 += 1 } else { counts.append((e, r.emojiUrl, 1)) }
+        }
+        return counts
+    }
+
+    private func sentence(_ people: [FeedRow], _ last: FeedRow) -> String {
+        let names = people.map(\.author)
+        let who: String
+        switch names.count {
+        case 1: who = names[0]
+        case 2: who = "\(names[0]) と \(names[1])"
+        default: who = "\(names[0])、\(names[1]) ほか \(names.count - 2) 人"
+        }
+        switch last.kind {
+        case 6: return "\(who)があなたの投稿をリポストしました"
+        case 9735: return "\(who)があなたの投稿に Zap しました"
+        default: return "\(who)があなたの投稿にリアクションしました"
         }
     }
 }
