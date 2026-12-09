@@ -87,7 +87,7 @@ struct MeView: View {
             .profileNavigation(path: $path)
             .sheet(isPresented: $editingProfile) { ProfileEditView() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
-            .navigationTitle("自分")
+            .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
