@@ -81,7 +81,11 @@ pub struct RelayPool {
     next_query: std::sync::atomic::AtomicU64,
     /// our events not yet accepted (OK true) by any relay: id -> EVENT message
     outbox: Outbox,
+    accepted: Accepted,
 }
+
+/// Our event id -> relays that accepted it (bounded).
+pub type Accepted = Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>;
 
 /// Events waiting for an OK from at least one relay; resent on (re)connect.
 pub type Outbox = Arc<Mutex<BTreeMap<String, OutEntry>>>;
@@ -110,6 +114,7 @@ impl RelayPool {
             pending: Arc::new(Mutex::new(BTreeMap::new())),
             next_query: std::sync::atomic::AtomicU64::new(1),
             outbox: Arc::new(Mutex::new(BTreeMap::new())),
+            accepted: Arc::new(Mutex::new(Default::default())),
         }
     }
 
@@ -135,7 +140,7 @@ impl RelayPool {
                 backoff_until: None,
                 last_error: None,
             }));
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone(), self.outbox.clone()));
+            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone(), self.outbox.clone(), self.accepted.clone()));
             relays.insert(url.clone(), Handle { tx, status });
         }
         drop(relays);
@@ -236,6 +241,11 @@ impl RelayPool {
         self.outbox.lock().unwrap().values().filter(|e| !e.accepted_somewhere).count()
     }
 
+    /// Relays that answered OK (accepted / duplicate) for one of our events.
+    pub fn accepted_by(&self, id: &str) -> Vec<String> {
+        self.accepted.lock().unwrap().get(id).cloned().unwrap_or_default()
+    }
+
     /// Number of (event, relay) deliveries still pending, e.g. for relays that are down.
     pub fn pending_deliveries(&self) -> usize {
         self.outbox.lock().unwrap().values().map(|e| e.missing.len()).sum()
@@ -286,6 +296,7 @@ async fn run_relay(
     on_change: Arc<dyn Fn() + Send + Sync>,
     pending: Pending,
     outbox: Outbox,
+    accepted: Accepted,
 ) {
     let mut backoff = Duration::from_secs(1);
     let mut failures: u32 = 0;
@@ -336,7 +347,7 @@ async fn run_relay(
                             Some(Cmd::Wake) => {}
                         },
                         msg = r.next() => match msg {
-                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &url, &store, &status, &pending, &outbox); on_change(); }
+                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &url, &store, &status, &pending, &outbox, &accepted); on_change(); }
                             Some(Ok(Message::Close(_))) | None => break,
                             Some(Ok(_)) => {}
                             Some(Err(e)) => {
@@ -406,9 +417,9 @@ fn created_at_of(text: &str) -> Option<u64> {
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
 }
 
-fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox) {
+fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox, accepted_by: &Accepted) {
     if text.starts_with("[\"EVENT\"") {
-        let _ = store.ingest_relay_message(text);
+        let _ = store.ingest_from(text, url);
         if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
             if let Some(tx) = pending.lock().unwrap().get(&id) {
                 if let Some(t) = created_at_of(text) {
@@ -429,6 +440,16 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
             let reason = a.get(3).and_then(|v| v.as_str()).unwrap_or("");
             let id = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
             // accepted, or a duplicate the relay already has: done
+            if accepted || reason.starts_with("duplicate:") {
+                let mut a = accepted_by.lock().unwrap();
+                if a.len() > 5000 {
+                    a.clear();
+                }
+                let v = a.entry(id.to_string()).or_default();
+                if !v.iter().any(|x| x == url) {
+                    v.push(url.to_string());
+                }
+            }
             let mut ob = outbox.lock().unwrap();
             if accepted || reason.starts_with("duplicate:") || reason.starts_with("invalid:") || reason.starts_with("pow:") || reason.starts_with("blocked:") {
                 // delivered (or this relay will never take it): done for this relay

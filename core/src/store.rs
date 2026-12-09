@@ -59,6 +59,26 @@ impl Store {
         Ok(self.ndb.process_event(json)?)
     }
 
+    /// Ingest a relay message and record which relay it came from (nostrdb keeps
+    /// every relay an event was seen on, also for duplicates).
+    pub fn ingest_from(&self, json: &str, relay: &str) -> Result<(), StoreError> {
+        Ok(self.ndb.process_event_with(json, nostrdb::IngestMetadata::new().client(false).relay(relay))?)
+    }
+
+    /// Relays this event was received from, in the order first seen.
+    pub fn seen_on(&self, id: &str) -> Vec<String> {
+        let Some(id): Option<[u8; 32]> = hex::decode(id).ok().and_then(|v| v.try_into().ok()) else { return vec![] };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
+        let Ok(n) = self.ndb.get_note_by_id(&txn, &id) else { return vec![] };
+        let mut out: Vec<String> = vec![];
+        for r in n.relays(&txn) {
+            if !r.is_empty() && !out.iter().any(|x| x == r) {
+                out.push(r.to_string());
+            }
+        }
+        out
+    }
+
     /// Ingest an event we created ourselves (`["EVENT", {...}]`).
     pub fn ingest_own_event(&self, event_json: &str) -> Result<(), StoreError> {
         Ok(self.ndb.process_client_event(&format!("[\"EVENT\",{event_json}]"))?)
