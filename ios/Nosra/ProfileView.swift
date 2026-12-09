@@ -44,7 +44,7 @@ struct ProfileView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let p { header(p) }
-            FeedView(feed: "user:\(pubkey)", composer: false)
+            FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1)
         }
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)

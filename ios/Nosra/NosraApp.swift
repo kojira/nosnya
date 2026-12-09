@@ -22,9 +22,24 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     // UI test hook: -startTab N
     @State private var tab = UserDefaults.standard.integer(forKey: "startTab")
+    // UI test hook: -testReselect N re-taps the current tab N times, 4 s apart
+    @State private var reselectsLeft = UserDefaults.standard.integer(forKey: "testReselect")
 
     var body: some View {
-        TabView(selection: $tab) {
+        tabs.task {
+            while reselectsLeft > 0 {
+                try? await Task.sleep(for: .seconds(4))
+                reselectsLeft -= 1
+                model.tabReselected.send(tab)
+            }
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: Binding(get: { tab }, set: { new in
+            if new == tab { model.tabReselected.send(new) }
+            tab = new
+        })) {
             ChannelListView()
                 .tabItem { Label("チャット", systemImage: "bubble.left") }.tag(0)
             TimelineView()
@@ -56,7 +71,7 @@ struct NotificationsTab: View {
     @State private var path = NavigationPath()
     var body: some View {
         NavigationStack(path: $path) {
-            FeedView(feed: "notifications", composer: false)
+            FeedView(feed: "notifications", composer: false, tabTag: 2)
                 .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
                 .profileNavigation(path: $path)
@@ -71,7 +86,7 @@ struct TimelineView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            FeedView(feed: model.npub == nil ? "global" : feed, composer: true)
+            FeedView(feed: model.npub == nil ? "global" : feed, composer: true, tabTag: 1)
                 .id(model.npub == nil ? "global" : feed)
                 .profileNavigation(path: $path)
                 .onAppear {

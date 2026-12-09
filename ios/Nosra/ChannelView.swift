@@ -254,6 +254,7 @@ struct MessageList: UIViewRepresentable {
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.keyboardDismissMode = .interactive
+        cv.scrollsToTop = false
         cv.delegate = context.coordinator
         cv.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(cv)

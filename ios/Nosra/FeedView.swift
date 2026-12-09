@@ -6,6 +6,8 @@ import UIKit
 struct FeedView: View {
     let feed: String          // "home" | "global" | "notifications"
     let composer: Bool
+    /// tab this feed is the root of (re-tapping the tab acts on it); -1 = none
+    var tabTag = -1
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var rows: [FeedRow] = []
@@ -16,6 +18,14 @@ struct FeedView: View {
     @State private var replyTo: FeedRow?
     @StateObject private var tray = AttachmentTray()
     @State private var error: String?
+    /// bumped to make the list scroll to its bottom (latest / end of a jump)
+    @State private var scrollToken = 0
+    /// time-travel: showing notes up to this time (nil = following latest)
+    @State private var travelUntil: UInt64?
+    /// waiting for relays to fill the travel point
+    @State private var travelFetching = false
+    /// after posting: scroll to our note when it shows up
+    @State private var awaitingMine = false
 
     static let window = 600
     static let pageSize: UInt32 = 100
@@ -27,9 +37,23 @@ struct FeedView: View {
                 Text("「自分」で鍵を設定すると表示されます").foregroundStyle(.secondary)
                 Spacer()
             } else {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest,
+                ZStack(alignment: .top) {
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
                          onReply: { replyTo = $0 }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
+                    if let t = travelUntil, !atLatest {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text("\(TimeFormat.absolute(t, settings: settings)) ごろ").monospacedDigit()
+                            if travelFetching { ProgressView().controlSize(.mini) }
+                        }
+                        .font(.footnote.bold())
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.thinMaterial))
+                        .padding(.top, 6)
+                        .onTapGesture { jumpToLatest() }
+                    }
+                }
             }
             if composer && settings.chatComposer { composerBar }
         }
@@ -41,6 +65,10 @@ struct FeedView: View {
             reload()
         }
         .onDisappear { model.engine.closeFeed(name: feed) }
+        .onReceive(model.tabReselected) { t in
+            guard t == tabTag else { return }
+            if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
+        }
         .onChange(of: model.tick) { _, _ in reload() }
         .onChange(of: model.npub) { _, _ in rows = []; version = ""; model.engine.openFeed(name: feed); reload() }
     }
@@ -88,6 +116,8 @@ struct FeedView: View {
             text = ""; replyTo = nil; tray.clear()
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
             jumpToLatest()
+            // our note is stored asynchronously (or after the signer approves): follow it in
+            awaitingMine = true
         } catch { self.error = "\(error)" }
     }
 
@@ -111,8 +141,13 @@ struct FeedView: View {
             var next = rows + add
             if next.count > Self.window { next.removeFirst(next.count - Self.window); olderState = .idle }
             rows = next
+            if awaitingMine, add.contains(where: { $0.mine }) {
+                awaitingMine = false
+                scrollToken &+= 1
+            }
         }
         if metaChanged { rows = refreshed(rows) }
+        if let t = travelUntil, travelFetching { showTravel(t) }
         if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
@@ -147,7 +182,8 @@ struct FeedView: View {
     }
 
     private func loadNewer() {
-        guard !atLatest, let last = rows.last else { return }
+        // while time-travelling, the page ends at the travel point: no auto paging forward
+        guard !atLatest, travelUntil == nil, let last = rows.last else { return }
         let newer = model.engine.feedAfter(name: feed, after: last.createdAt, limit: Self.pageSize)
         let same = model.engine.feedAfter(name: feed, after: last.createdAt - 1, limit: 200).filter { $0.createdAt == last.createdAt }
         var seen = Set(rows.map(\.id))
@@ -161,7 +197,38 @@ struct FeedView: View {
     private func jumpToLatest() {
         atLatest = true
         olderState = .idle
+        travelUntil = nil
+        travelFetching = false
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
+        scrollToken &+= 1
+    }
+
+    /// Go back by the configured period from what is shown now.
+    private func travelBack() {
+        let now = UInt64(Date().timeIntervalSince1970)
+        let base = travelUntil ?? now
+        let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
+        let t = base > step ? base - step : 0
+        travelUntil = t
+        showTravel(t)
+        // relays may have more around that time than the cache
+        if rows.count < Int(Self.pageSize) || (rows.last?.createdAt ?? 0) + step < t {
+            travelFetching = model.engine.loadOlderFeed(name: feed, before: t + 1)
+            if travelFetching {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 11) { travelFetching = false }
+            }
+        }
+    }
+
+    /// Show the page that ends at `t` (inclusive), scrolled to its bottom.
+    private func showTravel(_ t: UInt64) {
+        let page = model.engine.feed(name: feed, limit: Self.pageSize, before: t + 1)
+        if page.map(\.id) != rows.map(\.id) {
+            rows = page
+            scrollToken &+= 1
+        }
+        atLatest = false
+        olderState = .idle
     }
 }
 
@@ -172,6 +239,7 @@ struct FeedList: UIViewRepresentable {
     let settings: Settings
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
+    var scrollToken = 0
     let onReply: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
@@ -188,6 +256,8 @@ struct FeedList: UIViewRepresentable {
         cfg.headerMode = .supplementary
         let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
         cv.keyboardDismissMode = .interactive
+        // the system "scroll to top" would page older history in again and again
+        cv.scrollsToTop = false
         cv.delegate = context.coordinator
         cv.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(cv)
@@ -250,9 +320,16 @@ struct FeedList: UIViewRepresentable {
         let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let ids = rows.map(\.id).reduce(into: [String]()) { acc, id in if acc.last != id && !acc.contains(id) { acc.append(id) } }
         let changed = ids.filter { co.byId[$0].map { $0 != byId[$0.id] } ?? false }
+        let forceBottom = co.scrollToken != scrollToken
+        co.scrollToken = scrollToken
+        if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changed.isEmpty {
+            if !ids.isEmpty { cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true) }
+            co.updateJump()
+            return
+        }
         guard ids != co.ids || co.fontStep != settings.fontStep || !changed.isEmpty else { return }
         let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
-        let first = co.ids.isEmpty
+        let first = co.ids.isEmpty || forceBottom
         let relayout = co.fontStep != settings.fontStep
         let anchor: (id: String, offset: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
@@ -284,6 +361,7 @@ struct FeedList: UIViewRepresentable {
         var dataSource: UICollectionViewDiffableDataSource<Int, String>?
         var byId: [String: FeedRow] = [:]
         var ids: [String] = []
+        var scrollToken = 0
         var fontStep = -1
         var settings: Settings?
         var olderState: ChannelView.OlderState = .idle

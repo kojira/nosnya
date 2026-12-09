@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -15,6 +16,8 @@ final class AppModel: ObservableObject {
     static private(set) weak var shared: AppModel?
     let engine: Engine
     @Published var tick = 0
+    /// a tab's button was tapped while that tab was already selected
+    let tabReselected = PassthroughSubject<Int, Never>()
     @Published var npub: String?
     let settings = Settings.shared
 
@@ -123,6 +126,10 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// tapping the timeline tab again: 0 = jump to latest, 1 = go back in time
+    @AppStorage("tabReselect") var tabReselect = 0
+    /// how far one "go back" step goes, in minutes
+    @AppStorage("timeTravelMinutes") var timeTravelMinutes = 60
 
     static let sizes: [CGFloat] = [13, 14, 15, 17, 20]
     var bodySize: CGFloat { Self.sizes[max(0, min(4, fontStep))] }

@@ -91,6 +91,23 @@ struct DisplaySettingsView: View {
             Section("プレビュー") {
                 MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosra", mine: false), showHeader: true, settings: settings)
             }
+            Section {
+                Picker("", selection: $settings.tabReselect) {
+                    Text("最新に戻る").tag(0)
+                    Text("過去に遡る").tag(1)
+                }
+                .pickerStyle(.inline).labelsHidden()
+                if settings.tabReselect == 1 {
+                    Picker("1 回で遡る時間", selection: $settings.timeTravelMinutes) {
+                        Text("15 分").tag(15); Text("1 時間").tag(60); Text("3 時間").tag(180)
+                        Text("6 時間").tag(360); Text("12 時間").tag(720); Text("1 日").tag(1440)
+                    }
+                }
+            } header: {
+                Text("タイムラインのボタンをもう一度押したとき")
+            } footer: {
+                Text("「過去に遡る」では、押すたびに設定した時間ずつ前の投稿を表示します。上に出る時刻か「↓ 最新へ」で最新に戻ります。")
+            }
             Section("投稿のしかた") {
                 Picker("", selection: $settings.chatComposer) {
                     Text("下の入力欄から（チャット式）").tag(true)
