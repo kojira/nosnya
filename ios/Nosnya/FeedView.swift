@@ -521,6 +521,7 @@ struct FeedRowView: View {
                     RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        RepostButton(noteId: o.id, author: o.author, preview: plain(o.segments))
                         ReactionButtons(noteId: o.id, author: o.pubkey)
                         if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
                     }
@@ -568,6 +569,7 @@ struct FeedRowView: View {
                 if r.kind == 1 {
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        RepostButton(noteId: r.id, author: r.author, preview: r.content)
                         ReactionButtons(noteId: r.id, author: r.pubkey)
                         if !r.mine && r.zappable { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
                     }
@@ -576,6 +578,16 @@ struct FeedRowView: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+
+    private func plain(_ segs: [Segment]) -> String {
+        segs.map { s -> String in
+            switch s {
+            case .text(let t): return t
+            case .link(let u), .image(let u): return u
+            default: return ""
+            }
+        }.joined()
     }
 
     /// Line icons in the same style as the reply / like buttons.

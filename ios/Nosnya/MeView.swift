@@ -110,7 +110,17 @@ struct DisplaySettingsView: View {
                 Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
             }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false), showHeader: true, settings: settings)
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
+            }
+            Section {
+                Picker("", selection: $settings.chatBubbles) {
+                    Text("タイムラインと同じ").tag(false)
+                    Text("吹き出し").tag(true)
+                }.pickerStyle(.inline).labelsHidden()
+            } header: {
+                Text("チャンネルの表示")
+            } footer: {
+                Text("「タイムラインと同じ」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しかスワイプで操作します。")
             }
             Section {
                 Picker("", selection: $settings.tabReselect) {

@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
     @Published var showRelaySheet = false
     /// zap sheet, hosted at the app root
     @Published var zapTarget: ZapTarget?
+    @Published var quoteTarget: QuoteTarget?
     let settings = Settings.shared
 
     init() {
@@ -159,6 +160,10 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// quote: tag the original author (p) so it reaches them; remembered
+    @AppStorage("quoteNotify") var quoteNotify = true
+    /// chat: speech bubbles (LINE-like) instead of the timeline look
+    @AppStorage("chatBubbles") var chatBubbles = false
     /// wallet app for zap invoices when NWC is not connected ("ask", "system" or a WalletApp id)
     @AppStorage("zapWallet") var zapWallet = "ask"
     @AppStorage("zapDefaultSats") var zapDefaultSats = 100

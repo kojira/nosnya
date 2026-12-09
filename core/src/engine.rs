@@ -92,6 +92,8 @@ pub struct Message42 {
     /// NIP-89 `client` tag of the event ("via …")
     pub client: Option<String>,
     pub mine: bool,
+    /// the author has a lightning address: show the zap button
+    pub zappable: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -1569,6 +1571,42 @@ impl Engine {
 
     /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
     /// and its image URL (NIP-30 `emoji` tag).
+    /// NIP-18 repost (kind 6) of a kind 1 note: the original JSON in content, e and p tags.
+    pub fn repost(&self, note_id: String) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
+        let raw = self.store.event_json(&note_id).and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()).map(|v| v.to_string()).unwrap_or_default();
+        let relay = self.pool.urls().into_iter().next().unwrap_or_default();
+        let mut tags = vec![Tag::parse(["e", note_id.as_str(), relay.as_str()])?, Tag::parse(["p", orig.pubkey.as_str()])?];
+        // NIP-18: other kinds are a generic repost (kind 16) with a k tag
+        let kind = if orig.kind == 1 {
+            Kind::Repost
+        } else {
+            tags.push(Tag::parse(["k", orig.kind.to_string().as_str()])?);
+            Kind::GenericRepost
+        };
+        self.finish(EventBuilder::new(kind, raw), tags, &keys)
+    }
+
+    /// Quote a note (NIP-18): kind 1 with `nostr:nevent…` at the end and a `q` tag.
+    /// `notify`: also tag the original author (p), so it reaches their notifications.
+    pub fn quote_note(&self, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
+        let id = EventId::from_hex(&note_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let author = PublicKey::from_hex(&orig.pubkey).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let relays: Vec<RelayUrl> = self.pool.urls().into_iter().take(2).filter_map(|u| RelayUrl::parse(&u).ok()).collect();
+        let nevent = Nip19Event::new(id).author(author).relays(relays).to_bech32().map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let text = content.trim_end();
+        let body = if text.is_empty() { format!("nostr:{nevent}") } else { format!("{text}\n\nnostr:{nevent}") };
+        let mut tags = vec![Tag::parse(["q", note_id.as_str(), "", orig.pubkey.as_str()])?];
+        if notify {
+            tags.push(Tag::parse(["p", orig.pubkey.as_str()])?);
+        }
+        tags.extend(self.imeta_tags(&body));
+        self.finish(EventBuilder::new(Kind::TextNote, body), tags, &keys)
+    }
+
     pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let kind = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.kind).unwrap_or(1);
@@ -2511,8 +2549,10 @@ impl Engine {
                 }
             }
         }
+        let mut zap_cache: HashMap<String, bool> = HashMap::new();
         rows.into_iter()
             .map(|m| {
+                let zappable = *zap_cache.entry(m.pubkey.clone()).or_insert_with(|| self.zap_address(m.pubkey.clone()).is_some());
                 let mut segments = crate::content::parse(&m.content, &m.tags);
                 for s in segments.iter_mut() {
                     if let crate::content::Segment::Mention { pubkey, label } = s {
@@ -2526,6 +2566,7 @@ impl Engine {
                 let mut reactions = by_target.remove(&m.id).unwrap_or_default();
                 reactions.sort_by(|a, b| b.count.cmp(&a.count));
                 Message42 {
+                    zappable,
                     author: self.name_of(&m.pubkey),
                     picture: self.picture_of(&m.pubkey),
                     mine: me.as_deref() == Some(m.pubkey.as_str()),

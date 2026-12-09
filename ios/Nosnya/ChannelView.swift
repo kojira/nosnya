@@ -368,14 +368,14 @@ struct MessageList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in
             guard let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
+                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
             }
-            .margins(.vertical, c.showHeader ? 5 : 1)
+            .margins(.vertical, (co.settings?.chatBubbles ?? false) ? (c.showHeader ? 5 : 1) : (c.showHeader ? 8 : 2))
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { cell, _, _ in
@@ -454,15 +454,16 @@ struct MessageList: UIViewRepresentable {
         let changedRows = ids.filter { id in co.rows[id].map { $0.message != rows[id]!.message || $0.showHeader != rows[id]!.showHeader } ?? false }
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
-        if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changedRows.isEmpty {
+        if forceBottom && ids == co.ids && co.fontStep == settings.fontStep * 2 + (settings.chatBubbles ? 1 : 0) && changedRows.isEmpty {
             if !ids.isEmpty { cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true) }
             co.updateJump()
             return
         }
-        guard ids != co.ids || co.fontStep != settings.fontStep || !changedRows.isEmpty else { return }
+        let style = settings.fontStep * 2 + (settings.chatBubbles ? 1 : 0)
+        guard ids != co.ids || co.fontStep != style || !changedRows.isEmpty else { return }
         let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
         let first = co.ids.isEmpty || forceBottom
-        let changedLayout = co.fontStep != settings.fontStep
+        let changedLayout = co.fontStep != style
         // anchor: keep the first visible message at the same screen position
         let anchor: (id: String, offset: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count,
@@ -472,7 +473,7 @@ struct MessageList: UIViewRepresentable {
         let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
         co.rows = rows
         co.ids = ids
-        co.fontStep = settings.fontStep
+        co.fontStep = style
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0])
         snap.appendItems(ids)
@@ -581,10 +582,66 @@ struct MessageRow: View {
     let m: Message42
     let showHeader: Bool
     let settings: Settings
+    var onReply: () -> Void = {}
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
-        VStack(alignment: m.mine ? .trailing : .leading, spacing: 3) { bubble }
+        if settings.chatBubbles {
+            VStack(alignment: m.mine ? .trailing : .leading, spacing: 3) { bubble }
+        } else {
+            post
+        }
+    }
+
+    /// Same look as a timeline post: icon, name, time, text, reactions, actions.
+    @ViewBuilder private var post: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if showHeader {
+                RemoteImage(url: m.picture, size: 40) {
+                    Theme.color(for: m.pubkey).overlay(Text(String(m.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
+                }
+                .clipShape(Circle())
+                .contentShape(Circle())
+                .onTapGesture { openProfile(m.pubkey) }
+            } else {
+                Color.clear.frame(width: 40, height: 1)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if showHeader {
+                    HStack(spacing: 6) {
+                        Text(m.author).font(.system(size: settings.bodySize - 1, weight: .bold)).foregroundStyle(Theme.color(for: m.pubkey)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    if settings.showVia, let c = m.client {
+                        Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+                if let r = m.replyPreview {
+                    HStack(spacing: 6) {
+                        Rectangle().fill(Theme.accent).frame(width: 3)
+                        Text(r).font(.system(size: settings.bodySize - 3)).lineLimit(2).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                RichContent(segments: m.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                if !m.reactions.isEmpty {
+                    ReactionBar(reactions: m.reactions, alignTrailing: false, noteId: m.id, author: m.pubkey)
+                }
+                HStack(spacing: 28) {
+                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    RepostButton(noteId: m.id, author: m.author, preview: m.content)
+                    ReactionButtons(noteId: m.id, author: m.pubkey, reacted: m.reactions.contains { $0.mine })
+                    if !m.mine && m.zappable { ZapButton(pubkey: m.pubkey, noteId: m.id, name: m.author) }
+                    if !showHeader {
+                        Spacer()
+                        Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 1)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var bubble: some View {
