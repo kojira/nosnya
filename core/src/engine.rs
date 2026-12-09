@@ -1073,6 +1073,18 @@ impl Engine {
         format!("{}:{}:{g}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
+    /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
+    pub fn unread_notifications(&self, since: u64) -> u32 {
+        let (Some(base), Some(me)) = (self.feed_filter("notifications"), self.my_pubkey()) else { return 0 };
+        let now = Timestamp::now().as_secs();
+        self.store
+            .feed_after(&base, since, 100, now + 60)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| n.pubkey != me)
+            .count() as u32
+    }
+
     /// Subscribe a feed on the relays (live) and fetch its recent history.
     pub fn open_feed(&self, name: String) {
         if let Some(mut f) = self.feed_filter(&name) {
