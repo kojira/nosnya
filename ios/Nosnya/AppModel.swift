@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
         AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
+        engine.configureCluster(enabled: Settings.shared.useCluster)
         // UI test hook: -testDefaultEmoji 🍣
         if let e = UserDefaults.standard.string(forKey: "testDefaultEmoji") { Settings.shared.defaultReaction = ReactionChoice(content: e) }
         // UI test hook: -testClusterOff YES
@@ -156,6 +157,8 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// relay cluster on/off (kept across launches)
+    @AppStorage("useCluster") var useCluster = true
     /// show adult (nsfw-labelled) channels in lists and categories
     @AppStorage("showAdultChannels") var showAdultChannels = false
     /// tapping the timeline tab again: 0 = jump to latest, 1 = go back in time
