@@ -53,6 +53,7 @@ struct EmojiPicker: View {
     @State private var custom: [CustomEmoji] = []
     /// recently used, standard and custom mixed, most recent first
     @State private var recent: [ReactionChoice] = []
+    @State private var standardHits: [String] = []
     @State private var query = ""
 
     /// a short "よく使う" row on top, then every standard emoji by category
@@ -73,8 +74,10 @@ struct EmojiPicker: View {
                             section("よく使う", Self.frequent.map { ReactionChoice(content: $0) }).id("frequent")
                             // standard emoji first, custom emoji below
                             ForEach(EmojiCatalog.groups, id: \.0) { g in
-                                section(g.0, g.1.map { ReactionChoice(content: $0) }).id(g.0)
+                                section(g.0, g.1.map { ReactionChoice(content: $0.0) }).id(g.0)
                             }
+                        } else if !standardHits.isEmpty {
+                            section("絵文字", standardHits.map { ReactionChoice(content: $0) })
                         }
                         if !filteredCustom.isEmpty {
                             ForEach(customGroups, id: \.0) { g in
@@ -82,7 +85,7 @@ struct EmojiPicker: View {
                             }
                             .id("custom")
                         }
-                        if !query.isEmpty, filteredCustom.isEmpty {
+                        if !query.isEmpty, filteredCustom.isEmpty, standardHits.isEmpty {
                             Text("見つかりません").foregroundStyle(.secondary).font(.footnote)
                         }
                         if custom.isEmpty, query.isEmpty {
@@ -94,13 +97,16 @@ struct EmojiPicker: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "カスタム絵文字を検索")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "絵文字を検索（ねこ、cat、:shortcode など）")
+        .onChange(of: query) { _, q in standardHits = EmojiCatalog.search(q.trimmingCharacters(in: CharacterSet(charactersIn: ": ")))
+        }
         .navigationTitle("リアクション")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
         .onAppear {
             custom = model.engine.myEmojis()
             recent = settings.recentReactions
+            if let q = UserDefaults.standard.string(forKey: "testEmojiQuery") { query = q }  // UI test hook
         }
         .onChange(of: model.tick) { _, _ in
             let n = model.engine.myEmojis()
@@ -129,7 +135,8 @@ struct EmojiPicker: View {
     }
 
     private var filteredCustom: [CustomEmoji] {
-        query.isEmpty ? custom : custom.filter { $0.shortcode.localizedCaseInsensitiveContains(query) }
+        let q = query.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+        return q.isEmpty ? custom : custom.filter { $0.shortcode.localizedCaseInsensitiveContains(q) || $0.set.localizedCaseInsensitiveContains(q) }
     }
 
     private var customGroups: [(String, [CustomEmoji])] {
