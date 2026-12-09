@@ -13,6 +13,7 @@ pub mod relay;
 pub mod store;
 pub mod webp;
 pub mod yo;
+pub mod zap;
 
 uniffi::setup_scaffolding!();
 

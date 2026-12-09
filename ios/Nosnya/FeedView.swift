@@ -499,6 +499,7 @@ struct FeedRowView: View {
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
                         ReactionButtons(noteId: r.id, author: r.pubkey)
+                        if !r.mine { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
                     }
                     .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
                 }

@@ -590,3 +590,48 @@ fn profile_edit_keeps_other_fields() {
     assert_eq!(m["birthday"]["month"], 8);
     assert!(m["birthday"].get("year").is_none());
 }
+
+/// A fake NWC wallet on a local relay: answers pay_invoice / get_balance (NIP-04).
+#[test]
+#[ignore]
+fn nwc_pay_with_fake_wallet() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let port = 11250 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let wallet = Keys::generate();
+    let app = Keys::generate();
+    let uri = format!("nostr+walletconnect://{}?relay={}&secret={}", wallet.public_key().to_hex(), url, app.secret_key().to_secret_hex());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (w, u, a) = (wallet.clone(), url.clone(), app.public_key());
+    rt.spawn(async move {
+        let (mut ws, _) = tokio_tungstenite::connect_async(u.as_str()).await.unwrap();
+        let f = serde_json::json!({"kinds": [23194], "#p": [w.public_key().to_hex()]});
+        ws.send(Message::text(format!("[\"REQ\",\"w\",{f}]"))).await.unwrap();
+        while let Some(Ok(Message::Text(t))) = ws.next().await {
+            let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+            if v[0] != "EVENT" { continue }
+            let ev = Event::from_json(v[2].to_string()).unwrap();
+            let req: serde_json::Value = serde_json::from_str(&nip04::decrypt(w.secret_key(), &a, &ev.content).unwrap()).unwrap();
+            let res = match req["method"].as_str().unwrap() {
+                "pay_invoice" => serde_json::json!({"result_type": "pay_invoice", "result": {"preimage": "00ff"}}),
+                _ => serde_json::json!({"result_type": "get_balance", "result": {"balance": 21_000_000}}),
+            };
+            let enc = nip04::encrypt(w.secret_key(), &a, res.to_string()).unwrap();
+            let out = EventBuilder::new(Kind::WalletConnectResponse, enc)
+                .tag(Tag::public_key(a))
+                .tag(Tag::event(ev.id))
+                .finalize(&w)
+                .unwrap();
+            ws.send(Message::text(format!("[\"EVENT\",{}]", out.as_json()))).await.unwrap();
+        }
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let dir = std::env::temp_dir().join(format!("nosnya-nwc-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(e.nwc_balance(uri.clone()).unwrap(), 21_000);
+    assert_eq!(e.nwc_pay(uri.clone(), "lnbc210n1fake".into()).unwrap(), "00ff");
+    assert!(e.nwc_pay("nostr+walletconnect://bad".into(), "x".into()).is_err());
+}

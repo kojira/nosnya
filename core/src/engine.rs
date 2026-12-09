@@ -160,6 +160,13 @@ struct SearchState {
     pages: u32,
 }
 
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct ZapTotal {
+    pub count: u32,
+    pub sats: u64,
+    pub mine: bool,
+}
+
 #[derive(uniffi::Record, Clone, PartialEq, Default)]
 pub struct EditableProfile {
     pub name: String,
@@ -1302,6 +1309,97 @@ impl Engine {
         // direct replies only: the reply marker (or, for root-only tags, the root) is `id`
         let rows: Vec<_> = rows.into_iter().filter(|n| parent_of(&n.tags).as_deref() == Some(id.as_str())).collect();
         self.feed_rows(rows)
+    }
+
+    // ---- zaps (NIP-57) / wallet connect (NIP-47) ----
+
+    /// Whether `pubkey` can receive zaps (has lud16 / lud06 in kind 0).
+    pub fn zap_address(&self, pubkey: String) -> Option<String> {
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
+        let m = self.my_kind0(&pk);
+        ["lud16", "lud06"].iter().find_map(|k| m.get(*k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string))
+    }
+
+    /// Ask the recipient's LNURL server for a zap invoice (bolt11). Signs the
+    /// kind 9734 zap request with our key (a remote signer is waited for).
+    /// `event_id`: the note being zapped (None = zap the profile).
+    pub fn zap_invoice(&self, pubkey: String, event_id: Option<String>, sats: u64, comment: String) -> Result<String, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        if matches!(signer, Signer::ReadOnly(_)) {
+            return Err(NosnyaError::Msg("閲覧専用のため Zap できません".into()));
+        }
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let lud = self.zap_address(pk.clone()).ok_or_else(|| NosnyaError::Msg("この人はライトニングアドレスを設定していません".into()))?;
+        let ep = crate::zap::pay_endpoint(&lud).map_err(NosnyaError::Msg)?;
+        let msat = sats.saturating_mul(1000);
+        if !ep.allows_nostr || ep.nostr_pubkey.is_none() {
+            // not a zap endpoint: a plain LNURL payment (no receipt on Nostr)
+            return crate::zap::fetch_invoice(&ep, msat, None, &comment).map_err(NosnyaError::Msg);
+        }
+        let mut relays = self.pool.urls();
+        relays.truncate(6);
+        let b = crate::zap::zap_request(&pk, event_id.as_deref(), msat, &comment, &relays, &ep.lnurl).map_err(NosnyaError::Msg)?;
+        let ev = match &signer {
+            Signer::Local(keys) => b.finalize(keys)?,
+            Signer::Remote(r) => {
+                let unsigned = b.finalize_unsigned(r.user_pubkey());
+                let r = r.clone();
+                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosnyaError::Msg)?
+            }
+            Signer::ReadOnly(_) => unreachable!(),
+        };
+        let inv = crate::zap::fetch_invoice(&ep, msat, Some(&ev.as_json()), &comment).map_err(NosnyaError::Msg)?;
+        if let Some(a) = crate::zap::bolt11_msat(&inv) {
+            if a != msat {
+                return Err(NosnyaError::Msg("請求書の金額が違います。支払いを止めました".into()));
+            }
+        }
+        // watch for the receipt (kind 9735) on our relays
+        if let Some(id) = &event_id {
+            self.pool.request_once("zaprcpt", &[serde_json::json!({"kinds": [9735], "#e": [id], "since": Timestamp::now().as_secs().saturating_sub(60)}).to_string()]);
+        }
+        Ok(inv)
+    }
+
+    /// Pay a bolt11 invoice with Nostr Wallet Connect. `nwc_uri` comes from the
+    /// device keychain on each call; the core never keeps it. Returns the preimage.
+    pub fn nwc_pay(&self, nwc_uri: String, invoice: String) -> Result<String, NosnyaError> {
+        let uri = crate::zap::parse_nwc(&nwc_uri).map_err(NosnyaError::Msg)?;
+        self.rt.block_on(async move { crate::zap::nwc_pay(&uri, &invoice).await }).map_err(NosnyaError::Msg)
+    }
+
+    /// Check an NWC connection; returns the balance in sats.
+    pub fn nwc_balance(&self, nwc_uri: String) -> Result<u64, NosnyaError> {
+        let uri = crate::zap::parse_nwc(&nwc_uri).map_err(NosnyaError::Msg)?;
+        self.rt.block_on(async move { crate::zap::nwc_balance(&uri).await }).map(|m| m / 1000).map_err(NosnyaError::Msg)
+    }
+
+    /// Zaps on a note: (count, total sats, did I zap). From kind 9735 receipts
+    /// (amount from the bolt11 in the receipt, sender from its zap request).
+    pub fn note_zaps(&self, id: String) -> ZapTotal {
+        let me = self.my_pubkey();
+        let rows = self.store.feed(&serde_json::json!({"kinds": [9735], "#e": [id]}), 2000, None).unwrap_or_default();
+        let mut t = ZapTotal { count: 0, sats: 0, mine: false };
+        let mut seen = std::collections::HashSet::new();
+        for n in rows {
+            let Some(b11) = n.tags.iter().find(|t| t.first().map(String::as_str) == Some("bolt11")).and_then(|t| t.get(1)) else { continue };
+            if !seen.insert(b11.clone()) {
+                continue;
+            }
+            t.count += 1;
+            t.sats += crate::zap::bolt11_msat(b11).unwrap_or(0) / 1000;
+            let sender = n
+                .tags
+                .iter()
+                .find(|t| t.first().map(String::as_str) == Some("description"))
+                .and_then(|t| t.get(1))
+                .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok())
+                .and_then(|v| v.get("pubkey")?.as_str().map(str::to_string));
+            if sender.is_some() && sender == me {
+                t.mine = true;
+            }
+        }
+        t
     }
 
     /// Reaction counts for one note.

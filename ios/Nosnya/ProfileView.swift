@@ -194,6 +194,14 @@ struct ProfileView: View {
                 }
                 Spacer()
                 if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                    if !p.lud16.isEmpty {
+                        Button { model.zapTarget = ZapTarget(pubkey: p.pubkey, noteId: nil, name: p.name) } label: {
+                            Image(systemName: "bolt.fill").font(.subheadline.bold()).foregroundStyle(Theme.zap)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                        }
+                        .accessibilityLabel("Zap")
+                    }
                     YoButton(pubkey: p.pubkey)
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {

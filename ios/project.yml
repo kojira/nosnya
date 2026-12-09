@@ -32,6 +32,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: 投稿する画像を選ぶために使います
+        LSApplicationQueriesSchemes: [lightning, strike, squarecash, muun, bluewallet, walletofsatoshi, zebedee, zeusln, phoenix, breez, bitcoinbeach, alby, coinos]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.kojira.nosnya

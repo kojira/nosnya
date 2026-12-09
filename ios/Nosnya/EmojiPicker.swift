@@ -268,5 +268,8 @@ struct ReactionPickerHost: ViewModifier {
             .environmentObject(settings)
             .presentationDetents([.medium, .large])
         }
+        .sheet(item: $model.zapTarget) { t in
+            ZapSheet(target: t).environmentObject(model).environmentObject(settings)
+        }
     }
 }

@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published var reactionTarget: ReactionTarget?
     /// UI test hook only
     @Published var showRelaySheet = false
+    /// zap sheet, hosted at the app root
+    @Published var zapTarget: ZapTarget?
     let settings = Settings.shared
 
     init() {
@@ -157,6 +159,9 @@ final class Settings: ObservableObject {
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// wallet app for zap invoices when NWC is not connected ("ask", "system" or a WalletApp id)
+    @AppStorage("zapWallet") var zapWallet = "ask"
+    @AppStorage("zapDefaultSats") var zapDefaultSats = 100
     /// relay cluster on/off (kept across launches)
     @AppStorage("useCluster") var useCluster = true
     /// show adult (nsfw-labelled) channels in lists and categories

@@ -332,3 +332,19 @@ fn live_new_channels() {
     for r in v.iter().take(8) { println!("  {} nsfw={} cat={:?}", r.name, r.nsfw, r.category); }
     assert!(v.iter().all(|r| !r.nsfw));
 }
+
+#[test]
+#[ignore]
+fn live_lnurl_zap_invoice() {
+    // fetch only: creates an invoice, pays nothing
+    let ep = nosnya_core::zap::pay_endpoint("kojira@walletofsatoshi.com").unwrap();
+    println!("allowsNostr={} nostrPubkey={:?} min={} max={}", ep.allows_nostr, ep.nostr_pubkey, ep.min_msat, ep.max_msat);
+    assert!(ep.allows_nostr);
+    use nostr::prelude::*;
+    let k = Keys::generate();
+    let to = "b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f";
+    let zr = nosnya_core::zap::zap_request(to, None, 21_000, "test", &["wss://yabu.me".into()], &ep.lnurl).unwrap().finalize(&k).unwrap();
+    let inv = nosnya_core::zap::fetch_invoice(&ep, 21_000, Some(&zr.as_json()), "").unwrap();
+    println!("invoice {}…", &inv[..30]);
+    assert_eq!(nosnya_core::zap::bolt11_msat(&inv), Some(21_000));
+}
