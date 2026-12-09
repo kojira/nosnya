@@ -74,14 +74,17 @@ struct ProfileView: View {
     @ViewBuilder private func header(_ p: Profile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomLeading) {
-                Group {
-                    if let b = p.banner {
-                        BannerImage(url: b)
-                    } else {
-                        LinearGradient(colors: [Theme.color(for: p.pubkey).opacity(0.6), Theme.accent.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                // the banner must never size the layout: a fixed-height box, image as overlay, clipped
+                Color(.secondarySystemBackground)
+                    .frame(maxWidth: .infinity).frame(height: 96)
+                    .overlay {
+                        if let b = p.banner {
+                            BannerImage(url: b)
+                        } else {
+                            LinearGradient(colors: [Theme.color(for: p.pubkey).opacity(0.6), Theme.accent.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        }
                     }
-                }
-                .frame(height: 96).frame(maxWidth: .infinity).clipped()
+                    .clipped()
                 RemoteImage(url: p.picture, size: 72) {
                     Theme.color(for: p.pubkey).overlay(Text(String(p.name.prefix(1))).font(.system(size: 28, weight: .bold)).foregroundStyle(.white))
                 }
@@ -166,9 +169,13 @@ struct BannerImage: View {
     @State private var image: UIImage?
     @Environment(\.displayScale) private var scale
     var body: some View {
-        ZStack {
-            Color(.secondarySystemBackground)
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
+        GeometryReader { g in
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: g.size.width, height: g.size.height).clipped()
+            } else {
+                Color(.secondarySystemBackground)
+            }
         }
         .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(400 * scale)) }
     }

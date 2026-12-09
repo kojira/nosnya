@@ -80,15 +80,17 @@ struct RemoteImage<Placeholder: View>: View {
 
     var body: some View {
         let px = Int(size * scale)
-        ZStack {
-            if let img = image ?? url.flatMap({ ImageLoader.shared.cached($0, px: px) }) {
-                Image(uiImage: img).resizable().scaledToFill()
-            } else {
-                placeholder()
+        // fixed square; the image is an overlay so odd aspect ratios cannot grow the layout
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay {
+                if let img = image ?? url.flatMap({ ImageLoader.shared.cached($0, px: px) }) {
+                    Image(uiImage: img).resizable().scaledToFill().frame(width: size, height: size)
+                } else {
+                    placeholder()
+                }
             }
-        }
-        .frame(width: size, height: size)
-        .clipped()
+            .clipped()
         .task(id: url) {
             guard let url, !url.isEmpty else { image = nil; return }
             image = await ImageLoader.shared.image(url, px: px)
