@@ -149,6 +149,9 @@ struct ProfileView: View {
                     .padding(.top, 2)
                 }
                 Spacer()
+                if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                    YoButton(pubkey: p.pubkey)
+                }
                 if !p.isMe && model.npub != nil {
                     Button {
                         toggleFollow(p)

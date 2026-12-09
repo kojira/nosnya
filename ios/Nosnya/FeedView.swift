@@ -447,7 +447,9 @@ struct FeedRowView: View {
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
-        if let g = NotificationGroup.members[r.id] {
+        if r.isYo {
+            YoRowView(r: r, settings: settings)
+        } else if let g = NotificationGroup.members[r.id] {
             GroupedNotificationView(rows: g, settings: settings)
         } else {
             single
@@ -528,7 +530,7 @@ enum NotificationGroup {
     /// group key (first row id) -> rows in the group, newest last
     @MainActor static var members: [String: [FeedRow]] = [:]
 
-    private static func groupable(_ r: FeedRow) -> Bool { [6, 7, 9735].contains(r.kind) && r.target != nil }
+    private static func groupable(_ r: FeedRow) -> Bool { [6, 7, 9735].contains(r.kind) && r.target != nil && !r.isYo }
 
     /// Returns one row per group. Reactions / reposts / zaps to the same note are
     /// merged within a run of such notifications (a reply or mention ends the run),
@@ -698,5 +700,85 @@ struct ComposeSheet: View {
             }
         }
         .onAppear { focused = true }
+    }
+}
+
+/// A Yo (nostr-yo) in notifications: the bundled Yo image (the event's URL is
+/// never fetched, per the SPEC) and a "Yo back" button to the verified author.
+struct YoRowView: View {
+    let r: FeedRow
+    let settings: Settings
+    @Environment(\.openProfile) private var openProfile
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image("yo").resizable().interpolation(.high).frame(width: 40, height: 40)
+            RemoteImage(url: r.picture, size: 32) {
+                Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            .onTapGesture { openProfile(r.pubkey) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(r.author) から Yo!").font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            YoButton(pubkey: r.pubkey, label: "Yo! を返す")
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+/// Sends a Yo to `pubkey` (only on tap; signed by the user's key or signer app).
+struct YoButton: View {
+    enum State { case idle, sending, sent, failed(String) }
+    let pubkey: String
+    var label = "Yo!"
+    @EnvironmentObject var model: AppModel
+    @SwiftUI.State private var state: State = .idle
+
+    var body: some View {
+        button.task {
+            // UI test hook: -testYoBack YES taps the first Yo button once
+            if UserDefaults.standard.bool(forKey: "testYoBack") {
+                UserDefaults.standard.set(false, forKey: "testYoBack")
+                try? await Task.sleep(for: .seconds(2))
+                send()
+            }
+        }
+    }
+
+    private var button: some View {
+        Button(action: send) {
+            HStack(spacing: 4) {
+                switch state {
+                case .sending: ProgressView().controlSize(.mini)
+                case .sent: Image(systemName: "checkmark")
+                case .failed: Image(systemName: "exclamationmark.triangle")
+                case .idle: EmptyView()
+                }
+                Text(label).font(.footnote.bold())
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(Theme.accent))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.borderless)
+        .disabled(model.npub == nil || model.engine.signerKind() == "readonly" || { if case .sending = state { return true }; return false }())
+        .help({ if case let .failed(e) = state { return e }; return "" }())
+    }
+
+    private func send() {
+        state = .sending
+        let engine = model.engine
+        let pk = pubkey
+        Task {
+            do {
+                _ = try await Task.detached { try engine.sendYo(pubkey: pk) }.value
+                state = .sent
+            } catch {
+                state = .failed(error.localizedDescription)
+            }
+        }
     }
 }

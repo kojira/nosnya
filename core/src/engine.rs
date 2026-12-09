@@ -145,6 +145,16 @@ struct SearchState {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct YoRow {
+    pub id: String,
+    /// the other person (sender of a received Yo, recipient of a sent one)
+    pub pubkey: String,
+    pub name: String,
+    pub picture: Option<String>,
+    pub created_at: u64,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct CustomEmoji {
     pub shortcode: String,
     pub url: String,
@@ -186,6 +196,8 @@ pub struct FeedRow {
     pub client: Option<String>,
     /// kind 7 with a custom emoji: its image URL
     pub emoji_url: Option<String>,
+    /// a valid Yo (nostr-yo SPEC rules 1-6) addressed to us
+    pub is_yo: bool,
     pub mine: bool,
 }
 
@@ -872,6 +884,79 @@ impl Engine {
         Ok(ev)
     }
 
+    // ---- Yo (nostr-yo convention) ----
+
+    /// Send a Yo to `pubkey`: a kind 7 `:yo:` reaction to their newest kind 0
+    /// with a verified signature (fetched first if we do not have it).
+    pub fn send_yo(&self, pubkey: String) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let to = PublicKey::parse(pubkey.trim()).map_err(|_| NosnyaError::Msg("相手の公開鍵が正しくありません".into()))?.to_hex();
+        if Some(&to) == self.my_pubkey().as_ref() {
+            return Err(NosnyaError::Msg("自分には Yo できません".into()));
+        }
+        let f = serde_json::json!({"kinds": [0], "authors": [to]});
+        let mut prof = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last());
+        if prof.is_none() {
+            let pool = self.pool.clone();
+            let ff = f.to_string();
+            self.rt.block_on(async move { pool.query(&[ff], Duration::from_secs(6)).await });
+            std::thread::sleep(Duration::from_millis(300));
+            prof = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last());
+        }
+        let prof = prof.ok_or_else(|| NosnyaError::Msg("相手のプロフィール（kind 0）が見つからないため送れません".into()))?;
+        let hint = self.pool.urls().into_iter().next().unwrap_or_default();
+        let tags: Vec<Tag> = crate::yo::build_tags(&prof.id, &to, &hint)
+            .iter()
+            .filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok())
+            .collect();
+        // a Yo is a fixed-format event: no cluster / client tags
+        self.finish_plain(EventBuilder::new(Kind::Reaction, crate::yo::YO_CONTENT), tags, &signer)
+    }
+
+    /// Yo received (incoming=true) or sent, newest first.
+    pub fn yos(&self, incoming: bool, limit: u32) -> Vec<YoRow> {
+        let Some(me) = self.my_pubkey() else { return vec![] };
+        let f = if incoming {
+            serde_json::json!({"kinds": [7], "#p": [me], "#k": ["0"]})
+        } else {
+            serde_json::json!({"kinds": [7], "authors": [me], "#k": ["0"]})
+        };
+        let now = Timestamp::now().as_secs();
+        let mut rows: Vec<YoRow> = self
+            .store
+            .feed(&f, 500, None)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|n| {
+                let y = crate::yo::parse_shape(7, &n.content, n.created_at, &n.pubkey, &n.tags, now, true)?;
+                let other = if incoming {
+                    if y.recipient != me { return None; }
+                    y.author.clone()
+                } else {
+                    if y.author != me { return None; }
+                    y.recipient.clone()
+                };
+                Some(YoRow { id: n.id, pubkey: other.clone(), name: self.name_of(&other), picture: self.picture_of(&other), created_at: n.created_at })
+            })
+            .collect();
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        rows.truncate(limit as usize);
+        self.fetch_profiles(rows.iter().map(|r| r.pubkey.as_str()));
+        rows
+    }
+
+    /// Ask relays for our Yo history (received and sent).
+    pub fn open_yos(&self) {
+        let Some(me) = self.my_pubkey() else { return };
+        self.pool.subscribe(
+            "yo",
+            &[
+                serde_json::json!({"kinds": [7], "#p": [me], "#k": ["0"], "limit": 100}).to_string(),
+                serde_json::json!({"kinds": [7], "authors": [me], "#k": ["0"], "limit": 100}).to_string(),
+            ],
+        );
+    }
+
     /// One note for the single-note screen (from nostrdb, else fetched; observer fires).
     pub fn note(&self, id: String) -> Option<FeedRow> {
         self.quoted_note(id, vec![])
@@ -1494,7 +1579,12 @@ impl Engine {
                     }
                 }
                 let emoji_url = if n.kind == 7 { crate::content::emoji_map(&n.tags).get(n.content.trim_matches(':')).cloned() } else { None };
+                // nostrdb only stores events whose signature checked out (rule 1)
+                let is_yo = n.kind == 7
+                    && crate::yo::parse_shape(7, &n.content, n.created_at, &n.pubkey, &n.tags, Timestamp::now().as_secs(), true)
+                        .is_some_and(|y| me.as_deref() == Some(y.recipient.as_str()));
                 FeedRow {
+                    is_yo,
                     emoji_url,
                     segments,
                     author: self.name_of(&n.pubkey),

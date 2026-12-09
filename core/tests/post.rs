@@ -284,3 +284,74 @@ fn thread_reply_tags_and_replies() {
     assert_eq!(rx.len(), 1);
     assert!(rx[0].mine);
 }
+
+#[test]
+#[ignore]
+fn yo_send_and_receive() {
+    let port = 11900 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let bob = Keys::generate();
+    // bob's kind 0 on the relay
+    let prof = EventBuilder::new(Kind::Metadata, r#"{"name":"bob"}"#).finalize(&bob).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(prof.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+
+    let mk = |name: &str| {
+        let dir = std::env::temp_dir().join(format!("nosra-yo-{name}-{}", std::process::id()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.clone().start();
+        e
+    };
+    let alice = mk("a");
+    alice.generate_key().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = alice.send_yo(bob.public_key().to_bech32().unwrap()).unwrap();
+    assert_eq!(sent.len(), 1);
+    std::thread::sleep(Duration::from_millis(500));
+    // the event on the relay matches the SPEC shape exactly
+    let q = Command::new(nak()).args(["req", "-k", "7", "-a", &alice.my_pubkey().unwrap(), &url]).output().unwrap();
+    let ev: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&q.stdout).lines().next().unwrap()).unwrap();
+    println!("{ev}");
+    assert_eq!(ev["content"], ":yo:");
+    let tags: Vec<Vec<String>> = serde_json::from_value(ev["tags"].clone()).unwrap();
+    assert_eq!(tags.len(), 5, "no extra tags (no client / cluster)");
+    assert_eq!(tags[0][0], "e");
+    assert_eq!(tags[0][1], prof.id.to_hex());
+    assert_eq!(tags[0][3], bob.public_key().to_hex());
+    assert_eq!(tags[1], vec!["p".to_string(), bob.public_key().to_hex(), tags[1][2].clone()]);
+    assert_eq!(tags[2], vec!["k", "0"]);
+    assert_eq!(tags[3], vec!["emoji", "yo", "https://kojira.github.io/nostr-yo/yo.png"]);
+    assert_eq!(tags[4], vec!["t", "yo"]);
+    let sent_list = alice.yos(false, 10);
+    assert_eq!(sent_list.len(), 1);
+    assert_eq!(sent_list[0].pubkey, bob.public_key().to_hex());
+
+    // bob receives it
+    let b = mk("b");
+    b.login(bob.secret_key().to_bech32().unwrap()).unwrap();
+    b.open_yos();
+    let mut got = vec![];
+    for _ in 0..30 {
+        got = b.yos(true, 10);
+        if !got.is_empty() { break; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].pubkey, alice.my_pubkey().unwrap());
+    // and in notifications it is flagged as a Yo
+    b.open_feed("notifications".into());
+    std::thread::sleep(Duration::from_millis(500));
+    let n = b.feed("notifications".into(), 10, None);
+    assert!(n.iter().any(|r| r.is_yo), "notification flagged is_yo");
+    // a plain like to bob's profile is not a Yo
+    b.react(prof.id.to_hex(), bob.public_key().to_hex(), "+".into()).ok();
+    assert_eq!(b.yos(true, 10).len(), 1);
+}
