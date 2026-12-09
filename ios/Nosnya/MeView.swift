@@ -11,6 +11,7 @@ struct MeView: View {
     @State private var openRemote = UserDefaults.standard.string(forKey: "testBunker") != nil
 
     @State private var path = NavigationPath()
+    @State private var editingProfile = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -24,6 +25,9 @@ struct MeView: View {
                                 Text("秘密鍵（必ず控えてください）").font(.caption.bold()).foregroundStyle(.red)
                                 Text(n).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                             }
+                        }
+                        if model.engine.signerKind() != "readonly" {
+                            Button { editingProfile = true } label: { Label("プロフィールを編集", systemImage: "person.text.rectangle") }
                         }
                         Button("ログアウト", role: .destructive) { model.logout(); newNsec = nil }
                     }
@@ -81,6 +85,7 @@ struct MeView: View {
             }
             .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
             .profileNavigation(path: $path)
+            .sheet(isPresented: $editingProfile) { ProfileEditView() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .navigationTitle("自分")
             .navigationBarTitleDisplayMode(.inline)

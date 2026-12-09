@@ -544,3 +544,49 @@ fn create_channel_labels_and_joins() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(!e.joined_channels().iter().any(|r| r.id == id));
 }
+
+#[test]
+#[ignore]
+fn profile_edit_keeps_other_fields() {
+    let port = 11150 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    // an existing kind 0 from another client, with a field we do not edit
+    let old = EventBuilder::new(Kind::Metadata, r#"{"name":"old","about":"hi","pronouns":"she/her","displayName":"Old"}"#).finalize(&me).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(old.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+    let dir = std::env::temp_dir().join(format!("nosnya-prof-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let mut p = e.my_profile_fields().unwrap();
+    assert_eq!(p.name, "old");
+    assert_eq!(p.display_name, "Old");
+    p.name = "new".into();
+    p.about = "".into();
+    p.birth_month = 8;
+    p.birth_day = 25;
+    std::thread::sleep(Duration::from_secs(1));
+    e.update_profile(p).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let q = Command::new(nak()).args(["req", "-k", "0", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let got = String::from_utf8_lossy(&q.stdout).to_string();
+    let newest = got.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
+    let m: serde_json::Value = serde_json::from_str(newest["content"].as_str().unwrap()).unwrap();
+    println!("{m}");
+    assert_eq!(m["name"], "new");
+    assert_eq!(m["pronouns"], "she/her", "kept a field we do not edit");
+    assert_eq!(m["display_name"], "Old");
+    assert!(m.get("about").is_none() && m.get("displayName").is_none());
+    assert_eq!(m["birthday"]["month"], 8);
+    assert!(m["birthday"].get("year").is_none());
+}

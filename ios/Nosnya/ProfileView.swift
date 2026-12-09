@@ -68,6 +68,7 @@ struct ProfileView: View {
     @State private var jsonFor: JSONTarget?
     @State private var celebrating = false
     @State private var celebrated = false
+    @State private var editing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -102,6 +103,7 @@ struct ProfileView: View {
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
+        .sheet(isPresented: $editing) { ProfileEditView { reload() } }
         // their birthday: cats float up (once per opening of the profile)
         .overlay {
             if celebrating { BirthdayCats().transition(.opacity) }
@@ -176,6 +178,14 @@ struct ProfileView: View {
                 Spacer()
                 if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
                     YoButton(pubkey: p.pubkey)
+                }
+                if p.isMe && model.engine.signerKind() != "readonly" {
+                    Button { editing = true } label: {
+                        Text("編集").font(.subheadline.bold())
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(Color(.tertiarySystemFill)))
+                            .foregroundStyle(Color.primary)
+                    }
                 }
                 if !p.isMe && model.npub != nil {
                     Button {
