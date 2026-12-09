@@ -51,51 +51,81 @@ struct EmojiPicker: View {
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
     @State private var custom: [CustomEmoji] = []
+    /// recently used, standard and custom mixed, most recent first
+    @State private var recent: [ReactionChoice] = []
     @State private var query = ""
 
-    static let standard: [(String, [String])] = [
-        ("よく使う", ["❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺"]),
-        ("顔", ["😀", "😃", "😄", "😁", "😆", "😅", "🙂", "😉", "😍", "🤩", "😘", "😋", "😛", "😜", "🤪", "😎", "🥳", "😏", "😒", "😞", "😔", "😟", "🥺", "😢", "😤", "😠", "😳", "🥶", "😱", "😴", "🤯", "🫠", "🤗", "🤭", "🫢", "🤫", "😶", "😐", "🙄", "😬"]),
-        ("手", ["👍", "👎", "👌", "🤌", "✌️", "🤞", "🫶", "🙌", "👐", "🤝", "✋", "👋", "💪", "🫵", "☝️", "👇"]),
-        ("ハート", ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔", "💕", "💖", "💗", "💘", "💝"]),
-        ("もの", ["⚡", "🌸", "🌈", "☀️", "🌙", "⭐", "🍵", "☕", "🍙", "🍜", "🍰", "🍓", "🐈", "🐕", "🐧", "🦀", "🐙", "🚀", "🎮", "📷", "💰", "🎁", "📌", "✅", "❌", "⭕", "❓", "‼️"]),
-    ]
+    /// a short "よく使う" row on top, then every standard emoji by category
+    static let frequent = ["❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶"]
 
-    private let cols = [GridItem(.adaptive(minimum: 42), spacing: 6)]
+    private let cols = [GridItem(.adaptive(minimum: 40), spacing: 4)]
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                if query.isEmpty, !settings.recentReactions.isEmpty {
-                    section("最近使った", settings.recentReactions)
-                }
-                if !filteredCustom.isEmpty {
-                    ForEach(customGroups, id: \.0) { g in
-                        section(g.0.isEmpty ? "カスタム絵文字" : g.0, g.1.map { ReactionChoice(content: ":\($0.shortcode):", url: $0.url) })
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if query.isEmpty { categoryBar(proxy) }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if query.isEmpty {
+                            if !recent.isEmpty {
+                                section("最近使った", recent).id("recent")
+                            }
+                            section("よく使う", Self.frequent.map { ReactionChoice(content: $0) }).id("frequent")
+                            // standard emoji first, custom emoji below
+                            ForEach(EmojiCatalog.groups, id: \.0) { g in
+                                section(g.0, g.1.map { ReactionChoice(content: $0) }).id(g.0)
+                            }
+                        }
+                        if !filteredCustom.isEmpty {
+                            ForEach(customGroups, id: \.0) { g in
+                                section(g.0.isEmpty ? "カスタム絵文字" : g.0, g.1.map { ReactionChoice(content: ":\($0.shortcode):", url: $0.url) })
+                            }
+                            .id("custom")
+                        }
+                        if !query.isEmpty, filteredCustom.isEmpty {
+                            Text("見つかりません").foregroundStyle(.secondary).font(.footnote)
+                        }
+                        if custom.isEmpty, query.isEmpty {
+                            Text("カスタム絵文字は、ほかのクライアントで登録した絵文字リスト（NIP-51 kind 10030）から読み込みます。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }
-                if query.isEmpty {
-                    ForEach(Self.standard, id: \.0) { g in section(g.0, g.1.map { ReactionChoice(content: $0) }) }
-                }
-                if !query.isEmpty, filteredCustom.isEmpty {
-                    Text("見つかりません").foregroundStyle(.secondary).font(.footnote)
-                }
-                if custom.isEmpty, query.isEmpty {
-                    Text("カスタム絵文字は、ほかのクライアントで登録した絵文字リスト（NIP-51 kind 10030）から読み込みます。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    .padding()
                 }
             }
-            .padding()
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "カスタム絵文字を検索")
         .navigationTitle("リアクション")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
-        .onAppear { custom = model.engine.myEmojis() }
+        .onAppear {
+            custom = model.engine.myEmojis()
+            recent = settings.recentReactions
+        }
         .onChange(of: model.tick) { _, _ in
             let n = model.engine.myEmojis()
             if n != custom { custom = n }
         }
+    }
+
+    /// Jump to a category, like the system emoji keyboard.
+    @ViewBuilder private func categoryBar(_ proxy: ScrollViewProxy) -> some View {
+        let items: [(String, String)] = (recent.isEmpty ? [] : [("recent", "🕘")]) + [("frequent", "👍"), ("顔", "😀"), ("人・手", "👋"), ("動物・自然", "🐈"), ("食べ物", "🍙"),
+                                         ("旅行・場所", "🚃"), ("活動", "⚽"), ("もの", "💡"), ("記号", "❤️"), ("旗", "🏳️")]
+            + (custom.isEmpty ? [] : [("custom", "⭐")])
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(items, id: \.0) { it in
+                    Button { withAnimation { proxy.scrollTo(it.0, anchor: .top) } } label: {
+                        Text(it.1).font(.system(size: 20)).frame(width: 36, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+        }
+        .padding(.vertical, 4)
+        .background(.bar)
     }
 
     private var filteredCustom: [CustomEmoji] {
@@ -115,15 +145,15 @@ struct EmojiPicker: View {
     @ViewBuilder private func section(_ title: String, _ items: [ReactionChoice]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption.bold()).foregroundStyle(.secondary)
-            LazyVGrid(columns: cols, spacing: 6) {
+            LazyVGrid(columns: cols, spacing: 4) {
                 ForEach(items, id: \.self) { c in
                     Button {
                         onPick(c)
                         dismiss()
                     } label: {
                         ReactionGlyph(choice: c, size: 30)
-                            .frame(width: 42, height: 42)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill).opacity(0.5)))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

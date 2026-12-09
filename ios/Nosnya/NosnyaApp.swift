@@ -51,6 +51,7 @@ struct RootView: View {
                     .tabItem { Label("g", systemImage: "photo") }.tag(7)
             }
             if UserDefaults.standard.bool(forKey: "pickerTest") {
+
                 NavigationStack { EmojiPicker { _ in } }.tabItem { Label("e", systemImage: "face.smiling") }.tag(8)
             }
             if UserDefaults.standard.string(forKey: "quoteTest") != nil {

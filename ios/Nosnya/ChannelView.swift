@@ -14,6 +14,9 @@ struct ChannelView: View {
     @State private var replyTo: Message42?
     @StateObject private var tray = AttachmentTray()
     @State private var pickFor: Message42?
+    @State private var scrollToken = 0
+    /// after posting: scroll to our message when it shows up
+    @State private var awaitingMine = false
     /// true while the window ends at the newest message (new messages are appended)
     @State private var atLatest = true
     @State private var olderState: OlderState = .idle
@@ -35,6 +38,7 @@ struct ChannelView: View {
                     _ = try? model.engine.reactWith(noteId: m.id, author: m.pubkey, content: c.content, emojiUrl: c.url)
                 },
                 onPickReaction: { pickFor = $0 },
+                scrollToken: scrollToken,
                 onTop: loadOlder,
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
@@ -116,6 +120,9 @@ struct ChannelView: View {
             text = ""
             tray.clear()
             replyTo = nil
+            // like the timeline: back to the latest, then follow our message in
+            jumpToLatest()
+            awaitingMine = true
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
         } catch {
             self.error = "\(error)"
@@ -140,6 +147,10 @@ struct ChannelView: View {
             var next = messages + add
             if next.count > Self.window { next.removeFirst(next.count - Self.window) ; olderState = .idle }
             messages = refreshed(next)
+            if awaitingMine, add.contains(where: { $0.mine }) {
+                awaitingMine = false
+                scrollToken &+= 1
+            }
         } else {
             messages = refreshed(messages)
         }
@@ -206,6 +217,7 @@ struct ChannelView: View {
         atLatest = true
         olderState = .idle
         messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: nil)
+        scrollToken &+= 1
     }
 }
 
@@ -254,6 +266,8 @@ struct MessageList: UIViewRepresentable {
     let onReply: (Message42) -> Void
     let onReact: (Message42) -> Void
     var onPickReaction: (Message42) -> Void = { _ in }
+    /// bump to force a scroll to the bottom (after posting / jump to latest)
+    var scrollToken = 0
     let onTop: () -> Void
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
@@ -364,9 +378,16 @@ struct MessageList: UIViewRepresentable {
         }
         let ids = messages.map(\.id)
         let changedRows = ids.filter { id in co.rows[id].map { $0.message != rows[id]!.message || $0.showHeader != rows[id]!.showHeader } ?? false }
+        let forceBottom = co.scrollToken != scrollToken
+        co.scrollToken = scrollToken
+        if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changedRows.isEmpty {
+            if !ids.isEmpty { cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true) }
+            co.updateJump()
+            return
+        }
         guard ids != co.ids || co.fontStep != settings.fontStep || !changedRows.isEmpty else { return }
         let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
-        let first = co.ids.isEmpty
+        let first = co.ids.isEmpty || forceBottom
         let changedLayout = co.fontStep != settings.fontStep
         // anchor: keep the first visible message at the same screen position
         let anchor: (id: String, offset: CGFloat)? = {
@@ -411,6 +432,7 @@ struct MessageList: UIViewRepresentable {
         var rows: [String: Row] = [:]
         var ids: [String] = []
         var fontStep = -1
+        var scrollToken = 0
         var settings: Settings?
         var olderState: ChannelView.OlderState = .idle
         var followsLatest = true

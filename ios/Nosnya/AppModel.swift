@@ -54,6 +54,15 @@ final class AppModel: ObservableObject {
             npub = try? engine.loginReadonly(npub: ro)
         }
         engine.start()
+        // UI test hook: seed "recent" with standard and custom emoji mixed
+        if UserDefaults.standard.bool(forKey: "seedRecent") {
+            Settings.shared.recentReactions = [
+                ReactionChoice(content: "😺"),
+                ReactionChoice(content: ":nokakoi:", url: "https://nostrism.shino3.net/api/emoji.png?text=%E3%81%AE%E3%81%8B%E3%81%93%E3%81%84"),
+                ReactionChoice(content: "🎉"),
+                ReactionChoice(content: ":negi:", url: "https://nostrism.shino3.net/api/emoji.png?text=%E3%81%AD%E3%81%8E&color=43a047&stroke=ffffff&font=delagothic"),
+            ]
+        }
     }
 
     /// NIP-46 with a bunker:// URI (network round trip; runs off the main thread).
