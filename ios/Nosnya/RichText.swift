@@ -13,6 +13,10 @@ struct RichContent: View {
     /// nesting level of quote cards (quotes inside quotes are shown as links)
     var depth = 0
 
+    private var addrs: [(UInt32, String, String, [String])] {
+        depth > 0 ? [] : segments.compactMap { if case let .addr(k, p, d, r) = $0 { return (k, p, d, r) } else { return nil } }
+    }
+
     private var quotes: [(String, [String])] {
         depth > 0 ? [] : segments.compactMap { if case let .quote(id, relays) = $0 { return (id, relays) } else { return nil } }
     }
@@ -34,13 +38,18 @@ struct RichContent: View {
             ForEach(Array(quotes.prefix(2).enumerated()), id: \.offset) { _, q in
                 QuoteCard(id: q.0, relays: q.1, depth: depth)
             }
+            ForEach(Array(addrs.prefix(2).enumerated()), id: \.offset) { _, a in
+                AddrCard(kind: a.0, pubkey: a.1, identifier: a.2, relays: a.3)
+            }
         }
     }
 
     /// drop the line break that only separated the text from a quote card
     private var trimmedForQuotes: [Segment] {
-        guard depth == 0, !quotes.isEmpty else { return segments }
-        var out = segments.filter { if case .quote = $0 { return false } else { return true } }
+        guard depth == 0, !quotes.isEmpty || !addrs.isEmpty else { return segments }
+        var out = segments.filter {
+            switch $0 { case .quote, .addr: return false; default: return true }
+        }
         if case let .text(t)? = out.last {
             let tt = t.trimmingCharacters(in: .whitespacesAndNewlines)
             if tt.isEmpty { out.removeLast() } else { out[out.count - 1] = .text(text: tt) }
@@ -52,7 +61,7 @@ struct RichContent: View {
         segments.contains {
             switch $0 {
             case .image: return false
-            case .quote: return depth > 0
+            case .quote, .addr: return depth > 0
             case let .text(t): return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             default: return true
             }
@@ -114,6 +123,8 @@ struct InlineText: View {
                 t = t + Text("@\(label)").foregroundColor(linkColor).bold()
             case let .quote(id, _):
                 if showQuoteInline { t = t + Text("note:\(id.prefix(8))…").foregroundColor(linkColor) }
+            case let .addr(kind, _, identifier, _):
+                if showQuoteInline { t = t + Text("\(kind):\(identifier)").foregroundColor(linkColor) }
             case let .hashtag(tag):
                 t = t + Text("#\(tag)").foregroundColor(linkColor)
             }
@@ -545,5 +556,82 @@ struct QuoteCard: View {
 
     private func load() {
         if let n = model.engine.quotedNote(id: id, relays: relays) { note = n }
+    }
+}
+
+/// Card for an addressable event (naddr): kind, title, summary, author.
+struct AddrCard: View {
+    let kind: UInt32
+    let pubkey: String
+    let identifier: String
+    let relays: [String]
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var settings = Settings.shared
+    @Environment(\.openNote) private var openNote
+    @Environment(\.openProfile) private var openProfile
+    @State private var ev: AddrEvent?
+    @State private var waited = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(Theme.accent)
+                Text(kindName).font(.caption.bold()).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if let e = ev {
+                Text(e.title).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(2)
+                if !e.summary.isEmpty {
+                    Text(e.summary).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
+                }
+                HStack(spacing: 6) {
+                    RemoteImage(url: e.picture, size: 18) { Theme.color(for: e.pubkey) }.clipShape(Circle())
+                    Text(e.author).font(.caption).lineLimit(1)
+                    Text("· " + TimeFormat.absolute(e.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .onTapGesture { openProfile(e.pubkey) }
+            } else if waited {
+                Text("\(identifier)（見つかりません）").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            } else {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text(identifier).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground).opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture { if let e = ev { openNote(e.id) } }
+        .onAppear(perform: load)
+        .onChange(of: model.tick) { _, _ in if ev == nil { load() } }
+        .task { try? await Task.sleep(for: .seconds(10)); if ev == nil { waited = true } }
+    }
+
+    private func load() {
+        if let e = model.engine.addressable(kind: kind, pubkey: pubkey, identifier: identifier, relays: relays) { ev = e }
+    }
+
+    private var kindName: String {
+        switch kind {
+        case 30023: return "記事（kind 30023）"
+        case 30024: return "下書き（kind 30024）"
+        case 30030: return "絵文字セット（kind 30030）"
+        case 30311: return "ライブ配信（kind 30311）"
+        case 31922, 31923: return "カレンダー（kind \(kind)）"
+        case 30402: return "出品（kind 30402）"
+        case 30078: return "アプリのデータ（kind 30078）"
+        default: return "kind \(kind)"
+        }
+    }
+
+    private var icon: String {
+        switch kind {
+        case 30023, 30024: return "doc.richtext"
+        case 30030: return "face.smiling"
+        case 30311: return "dot.radiowaves.left.and.right"
+        case 31922, 31923: return "calendar"
+        case 30078: return "music.note.list"
+        default: return "square.stack.3d.up"
+        }
     }
 }

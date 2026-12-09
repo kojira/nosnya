@@ -48,7 +48,7 @@ struct NoteView: View {
                             Rectangle().fill(Color(.separator)).frame(width: 2, height: 14).padding(.leading, 34)
                         }
                         if let n = note {
-                            if n.isYo || n.kind == 7 || n.kind == 0 {
+                            if Self.isEventLike(n) {
                                 // not a post: show it as an event (who, what, to whom)
                                 eventCard(n).id("main")
                             } else {
@@ -76,7 +76,7 @@ struct NoteView: View {
                 .onChange(of: parent?.id) { _, _ in proxy.scrollTo("main", anchor: .top) }
             }
             // reactions, Yo and profiles are not replied to
-            if !(note.map { $0.isYo || $0.kind == 7 || $0.kind == 0 } ?? false) { composer }
+            if !(note.map(Self.isEventLike) ?? false) { composer }
         }
         .navigationTitle("投稿")
         .navigationBarTitleDisplayMode(.inline)
@@ -169,6 +169,11 @@ struct NoteView: View {
                     else { Text(n.content == "+" || n.content.isEmpty ? "❤️" : n.content).font(.system(size: 44)) }
                 } else if n.kind == 0 {
                     Text("プロフィールの更新").font(.headline)
+                } else if let a = model.engine.eventSummary(id: n.id) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(a.title).font(.headline)
+                        if !a.summary.isEmpty { Text(a.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(6) }
+                    }
                 }
             }
             if let to = targetPerson(n) {
@@ -197,11 +202,16 @@ struct NoteView: View {
         .padding(16)
     }
 
+    /// Not a text post: reactions, Yo, profiles, and anything that is not kind 1 / 42.
+    static func isEventLike(_ n: FeedRow) -> Bool { n.isYo || !(n.kind == 1 || n.kind == 42 || n.kind == 30023) }
+
     private func kindLabel(_ n: FeedRow) -> String {
         if n.isYo { return "Yo（kind 7 / nostr-yo）" }
         switch n.kind {
         case 7: return "リアクション（kind 7）"
         case 0: return "プロフィール（kind 0）"
+        case 30078: return "アプリのデータ（kind 30078）"
+        case 30030: return "絵文字セット（kind 30030）"
         default: return "kind \(n.kind)"
         }
     }
