@@ -21,6 +21,8 @@ final class AppModel: ObservableObject {
     @Published var npub: String?
     /// emoji picker request (presented from the app root, see ReactionPickerHost)
     @Published var reactionTarget: ReactionTarget?
+    /// UI test hook only
+    @Published var showRelaySheet = false
     let settings = Settings.shared
 
     init() {
@@ -30,6 +32,8 @@ final class AppModel: ObservableObject {
         AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
+        // UI test hook: -testClusterOff YES
+        if UserDefaults.standard.bool(forKey: "testClusterOff") { engine.configureCluster(enabled: false) }
         // UI test hook: -testRelays "wss://a,wss://b" (cluster off)
         if let r = UserDefaults.standard.string(forKey: "testRelays") {
             engine.setFallbackRelays(urls: r.split(separator: ",").map(String.init))
@@ -62,6 +66,7 @@ final class AppModel: ObservableObject {
             npub = try? engine.loginReadonly(npub: ro)
         }
         engine.start()
+        if UserDefaults.standard.bool(forKey: "testOpenRelays") { showRelaySheet = true }
         // UI test hook: seed "recent" with standard and custom emoji mixed
         if UserDefaults.standard.bool(forKey: "seedRecent") {
             Settings.shared.recentReactions = [

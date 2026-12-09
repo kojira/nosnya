@@ -355,3 +355,52 @@ fn yo_send_and_receive() {
     b.react(prof.id.to_hex(), bob.public_key().to_hex(), "+".into()).ok();
     assert_eq!(b.yos(true, 10).len(), 1);
 }
+
+#[test]
+#[ignore]
+fn cluster_off_uses_nip65() {
+    // two local relays: A is the default, B is only in the user's NIP-65 list
+    let pa = 12000 + (std::process::id() % 40) as u16;
+    let pb = pa + 50;
+    let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let _rb = Relay(Command::new(nak()).args(["serve", "--port", &pb.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let (ua, ub) = (format!("ws://localhost:{pa}/"), format!("ws://localhost:{pb}/"));
+    let me = Keys::generate();
+    let list = EventBuilder::new(Kind::RelayList, "")
+        .tag(Tag::parse(["r", ub.as_str()]).unwrap())
+        .tag(Tag::parse(["r", "wss://read-only.example/", "read"]).unwrap())
+        .finalize(&me)
+        .unwrap();
+    let mut c = Command::new(nak()).args(["event", &ua]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(list.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nosra-n65-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![ua.clone()]);
+    e.configure_cluster(true);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(2)); // kind 10002 arrives from A
+    e.clone().set_cluster_enabled(false);
+    let mut urls = vec![];
+    for _ in 0..30 {
+        urls = e.cluster_info().relays.iter().map(|r| r.url.clone()).collect::<Vec<_>>();
+        if urls.contains(&ub) { break; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let info = e.cluster_info();
+    println!("{} -> {urls:?}", info.status);
+    assert!(urls.contains(&ub), "NIP-65 write relay used");
+    assert!(urls.contains(&"wss://read-only.example/".to_string()), "read relay used too");
+    assert!(!urls.contains(&ua), "default relay not used");
+    assert!(info.status.contains("NIP-65"));
+    // posts go to the NIP-65 relay
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = e.post_note("nip65 test".into(), None).unwrap();
+    assert!(sent.contains(&ub), "{sent:?}");
+}
