@@ -406,7 +406,7 @@ struct FeedList: UIViewRepresentable {
             guard ip.item < ids.count, let r = byId[ids[ip.item]] else { return }
             // a reaction / repost opens what it points at; a note opens itself.
             // A Yo points at a profile (kind 0), so it opens the Yo event itself.
-            let target = r.isYo ? r.id : ((r.kind == 6 || r.kind == 7 || r.kind == 9735) ? r.target : r.id)
+            let target = r.isYo ? r.id : ((r.kind == 6 || r.kind == 16 || r.kind == 7 || r.kind == 9735) ? r.target : r.id)
             if let t = target { openNote(t) }
         }
 
@@ -450,7 +450,7 @@ struct FeedList: UIViewRepresentable {
 extension FeedRow {
     /// Replying to a repost replies to the reposted note.
     var asReplyTarget: FeedRow {
-        guard kind == 6, let o = reposted else { return self }
+        guard kind == 6 || kind == 16, let o = reposted else { return self }
         var r = self
         r.id = o.id
         r.pubkey = o.pubkey
@@ -480,9 +480,9 @@ struct FeedRowView: View {
             YoRowView(r: r, settings: settings)
         } else if let g = NotificationGroup.members[r.id] {
             GroupedNotificationView(rows: g, settings: settings)
-        } else if r.kind == 6, let o = r.reposted {
+        } else if r.kind == 6 || r.kind == 16, let o = r.reposted {
             repost(o)
-        } else if r.kind == 6 {
+        } else if r.kind == 6 || r.kind == 16 {
             // original deleted (NIP-09) or not found yet: never shown from a copy
             HStack(spacing: 5) {
                 Image(systemName: "arrow.2.squarepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)

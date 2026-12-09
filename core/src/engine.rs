@@ -564,7 +564,7 @@ impl Engine {
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 9735])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735])?;
             let weak = Arc::downgrade(&engine);
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -2090,7 +2090,7 @@ impl Engine {
     pub fn quoted_note(&self, id: String, relays: Vec<String>) -> Option<FeedRow> {
         let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
         if let Some(n) = found {
-            return self.feed_rows(vec![n]).into_iter().next();
+            return self.feed_rows_any(vec![n]).into_iter().next();
         }
         {
             let mut asked = self.asked_notes.lock().unwrap();
@@ -2684,17 +2684,17 @@ impl Engine {
     /// Base filter (no limit/since/until) of a named feed.
     fn feed_filter(&self, name: &str) -> Option<serde_json::Value> {
         match name {
-            "global" => Some(serde_json::json!({"kinds": [1, 6]})),
+            "global" => Some(serde_json::json!({"kinds": [1, 6, 16]})),
             "home" => {
                 let me = self.my_pubkey()?;
                 let mut authors = self.store.follows(&me);
                 authors.push(me);
-                Some(serde_json::json!({"kinds": [1, 6], "authors": authors}))
+                Some(serde_json::json!({"kinds": [1, 6, 16], "authors": authors}))
             }
             u if u.starts_with("user:") => {
                 // accepts hex or npub
                 let pk = PublicKey::parse(&u[5..]).map(|p| p.to_hex()).unwrap_or_else(|_| u[5..].to_string());
-                Some(serde_json::json!({"kinds": [1, 6], "authors": [pk]}))
+                Some(serde_json::json!({"kinds": [1, 6, 16], "authors": [pk]}))
             }
             "notifications" => {
                 let me = self.my_pubkey()?;
@@ -2705,6 +2705,15 @@ impl Engine {
     }
 
     fn feed_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
+        self.feed_rows_inner(rows, true)
+    }
+
+    /// Like feed_rows, but keeps our own events of any kind (quotes, repost originals).
+    fn feed_rows_any(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
+        self.feed_rows_inner(rows, false)
+    }
+
+    fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool) -> Vec<FeedRow> {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         // notes that reactions / replies point at, so their text can be shown
@@ -2737,11 +2746,12 @@ impl Engine {
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
             .filter(|n| !mutes.hides(&n.pubkey, &n.content))
             // reposts of a muted person's note
-            .filter(|n| n.kind != 6 || !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1).is_some_and(|p| mutes.pubkeys.contains(p))))
-            .filter(|n| me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6)
+            .filter(|n| (n.kind != 6 && n.kind != 16) || !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1).is_some_and(|p| mutes.pubkeys.contains(p))))
+            // in feeds, our own reactions / zaps etc. are not shown as rows
+            .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16)
             .map(|n| {
                 let target = match n.kind {
-                    6 | 7 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
+                    6 | 7 | 16 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
                     // replies: the same rule as the thread view (reply marker, else root, else the last unmarked e)
                     1 => parent_of(&n.tags),
                     _ => None,
@@ -2749,7 +2759,7 @@ impl Engine {
                 let target_content = target.as_ref().and_then(|t| {
                     self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| x.content.chars().take(200).collect())
                 });
-                let mut segments = if n.kind == 6 || n.kind == 7 { vec![] } else { crate::content::parse(&n.content, &n.tags) };
+                let mut segments = if n.kind == 6 || n.kind == 7 || n.kind == 16 { vec![] } else { crate::content::parse(&n.content, &n.tags) };
                 for s in segments.iter_mut() {
                     if let crate::content::Segment::Mention { pubkey, label } = s {
                         *label = self.name_of(pubkey);
@@ -2764,13 +2774,14 @@ impl Engine {
                 // kind 6: the original note, looked up by its e tag (fetched from
                 // relays like any target). The repost's own content is never used:
                 // a copied note would stay visible after its author deleted it.
-                let reposted = if n.kind == 6 {
+                let reposted = if n.kind == 6 || n.kind == 16 {
                     let orig = target
                         .as_ref()
                         .and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next())
                         // never from the repost's content: a copy would outlive the author's deletion
                         .filter(|o| !self.is_deleted(&o.id, &o.pubkey));
-                    orig.and_then(|o| self.feed_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
+                    // any kind: looked up by id only, shown with its content
+                    orig.and_then(|o| self.feed_rows_any(vec![o]).into_iter().next()).map(|r| RepostedNote {
                         id: r.id,
                         pubkey: r.pubkey,
                         author: r.author,
@@ -2797,7 +2808,7 @@ impl Engine {
                     pubkey: n.pubkey,
                     created_at: n.created_at,
                     kind: n.kind,
-                    content: if n.kind == 6 { String::new() } else { n.content },
+                    content: if n.kind == 6 || n.kind == 16 { String::new() } else { n.content },
                     client: client_of(&n.tags),
                     target,
                     target_content,
