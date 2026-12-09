@@ -1,4 +1,4 @@
-# Generates index.html (nosra screen mockups)
+# Generates index.html (nosnya screen mockups)
 I = {
  'chat':'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
  'home':'<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -69,7 +69,7 @@ s2=f'''<div class="nav" style="gap:10px;padding-bottom:8px;border-bottom:.5px so
 <div class="msg"><div style="width:30px"></div><div class="bub">モデレーションは kind 43/44 でクライアント側</div></div>
 <div class="reacts"><span class="rc on">🔥 5</span><span class="rc">👍 2</span><span class="rc"><span class="emoji"></span> 3</span></div>
 {m("#2E9E7A","ゆ","ゆき","#3DD68C",'<div class="reply">jack: モデレーションは kind 43/44…</div>なるほど、じゃあ非表示はローカルで持つ感じか <span class="emoji"></span>',"21:04:10")}
-<div class="msg mine"><div class="bub"><span class="ment">@jack</span> nosra でもミュートはローカル＋NIP-51 で同期する予定です</div></div>
+<div class="msg mine"><div class="bub"><span class="ment">@jack</span> nosnya でもミュートはローカル＋NIP-51 で同期する予定です</div></div>
 <div class="reacts" style="justify-content:flex-end"><span class="rc">👀 1</span></div>
 {m("#4F6BD8","K","ken","#7FA2FF",'スクショ<div class="img"></div>',"21:07:42")}
 </div>
@@ -111,9 +111,9 @@ def nt(k,c,t,txt,sub,tm):
 s5=f'''<div class="nav"><div class="t">通知</div><div class="ibtn">{ic("gear")}</div></div>
 <div class="chips"><div class="chip on">すべて</div><div class="chip">メンション</div><div class="chip">チャンネル</div><div class="chip">⚡ Zap</div></div>
 <div class="body">
-{nt("💬","#E0794B","J","<b>jack</b> が <b>#nostr-dev</b> であなたに返信","nosra いいね、TestFlight 待ってる","21:07:42")}
+{nt("💬","#E0794B","J","<b>jack</b> が <b>#nostr-dev</b> であなたに返信","nosnya いいね、TestFlight 待ってる","21:07:42")}
 {nt("⚡","#4F6BD8","K","<b>ken</b> が 210 sats を Zap","スクショ助かりました","21:01:19")}
-{nt("🔥","#2E9E7A","ゆ","<b>ゆき</b> と他 4人がリアクション","nosra でもミュートはローカル＋NIP-51…","20:54:57")}
+{nt("🔥","#2E9E7A","ゆ","<b>ゆき</b> と他 4人がリアクション","nosnya でもミュートはローカル＋NIP-51…","20:54:57")}
 {nt("🔁","#C2458B","み","<b>みなみ</b> がリポスト","Rust と Swift の FFI、UniFFI が楽","20:10:44")}
 {nt("👋","#8B7CFF","あ","<b>あお</b> があなたをフォロー","","18:22:30")}
 </div>{tabbar(2)}'''
@@ -124,15 +124,15 @@ s6=f'''<div class="cover" style="margin-top:-54px;height:170px"></div>
 <div style="border:4px solid var(--bg);border-radius:50%">{av("#6F5FF0","こ",84)}</div><div style="display:flex;gap:8px"><span class="ibtn">{ic("zap")}</span><span class="btn ghost">編集</span></div></div>
 <div style="padding:10px 16px 0"><div style="font-size:22px;font-weight:800">kojira</div>
 <div style="color:var(--tx3);font-size:14px">kojira@example.com ✓ · npub1k0j…9ra</div>
-<div style="margin-top:8px;line-height:1.5">nosra を作っています 🦀 Swift + Rust</div>
+<div style="margin-top:8px;line-height:1.5">nosnya を作っています 🦀 Swift + Rust</div>
 <div style="margin-top:8px;font-size:14px;color:var(--tx2)"><b style="color:var(--tx)">312</b> フォロー　<b style="color:var(--tx)">1,204</b> フォロワー　<b style="color:var(--tx)">9</b> チャンネル</div></div>
 <div class="seg"><div class="on">投稿</div><div>チャンネル</div><div>リアクション</div></div>
-<div class="body">{post("#6F5FF0","こ","kojira","@kojira","12/07 20:15:33","nosra の画面デザイン作り中。パブリックチャット中心にします",6,4,52,"1k")}</div>{tabbar(3)}'''
+<div class="body">{post("#6F5FF0","こ","kojira","@kojira","12/07 20:15:33","nosnya の画面デザイン作り中。パブリックチャット中心にします",6,4,52,"1k")}</div>{tabbar(3)}'''
 
 # 7 Onboarding
 s7=f'''<div class="body" style="display:flex;flex-direction:column;align-items:center;padding:0 28px">
 <div style="margin-top:110px;width:96px;height:96px;border-radius:28px;background:linear-gradient(135deg,#8B7CFF,#3DD6C4);display:grid;place-items:center;font-size:50px;font-weight:900;color:#fff;letter-spacing:-2px">n</div>
-<div style="font-size:36px;font-weight:900;margin-top:20px;letter-spacing:-1px">nosra</div>
+<div style="font-size:36px;font-weight:900;margin-top:20px;letter-spacing:-1px">nosnya</div>
 <div style="color:var(--tx2);text-align:center;margin-top:10px;line-height:1.6">軽くて速い、Nostr のパブリックチャット</div>
 <div style="flex:1"></div>
 <div style="width:100%;display:flex;flex-direction:column;gap:12px;margin-bottom:24px">
@@ -214,8 +214,8 @@ screens=[(s1,'1. チャット一覧（起動時の画面）','参加中のチャ
 (s10,'10. クラスタ（relay-discovery）','kind 30166 の自己申告を #C で集め、NIP-11 の self で署名を確かめ、相互 peer のリレーだけをメンバーにする。既定でオン。load 80 以上・social を断るリレーを除き、load が低い順に 3 台を選んでつなぐ。'),
 (s9,'9. 表示の設定','文字サイズを5段階から選ぶ（iOS の設定に合わせることもできる）。投稿は下の入力欄から（既定）か＋ボタンかを選ぶ。時刻は絶対時刻・秒まで表示が既定で、相対時刻は選択式。'),
 (s2,'2\'. チャンネル（ライトモード）','同じ画面の明るい配色。端末の設定に合わせて切り替える。')]
-html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosra 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
-html+='<h1>nosra — 画面デザイン v0.5</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
+html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>nosnya 画面デザイン</title><link rel="stylesheet" href="mock.css"></head><body>'
+html+='<h1>nosnya — 画面デザイン v0.5</h1><div class="sub">パブリックチャット（NIP-28）中心の軽量 Nostr クライアント · iPhone 15 Pro (390×844) · ダーク基調</div><div class="row">'
 for i,(s,c,d) in enumerate(screens):
     html+=phone(s,c,d,light=(i==10))
 html+='</div></body></html>'

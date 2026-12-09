@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nosra_core::engine::{Engine, Observer};
+use nosnya_core::engine::{Engine, Observer};
 use nostr::prelude::*;
 
 struct Nop;
@@ -62,7 +62,7 @@ fn bunker_login_and_post() {
     let uri = if uri.contains("secret=") { uri } else { format!("{uri}&secret=s3cret") };
     println!("uri {uri}");
 
-    let dir = std::env::temp_dir().join(format!("nosra-46-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-46-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
@@ -92,7 +92,7 @@ fn bunker_login_and_post() {
     assert!(got.contains("bunker から投稿"));
 
     // restore from the saved session in a fresh engine
-    let dir2 = std::env::temp_dir().join(format!("nosra-46b-{}", std::process::id()));
+    let dir2 = std::env::temp_dir().join(format!("nosnya-46b-{}", std::process::id()));
     let e2 = Engine::new(dir2.to_string_lossy().into_owned()).unwrap();
     e2.set_fallback_relays(vec![format!("{url}/")]);
     e2.configure_cluster(false);
@@ -118,7 +118,7 @@ fn nostrconnect_login() {
     let _relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_secs(1));
     let user = Keys::generate();
-    let dir = std::env::temp_dir().join(format!("nosra-nc-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-nc-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.configure_cluster(false);
     e.set_fallback_relays(vec![format!("{url}/")]);

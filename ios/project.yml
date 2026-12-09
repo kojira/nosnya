@@ -1,4 +1,4 @@
-name: Nosra
+name: Nosnya
 options:
   bundleIdPrefix: io.kojira
   deploymentTarget:
@@ -9,23 +9,23 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
-  Nosra:
+  Nosnya:
     type: application
     platform: iOS
     sources:
-      - path: Nosra
+      - path: Nosnya
     dependencies:
-      - framework: Generated/NosraCore.xcframework
+      - framework: Generated/NosnyaCore.xcframework
         embed: false
     entitlements:
-      path: Nosra/Nosra.entitlements
+      path: Nosnya/Nosnya.entitlements
       properties:
         keychain-access-groups:
-          - $(AppIdentifierPrefix)io.kojira.nosra
+          - $(AppIdentifierPrefix)io.kojira.nosnya
     info:
-      path: Nosra/Info.plist
+      path: Nosnya/Info.plist
       properties:
-        CFBundleDisplayName: nosra
+        CFBundleDisplayName: のすにゃ
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -34,7 +34,7 @@ targets:
         NSPhotoLibraryUsageDescription: 投稿する画像を選ぶために使います
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.kojira.nosra
+        PRODUCT_BUNDLE_IDENTIFIER: io.kojira.nosnya
         DEVELOPMENT_TEAM: Y54739FKV4
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"

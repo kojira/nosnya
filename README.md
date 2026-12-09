@@ -1,4 +1,4 @@
-# nosra
+# のすにゃ (Nosnya)
 
 軽くて速い、Nostr のパブリックチャット（NIP-28）を中心にした iOS クライアント。
 
@@ -10,8 +10,8 @@
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-scripts/build-xcframework.sh debug     # core → ios/Generated/NosraCore.xcframework と Swift バインディング
-cd ios && xcodegen generate && open Nosra.xcodeproj
+scripts/build-xcframework.sh debug     # core → ios/Generated/NosnyaCore.xcframework と Swift バインディング
+cd ios && xcodegen generate && open Nosnya.xcodeproj
 ```
 
 テスト：`cd core && cargo test`

@@ -16,7 +16,7 @@ pub const DEFAULT_CLUSTER: &str = "jp-cluster";
 pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
-pub const CONTEXT_ID: &str = "nosra";
+pub const CONTEXT_ID: &str = "nosnya";
 /// Relays that support NIP-50 search (asked in parallel; results land in nostrdb).
 pub const SEARCH_RELAYS: [&str; 4] = ["wss://search.nos.today/", "wss://r.kojira.io/", "wss://x.kojira.io/", "wss://nostr.wine/"];
 
@@ -24,7 +24,7 @@ pub const SEARCH_RELAYS: [&str; 4] = ["wss://search.nos.today/", "wss://r.kojira
 const SINCE_OVERLAP: u64 = 600;
 
 /// NIP-89 client name added to our events.
-pub const CLIENT_NAME: &str = "nosra";
+pub const CLIENT_NAME: &str = "nosnya";
 
 /// NIP-89 `["client", name, ...]` of an event.
 fn client_of(tags: &[Vec<String>]) -> Option<String> {
@@ -55,15 +55,15 @@ impl Signer {
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum NosraError {
+pub enum NosnyaError {
     #[error("{0}")]
     Msg(String),
 }
 
 macro_rules! from_err {
     ($($t:ty),*) => {$(
-        impl From<$t> for NosraError {
-            fn from(e: $t) -> Self { NosraError::Msg(e.to_string()) }
+        impl From<$t> for NosnyaError {
+            fn from(e: $t) -> Self { NosnyaError::Msg(e.to_string()) }
         }
     )*};
 }
@@ -298,7 +298,7 @@ fn install_crypto() {
 impl Engine {
     /// `data_dir`: app container directory for nostrdb.
     #[uniffi::constructor]
-    pub fn new(data_dir: String) -> Result<Arc<Self>, NosraError> {
+    pub fn new(data_dir: String) -> Result<Arc<Self>, NosnyaError> {
         install_crypto();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), DEFAULT_MAPSIZE)?);
@@ -422,7 +422,7 @@ impl Engine {
         self.cluster.lock().unwrap().enabled = enabled;
     }
 
-    /// Add `["client","nosra"]` (NIP-89) to our events. On by default.
+    /// Add `["client","nosnya"]` (NIP-89) to our events. On by default.
     pub fn set_send_client_tag(&self, on: bool) {
         self.send_client_tag.store(on, std::sync::atomic::Ordering::Release);
     }
@@ -500,7 +500,7 @@ impl Engine {
     // ---- keys ----
 
     /// Import an nsec / hex secret key. Returns the npub.
-    pub fn login(&self, secret: String) -> Result<String, NosraError> {
+    pub fn login(&self, secret: String) -> Result<String, NosnyaError> {
         let k = Keys::parse(secret.trim())?;
         let npub = k.public_key().to_bech32()?;
         *self.keys.lock().unwrap() = Some(Signer::Local(k));
@@ -510,26 +510,26 @@ impl Engine {
 
     /// NIP-46: pair with a `bunker://` URI. Blocks until the signer answers
     /// (call off the main thread). Returns the session JSON to keep in the Keychain.
-    pub fn login_bunker(&self, uri: String) -> Result<String, NosraError> {
+    pub fn login_bunker(&self, uri: String) -> Result<String, NosnyaError> {
         let h = self.rt.handle().clone();
-        let s = self.rt.block_on(crate::nip46::connect_bunker(&h, &uri)).map_err(NosraError::Msg)?;
+        let s = self.rt.block_on(crate::nip46::connect_bunker(&h, &uri)).map_err(NosnyaError::Msg)?;
         Ok(self.use_remote(s))
     }
 
     /// NIP-46 client-initiated pairing: returns a `nostrconnect://` URI to show
     /// (QR code / open in the signer app). Then call `wait_nostrconnect`.
-    pub fn begin_nostrconnect(&self, relays: Vec<String>) -> Result<String, NosraError> {
+    pub fn begin_nostrconnect(&self, relays: Vec<String>) -> Result<String, NosnyaError> {
         let relays: Vec<String> = if relays.is_empty() { crate::nip46::DEFAULT_CONNECT_RELAYS.iter().map(|s| s.to_string()).collect() } else { relays };
-        let (uri, handle) = crate::nip46::start_nostrconnect(self.rt.handle(), relays).map_err(NosraError::Msg)?;
+        let (uri, handle) = crate::nip46::start_nostrconnect(self.rt.handle(), relays).map_err(NosnyaError::Msg)?;
         *self.pending_connect.lock().unwrap() = Some(handle);
         Ok(uri)
     }
 
     /// Blocks (up to 5 minutes) until a signer accepts the nostrconnect URI.
     /// Returns the session JSON.
-    pub fn wait_nostrconnect(&self) -> Result<String, NosraError> {
-        let h = self.pending_connect.lock().unwrap().take().ok_or_else(|| NosraError::Msg("接続を始めていません".into()))?;
-        let s = self.rt.block_on(h).map_err(|e| NosraError::Msg(e.to_string()))?.map_err(NosraError::Msg)?;
+    pub fn wait_nostrconnect(&self) -> Result<String, NosnyaError> {
+        let h = self.pending_connect.lock().unwrap().take().ok_or_else(|| NosnyaError::Msg("接続を始めていません".into()))?;
+        let s = self.rt.block_on(h).map_err(|e| NosnyaError::Msg(e.to_string()))?.map_err(NosnyaError::Msg)?;
         Ok(self.use_remote(s))
     }
 
@@ -540,9 +540,9 @@ impl Engine {
     }
 
     /// Restore a NIP-46 session saved earlier. Returns the npub.
-    pub fn restore_remote(&self, session_json: String) -> Result<String, NosraError> {
-        let sess: crate::nip46::Session = serde_json::from_str(&session_json).map_err(|e| NosraError::Msg(e.to_string()))?;
-        let r = crate::nip46::restore(self.rt.handle(), &sess).map_err(NosraError::Msg)?;
+    pub fn restore_remote(&self, session_json: String) -> Result<String, NosnyaError> {
+        let sess: crate::nip46::Session = serde_json::from_str(&session_json).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let r = crate::nip46::restore(self.rt.handle(), &sess).map_err(NosnyaError::Msg)?;
         let npub = r.user_pubkey().to_bech32()?;
         *self.keys.lock().unwrap() = Some(Signer::Remote(Arc::new(r)));
         self.subscribe_me();
@@ -578,7 +578,7 @@ impl Engine {
     }
 
     /// Read-only login with an npub (or hex). Returns the npub.
-    pub fn login_readonly(&self, npub: String) -> Result<String, NosraError> {
+    pub fn login_readonly(&self, npub: String) -> Result<String, NosnyaError> {
         let p = PublicKey::parse(npub.trim())?;
         let n = p.to_bech32()?;
         *self.keys.lock().unwrap() = Some(Signer::ReadOnly(p));
@@ -592,7 +592,7 @@ impl Engine {
     }
 
     /// Generate a key pair. Returns the nsec (Swift stores it in the Keychain).
-    pub fn generate_key(&self) -> Result<String, NosraError> {
+    pub fn generate_key(&self) -> Result<String, NosnyaError> {
         let k = Keys::generate();
         let nsec = k.secret_key().to_bech32()?;
         *self.keys.lock().unwrap() = Some(Signer::Local(k));
@@ -715,8 +715,8 @@ impl Engine {
 
     /// Post a kind 42 to a channel. Adds the cluster tag when the cluster is on.
     /// Returns the relays it was sent to.
-    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosraError> {
-        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
         tags.extend(self.imeta_tags(&content));
@@ -791,8 +791,8 @@ impl Engine {
     }
 
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
-    pub fn post_note(&self, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosraError> {
-        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+    pub fn post_note(&self, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
             // NIP-10: root marker (the thread root, or the parent itself), reply marker,
@@ -977,14 +977,14 @@ impl Engine {
     }
 
     /// React to a note (kind 7). `content` is "+" or an emoji.
-    pub fn react(&self, note_id: String, author: String, content: String) -> Result<Vec<String>, NosraError> {
+    pub fn react(&self, note_id: String, author: String, content: String) -> Result<Vec<String>, NosnyaError> {
         self.react_with(note_id, author, content, None)
     }
 
     /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
     /// and its image URL (NIP-30 `emoji` tag).
-    pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosraError> {
-        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+    pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let kind = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.kind).unwrap_or(1);
         let mut tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?];
         if let Some(url) = emoji_url.filter(|u| u.starts_with("http")) {
@@ -1105,13 +1105,13 @@ impl Engine {
     /// Follow / unfollow: edits our newest kind 3 and republishes it.
     /// Refuses when our follow list has not been loaded yet, so it never
     /// overwrites a real list with an empty one.
-    pub fn set_following(&self, pubkey: String, follow: bool) -> Result<Vec<String>, NosraError> {
-        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
+    pub fn set_following(&self, pubkey: String, follow: bool) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let me = signer.pubkey().to_hex();
         let (tags, content) = match self.store.contact_list(&me) {
             Some((t, c, _)) => (t, c),
             None if self.contacts_checked.load(std::sync::atomic::Ordering::Acquire) => (vec![], String::new()),
-            None => return Err(NosraError::Msg("フォローリストをまだ読み込めていません。少し待ってからもう一度試してください".into())),
+            None => return Err(NosnyaError::Msg("フォローリストをまだ読み込めていません。少し待ってからもう一度試してください".into())),
         };
         let mut tags: Vec<Vec<String>> = tags.into_iter().filter(|t| !(t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pubkey))).collect();
         if follow {
@@ -1176,20 +1176,20 @@ impl Engine {
     /// Upload an already-compressed image to the Blossom server. Blocks until
     /// done (call from a background task). With a NIP-46 signer, the user
     /// approves the upload authorization in the signer app.
-    pub fn upload_media(&self, data: Vec<u8>, mime: String, server: String) -> Result<crate::blossom::UploadedBlob, NosraError> {
-        let server = crate::blossom::normalize_server(&server).ok_or_else(|| NosraError::Msg("サーバーの URL が正しくありません".into()))?;
-        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("鍵を設定してください".into()))?;
+    pub fn upload_media(&self, data: Vec<u8>, mime: String, server: String) -> Result<crate::blossom::UploadedBlob, NosnyaError> {
+        let server = crate::blossom::normalize_server(&server).ok_or_else(|| NosnyaError::Msg("サーバーの URL が正しくありません".into()))?;
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let sha = crate::blossom::sha256_hex(&data);
         let unsigned = crate::blossom::auth_event(signer.pubkey(), &sha, data.len() as u64, &server);
         let auth = match &signer {
-            Signer::Local(k) => unsigned.finalize(k).map_err(|e| NosraError::Msg(e.to_string()))?,
+            Signer::Local(k) => unsigned.finalize(k).map_err(|e| NosnyaError::Msg(e.to_string()))?,
             Signer::Remote(r) => {
                 let r = r.clone();
-                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosraError::Msg)?
+                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosnyaError::Msg)?
             }
-            Signer::ReadOnly(_) => return Err(NosraError::Msg("閲覧専用のため投稿できません".into())),
+            Signer::ReadOnly(_) => return Err(NosnyaError::Msg("閲覧専用のため投稿できません".into())),
         };
-        let blob = crate::blossom::put(&server, &data, &mime, &auth).map_err(NosraError::Msg)?;
+        let blob = crate::blossom::put(&server, &data, &mime, &auth).map_err(NosnyaError::Msg)?;
         self.media.lock().unwrap().insert(blob.url.clone(), blob.clone());
         Ok(blob)
     }
@@ -1469,7 +1469,7 @@ impl Engine {
     /// Add the cluster tag (when on), sign, store locally and publish.
     /// With a remote signer this returns at once (empty list) and finishes in
     /// the background when the user approves in the signer app.
-    fn finish_plain(&self, b: EventBuilder, tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
+    fn finish_plain(&self, b: EventBuilder, tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosnyaError> {
         self.sign_and_publish(b.tags(tags), signer)
     }
 
@@ -1483,7 +1483,7 @@ impl Engine {
             .collect()
     }
 
-    fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosraError> {
+    fn finish(&self, b: EventBuilder, mut tags: Vec<Tag>, signer: &Signer) -> Result<Vec<String>, NosnyaError> {
         let (on, name) = {
             let c = self.cluster.lock().unwrap();
             (c.enabled, c.name.clone())
@@ -1497,9 +1497,9 @@ impl Engine {
         self.sign_and_publish(b.tags(tags), signer)
     }
 
-    fn sign_and_publish(&self, b: EventBuilder, signer: &Signer) -> Result<Vec<String>, NosraError> {
+    fn sign_and_publish(&self, b: EventBuilder, signer: &Signer) -> Result<Vec<String>, NosnyaError> {
         match signer {
-            Signer::ReadOnly(_) => Err(NosraError::Msg("閲覧専用のため投稿できません".into())),
+            Signer::ReadOnly(_) => Err(NosnyaError::Msg("閲覧専用のため投稿できません".into())),
             Signer::Local(keys) => {
                 let ev = b.finalize(keys)?;
                 let json = ev.as_json();

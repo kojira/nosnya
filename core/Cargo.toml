@@ -1,12 +1,12 @@
 [package]
-name = "nosra-core"
+name = "nosnya-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 
 [lib]
 crate-type = ["staticlib", "cdylib", "lib"]
-name = "nosra_core"
+name = "nosnya_core"
 
 [dependencies]
 uniffi = "0.29"

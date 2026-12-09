@@ -75,7 +75,7 @@ fn fetch(url: &str) -> Option<LinkPreview> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
         // many sites (YouTube, X) only put OG tags in the page for link-preview crawlers
-        .user_agent("facebookexternalhit/1.1 (compatible; nosra)")
+        .user_agent("facebookexternalhit/1.1 (compatible; nosnya)")
         .build()
         .into();
     let mut resp = agent.get(url).header("Accept", "text/html,application/xhtml+xml").call().ok()?;

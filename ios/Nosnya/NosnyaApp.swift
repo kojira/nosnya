@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct NosraApp: App {
+struct NosnyaApp: App {
     @StateObject private var model = AppModel()
     @ObservedObject private var settings = Settings.shared
 

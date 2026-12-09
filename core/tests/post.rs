@@ -3,7 +3,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nosra_core::engine::{Engine, Observer};
+use nosnya_core::engine::{Engine, Observer};
 use nostr::prelude::*;
 
 struct Nop;
@@ -42,7 +42,7 @@ fn post_message_reaches_relay() {
     println!("publish channel: {}", String::from_utf8_lossy(&o.stderr).trim());
     let cid = create.id.to_hex();
 
-    let dir = std::env::temp_dir().join(format!("nosra-post-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-post-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![url.clone()]);
@@ -52,7 +52,7 @@ fn post_message_reaches_relay() {
     e.clone().start();
     std::thread::sleep(Duration::from_secs(2));
 
-    let sent = e.post_message(cid.clone(), "こんにちは nosra".into(), None).unwrap();
+    let sent = e.post_message(cid.clone(), "こんにちは nosnya".into(), None).unwrap();
     println!("sent to {sent:?}");
     assert_eq!(sent, vec![url.clone()]);
     std::thread::sleep(Duration::from_millis(500));
@@ -65,12 +65,12 @@ fn post_message_reaches_relay() {
     let q = Command::new(nak()).args(["req", "-k", "42", "-e", &cid, &url]).output().unwrap();
     let got = String::from_utf8_lossy(&q.stdout);
     println!("relay has: {got}");
-    assert!(got.contains("こんにちは nosra"));
+    assert!(got.contains("こんにちは nosnya"));
     assert!(got.contains(r#"["e",""#) && got.contains("root"));
     assert!(!got.contains(r#"["C","#));
-    assert!(got.contains(r#"["client","nosra"]"#), "client tag sent by default");
+    assert!(got.contains(r#"["client","nosnya"]"#), "client tag sent by default");
     let mine = e.messages(cid.clone(), 10, None);
-    assert_eq!(mine[0].client.as_deref(), Some("nosra"));
+    assert_eq!(mine[0].client.as_deref(), Some("nosnya"));
 
     // client tag can be turned off
     e.set_send_client_tag(false);
@@ -110,7 +110,7 @@ fn post_message_reaches_relay() {
 #[test]
 #[ignore]
 fn global_feed_live() {
-    let dir = std::env::temp_dir().join(format!("nosra-feed-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-feed-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_observer(Arc::new(Nop));
     e.configure_cluster(false);
@@ -156,7 +156,7 @@ fn follow_keeps_existing_list() {
     }
     c.wait().unwrap();
 
-    let dir = std::env::temp_dir().join(format!("nosra-follow-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-follow-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
@@ -201,7 +201,7 @@ fn quoted_note_uses_local_cache() {
         c.stdin.take().unwrap().write_all(quoted.as_json().as_bytes()).unwrap();
     }
     c.wait().unwrap();
-    let dir = std::env::temp_dir().join(format!("nosra-qc-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-qc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     {
         let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
@@ -245,7 +245,7 @@ fn thread_reply_tags_and_replies() {
         c.stdin.take().unwrap().write_all(root.as_json().as_bytes()).unwrap();
     }
     c.wait().unwrap();
-    let dir = std::env::temp_dir().join(format!("nosra-th-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-th-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);

@@ -223,7 +223,7 @@ pub fn start_nostrconnect(
 ) -> Result<(String, tokio::task::JoinHandle<Result<RemoteSigner, String>>), String> {
     let client = Keys::generate();
     let relay_urls: Vec<RelayUrl> = relays.iter().filter_map(|r| RelayUrl::parse(r).ok()).collect();
-    let uri = NostrConnectUri::client(client.public_key(), relay_urls, "nosra");
+    let uri = NostrConnectUri::client(client.public_key(), relay_urls, "Nosnya");
     let secret = uri.secret().unwrap_or_default().to_string();
     let uri_s = uri.to_string();
     let waiters: Waiters = Arc::new(Mutex::new(HashMap::new()));

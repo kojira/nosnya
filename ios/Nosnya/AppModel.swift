@@ -124,7 +124,7 @@ final class Settings: ObservableObject {
     @AppStorage("chatComposer") var chatComposer = true
     /// show "via <client>" on posts (NIP-89 client tag)
     @AppStorage("showVia") var showVia = true
-    /// add ["client","nosra"] to our posts
+    /// add ["client","nosnya"] to our posts
     @AppStorage("sendVia") var sendVia = true
     /// Open Graph cards for links
     @AppStorage("linkPreviews") var linkPreviews = true
@@ -146,7 +146,7 @@ final class Settings: ObservableObject {
 
 enum Keychain {
     static let nip46Account = "nip46-session"
-    private static let service = "io.kojira.nosra"
+    private static let service = "io.kojira.nosnya"
 
     static func save(_ value: String, account: String = "nsec") {
         delete(account: account)

@@ -2,7 +2,7 @@
 //! cargo test --release --test memload -- --ignored --nocapture
 use std::time::{Duration, Instant};
 
-use nosra_core::store::Store;
+use nosnya_core::store::Store;
 use nostr::prelude::*;
 
 /// phys_footprint (what iOS counts against the app), plus mapped-file size.
@@ -16,7 +16,7 @@ fn rss_mb() -> String {
 #[test]
 #[ignore]
 fn memory_under_load() {
-    let dir = std::env::temp_dir().join(format!("nosra-mem-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-mem-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(dir.to_str().unwrap(), 512 * 1024 * 1024).unwrap();
     println!("open: {}", rss_mb());

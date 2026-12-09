@@ -200,7 +200,7 @@ pub fn choose_relays(reports: &[Report], context_id: &str, n: usize, q: &Query) 
     v.into_iter().take(n).map(|(_, u)| u).collect()
 }
 
-/// nosra: order usable relays by load, ties broken by rendezvous hash.
+/// nosnya: order usable relays by load, ties broken by rendezvous hash.
 pub fn rank_by_load(reports: &[Report], context_id: &str, q: &Query) -> Vec<(String, u8)> {
     let mut v: Vec<(u8, String, String)> = eligible(reports, q)
         .into_iter()
@@ -213,7 +213,7 @@ pub fn rank_by_load(reports: &[Report], context_id: &str, q: &Query) -> Vec<(Str
 /// Load difference needed before swapping a connected relay for a waiting one.
 pub const SWAP_LOAD_GAP: u8 = 15;
 
-/// nosra: keep `current` relays unless one became unusable or a waiting
+/// nosnya: keep `current` relays unless one became unusable or a waiting
 /// relay is at least SWAP_LOAD_GAP less loaded. Returns the new set of `n` urls,
 /// least loaded first.
 pub fn reselect(ranked: &[(String, u8)], current: &[String], n: usize) -> Vec<String> {

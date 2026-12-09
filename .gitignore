@@ -1,10 +1,10 @@
 core/target/
 ios/Generated/
-ios/Nosra.xcodeproj/
-ios/Nosra/Core/nosra_core.swift
-ios/Nosra/Info.plist
+ios/Nosnya.xcodeproj/
+ios/Nosnya/Core/nosnya_core.swift
+ios/Nosnya/Info.plist
 DerivedData/
 .DS_Store
 *.xcuserstate
-ios/Nosra/Nosra.entitlements
+ios/Nosnya/Nosnya.entitlements
 ios/build/

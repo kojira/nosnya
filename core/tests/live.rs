@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nosra_core::engine::{Engine, Observer};
+use nosnya_core::engine::{Engine, Observer};
 
 struct Print;
 impl Observer for Print {
@@ -12,7 +12,7 @@ impl Observer for Print {
 #[test]
 #[ignore]
 fn live_cluster_and_chat() {
-    let dir = std::env::temp_dir().join(format!("nosra-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-live-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_observer(Arc::new(Print));
     e.clone().start();
@@ -76,7 +76,7 @@ fn live_cluster_and_chat() {
 #[test]
 #[ignore]
 fn live_reactions_and_segments() {
-    let dir = std::env::temp_dir().join(format!("nosra-rx-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-rx-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_observer(Arc::new(Print));
     e.configure_cluster(false);
@@ -94,8 +94,8 @@ fn live_reactions_and_segments() {
         for m in &msgs {
             for s in &m.segments {
                 match s {
-                    nosra_core::content::Segment::Emoji { .. } => emoji += 1,
-                    nosra_core::content::Segment::Image { .. } => images += 1,
+                    nosnya_core::content::Segment::Emoji { .. } => emoji += 1,
+                    nosnya_core::content::Segment::Image { .. } => images += 1,
                     _ => {}
                 }
             }
@@ -110,7 +110,7 @@ fn live_reactions_and_segments() {
 #[test]
 #[ignore]
 fn live_notifications_readonly() {
-    let dir = std::env::temp_dir().join(format!("nosra-nt-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-nt-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.configure_cluster(false);
     e.clone().start();
@@ -136,13 +136,13 @@ fn live_notifications_readonly() {
 #[test]
 #[ignore]
 fn live_ogp() {
-    let dir = std::env::temp_dir().join(format!("nosra-og-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-og-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
-    for u in ["https://github.com/kojira/nosra", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
+    for u in ["https://github.com/kojira/nosnya", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
         assert!(e.link_preview(u.into()).is_none());
     }
     std::thread::sleep(Duration::from_secs(8));
-    for u in ["https://github.com/kojira/nosra", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
+    for u in ["https://github.com/kojira/nosnya", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
         let p = e.link_preview(u.into());
         println!("{u}: {:?}", p.as_ref().map(|p| (&p.title, &p.site, p.image.as_deref().map(|i| &i[..i.len().min(60)]))));
     }
@@ -151,7 +151,7 @@ fn live_ogp() {
 #[test]
 #[ignore]
 fn live_search() {
-    let dir = std::env::temp_dir().join(format!("nosra-sr-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-sr-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     let t = e.search("ラーメン".into(), "notes".into(), None);
     let p = e.search("kojira".into(), "people".into(), None);
@@ -173,7 +173,7 @@ fn live_search() {
 #[test]
 #[ignore]
 fn live_search_paging() {
-    let dir = std::env::temp_dir().join(format!("nosra-sp-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-sp-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     let t = e.search("ラーメン".into(), "notes".into(), None);
     let mut last = 0;
@@ -195,7 +195,7 @@ fn live_search_paging() {
 #[test]
 #[ignore]
 fn live_custom_emoji() {
-    let dir = std::env::temp_dir().join(format!("nosra-em-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-em-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.configure_cluster(false);
     e.clone().start();

@@ -1,13 +1,13 @@
 //! Upload to a real Blossom server with a throwaway key. Leaves a ~70 byte
 //! blob behind (share.yabu.me refuses deletes from these keys); run rarely.
 //! cargo test --test blossom -- --ignored --nocapture
-use nosra_core::engine::Engine;
+use nosnya_core::engine::Engine;
 use nostr::prelude::*;
 
 #[test]
 #[ignore]
 fn upload_to_share_yabu_me() {
-    let dir = std::env::temp_dir().join(format!("nosra-bl-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-bl-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     let nsec = e.generate_key().unwrap();
     // a 1x1 PNG with a pixel colour unique to this run, so the blob is new and ours
@@ -35,7 +35,7 @@ fn upload_to_share_yabu_me() {
     assert!(!got.is_empty());
     // clean up (BUD-02 delete)
     let keys = Keys::parse(&nsec).unwrap();
-    let orig = nosra_core::blossom::sha256_hex(&png);
+    let orig = nosnya_core::blossom::sha256_hex(&png);
     let auth = EventBuilder::new(Kind::Custom(24242), "delete")
         .tags([Tag::parse(["t", "delete"]).unwrap(), Tag::parse(["x", blob.sha256.as_str()]).unwrap(), Tag::parse(["x", orig.as_str()]).unwrap(), Tag::parse(["expiration", (Timestamp::now().as_secs() + 300).to_string().as_str()]).unwrap()])
         .finalize(&keys)

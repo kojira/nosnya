@@ -501,7 +501,7 @@ mod tests {
     use nostr::prelude::*;
 
     fn tmpdir(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("nosra-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("nosnya-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.to_string_lossy().into_owned()
     }

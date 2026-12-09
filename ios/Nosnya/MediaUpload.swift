@@ -91,7 +91,7 @@ final class AttachmentTray: ObservableObject {
         do {
             let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 guard let (data, mime) = ImageCompressor.compress(raw, type: type, level: level) else {
-                    throw NSError(domain: "nosra", code: 1, userInfo: [NSLocalizedDescriptionKey: "画像を変換できませんでした"])
+                    throw NSError(domain: "nosnya", code: 1, userInfo: [NSLocalizedDescriptionKey: "画像を変換できませんでした"])
                 }
                 return try engine.uploadMedia(data: data, mime: mime, server: server).url
             }.value

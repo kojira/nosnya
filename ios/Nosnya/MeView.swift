@@ -34,7 +34,7 @@ struct MeView: View {
                     Section {
                         NavigationLink("署名アプリでログイン（NIP-46）") { RemoteLoginView() }
                     } footer: {
-                        Text("秘密鍵を nosra に渡さずに使えます。nsec.app、Amber、nak bunker などの署名アプリで承認します。")
+                        Text("秘密鍵を nosnya に渡さずに使えます。nsec.app、Amber、nak bunker などの署名アプリで承認します。")
                     }
                     Section {
                         TextField("npub1…", text: $readonly)
@@ -62,7 +62,7 @@ struct MeView: View {
                     NavigationLink("クラスタ") { ClusterView() }
                 }
                 Section {
-                    LabeledContent("nosra core", value: coreVersion())
+                    LabeledContent("のすにゃ core", value: coreVersion())
                     MemoryRow()
                 }
             }
@@ -89,7 +89,7 @@ struct DisplaySettingsView: View {
                 Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
             }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosra", mine: false), showHeader: true, settings: settings)
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false), showHeader: true, settings: settings)
             }
             Section {
                 Picker("", selection: $settings.tabReselect) {
@@ -129,7 +129,7 @@ struct DisplaySettingsView: View {
             Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
-                Toggle("自分の投稿に via nosra を付ける", isOn: $settings.sendVia)
+                Toggle("自分の投稿に via nosnya を付ける", isOn: $settings.sendVia)
             } header: {
                 Text("投稿の表示")
             } footer: {
