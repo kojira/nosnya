@@ -467,3 +467,49 @@ fn event_json_roundtrip() {
     let ev = Event::from_json(&j).unwrap();
     assert!(ev.verify().is_ok());
 }
+
+#[test]
+#[ignore]
+fn seen_on_relays() {
+    let pa = 12400 + (std::process::id() % 40) as u16;
+    let pb = pa + 50;
+    let (ua, ub) = (format!("ws://localhost:{pa}/"), format!("ws://localhost:{pb}/"));
+    let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let _rb = Relay(Command::new(nak()).args(["serve", "--port", &pb.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    // someone else's note on both relays
+    let k = Keys::generate();
+    let n = EventBuilder::new(Kind::TextNote, "both relays").finalize(&k).unwrap();
+    for u in [&ua, &ub] {
+        let mut c = Command::new(nak()).args(["event", u]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(n.as_json().as_bytes()).unwrap();
+        }
+        c.wait().unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nosra-so-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![ua.clone(), ub.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.generate_key().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    e.open_feed("global".into());
+    let mut seen = vec![];
+    for _ in 0..30 {
+        seen = e.seen_on(n.id.to_hex());
+        if seen.len() == 2 { break; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("theirs: {seen:?}");
+    assert_eq!(seen.len(), 2, "received from both relays");
+    // our own post: relays that accepted it
+    e.post_note("mine".into(), None).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let me = e.my_pubkey().unwrap();
+    let mine = e.feed(format!("user:{me}"), 1, None)[0].id.clone();
+    let s = e.seen_on(mine);
+    println!("mine: {s:?}");
+    assert!(s.contains(&ua) && s.contains(&ub));
+}

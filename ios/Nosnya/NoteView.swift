@@ -30,6 +30,7 @@ struct NoteView: View {
     @State private var parent: FeedRow?
     @State private var replies: [FeedRow] = []
     @State private var reactions: [ReactionCount] = []
+    @State private var seenOn: [String] = []
     @State private var text = ""
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
@@ -112,6 +113,8 @@ struct NoteView: View {
         if r != replies { replies = r }
         let rx = model.engine.noteReactions(id: id)
         if rx != reactions { reactions = rx }
+        let so = model.engine.seenOn(id: id)
+        if so != seenOn { seenOn = so }
     }
 
     /// The note itself, large.
@@ -130,6 +133,7 @@ struct NoteView: View {
             }
             RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            SeenOn(relays: seenOn)
             if !reactions.isEmpty { ReactionBar(reactions: reactions, alignTrailing: false) }
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
@@ -184,6 +188,7 @@ struct NoteView: View {
                 }
             }
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            SeenOn(relays: seenOn)
             if n.isYo, n.pubkey != model.engine.myPubkey() {
                 YoButton(pubkey: n.pubkey, label: "Yo! を返す")
             }
@@ -284,4 +289,36 @@ struct NoteView: View {
 
 enum Bech32 {
     static func note(_ hex: String) -> String? { try? noteBech32(id: hex) }
+}
+
+/// "受信したリレー": the relays this event was received from (tap to expand).
+struct SeenOn: View {
+    let relays: [String]
+    @State private var open = false
+
+    var body: some View {
+        if !relays.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { withAnimation { open.toggle() } } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                        Text("\(relays.count) 台のリレーから受信")
+                        if !open { Text(short(relays.prefix(2).map(host).joined(separator: "、") + (relays.count > 2 ? " ほか" : ""))).foregroundStyle(.tertiary).lineLimit(1) }
+                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                if open {
+                    ForEach(relays, id: \.self) { r in
+                        Text(r).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                            .padding(.leading, 22)
+                    }
+                }
+            }
+        }
+    }
+
+    private func host(_ u: String) -> String { URL(string: u)?.host ?? u }
+    private func short(_ s: String) -> String { s.count > 40 ? String(s.prefix(38)) + "…" : s }
 }
