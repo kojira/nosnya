@@ -102,14 +102,24 @@ struct ProfileView: View {
                         if let id = p.eventId {
                             Button { jsonFor = JSONTarget(id: id) } label: { Label("プロフィールの JSON を表示", systemImage: "curlybraces") }
                         }
-                        if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                        if !p.isMe {
                             Divider()
-                            let muted = model.engine.isMuted(pubkey: p.pubkey)
-                            Button { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: !muted); reload() } label: {
-                                Label(muted ? "ミュートを解除" : "ミュート（ブロック）", systemImage: muted ? "speaker.wave.2" : "speaker.slash")
+                            let state = model.engine.muteState(pubkey: p.pubkey)
+                            let canPublish = model.npub != nil && model.engine.signerKind() != "readonly"
+                            if state == "local" || state == "both" {
+                                Button { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: false); reload() } label: { Label("この端末のミュートを解除", systemImage: "speaker.wave.2") }
+                            } else {
+                                Button { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: true); reload() } label: { Label("この端末だけでミュート", systemImage: "iphone") }
                             }
-                            Button(role: .destructive) { model.reportTarget = ReportTarget(pubkey: p.pubkey, name: p.name, noteId: nil) } label: {
-                                Label("この人を通報", systemImage: "exclamationmark.bubble")
+                            if canPublish {
+                                if state == "public" || state == "both" {
+                                    Button { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: false); reload() } label: { Label("ミュートリストから外す", systemImage: "speaker.wave.2") }
+                                } else {
+                                    Button { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: true); reload() } label: { Label("ミュートリストに入れる", systemImage: "list.bullet") }
+                                }
+                                Button(role: .destructive) { model.reportTarget = ReportTarget(pubkey: p.pubkey, name: p.name, noteId: nil) } label: {
+                                    Label("この人を通報", systemImage: "exclamationmark.bubble")
+                                }
                             }
                         }
                         ShareLink(item: "nostr:\(p.npub)") { Label("共有", systemImage: "square.and.arrow.up") }

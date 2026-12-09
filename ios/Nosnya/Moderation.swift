@@ -16,6 +16,7 @@ struct ReportSheet: View {
     @State private var type = "spam"
     @State private var comment = ""
     @State private var alsoMute = true
+    @AppStorage("muteLocalByDefault") private var muteLocal = false
     @State private var error: String?
     @State private var done = false
 
@@ -51,6 +52,12 @@ struct ReportSheet: View {
                     }
                     Section {
                         Toggle("\(target.name) さんをミュートする", isOn: $alsoMute)
+                        if alsoMute {
+                            Picker("ミュートの保存先", selection: $muteLocal) {
+                                Text("ミュートリスト（ほかのアプリと共通）").tag(false)
+                                Text("この端末だけ").tag(true)
+                            }
+                        }
                     } footer: {
                         Text("ミュートすると、この人の投稿・メッセージ・通知が見えなくなります。⚙️ →「ミュート」で戻せます。")
                     }
@@ -74,7 +81,9 @@ struct ReportSheet: View {
             } else {
                 _ = try model.engine.reportUser(pubkey: target.pubkey, reportType: type, comment: comment)
             }
-            if alsoMute { _ = try? model.engine.setMuted(pubkey: target.pubkey, mute: true) }
+            if alsoMute {
+                if muteLocal { _ = try? model.engine.setMutedLocal(pubkey: target.pubkey, mute: true) } else { _ = try? model.engine.setMuted(pubkey: target.pubkey, mute: true) }
+            }
             done = true
         } catch {
             self.error = "\(error)"
@@ -95,8 +104,19 @@ struct ModerationMenu: View {
             if !text.isEmpty {
                 Button { UIPasteboard.general.string = text } label: { Label("テキストをコピー", systemImage: "doc.on.doc") }
             }
-            if canAct {
-                Button { _ = try? model.engine.setMuted(pubkey: pubkey, mute: true) } label: { Label("\(name) さんをミュート", systemImage: "speaker.slash") }
+            if notMe {
+                Menu {
+                    Button { _ = try? model.engine.setMutedLocal(pubkey: pubkey, mute: true) } label: {
+                        Label("この端末だけでミュート", systemImage: "iphone")
+                    }
+                    if canPublish {
+                        Button { _ = try? model.engine.setMuted(pubkey: pubkey, mute: true) } label: {
+                            Label("ミュートリストに入れる（ほかのアプリと共通）", systemImage: "list.bullet")
+                        }
+                    }
+                } label: { Label("\(name) さんをミュート", systemImage: "speaker.slash") }
+            }
+            if canPublish && notMe {
                 Button(role: .destructive) { model.reportTarget = ReportTarget(pubkey: pubkey, name: name, noteId: noteId) } label: {
                     Label(noteId == nil ? "この人を通報" : "この投稿を通報", systemImage: "exclamationmark.bubble")
                 }
@@ -107,9 +127,8 @@ struct ModerationMenu: View {
         .accessibilityLabel("その他")
     }
 
-    private var canAct: Bool {
-        model.npub != nil && model.engine.signerKind() != "readonly" && pubkey != model.engine.myPubkey()
-    }
+    private var notMe: Bool { pubkey != model.engine.myPubkey() }
+    private var canPublish: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
 }
 
 /// Settings → ミュート
@@ -117,7 +136,11 @@ struct MuteSettingsView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var list = MuteList(people: [], words: [])
+    @State private var local = MuteList(people: [], words: [])
     @State private var word = ""
+    @State private var wordLocal = true
+
+    private var canPublish: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
 
     var body: some View {
         Form {
@@ -128,40 +151,28 @@ struct MuteSettingsView: View {
                 Text("フォローしていない人からの返信・メンションで、URL が入っているものを、通知・スレッド・タイムラインに出しません。捨て鍵のスパム（エアドロップの偽ページなど）よけです。")
             }
             Section {
-                ForEach(list.people, id: \.pubkey) { p in
-                    HStack {
-                        RemoteImage(url: p.picture, size: 32) { Theme.color(for: p.pubkey) }.clipShape(Circle())
-                        Text(p.name).lineLimit(1)
-                        Spacer()
-                        Button("解除") { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: false); reload() }
-                            .buttonStyle(.bordered)
-                    }
-                }
-                if list.people.isEmpty { Text("ミュートしている人はいません").foregroundStyle(.secondary) }
-            } header: {
-                Text("人")
-            }
-            Section {
-                ForEach(list.words, id: \.self) { w in
-                    HStack {
-                        Text(w)
-                        Spacer()
-                        Button("解除") { _ = try? model.engine.setMutedWord(word: w, mute: false); reload() }.buttonStyle(.bordered)
-                    }
-                }
                 HStack {
                     TextField("ミュートする言葉", text: $word).textInputAutocapitalization(.never)
                     Button("追加") {
-                        _ = try? model.engine.setMutedWord(word: word, mute: true)
+                        if wordLocal || !canPublish { _ = try? model.engine.setMutedWordLocal(word: word, mute: true) } else { _ = try? model.engine.setMutedWord(word: word, mute: true) }
                         word = ""
                         reload()
                     }
                     .disabled(word.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                if canPublish {
+                    Picker("保存先", selection: $wordLocal) {
+                        Text("この端末だけ").tag(true)
+                        Text("ミュートリスト").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
             } header: {
-                Text("言葉")
-            } footer: {
-                Text("ミュートの一覧は Nostr のミュートリスト（NIP-51）として保存されます。ほかの Nostr アプリと共通です。")
+                Text("言葉を追加")
+            }
+            group(title: "この端末だけ", footer: "リレーには送りません。ほかの人やほかのアプリからは見えません。この端末のアプリを消すと消えます。", l: local, isLocal: true)
+            if canPublish {
+                group(title: "ミュートリスト（NIP-51）", footer: "Nostr のミュートリストとしてリレーに保存されます。ほかの Nostr アプリと共通で、公開の項目は誰でも読めます。", l: list, isLocal: false)
             }
         }
         .navigationTitle("ミュート")
@@ -169,7 +180,43 @@ struct MuteSettingsView: View {
         .onAppear(perform: reload)
     }
 
-    private func reload() { list = model.engine.muteList() }
+    @ViewBuilder private func group(title: String, footer: String, l: MuteList, isLocal: Bool) -> some View {
+        Section {
+            ForEach(l.people, id: \.pubkey) { p in
+                HStack {
+                    RemoteImage(url: p.picture, size: 32) { Theme.color(for: p.pubkey) }.clipShape(Circle())
+                    Text(p.name).lineLimit(1)
+                    Spacer()
+                    Button("解除") {
+                        if isLocal { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: false) } else { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: false) }
+                        reload()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            ForEach(l.words, id: \.self) { w in
+                HStack {
+                    Label(w, systemImage: "textformat")
+                    Spacer()
+                    Button("解除") {
+                        if isLocal { _ = try? model.engine.setMutedWordLocal(word: w, mute: false) } else { _ = try? model.engine.setMutedWord(word: w, mute: false) }
+                        reload()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            if l.people.isEmpty && l.words.isEmpty { Text("ありません").foregroundStyle(.secondary) }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer)
+        }
+    }
+
+    private func reload() {
+        list = model.engine.muteList()
+        local = model.engine.localMuteList()
+    }
 }
 
 /// 利用規約とプライバシー（アプリ内）
@@ -202,7 +249,7 @@ enum Terms {
     ・他人へのなりすまし
 
     見たくないものへの対処
-    ・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。
+    ・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。
     ・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。
     ・成人向けのチャンネルは、設定でオンにしない限り表示されません。
 

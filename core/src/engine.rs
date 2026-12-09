@@ -408,9 +408,35 @@ pub struct Engine {
     labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
+    /// device-only mutes (never published): JSON file in the data directory
+    local_mutes: Mutex<LocalMutes>,
+    local_mutes_path: String,
     /// the mute list we last published (created_at, tags, content): edits made
     /// in a row must build on it even before the store has ingested it
     mute_sent: Mutex<Option<(u64, Vec<Vec<String>>, String)>>,
+}
+
+/// Mutes kept only on this device (not sent to relays).
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LocalMutes {
+    #[serde(default)]
+    pub pubkeys: Vec<String>,
+    #[serde(default)]
+    pub words: Vec<String>,
+}
+
+impl LocalMutes {
+    fn load(path: &str) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    fn save(&self, path: &str) {
+        if let Ok(j) = serde_json::to_string(self) {
+            let tmp = format!("{path}.tmp");
+            if std::fs::write(&tmp, j).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
+    }
 }
 
 /// Our NIP-51 mute list (kind 10000), public entries.
@@ -521,6 +547,8 @@ impl Engine {
             illegal_cache: Mutex::new(None),
             mute_cache: Mutex::new(None),
             mute_sent: Mutex::new(None),
+            local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
+            local_mutes_path: format!("{data_dir}/local-mutes.json"),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -1661,6 +1689,60 @@ impl Engine {
         })
     }
 
+    /// Mute / unmute a person on this device only (nothing is sent to relays).
+    /// Works without a key (read-only and logged-out too).
+    pub fn set_muted_local(&self, pubkey: String, mute: bool) -> Result<(), NosnyaError> {
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let mut l = self.local_mutes.lock().unwrap();
+        l.pubkeys.retain(|p| p != &pk);
+        if mute {
+            l.pubkeys.push(pk);
+        }
+        l.save(&self.local_mutes_path);
+        drop(l);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+
+    /// Mute / unmute a word on this device only.
+    pub fn set_muted_word_local(&self, word: String, mute: bool) -> Result<(), NosnyaError> {
+        let w = word.trim().to_lowercase();
+        if w.is_empty() {
+            return Err(NosnyaError::Msg("言葉を入れてください".into()));
+        }
+        let mut l = self.local_mutes.lock().unwrap();
+        l.words.retain(|x| x != &w);
+        if mute {
+            l.words.push(w);
+        }
+        l.save(&self.local_mutes_path);
+        drop(l);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+
+    /// Device-only mutes, for the settings screen.
+    pub fn local_mute_list(&self) -> MuteList {
+        let l = self.local_mutes.lock().unwrap().clone();
+        let mut people: Vec<MutedPerson> = l.pubkeys.iter().map(|p| MutedPerson { pubkey: p.clone(), name: self.name_of(p), picture: self.picture_of(p) }).collect();
+        people.sort_by(|a, b| a.name.cmp(&b.name));
+        MuteList { people, words: l.words }
+    }
+
+    /// Where a person is muted: "" (not), "public" (NIP-51 list), "local" (this device), "both".
+    pub fn mute_state(&self, pubkey: String) -> String {
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
+        let local = self.local_mutes.lock().unwrap().pubkeys.contains(&pk);
+        let public = self.my_pubkey().is_some_and(|me| self.current_mute_list(&me).0.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pk)));
+        match (public, local) {
+            (true, true) => "both",
+            (true, false) => "public",
+            (false, true) => "local",
+            _ => "",
+        }
+        .into()
+    }
+
     pub fn is_muted(&self, pubkey: String) -> bool {
         let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
         self.mutes().pubkeys.contains(&pk)
@@ -1668,10 +1750,16 @@ impl Engine {
 
     /// Muted people (pubkey, name) and words, for the settings screen.
     pub fn mute_list(&self) -> MuteList {
-        let m = self.mutes();
-        let mut people: Vec<MutedPerson> = m.pubkeys.iter().map(|p| MutedPerson { pubkey: p.clone(), name: self.name_of(p), picture: self.picture_of(p) }).collect();
+        let tags = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();
+        let mut people: Vec<MutedPerson> = tags
+            .iter()
+            .filter(|t| t.first().map(String::as_str) == Some("p"))
+            .filter_map(|t| t.get(1).filter(|p| p.len() == 64).cloned())
+            .map(|p| MutedPerson { name: self.name_of(&p), picture: self.picture_of(&p), pubkey: p })
+            .collect();
         people.sort_by(|a, b| a.name.cmp(&b.name));
-        MuteList { people, words: m.words.clone() }
+        let words = tags.iter().filter(|t| t.first().map(String::as_str) == Some("word")).filter_map(|t| t.get(1).map(|w| w.trim().to_lowercase())).collect();
+        MuteList { people, words }
     }
 
     /// NIP-56 report of a note / channel message (kind 1984 with e + p tags).
@@ -2349,6 +2437,11 @@ impl Engine {
             }
         }
         let mut m = Mutes::default();
+        {
+            let l = self.local_mutes.lock().unwrap();
+            m.pubkeys.extend(l.pubkeys.iter().cloned());
+            m.words.extend(l.words.iter().cloned());
+        }
         if let Some(me) = self.my_pubkey() {
             let (tags, _) = self.current_mute_list(&me);
             {

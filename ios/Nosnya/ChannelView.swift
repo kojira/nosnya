@@ -556,7 +556,7 @@ struct MessageList: UIViewRepresentable {
                     UIAction(title: "\(Settings.shared.defaultReaction.label) でリアクション", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: "絵文字を選んでリアクション", image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
-                    UIAction(title: "\(row.message.author) さんをミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMuted(pubkey: row.message.pubkey, mute: true) },
+                    UIAction(title: "\(row.message.author) さんをこの端末でミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: row.message.pubkey, mute: true) },
                     UIAction(title: "通報", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: row.message.pubkey, name: row.message.author, noteId: row.message.id) },
                 ])
             })

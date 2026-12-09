@@ -889,3 +889,51 @@ fn stranger_link_replies_hidden() {
     e.set_hide_stranger_links(false);
     assert_eq!(e.feed("notifications".into(), 50, None).len(), 4);
 }
+
+/// Device-only mutes: hidden locally, nothing published, kept across restarts.
+#[test]
+#[ignore]
+fn local_mute_not_published() {
+    let port = 11600 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let other = Keys::generate();
+    let note = EventBuilder::new(Kind::TextNote, "見たくない投稿").finalize(&other).unwrap();
+    let note2 = EventBuilder::new(Kind::TextNote, "ネタバレ注意").finalize(&me).unwrap();
+    for ev in [&note, &note2] {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nosnya-lm-{}", std::process::id()));
+    let mk = || {
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.clone().start();
+        e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+        e
+    };
+    let e = mk();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(e.feed("global".into(), 50, None).len(), 2);
+    e.set_muted_local(other.public_key().to_hex(), true).unwrap();
+    e.set_muted_word_local("ネタバレ".into(), true).unwrap();
+    assert_eq!(e.feed("global".into(), 50, None).len(), 0);
+    assert_eq!(e.mute_state(other.public_key().to_hex()), "local");
+    assert!(e.mute_list().people.is_empty(), "public list stays empty");
+    std::thread::sleep(Duration::from_millis(600));
+    let q = Command::new(nak()).args(["req", "-k", "10000", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    assert!(String::from_utf8_lossy(&q.stdout).trim().is_empty(), "nothing published");
+    drop(e);
+    // a new engine on the same data dir still has them
+    let e2 = mk();
+    let l = e2.local_mute_list();
+    assert_eq!(l.people.len(), 1);
+    assert_eq!(l.words, vec!["ネタバレ".to_string()]);
+    e2.set_muted_local(other.public_key().to_hex(), false).unwrap();
+    assert_eq!(e2.mute_state(other.public_key().to_hex()), "");
+}
