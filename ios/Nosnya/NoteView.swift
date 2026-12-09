@@ -34,6 +34,8 @@ struct NoteView: View {
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
     @FocusState private var focused: Bool
+    @State private var showJSON = false
+    @State private var waited = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +47,18 @@ struct NoteView: View {
                             Rectangle().fill(Color(.separator)).frame(width: 2, height: 14).padding(.leading, 34)
                         }
                         if let n = note {
-                            main(n).id("main")
+                            if n.isYo || n.kind == 7 || n.kind == 0 {
+                                // not a post: show it as an event (who, what, to whom)
+                                eventCard(n).id("main")
+                            } else {
+                                main(n).id("main")
+                            }
+                        } else if waited {
+                            VStack(spacing: 8) {
+                                Image(systemName: "questionmark.bubble").font(.title2).foregroundStyle(.secondary)
+                                Text("このイベントが見つかりません").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity).padding(40)
                         } else {
                             HStack { Spacer(); ProgressView(); Spacer() }.padding(40)
                         }
@@ -61,7 +74,8 @@ struct NoteView: View {
                 }
                 .onChange(of: parent?.id) { _, _ in proxy.scrollTo("main", anchor: .top) }
             }
-            composer
+            // reactions, Yo and profiles are not replied to
+            if !(note.map { $0.isYo || $0.kind == 7 || $0.kind == 0 } ?? false) { composer }
         }
         .navigationTitle("投稿")
         .navigationBarTitleDisplayMode(.inline)
@@ -73,9 +87,13 @@ struct NoteView: View {
                         Button { UIPasteboard.general.string = n.content } label: { Label("本文をコピー", systemImage: "doc.on.doc") }
                     }
                     Button { UIPasteboard.general.string = "nostr:" + (Bech32.note(id) ?? id) } label: { Label("note ID をコピー", systemImage: "number") }
+                    Button { showJSON = true } label: { Label("JSON を表示", systemImage: "curlybraces") }
                 } label: { Image(systemName: "ellipsis.circle") }
             }
         }
+        .sheet(isPresented: $showJSON) { NavigationStack { EventJSONView(id: id) } }
+        }
+        .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
         .onAppear {
             model.engine.openThread(id: id)
             reload()
@@ -123,6 +141,71 @@ struct NoteView: View {
             .padding(.top, 2)
         }
         .padding(16)
+    }
+
+    /// A reaction / Yo / profile event, shown as an event rather than a post.
+    @ViewBuilder private func eventCard(_ n: FeedRow) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                RemoteImage(url: n.picture, size: 44) {
+                    Theme.color(for: n.pubkey).overlay(Text(String(n.author.prefix(1))).font(.system(size: 18, weight: .bold)).foregroundStyle(.white))
+                }
+                .clipShape(Circle())
+                .onTapGesture { openProfile(n.pubkey) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    Text(kindLabel(n)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 12) {
+                if n.isYo {
+                    Image("yo").resizable().frame(width: 64, height: 64)
+                    Text("Yo!").font(.largeTitle.bold())
+                } else if n.kind == 7 {
+                    if let u = n.emojiUrl { RemoteImage(url: u, size: 48) { Text(n.content) } }
+                    else { Text(n.content == "+" || n.content.isEmpty ? "❤️" : n.content).font(.system(size: 44)) }
+                } else if n.kind == 0 {
+                    Text("プロフィールの更新").font(.headline)
+                }
+            }
+            if let to = targetPerson(n) {
+                Button { openProfile(to.0) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                        Text("宛先：").foregroundStyle(.secondary)
+                        Text(to.1).bold()
+                    }
+                    .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+            }
+            if n.kind == 7, !n.isYo, let t = n.target {
+                Button { openNote(t) } label: {
+                    Label("リアクションした投稿を開く", systemImage: "arrow.up.forward.square").font(.subheadline)
+                }
+            }
+            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            if n.isYo, n.pubkey != model.engine.myPubkey() {
+                YoButton(pubkey: n.pubkey, label: "Yo! を返す")
+            }
+            Button { showJSON = true } label: { Label("JSON を表示", systemImage: "curlybraces") }.font(.footnote)
+        }
+        .padding(16)
+    }
+
+    private func kindLabel(_ n: FeedRow) -> String {
+        if n.isYo { return "Yo（kind 7 / nostr-yo）" }
+        switch n.kind {
+        case 7: return "リアクション（kind 7）"
+        case 0: return "プロフィール（kind 0）"
+        default: return "kind \(n.kind)"
+        }
+    }
+
+    /// The person a reaction / Yo is addressed to (from the p tag via the engine).
+    private func targetPerson(_ n: FeedRow) -> (String, String)? {
+        guard let pk = model.engine.eventRecipient(id: n.id) else { return nil }
+        return (pk, model.engine.authorName(pubkey: pk))
     }
 
     /// Parent / replies, compact.

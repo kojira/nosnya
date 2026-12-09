@@ -114,6 +114,16 @@ pub struct Profile {
     pub is_me: bool,
     /// about text split into segments (links, mentions, hashtags)
     pub about_segments: Vec<crate::content::Segment>,
+    /// every other field of the kind 0 content, in its own order (key, value as text)
+    pub extra: Vec<ProfileField>,
+    /// id of the kind 0 event shown (for "JSON を表示")
+    pub event_id: Option<String>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct ProfileField {
+    pub key: String,
+    pub value: String,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -980,6 +990,41 @@ impl Engine {
         self.quoted_note(id, vec![])
     }
 
+    /// The person an event is addressed to: its single `p` tag (reactions, Yo).
+    pub fn event_recipient(&self, id: String) -> Option<String> {
+        let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
+        let ps: Vec<&Vec<String>> = n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("p")).collect();
+        if ps.len() == 1 { ps[0].get(1).cloned().filter(|p| p.len() == 64) } else { None }
+    }
+
+    /// The event as JSON, pretty-printed (for "JSON を表示"). None until it is stored.
+    pub fn event_json(&self, id: String) -> Option<String> {
+        let raw = self.store.event_json(&id)?;
+        let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        // canonical field order, like most tools show it
+        let order = ["id", "pubkey", "created_at", "kind", "tags", "content", "sig"];
+        let mut out = String::from("{\n");
+        let obj = v.as_object()?;
+        let keys: Vec<&str> = order.iter().copied().filter(|k| obj.contains_key(*k)).chain(obj.keys().map(String::as_str).filter(|k| !order.contains(k))).collect();
+        for (i, k) in keys.iter().enumerate() {
+            let val = &obj[*k];
+            let body = if *k == "tags" {
+                let tags = val.as_array().cloned().unwrap_or_default();
+                if tags.is_empty() {
+                    "[]".to_string()
+                } else {
+                    let rows: Vec<String> = tags.iter().map(|t| format!("    {}", serde_json::to_string(t).unwrap_or_default())).collect();
+                    format!("[\n{}\n  ]", rows.join(",\n"))
+                }
+            } else {
+                serde_json::to_string(val).unwrap_or_default()
+            };
+            out.push_str(&format!("  \"{k}\": {body}{}\n", if i + 1 < keys.len() { "," } else { "" }));
+        }
+        out.push('}');
+        Some(out)
+    }
+
     /// Notes that reply to `id` (kind 1 with an `e` tag to it), oldest first.
     pub fn replies(&self, id: String, limit: u32) -> Vec<FeedRow> {
         let rows = self.store.feed(&serde_json::json!({"kinds": [1], "#e": [id]}), limit, None).unwrap_or_default();
@@ -1224,7 +1269,30 @@ impl Engine {
             }
         }
         let opt = |s: &str| if s.is_empty() { None } else { Some(s.to_string()) };
+        // the whole kind 0 content: nostrdb's profile index keeps only some fields
+        let latest = self.store.feed(&serde_json::json!({"kinds": [0], "authors": [pk]}), 1, None).ok().and_then(|v| v.into_iter().last());
+        let shown = ["name", "display_name", "displayName", "about", "picture", "banner", "website", "nip05", "lud16"];
+        let extra: Vec<ProfileField> = latest
+            .as_ref()
+            .and_then(|n| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&n.content).ok())
+            .map(|m| {
+                m.into_iter()
+                    .filter(|(k, _)| !shown.contains(&k.as_str()))
+                    .filter_map(|(k, v)| {
+                        let value = match v {
+                            serde_json::Value::Null => return None,
+                            serde_json::Value::String(s) if s.trim().is_empty() => return None,
+                            serde_json::Value::String(s) => s,
+                            other => other.to_string(),
+                        };
+                        Some(ProfileField { key: k, value: value.chars().take(2000).collect() })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Profile {
+            extra,
+            event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
             name: self.name_of(&pk),
             username: info.name.clone(),
