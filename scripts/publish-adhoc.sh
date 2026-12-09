@@ -31,7 +31,7 @@ REV=$(git rev-parse --short HEAD)
 mkdir -p "$DIST"
 rm -f "$DIST"/Nosnya-*.ipa "$DIST/Nosnya.ipa"
 cp build/export/Nosnya.ipa "$DIST/Nosnya-$BUILD.ipa"
-sips -Z 192 ../design/icon/f2.png --out "$DIST/icon.png" >/dev/null
+sips -Z 192 ../design/icon/kojira/fukidashineko.png --out "$DIST/icon.png" >/dev/null
 write_page() {  # $1 = base url, $2 = output dir
 BASE="$1"; OUT="$2"; mkdir -p "$OUT"
 cat > "$OUT/manifest.plist" <<P
