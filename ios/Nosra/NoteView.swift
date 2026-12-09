@@ -1,0 +1,206 @@
+import SwiftUI
+
+/// Opens a single note from anywhere inside a tab's NavigationStack.
+struct OpenNoteAction {
+    let open: (String) -> Void
+    func callAsFunction(_ id: String) { open(id) }
+}
+
+private struct OpenNoteKey: EnvironmentKey {
+    static let defaultValue = OpenNoteAction { _ in }
+}
+
+extension EnvironmentValues {
+    var openNote: OpenNoteAction {
+        get { self[OpenNoteKey.self] }
+        set { self[OpenNoteKey.self] = newValue }
+    }
+}
+
+struct NoteRoute: Hashable { let id: String }
+
+/// Single note: its parent above, the note itself, replies below, and a reply box.
+struct NoteView: View {
+    let id: String
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
+    @State private var note: FeedRow?
+    @State private var parent: FeedRow?
+    @State private var replies: [FeedRow] = []
+    @State private var reactions: [ReactionCount] = []
+    @State private var text = ""
+    @State private var error: String?
+    @StateObject private var tray = AttachmentTray()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if let p = parent {
+                            Button { openNote(p.id) } label: { compact(p) }.buttonStyle(.plain)
+                            Rectangle().fill(Color(.separator)).frame(width: 2, height: 14).padding(.leading, 34)
+                        }
+                        if let n = note {
+                            main(n).id("main")
+                        } else {
+                            HStack { Spacer(); ProgressView(); Spacer() }.padding(40)
+                        }
+                        Divider()
+                        if !replies.isEmpty {
+                            Text("返信 \(replies.count)").font(.footnote.bold()).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10)
+                        }
+                        ForEach(replies, id: \.id) { r in
+                            Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
+                            Divider().padding(.leading, 60)
+                        }
+                    }
+                }
+                .onChange(of: parent?.id) { _, _ in proxy.scrollTo("main", anchor: .top) }
+            }
+            composer
+        }
+        .navigationTitle("投稿")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let n = note {
+                        Button { UIPasteboard.general.string = n.content } label: { Label("本文をコピー", systemImage: "doc.on.doc") }
+                    }
+                    Button { UIPasteboard.general.string = "nostr:" + (Bech32.note(id) ?? id) } label: { Label("note ID をコピー", systemImage: "number") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .onAppear {
+            model.engine.openThread(id: id)
+            reload()
+        }
+        .onDisappear { model.engine.closeThread(id: id) }
+        .onChange(of: model.tick) { _, _ in reload() }
+    }
+
+    private func reload() {
+        let n = model.engine.note(id: id)
+        if n != note { note = n }
+        if let pid = model.engine.parentId(id: id) {
+            let p = model.engine.note(id: pid)
+            if p != parent { parent = p }
+        }
+        let r = model.engine.replies(id: id, limit: 300)
+        if r != replies { replies = r }
+        let rx = model.engine.noteReactions(id: id)
+        if rx != reactions { reactions = rx }
+    }
+
+    /// The note itself, large.
+    @ViewBuilder private func main(_ n: FeedRow) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                RemoteImage(url: n.picture, size: 44) {
+                    Theme.color(for: n.pubkey).overlay(Text(String(n.author.prefix(1))).font(.system(size: 18, weight: .bold)).foregroundStyle(.white))
+                }
+                .clipShape(Circle())
+                .onTapGesture { openProfile(n.pubkey) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    if settings.showVia, let c = n.client { Text("via \(c)").font(.caption2).foregroundStyle(.tertiary) }
+                }
+            }
+            RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
+            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            if !reactions.isEmpty { ReactionBar(reactions: reactions, alignTrailing: false) }
+            HStack(spacing: 36) {
+                Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
+                Button { react(n, "+") } label: { Label("いいね", systemImage: reactions.contains { $0.mine } ? "heart.fill" : "heart") }
+                    .tint(reactions.contains { $0.mine } ? .pink : nil)
+                ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
+            }
+            .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(.secondary)
+            .padding(.top, 2)
+        }
+        .padding(16)
+    }
+
+    /// Parent / replies, compact.
+    @ViewBuilder private func compact(_ r: FeedRow) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            RemoteImage(url: r.picture, size: 36) {
+                Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            .onTapGesture { openProfile(r.pubkey) }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    Spacer()
+                    Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1)
+                    .lineLimit(8)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private var composer: some View {
+        VStack(spacing: 6) {
+            SigningBanner()
+            AttachmentStrip(tray: tray)
+            HStack(alignment: .bottom, spacing: 8) {
+                AttachButton(tray: tray)
+                TextField(model.npub == nil ? "返信するには「自分」で鍵を設定" : "\(note?.author ?? "")さんに返信", text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .focused($focused)
+                    .font(.system(size: settings.bodySize))
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Capsule().fill(Color(.tertiarySystemFill)))
+                    .disabled(model.npub == nil)
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
+                }
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading || model.npub == nil)
+            }
+            .padding(.horizontal, 10)
+            if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(.top, 6).padding(.bottom, 8)
+        .background(.bar)
+    }
+
+    private func send() {
+        guard !tray.uploading else { return }
+        let body = tray.compose(text)
+        guard !body.isEmpty else { return }
+        do {
+            // a kind 42 channel message is answered in its channel (kind 42), notes with kind 1
+            if note?.kind == 42, let ch = model.engine.channelOf(id: id) {
+                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id)
+            } else {
+                _ = try model.engine.postNote(content: body, replyTo: id)
+            }
+            text = ""; tray.clear(); focused = false; error = nil
+        } catch { self.error = "\(error)" }
+    }
+
+    private func react(_ n: FeedRow, _ c: String) {
+        do { _ = try model.engine.react(noteId: n.id, author: n.pubkey, content: c) } catch { self.error = "\(error)" }
+    }
+
+    private func fullDate(_ ts: UInt64) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = settings.use24h ? "yyyy/MM/dd HH:mm:ss" : "yyyy/MM/dd h:mm:ss a"
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
+    }
+}
+
+enum Bech32 {
+    static func note(_ hex: String) -> String? { try? noteBech32(id: hex) }
+}

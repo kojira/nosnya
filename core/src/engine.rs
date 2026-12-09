@@ -752,14 +752,97 @@ impl Engine {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosraError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
-            tags.push(Tag::parse(["e", r, "", "reply"])?);
-            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
-                tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
+            // NIP-10: root marker (the thread root, or the parent itself), reply marker,
+            // and p tags for the parent author and everyone it mentioned
+            let parent = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next());
+            let root = parent.as_ref().and_then(|n| thread_root(&n.tags));
+            match root {
+                Some(root) if root != r => {
+                    tags.push(Tag::parse(["e", root.as_str(), "", "root"])?);
+                    tags.push(Tag::parse(["e", r, "", "reply"])?);
+                }
+                _ => tags.push(Tag::parse(["e", r, "", "root"])?),
+            }
+            if let Some(n) = parent {
+                let mut ps = vec![n.pubkey.clone()];
+                for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("p")) {
+                    if let Some(p) = t.get(1).filter(|p| p.len() == 64 && !ps.contains(p)) {
+                        ps.push(p.clone());
+                    }
+                }
+                let me = self.my_pubkey();
+                for p in ps.into_iter().filter(|p| Some(p) != me.as_ref()) {
+                    tags.push(Tag::parse(["p", p.as_str()])?);
+                }
             }
         }
         tags.extend(self.imeta_tags(&content));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
+    }
+
+    /// One note for the single-note screen (from nostrdb, else fetched; observer fires).
+    pub fn note(&self, id: String) -> Option<FeedRow> {
+        self.quoted_note(id, vec![])
+    }
+
+    /// Notes that reply to `id` (kind 1 with an `e` tag to it), oldest first.
+    pub fn replies(&self, id: String, limit: u32) -> Vec<FeedRow> {
+        let rows = self.store.feed(&serde_json::json!({"kinds": [1], "#e": [id]}), limit, None).unwrap_or_default();
+        // direct replies only: the reply marker (or, for root-only tags, the root) is `id`
+        let rows: Vec<_> = rows.into_iter().filter(|n| parent_of(&n.tags).as_deref() == Some(id.as_str())).collect();
+        self.feed_rows(rows)
+    }
+
+    /// Reaction counts for one note.
+    pub fn note_reactions(&self, id: String) -> Vec<ReactionCount> {
+        let me = self.my_pubkey();
+        let mut v: Vec<ReactionCount> = vec![];
+        for (_, who, content, url) in self.store.reactions(std::slice::from_ref(&id), 5000) {
+            let key = if content.is_empty() { "+".to_string() } else { content };
+            let mine = me.as_deref() == Some(who.as_str());
+            match v.iter_mut().find(|r| r.content == key) {
+                Some(r) => {
+                    r.count += 1;
+                    r.mine |= mine;
+                }
+                None => v.push(ReactionCount { content: key, url, count: 1, mine }),
+            }
+        }
+        v.sort_by(|a, b| b.count.cmp(&a.count));
+        v
+    }
+
+    /// For a kind 42: the channel it belongs to.
+    pub fn channel_of(&self, id: String) -> Option<String> {
+        let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
+        if n.kind != 42 {
+            return None;
+        }
+        thread_root(&n.tags)
+    }
+
+    /// The note this one replies to, if any.
+    pub fn parent_id(&self, id: String) -> Option<String> {
+        let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
+        parent_of(&n.tags)
+    }
+
+    /// Subscribe to replies and reactions of a note (and fetch it / its parent).
+    pub fn open_thread(&self, id: String) {
+        let key = format!("th-{}", &id[..12.min(id.len())]);
+        let mut fs = vec![
+            serde_json::json!({"ids": [id]}).to_string(),
+            serde_json::json!({"kinds": [1, 7], "#e": [id], "limit": 300}).to_string(),
+        ];
+        if let Some(p) = self.parent_id(id.clone()) {
+            fs.push(serde_json::json!({"ids": [p]}).to_string());
+        }
+        self.pool.subscribe(&key, &fs);
+    }
+
+    pub fn close_thread(&self, id: String) {
+        self.pool.unsubscribe(&format!("th-{}", &id[..12.min(id.len())]));
     }
 
     /// React to a note (kind 7). `content` is "+" or an emoji.
@@ -933,6 +1016,26 @@ impl Engine {
     pub fn author_picture(&self, pubkey: String) -> Option<String> {
         self.store.picture(&pubkey)
     }
+}
+
+/// NIP-10: the thread root of a note (marked root, else first `e`).
+fn thread_root(tags: &[Vec<String>]) -> Option<String> {
+    let es: Vec<&Vec<String>> = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e") && t.get(1).is_some_and(|x| x.len() == 64)).collect();
+    es.iter().find(|t| t.get(3).map(String::as_str) == Some("root")).or(es.first()).and_then(|t| t.get(1).cloned())
+}
+
+/// NIP-10: the note this one directly replies to (reply marker, else root marker
+/// when it is the only one, else the last unmarked `e` — deprecated positional form).
+fn parent_of(tags: &[Vec<String>]) -> Option<String> {
+    let es: Vec<&Vec<String>> = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e") && t.get(1).is_some_and(|x| x.len() == 64)).collect();
+    if let Some(r) = es.iter().find(|t| t.get(3).map(String::as_str) == Some("reply")) {
+        return r.get(1).cloned();
+    }
+    if let Some(r) = es.iter().find(|t| t.get(3).map(String::as_str) == Some("root")) {
+        return r.get(1).cloned();
+    }
+    let unmarked: Vec<_> = es.iter().filter(|t| t.get(3).map(|m| m.is_empty()).unwrap_or(true)).collect();
+    unmarked.last().and_then(|t| t.get(1).cloned())
 }
 
 /// Connect to a relay we do not normally use, run one REQ until EOSE, store results.

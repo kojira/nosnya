@@ -232,6 +232,7 @@ struct ClusterChip: View {
 /// Keeps the visible message in place when older messages are prepended.
 struct MessageList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
     let messages: [Message42]
     let settings: Settings
     let olderState: ChannelView.OlderState
@@ -267,6 +268,7 @@ struct MessageList: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration {
                 MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
                     .environment(\.openProfile, co.openProfile)
+                    .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
             }
             .margins(.vertical, c.showHeader ? 5 : 1)
@@ -325,6 +327,7 @@ struct MessageList: UIViewRepresentable {
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
+        co.openNote = openNote
         co.followsLatest = followsLatest
         if co.olderState != olderState {
             co.olderState = olderState
@@ -400,6 +403,7 @@ struct MessageList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
+        var openNote = OpenNoteAction { _ in }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             guard !applying, !ids.isEmpty else { return }

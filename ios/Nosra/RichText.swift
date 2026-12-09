@@ -254,6 +254,7 @@ struct QuoteCard: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var settings = Settings.shared
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
     @State private var note: FeedRow?
     @State private var waited = false
 
@@ -291,6 +292,8 @@ struct QuoteCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground).opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture { openNote(id) }
         .onAppear(perform: load)
         .onChange(of: model.tick) { _, _ in if note == nil { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }

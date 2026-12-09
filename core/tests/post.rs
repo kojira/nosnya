@@ -229,3 +229,58 @@ fn quoted_note_uses_local_cache() {
     println!("offline cache hit in {:?}", t.elapsed());
     assert_eq!(n.content, "引用される投稿");
 }
+
+#[test]
+#[ignore]
+fn thread_reply_tags_and_replies() {
+    let port = 11800 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let alice = Keys::generate();
+    let root = EventBuilder::new(Kind::TextNote, "root").finalize(&alice).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(root.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+    let dir = std::env::temp_dir().join(format!("nosra-th-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.generate_key().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let rid = root.id.to_hex();
+    e.open_thread(rid.clone());
+    for _ in 0..20 {
+        if e.note(rid.clone()).is_some() { break; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(e.note(rid.clone()).is_some());
+    // reply to root, then reply to the reply
+    e.post_note("reply 1".into(), Some(rid.clone())).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let r1 = e.replies(rid.clone(), 50);
+    assert_eq!(r1.len(), 1);
+    e.post_note("reply 2".into(), Some(r1[0].id.clone())).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    // reply 2 is not a direct reply to root
+    assert_eq!(e.replies(rid.clone(), 50).len(), 1);
+    let r2 = e.replies(r1[0].id.clone(), 50);
+    assert_eq!(r2.len(), 1);
+    assert_eq!(e.parent_id(r2[0].id.clone()).as_deref(), Some(r1[0].id.as_str()));
+    let q = Command::new(nak()).args(["req", "-k", "1", "-a", &e.my_pubkey().unwrap(), &url]).output().unwrap();
+    let out = String::from_utf8_lossy(&q.stdout).to_string();
+    let line = out.lines().find(|l| l.contains("reply 2")).unwrap();
+    assert!(line.contains(&format!(r#"["e","{rid}","","root"]"#)), "{line}");
+    assert!(line.contains(&format!(r#"["e","{}","","reply"]"#, r1[0].id)));
+    assert!(line.contains(&format!(r#"["p","{}"]"#, alice.public_key().to_hex())), "keeps thread participants");
+    // reactions
+    e.react(rid.clone(), alice.public_key().to_hex(), "+".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let rx = e.note_reactions(rid.clone());
+    assert_eq!(rx.len(), 1);
+    assert!(rx[0].mine);
+}

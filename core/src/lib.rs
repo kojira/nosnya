@@ -17,3 +17,11 @@ uniffi::setup_scaffolding!();
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
+
+/// `note1…` for an event id hex.
+#[uniffi::export]
+pub fn note_bech32(id: String) -> Result<String, engine::NosraError> {
+    use nostr::prelude::*;
+    let e = EventId::from_hex(&id).map_err(|e| engine::NosraError::Msg(e.to_string()))?;
+    e.to_bech32().map_err(|e| engine::NosraError::Msg(e.to_string()))
+}

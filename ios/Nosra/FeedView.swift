@@ -167,6 +167,7 @@ struct FeedView: View {
 
 struct FeedList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
     let rows: [FeedRow]
     let settings: Settings
     let olderState: ChannelView.OlderState
@@ -201,6 +202,7 @@ struct FeedList: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration {
                 FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(r) }, onReact: { co.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
+                    .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
             }
             .margins(.vertical, 8)
@@ -237,6 +239,7 @@ struct FeedList: UIViewRepresentable {
         co.settings = settings
         co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
+        co.openNote = openNote
         co.followsLatest = followsLatest
         if co.olderState != olderState {
             co.olderState = olderState
@@ -292,6 +295,15 @@ struct FeedList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
+        var openNote = OpenNoteAction { _ in }
+
+        func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
+            cv.deselectItem(at: ip, animated: true)
+            guard ip.item < ids.count, let r = byId[ids[ip.item]] else { return }
+            // a reaction / repost opens what it points at; a note opens itself
+            let target = (r.kind == 6 || r.kind == 7 || r.kind == 9735) ? r.target : r.id
+            if let t = target { openNote(t) }
+        }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             guard !applying, !ids.isEmpty else { return }

@@ -25,7 +25,9 @@ extension View {
     func profileNavigation(path: Binding<NavigationPath>) -> some View {
         self
             .environment(\.openProfile, OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) })
+            .environment(\.openNote, OpenNoteAction { id in path.wrappedValue.append(NoteRoute(id: id)) })
             .navigationDestination(for: ProfileRoute.self) { r in ProfileView(pubkey: r.pubkey) }
+            .navigationDestination(for: NoteRoute.self) { r in NoteView(id: r.id) }
     }
 }
 

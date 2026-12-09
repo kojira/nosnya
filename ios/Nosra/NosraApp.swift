@@ -75,10 +75,14 @@ struct TimelineView: View {
                 .id(model.npub == nil ? "global" : feed)
                 .profileNavigation(path: $path)
                 .onAppear {
-                    // UI test hook: -openProfile <pubkey>
+                    // UI test hooks: -openProfile <pubkey> / -openNote <id>
                     if path.isEmpty, let pk = UserDefaults.standard.string(forKey: "openProfile") {
                         UserDefaults.standard.removeObject(forKey: "openProfile")
                         path.append(ProfileRoute(pubkey: pk))
+                    }
+                    if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openNote") {
+                        UserDefaults.standard.removeObject(forKey: "openNote")
+                        path.append(NoteRoute(id: id))
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
