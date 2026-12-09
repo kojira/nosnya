@@ -12,6 +12,7 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
+    @StateObject private var tray = AttachmentTray()
     /// true while the window ends at the newest message (new messages are appended)
     @State private var atLatest = true
     @State private var olderState: OlderState = .idle
@@ -61,6 +62,7 @@ struct ChannelView: View {
     private var composer: some View {
         VStack(spacing: 6) {
             SigningBanner()
+            AttachmentStrip(tray: tray)
             if let r = replyTo {
                 HStack {
                     Rectangle().fill(Theme.accent).frame(width: 3)
@@ -71,7 +73,7 @@ struct ChannelView: View {
                 .frame(height: 22).padding(.horizontal, 14)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                AttachButton { url in text = text.isEmpty ? url : text + (text.hasSuffix("\n") || text.hasSuffix(" ") ? "" : "\n") + url }
+                AttachButton(tray: tray)
                 TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "\(name) へメッセージ", text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
@@ -82,7 +84,7 @@ struct ChannelView: View {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.npub == nil)
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading || model.npub == nil)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -92,11 +94,13 @@ struct ChannelView: View {
     }
 
     private func send() {
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tray.uploading else { return }
+        let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id)
             text = ""
+            tray.clear()
             replyTo = nil
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
         } catch {

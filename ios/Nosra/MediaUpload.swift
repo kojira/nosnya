@@ -46,45 +46,48 @@ enum ImageCompressor {
     }
 }
 
-/// 📎 button for composers: pick a photo, compress, upload to Blossom, and
-/// hand back the URL to put in the text.
-struct AttachButton: View {
-    let onUploaded: (String) -> Void
-    @EnvironmentObject var model: AppModel
-    @EnvironmentObject var settings: Settings
-    @State private var item: PhotosPickerItem?
-    @State private var uploading = false
-    @State private var error: String?
+/// One image waiting to be posted (Discord-style tray above the text field).
+@MainActor
+final class Attachment: ObservableObject, Identifiable {
+    let id = UUID()
+    let preview: UIImage
+    /// larger local image for the full-screen view (released when posted)
+    var large: UIImage?
+    @Published var url: String?
+    @Published var error: String?
+    var uploading: Bool { url == nil && error == nil }
 
-    var body: some View {
-        VStack(spacing: 2) {
-            PhotosPicker(selection: $item, matching: .images, photoLibrary: .shared()) {
-                ZStack {
-                    if uploading { ProgressView() } else { Image(systemName: "photo").font(.system(size: 18)) }
-                }
-                .frame(width: 38, height: 38)
-                .background(Circle().fill(Color(.tertiarySystemFill)))
-            }
-            .disabled(uploading || model.npub == nil || model.engine.signerKind() == "readonly")
-        }
-        .onChange(of: item) { _, it in
-            guard let it else { return }
-            item = nil
-            Task { await upload(it) }
-        }
-        .alert("画像を送れませんでした", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK") { error = nil }
-        } message: { Text(error ?? "") }
+    init(preview: UIImage) { self.preview = preview }
+}
+
+/// Attachments for one composer. Uploads start as soon as a photo is picked.
+@MainActor
+final class AttachmentTray: ObservableObject {
+    @Published var items: [Attachment] = []
+
+    var uploading: Bool { items.contains { $0.uploading } }
+    var urls: [String] { items.compactMap(\.url) }
+    var hasFailed: Bool { items.contains { $0.error != nil } }
+
+    func remove(_ a: Attachment) { items.removeAll { $0.id == a.id } }
+    func clear() { items = [] }
+
+    /// Text to post: the typed text followed by the image URLs.
+    func compose(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ([t] + urls).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    private func upload(_ it: PhotosPickerItem) async {
-        uploading = true
-        defer { uploading = false }
-        guard let raw = try? await it.loadTransferable(type: Data.self) else { error = "写真を読み込めませんでした"; return }
+    func add(_ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
+        guard let raw = try? await item.loadTransferable(type: Data.self) else { return }
+        let type = item.supportedContentTypes.first
+        // small preview decoded straight from the file
+        let thumb = Self.thumbnail(raw, px: 240) ?? UIImage(systemName: "photo")!
+        let a = Attachment(preview: thumb)
+        a.large = Self.thumbnail(raw, px: 1600)
+        items.append(a)
         let level = Compression(rawValue: settings.imageCompression) ?? .medium
-        let type = it.supportedContentTypes.first
         let server = settings.blossomServer
-        let engine = model.engine
         do {
             let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 guard let (data, mime) = ImageCompressor.compress(raw, type: type, level: level) else {
@@ -92,9 +95,132 @@ struct AttachButton: View {
                 }
                 return try engine.uploadMedia(data: data, mime: mime, server: server).url
             }.value
-            onUploaded(url)
+            a.url = url
         } catch {
-            self.error = "\(error.localizedDescription)"
+            a.error = error.localizedDescription
+        }
+        objectWillChange.send()
+    }
+
+    /// UI test hook: add a local image as if it were picked and uploaded.
+    func addTest(path: String) {
+        guard let d = FileManager.default.contents(atPath: path), let t = Self.thumbnail(d, px: 240) else { return }
+        let a = Attachment(preview: t)
+        a.large = Self.thumbnail(d, px: 1600)
+        a.url = "https://share.yabu.me/test.jpg"
+        items.append(a)
+        let b = Attachment(preview: t)   // one still uploading
+        items.append(b)
+    }
+
+    nonisolated static func thumbnail(_ data: Data, px: Int) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: px]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, o as CFDictionary).map(UIImage.init(cgImage:))
+    }
+}
+
+/// Photo button for composers.
+struct AttachButton: View {
+    @ObservedObject var tray: AttachmentTray
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @State private var picked: [PhotosPickerItem] = []
+
+    var body: some View {
+        PhotosPicker(selection: $picked, maxSelectionCount: 4, matching: .images, photoLibrary: .shared()) {
+            Image(systemName: "photo").font(.system(size: 18))
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(Color(.tertiarySystemFill)))
+        }
+        .disabled(model.npub == nil || model.engine.signerKind() == "readonly" || tray.items.count >= 4)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            for it in items { Task { await tray.add(it, engine: model.engine, settings: settings) } }
+        }
+    }
+}
+
+/// Thumbnails above the text field; tap to view large, × to remove.
+struct AttachmentStrip: View {
+    @ObservedObject var tray: AttachmentTray
+    @State private var viewing: Attachment?
+
+    var body: some View {
+        if !tray.items.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(tray.items) { a in AttachmentThumb(a: a, onTap: { viewing = a }, onRemove: { tray.remove(a) }) }
+                }
+                .padding(.horizontal, 14).padding(.top, 8)
+            }
+            .fullScreenCover(item: $viewing) { a in AttachmentViewer(a: a) }
+            .onAppear {
+                // UI test hook
+                if UserDefaults.standard.bool(forKey: "testAttachOpen"), viewing == nil { viewing = tray.items.first }
+            }
+        }
+    }
+}
+
+private struct AttachmentThumb: View {
+    @ObservedObject var a: Attachment
+    let onTap: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear.frame(width: 84, height: 84)
+                .overlay { Image(uiImage: a.preview).resizable().scaledToFill().frame(width: 84, height: 84) }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    if a.uploading {
+                        RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.45)).overlay(ProgressView().tint(.white))
+                    } else if a.error != nil {
+                        RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.55))
+                            .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow))
+                    }
+                }
+                .onTapGesture(perform: onTap)
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 20))
+                    .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.7))
+            }
+            .offset(x: 6, y: -6)
+        }
+    }
+}
+
+/// Full screen view of an attachment before posting (pinch / double-tap to zoom).
+private struct AttachmentViewer: View {
+    @ObservedObject var a: Attachment
+    @Environment(\.dismiss) private var dismiss
+    @State private var full: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            Image(uiImage: a.large ?? full ?? a.preview).resizable().scaledToFit()
+                .scaleEffect(scale)
+                .gesture(MagnificationGesture().onChanged { scale = max(1, base * $0) }.onEnded { _ in base = scale })
+                .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5; base = scale } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.2)))
+            }
+            .padding()
+            if let e = a.error {
+                Text(e).font(.footnote).foregroundStyle(.white).padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.red.opacity(0.8)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 40)
+            }
+        }
+        .task {
+            if a.large == nil, let u = a.url { full = await ImageLoader.shared.image(u, px: 2048) }
         }
     }
 }
