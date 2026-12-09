@@ -40,6 +40,12 @@ final class AppModel: ObservableObject {
         if UserDefaults.standard.bool(forKey: "resetLogin") {
             Keychain.delete(); Keychain.delete(account: Keychain.nip46Account)
         }
+        // UI test hook: -testNewKey YES logs in with a fresh throwaway key
+        if UserDefaults.standard.bool(forKey: "testNewKey") {
+            Keychain.delete(); Keychain.delete(account: Keychain.nip46Account)
+            UserDefaults.standard.removeObject(forKey: "readonlyNpub")
+            if let nsec = try? engine.generateKey() { Keychain.save(nsec) }
+        }
         if let nsec = Keychain.load() {
             npub = try? engine.login(secret: nsec)
         } else if let session = Keychain.load(account: Keychain.nip46Account) {

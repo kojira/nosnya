@@ -108,11 +108,15 @@ struct DisplaySettingsView: View {
             } footer: {
                 Text("「過去に遡る」では、押すたびに設定した時間ずつ前の投稿を表示します。上に出る時刻か「↓ 最新へ」で最新に戻ります。")
             }
-            Section("投稿のしかた") {
+            Section {
                 Picker("", selection: $settings.chatComposer) {
                     Text("下の入力欄から（チャット式）").tag(true)
                     Text("＋ボタンで投稿画面を開く").tag(false)
                 }.pickerStyle(.inline).labelsHidden()
+            } header: {
+                Text("タイムラインでの投稿のしかた")
+            } footer: {
+                Text("「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。")
             }
             Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)

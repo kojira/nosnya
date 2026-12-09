@@ -26,6 +26,7 @@ struct FeedView: View {
     @State private var travelFetching = false
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
+    @State private var showCompose = false
 
     static let window = 600
     static let pageSize: UInt32 = 100
@@ -39,7 +40,7 @@ struct FeedView: View {
             } else {
                 ZStack(alignment: .top) {
                 FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
-                         onReply: { replyTo = $0 }, onReact: react,
+                         onReply: { replyTo = $0; if !settings.chatComposer { showCompose = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     if let t = travelUntil, !atLatest {
                         HStack(spacing: 6) {
@@ -56,6 +57,25 @@ struct FeedView: View {
                 }
             }
             if composer && settings.chatComposer { composerBar }
+        }
+        // "+ button" mode: a floating button opens a separate compose sheet
+        .overlay(alignment: .bottomTrailing) {
+            if composer && !settings.chatComposer && model.npub != nil {
+                Button { showCompose = true } label: {
+                    Image(systemName: "plus").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 58, height: 58)
+                        .background(Circle().fill(Theme.accent))
+                        .shadow(color: Theme.accent.opacity(0.45), radius: 10, y: 4)
+                }
+                .padding(.trailing, 18).padding(.bottom, 18)
+                .accessibilityLabel("投稿する")
+            }
+        }
+        .sheet(isPresented: $showCompose) {
+            NavigationStack {
+                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(); showCompose = false })
+            }
+            .presentationDetents([.medium, .large])
         }
         .onAppear {
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
@@ -622,5 +642,53 @@ struct GroupedNotificationView: View {
         case 9735: return "\(who)があなたの投稿に Zap しました"
         default: return "\(who)があなたの投稿にリアクションしました"
         }
+    }
+}
+
+/// Compose screen for the "+ button" posting style.
+struct ComposeSheet: View {
+    @ObservedObject var tray: AttachmentTray
+    @Binding var text: String
+    @Binding var replyTo: FeedRow?
+    let onSend: () -> Void
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let r = replyTo {
+                HStack {
+                    Rectangle().fill(Theme.accent).frame(width: 3)
+                    Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer()
+                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                }
+                .frame(height: 34)
+            }
+            TextField("いまどうしてる？", text: $text, axis: .vertical)
+                .font(.system(size: settings.bodySize + 1))
+                .lineLimit(5...20)
+                .focused($focused)
+            AttachmentStrip(tray: tray)
+            Spacer(minLength: 0)
+            HStack {
+                AttachButton(tray: tray)
+                Spacer()
+                SigningBanner()
+            }
+        }
+        .padding(16)
+        .navigationTitle(replyTo == nil ? "投稿" : "返信")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("投稿", action: onSend).bold()
+                    .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading)
+            }
+        }
+        .onAppear { focused = true }
     }
 }
