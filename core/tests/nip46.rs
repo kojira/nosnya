@@ -170,3 +170,68 @@ fn nostrconnect_login() {
     assert!(!session.is_empty());
     assert_eq!(e.my_pubkey().unwrap(), user.public_key().to_hex());
 }
+
+/// Bunker on plain ws://127.0.0.1 (like a signer app on the same phone), and the
+/// relay going away and coming back (VPN reconnect): signing must recover.
+#[test]
+#[ignore]
+fn bunker_localhost_ws_reconnects() {
+    let port = 4869 + 100 + (std::process::id() % 200) as u16;
+    let url = format!("ws://127.0.0.1:{port}");
+    let mut relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let user = Keys::generate();
+    let spawn_bunker = |sec: &str| {
+        let mut b = Command::new(nak()).args(["bunker", "--sec", sec, "-s", "s3cret", &url]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let err = b.stderr.take().unwrap();
+        let out = b.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        for r in [Box::new(err) as Box<dyn std::io::Read + Send>, Box::new(out)] {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for l in BufReader::new(r).lines().map_while(Result::ok) {
+                    let _ = tx.send(l);
+                }
+            });
+        }
+        (Kill(b), rx)
+    };
+    let (bunker, rx) = spawn_bunker(&user.secret_key().to_secret_hex());
+    let mut uri = String::new();
+    while let Ok(l) = rx.recv_timeout(Duration::from_secs(10)) {
+        if let Some(i) = l.find("bunker://") {
+            uri = l[i..].split_whitespace().next().unwrap().to_string();
+            break;
+        }
+    }
+    let uri = if uri.contains("secret=") { uri } else { format!("{uri}&secret=s3cret") };
+    assert!(uri.contains("127.0.0.1"), "{uri}");
+    let dir = std::env::temp_dir().join(format!("nosnya-46l-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_observer(Arc::new(Nop));
+    e.set_fallback_relays(vec![format!("{url}/")]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_bunker(uri).unwrap();
+    assert_eq!(e.my_pubkey().unwrap(), user.public_key().to_hex());
+
+    // the relay goes away and comes back on the same address; the signer
+    // (which remembers us, like a real signer app) reconnects too
+    let _ = relay.0.kill();
+    let _ = relay.0.wait();
+    std::thread::sleep(Duration::from_secs(2));
+    relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(6));
+    e.post_note("つなぎ直したあとの投稿".into(), None).unwrap();
+    for _ in 0..80 {
+        if e.signing_status().waiting == 0 { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let st = e.signing_status();
+    assert!(st.last_error.is_none() && st.waiting == 0, "{:?} waiting {}", st.last_error, st.waiting);
+    std::thread::sleep(Duration::from_millis(800));
+    let q = Command::new(nak()).args(["req", "-k", "1", "-a", &user.public_key().to_hex(), &url]).output().unwrap();
+    assert!(String::from_utf8_lossy(&q.stdout).contains("つなぎ直したあとの投稿"));
+    drop(bunker);
+    drop(relay);
+}

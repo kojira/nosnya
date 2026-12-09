@@ -122,6 +122,10 @@ fn spawn_transport(
         let auth_url = auth_url.clone();
         let hello = hello.clone();
         let mut rx = bcast.subscribe();
+        // a signer app on this phone (127.0.0.1 / localhost): come back quickly
+        // after the app returns from the background or a VPN reconnects
+        let local = url.contains("://127.0.0.1") || url.contains("://localhost") || url.contains("://[::1]");
+        let max_backoff = if local { Duration::from_secs(2) } else { Duration::from_secs(30) };
         rt.spawn(async move {
             let mut backoff = Duration::from_secs(1);
             loop {
@@ -149,7 +153,7 @@ fn spawn_transport(
                     }
                 }
                 tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(30));
+                backoff = (backoff * 2).min(max_backoff);
             }
         });
     }
