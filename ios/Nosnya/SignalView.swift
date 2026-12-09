@@ -86,7 +86,7 @@ struct RelayStatusSheet: View {
             if let info {
                 Section {
                     HStack {
-                        Text(info.usingCluster ? "◎ \(info.name)" : "既定のリレー").font(.headline)
+                        Text(info.usingCluster ? "◎ \(info.name)" : (info.status.contains("NIP-65") ? "あなたのリレー（NIP-65）" : "既定のリレー")).font(.headline)
                         Spacer()
                         let t = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
                         Text("\(t.filter { $0.state == "connected" }.count)/\(t.count) 接続").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)

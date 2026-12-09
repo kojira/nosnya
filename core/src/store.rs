@@ -152,6 +152,27 @@ impl Store {
         self.query_json(&f, 1).ok()?.into_iter().last().map(|n| (n.tags, n.content, n.created_at))
     }
 
+    /// NIP-65 relay list (kind 10002) of `pubkey`: (url, read, write).
+    pub fn relay_list(&self, pubkey: &str) -> Option<Vec<(String, bool, bool)>> {
+        let f = format!("{{\"kinds\":[10002],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
+        let n = self.query_json(&f, 1).ok()?.into_iter().last()?;
+        Some(
+            n.tags
+                .iter()
+                .filter(|t| t.first().map(String::as_str) == Some("r"))
+                .filter_map(|t| {
+                    let url = crate::cluster::normalize_relay_url(t.get(1)?)?;
+                    let (r, w) = match t.get(2).map(String::as_str) {
+                        Some("read") => (true, false),
+                        Some("write") => (false, true),
+                        _ => (true, true),
+                    };
+                    Some((url, r, w))
+                })
+                .collect(),
+        )
+    }
+
     /// Follow list (kind 3) of `pubkey`: followed pubkeys in hex.
     pub fn follows(&self, pubkey: &str) -> Vec<String> {
         let f = format!("{{\"kinds\":[3],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
