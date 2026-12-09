@@ -17,6 +17,19 @@ pub enum ConnState {
     Connecting,
     Connected,
     Disconnected,
+    /// stopped retrying: DNS failed, or MAX_RETRIES attempts in a row failed.
+    /// Woken by `retry_given_up` (foreground, relay set change, or a slow timer).
+    GaveUp,
+}
+
+/// Attempts after the first failed connect before giving up (1s, 2s, 4s backoff).
+pub const MAX_RETRIES: u32 = 3;
+
+/// True when the error says the host name could not be resolved.
+pub fn is_dns_error(e: &str) -> bool {
+    let e = e.to_ascii_lowercase();
+    e.contains("failed to lookup address") || e.contains("nodename nor servname") || e.contains("name or service not known")
+        || e.contains("no such host") || e.contains("dns error") || e.contains("name resolution")
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +46,8 @@ pub struct RelayStatus {
 enum Cmd {
     Send(String),
     Stop,
+    /// leave the GaveUp state and try again now
+    Wake,
 }
 
 /// Replies to a one-shot query, per relay.
@@ -69,7 +84,20 @@ pub struct RelayPool {
 }
 
 /// Events waiting for an OK from at least one relay; resent on (re)connect.
-pub type Outbox = Arc<Mutex<BTreeMap<String, String>>>;
+pub type Outbox = Arc<Mutex<BTreeMap<String, OutEntry>>>;
+
+/// One of our events and the relays that still have to accept it.
+pub struct OutEntry {
+    pub msg: String,
+    /// relays (urls) that have not answered OK true / duplicate yet
+    pub missing: std::collections::BTreeSet<String>,
+    pub created: Instant,
+    /// at least one relay accepted it (it is out on the network)
+    pub accepted_somewhere: bool,
+}
+
+/// How long an event is kept for relays that are down (they get it when they come back).
+pub const OUTBOX_TTL: Duration = Duration::from_secs(24 * 3600);
 
 impl RelayPool {
     pub fn new(rt: tokio::runtime::Handle, store: Arc<Store>, on_change: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -194,15 +222,33 @@ impl RelayPool {
 
     /// Send a signed event to every relay that is connected and not backing off.
     /// Returns the urls it was sent to.
-    /// Number of our events no relay has accepted yet.
+    /// Wake relays that gave up (call on foreground / network change).
+    pub fn retry_given_up(&self) {
+        for h in self.relays.lock().unwrap().values() {
+            if h.status.lock().unwrap().state == ConnState::GaveUp {
+                let _ = h.tx.send(Cmd::Wake);
+            }
+        }
+    }
+
+    /// Number of our events that no relay has accepted yet.
     pub fn unsent(&self) -> usize {
-        self.outbox.lock().unwrap().len()
+        self.outbox.lock().unwrap().values().filter(|e| !e.accepted_somewhere).count()
+    }
+
+    /// Number of (event, relay) deliveries still pending, e.g. for relays that are down.
+    pub fn pending_deliveries(&self) -> usize {
+        self.outbox.lock().unwrap().values().map(|e| e.missing.len()).sum()
     }
 
     pub fn publish(&self, event_json: &str) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
         if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
-            self.outbox.lock().unwrap().insert(id, msg.clone());
+            // every relay we use must get it; relays that are down get it when they reconnect
+            let missing = self.relays.lock().unwrap().keys().cloned().collect();
+            let mut ob = self.outbox.lock().unwrap();
+            ob.retain(|_, e| e.created.elapsed() < OUTBOX_TTL && !e.missing.is_empty());
+            ob.insert(id, OutEntry { msg: msg.clone(), missing, created: Instant::now(), accepted_somewhere: false });
         }
         let now = Instant::now();
         let relays = self.relays.lock().unwrap();
@@ -242,6 +288,7 @@ async fn run_relay(
     outbox: Outbox,
 ) {
     let mut backoff = Duration::from_secs(1);
+    let mut failures: u32 = 0;
     let set = |f: &dyn Fn(&mut RelayStatus)| {
         f(&mut status.lock().unwrap());
         on_change();
@@ -259,6 +306,7 @@ async fn run_relay(
                     s.last_error = None;
                 });
                 backoff = Duration::from_secs(1);
+                failures = 0;
                 let (mut w, mut r) = ws.split();
                 let mut reqs: Vec<String> = subs
                     .lock()
@@ -266,8 +314,8 @@ async fn run_relay(
                     .iter()
                     .map(|(id, body)| format!("[\"REQ\",{},{body}]", json_str(id)))
                     .collect();
-                // resend our events that no relay has accepted yet
-                reqs.extend(outbox.lock().unwrap().values().cloned());
+                // send our events this relay has not accepted yet (posted while it was down)
+                reqs.extend(outbox.lock().unwrap().values().filter(|e| e.missing.contains(&url)).map(|e| e.msg.clone()));
                 let mut ok = true;
                 for q in reqs {
                     if w.send(Message::text(q)).await.is_err() {
@@ -285,9 +333,10 @@ async fn run_relay(
                                 let _ = w.close().await;
                                 return;
                             }
+                            Some(Cmd::Wake) => {}
                         },
                         msg = r.next() => match msg {
-                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &store, &status, &pending, &outbox); on_change(); }
+                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &url, &store, &status, &pending, &outbox); on_change(); }
                             Some(Ok(Message::Close(_))) | None => break,
                             Some(Ok(_)) => {}
                             Some(Err(e)) => {
@@ -301,12 +350,34 @@ async fn run_relay(
             }
             Ok(Err(e)) => {
                 let e = e.to_string();
+                failures += 1;
+                // a name that does not resolve will not start resolving in a few seconds
+                if is_dns_error(&e) {
+                    failures = MAX_RETRIES + 1;
+                }
                 set(&|s| s.last_error = Some(e.clone()));
             }
-            Err(_) => set(&|s| s.last_error = Some("connect timeout".into())),
+            Err(_) => {
+                failures += 1;
+                set(&|s| s.last_error = Some("connect timeout".into()));
+            }
+        }
+        if failures > MAX_RETRIES {
+            // give up until woken; our unsent events stay in the outbox for the other relays
+            set(&|s| s.state = ConnState::GaveUp);
+            loop {
+                match rx.recv().await {
+                    Some(Cmd::Stop) | None => return,
+                    Some(Cmd::Wake) => break,
+                    Some(Cmd::Send(_)) => {}
+                }
+            }
+            failures = 0;
+            backoff = Duration::from_secs(1);
+            continue;
         }
         set(&|s| s.state = ConnState::Disconnected);
-        // wait before reconnecting, but still obey Stop
+        // wait before reconnecting (exponential backoff), but still obey Stop / Wake
         let sleep = tokio::time::sleep(backoff);
         tokio::pin!(sleep);
         loop {
@@ -314,7 +385,8 @@ async fn run_relay(
                 _ = &mut sleep => break,
                 cmd = rx.recv() => match cmd {
                     Some(Cmd::Stop) | None => return,
-                    Some(Cmd::Send(_)) => {} // dropped while offline; subs are replayed on connect
+                    Some(Cmd::Wake) => break,
+                    Some(Cmd::Send(_)) => {} // dropped while offline; subs and the outbox are replayed on connect
                 },
             }
         }
@@ -334,7 +406,7 @@ fn created_at_of(text: &str) -> Option<u64> {
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
 }
 
-fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox) {
+fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox) {
     if text.starts_with("[\"EVENT\"") {
         let _ = store.ingest_relay_message(text);
         if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
@@ -357,12 +429,18 @@ fn handle_message(text: &str, store: &Store, status: &Mutex<RelayStatus>, pendin
             let reason = a.get(3).and_then(|v| v.as_str()).unwrap_or("");
             let id = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
             // accepted, or a duplicate the relay already has: done
-            if accepted || reason.starts_with("duplicate:") {
-                outbox.lock().unwrap().remove(id);
-            } else if reason.starts_with("invalid:") || reason.starts_with("pow:") {
-                // will never be accepted; do not retry forever
-                outbox.lock().unwrap().remove(id);
+            let mut ob = outbox.lock().unwrap();
+            if accepted || reason.starts_with("duplicate:") || reason.starts_with("invalid:") || reason.starts_with("pow:") || reason.starts_with("blocked:") {
+                // delivered (or this relay will never take it): done for this relay
+                if let Some(e) = ob.get_mut(id) {
+                    e.missing.remove(url);
+                    e.accepted_somewhere |= accepted || reason.starts_with("duplicate:");
+                    if e.missing.is_empty() {
+                        ob.remove(id);
+                    }
+                }
             }
+            drop(ob);
             if !accepted && (reason.starts_with("rate-limited:") || reason.starts_with("blocked:")) {
                 let mut s = status.lock().unwrap();
                 s.backoff_until = Some(Instant::now() + SEND_BACKOFF);
@@ -382,5 +460,18 @@ mod tests {
         assert_eq!(sub_id_of(e, "[\"EVENT\"").as_deref(), Some("q12"));
         assert_eq!(created_at_of(e), Some(1700000123));
         assert_eq!(sub_id_of(r#"["EOSE","q3"]"#, "[\"EOSE\"").as_deref(), Some("q3"));
+    }
+}
+
+#[cfg(test)]
+mod dns_tests {
+    use super::is_dns_error;
+
+    #[test]
+    fn recognises_dns_failures() {
+        assert!(is_dns_error("IO error: failed to lookup address information: nodename nor servname provided, or not known"));
+        assert!(is_dns_error("failed to lookup address information: Name or service not known"));
+        assert!(!is_dns_error("HTTP error: 200 OK"));
+        assert!(!is_dns_error("Connection refused (os error 61)"));
     }
 }

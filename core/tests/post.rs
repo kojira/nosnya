@@ -404,3 +404,44 @@ fn cluster_off_uses_nip65() {
     let sent = e.post_note("nip65 test".into(), None).unwrap();
     assert!(sent.contains(&ub), "{sent:?}");
 }
+
+#[test]
+#[ignore]
+fn backoff_give_up_and_late_delivery() {
+    let pa = 12200 + (std::process::id() % 40) as u16;
+    let pb = pa + 50;
+    let (ua, ub) = (format!("ws://localhost:{pa}/"), format!("ws://localhost:{pb}/"));
+    let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let dir = std::env::temp_dir().join(format!("nosra-bo-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    // A is up, B is down (nothing listening), C does not resolve
+    let uc = "wss://no-such-host.invalid/".to_string();
+    e.set_fallback_relays(vec![ua.clone(), ub.clone(), uc.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.generate_key().unwrap();
+    let state = |u: &str| e.cluster_info().relays.iter().find(|r| r.url == u).map(|r| r.state.clone()).unwrap_or_default();
+    // DNS failure: gives up at once
+    for _ in 0..40 { if state(&uc) == "gaveup" { break; } std::thread::sleep(Duration::from_millis(200)); }
+    assert_eq!(state(&uc), "gaveup", "dns failure gives up");
+    std::thread::sleep(Duration::from_secs(1));
+    // post while B is down: A gets it now
+    let sent = e.post_note("B が落ちている間の投稿".into(), None).unwrap();
+    assert_eq!(sent, vec![ua.clone()]);
+    // B: refused, retried with 1s/2s/4s backoff, then gives up (~7s plus connect attempts)
+    let t = std::time::Instant::now();
+    for _ in 0..80 { if state(&ub) == "gaveup" { break; } std::thread::sleep(Duration::from_millis(250)); }
+    println!("B gave up after {:?}", t.elapsed());
+    assert_eq!(state(&ub), "gaveup");
+    // B comes back; waking the given-up relays delivers the pending post to B
+    let _rb = Relay(Command::new(nak()).args(["serve", "--port", &pb.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    e.retry_relays();
+    for _ in 0..40 { if state(&ub) == "connected" { break; } std::thread::sleep(Duration::from_millis(200)); }
+    assert_eq!(state(&ub), "connected");
+    std::thread::sleep(Duration::from_secs(1));
+    let q = Command::new(nak()).args(["req", "-k", "1", "-a", &e.my_pubkey().unwrap(), &ub]).output().unwrap();
+    assert!(String::from_utf8_lossy(&q.stdout).contains("B が落ちている間の投稿"), "late delivery to B");
+    assert_eq!(e.unsent_count(), 0);
+}

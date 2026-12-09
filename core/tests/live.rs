@@ -234,3 +234,19 @@ fn live_channel_search() {
     for _ in 0..10 { e.search_channels("ス".into(), 200); }
     println!("index {} channels, search {:?}/call", e.channel_count(), t.elapsed() / 10);
 }
+
+#[test]
+#[ignore]
+fn live_nip65_give_up() {
+    let dir = std::env::temp_dir().join(format!("nosra-gu-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    std::thread::sleep(Duration::from_secs(40));
+    let info = e.cluster_info();
+    let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for r in &info.relays { by.entry(r.state.clone()).or_default().push(format!("{} {}", r.url, r.note.chars().take(50).collect::<String>())); }
+    println!("{}", info.status);
+    for (k, v) in &by { println!("{k}: {}", v.len()); if k != "connected" { for x in v { println!("   {x}"); } } }
+}
