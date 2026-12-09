@@ -402,8 +402,9 @@ struct FeedList: UIViewRepresentable {
         func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
             cv.deselectItem(at: ip, animated: true)
             guard ip.item < ids.count, let r = byId[ids[ip.item]] else { return }
-            // a reaction / repost opens what it points at; a note opens itself
-            let target = (r.kind == 6 || r.kind == 7 || r.kind == 9735) ? r.target : r.id
+            // a reaction / repost opens what it points at; a note opens itself.
+            // A Yo points at a profile (kind 0), so it opens the Yo event itself.
+            let target = r.isYo ? r.id : ((r.kind == 6 || r.kind == 7 || r.kind == 9735) ? r.target : r.id)
             if let t = target { openNote(t) }
         }
 

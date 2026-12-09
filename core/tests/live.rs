@@ -250,3 +250,21 @@ fn live_nip65_give_up() {
     println!("{}", info.status);
     for (k, v) in &by { println!("{k}: {}", v.len()); if k != "connected" { for x in v { println!("   {x}"); } } }
 }
+
+#[test]
+#[ignore]
+fn live_profile_extra_fields() {
+    let dir = std::env::temp_dir().join(format!("nosra-pf-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    let kj = "b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f".to_string();
+    e.open_profile(kj.clone());
+    std::thread::sleep(Duration::from_secs(6));
+    let p = e.profile(kj.clone());
+    println!("event {:?}", p.event_id);
+    for f in &p.extra { println!("  {} = {}", f.key, f.value.chars().take(60).collect::<String>()); }
+    assert!(p.event_id.is_some());
+    let j = e.event_json(p.event_id.unwrap()).unwrap();
+    assert!(j.contains("\"kind\": 0"));
+}

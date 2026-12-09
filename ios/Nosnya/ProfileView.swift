@@ -65,6 +65,7 @@ struct ProfileView: View {
     @State private var error: String?
     @State private var aboutExpanded = false
     @State private var copied = false
+    @State private var jsonFor: JSONTarget?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,6 +86,9 @@ struct ProfileView: View {
                     Menu {
                         Button { UIPasteboard.general.string = p.npub } label: { Label("npub をコピー", systemImage: "doc.on.doc") }
                         Button { UIPasteboard.general.string = p.pubkey } label: { Label("公開鍵（hex）をコピー", systemImage: "number") }
+                        if let id = p.eventId {
+                            Button { jsonFor = JSONTarget(id: id) } label: { Label("プロフィールの JSON を表示", systemImage: "curlybraces") }
+                        }
                         ShareLink(item: "nostr:\(p.npub)") { Label("共有", systemImage: "square.and.arrow.up") }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
@@ -95,6 +99,7 @@ struct ProfileView: View {
             reload()
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
+        .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
         .onChange(of: model.tick) { _, _ in reload() }
     }
 
@@ -127,7 +132,10 @@ struct ProfileView: View {
             .padding(.bottom, 30)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(p.name).font(.title3.bold()).lineLimit(1)
+                    Text(p.name).font(.title3.bold()).lineLimit(2)
+                    if !p.username.isEmpty && p.username != p.name {
+                        Text("@\(p.username)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     if !p.nip05.isEmpty {
                         Text(p.nip05.hasPrefix("_@") ? String(p.nip05.dropFirst(2)) : p.nip05).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -169,19 +177,40 @@ struct ProfileView: View {
                     .lineLimit(aboutExpanded ? 30 : 3)
                     .onTapGesture { withAnimation { aboutExpanded.toggle() } }
             }
-            HStack(spacing: 14) {
-                if let f = p.following { Text("**\(f)** フォロー").font(.footnote) }
+            if let f = p.following { Text("**\(f)** フォロー").font(.footnote) }
+            // every kind 0 field, one per row, selectable
+            VStack(alignment: .leading, spacing: 4) {
                 if !p.website.isEmpty, let u = URL(string: p.website.hasPrefix("http") ? p.website : "https://\(p.website)") {
-                    Link(p.website.replacingOccurrences(of: "https://", with: ""), destination: u).font(.footnote).lineLimit(1)
+                    fieldRow(icon: "link", label: nil) { Link(p.website, destination: u) }
                 }
-                if !p.lud16.isEmpty { Text("⚡ \(p.lud16)").font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                if !p.lud16.isEmpty {
+                    fieldRow(icon: "bolt.fill", label: nil) { Text(p.lud16).textSelection(.enabled) }
+                }
+                ForEach(p.extra, id: \.key) { f in
+                    fieldRow(icon: nil, label: f.key) {
+                        if let u = URL(string: f.value), u.scheme == "https" || u.scheme == "http" {
+                            Link(f.value, destination: u)
+                        } else {
+                            Text(f.value).textSelection(.enabled)
+                        }
+                    }
+                }
             }
+            .font(.footnote)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .background(Color(.systemBackground))
         Divider()
+    }
+
+    @ViewBuilder private func fieldRow<V: View>(icon: String?, label: String?, @ViewBuilder value: () -> V) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let icon { Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16) }
+            if let label { Text(label).foregroundStyle(.secondary).lineLimit(1) }
+            value().lineLimit(3).foregroundStyle(.primary)
+        }
     }
 
     private func toggleFollow(_ p: Profile) {
