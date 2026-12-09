@@ -35,7 +35,7 @@ struct ClusterView: View {
                     Button("申告を読み直す") { model.engine.refreshCluster() }
                 }
                 Section {
-                    Text("クラスタをオフにすると、あなたのリレーリスト（NIP-65）のリレーにつなぎます（書き込み用を優先して最大 8 台）。リレーリストが無いときと、クラスタの申告が取れないときは既定のリレーを使います。つなぎ替えは load の差が 15 以上開いたときと、接続できなくなったときだけです。")
+                    Text("クラスタをオフにすると、あなたのリレーリスト（NIP-65）に登録されているリレーに、すべてつなぎます。リレーリストが無いときと、クラスタの申告が取れないときは既定のリレーを使います。つなぎ替えは load の差が 15 以上開いたときと、接続できなくなったときだけです。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -76,7 +76,7 @@ struct RelayRowView: View {
     }
     private var label: String {
         switch r.role {
-        case "active", "fallback": return r.state == "connected" ? "接続中" : (r.state == "connecting" ? "接続しています" : "再接続待ち")
+        case "active", "fallback": return r.state == "connected" ? "接続中" : (r.state == "connecting" ? "接続しています" : (r.state == "gaveup" ? "休止中" : "再接続待ち"))
         case "standby": return "待機"
         case "busy": return "控える"
         default: return "対象外"
