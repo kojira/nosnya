@@ -4,6 +4,7 @@ import SwiftUI
 struct NosnyaApp: App {
     @StateObject private var model = AppModel()
     @ObservedObject private var settings = Settings.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -12,6 +13,8 @@ struct NosnyaApp: App {
                 .environmentObject(settings)
                 .tint(Theme.accent)
                 .modifier(ReactionPickerHost(model: model, settings: settings))
+                // back in the foreground: retry relays that gave up while we were away
+                .onChange(of: phase) { _, p in if p == .active { model.engine.retryRelays() } }
                 .sheet(isPresented: $model.showRelaySheet) { NavigationStack { RelayStatusSheet() }.environmentObject(model).environmentObject(settings) }
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }

@@ -17,8 +17,6 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosnya";
-/// Upper bound of relays opened from a NIP-65 list (lists can be long).
-pub const MAX_NIP65_RELAYS: usize = 8;
 /// Relays that support NIP-50 search (asked in parallel; results land in nostrdb).
 pub const SEARCH_RELAYS: [&str; 4] = ["wss://search.nos.today/", "wss://r.kojira.io/", "wss://x.kojira.io/", "wss://nostr.wine/"];
 
@@ -466,6 +464,15 @@ impl Engine {
                 self.with_since(serde_json::json!({"kinds": [40, 41], "limit": 200})),
             ],
         );
+        {
+            let pool = self.pool.clone();
+            self.rt.spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    pool.retry_given_up();
+                }
+            });
+        }
         let me = self.clone();
         self.rt.spawn(async move {
             loop {
@@ -1187,6 +1194,11 @@ impl Engine {
         out
     }
 
+    /// Wake relays that stopped retrying (app came to the foreground, network back).
+    pub fn retry_relays(&self) {
+        self.pool.retry_given_up();
+    }
+
     /// Number of relays currently connected.
     pub fn connected_relays(&self) -> u32 {
         self.pool.statuses().iter().filter(|s| s.state == ConnState::Connected).count() as u32
@@ -1419,6 +1431,7 @@ fn state_str(s: ConnState) -> &'static str {
         ConnState::Connected => "connected",
         ConnState::Connecting => "connecting",
         ConnState::Disconnected => "disconnected",
+        ConnState::GaveUp => "gaveup",
     }
 }
 
@@ -1747,8 +1760,8 @@ impl Engine {
             .collect()
     }
 
-    /// Relays from our NIP-65 list: write relays first (where our posts must
-    /// go), then read relays, de-duplicated, at most MAX_NIP65_RELAYS.
+    /// Every relay in our NIP-65 list (people list many relays for a reason):
+    /// write relays first, then read-only ones, de-duplicated.
     fn nip65_relays(&self) -> Option<Vec<String>> {
         let me = self.my_pubkey()?;
         let list = self.store.relay_list(&me)?;
@@ -1763,7 +1776,6 @@ impl Engine {
                 out.push(u.clone());
             }
         }
-        out.truncate(MAX_NIP65_RELAYS);
         Some(out)
     }
 

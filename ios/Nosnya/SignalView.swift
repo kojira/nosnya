@@ -26,9 +26,11 @@ struct SignalButton: View {
     }
 
     private var targets: [RelayRow] { (info?.relays ?? []).filter { $0.role == "active" || $0.role == "fallback" } }
-    private var total: Int { targets.count }
+    private var total: Int { live.isEmpty ? targets.count : live.count }
     private var connected: Int { targets.filter { $0.state == "connected" }.count }
     private var connecting: Bool { targets.contains { $0.state == "connecting" } }
+    /// relays that stopped retrying do not count against the bars
+    private var live: [RelayRow] { targets.filter { $0.state != "gaveup" } }
     /// 0...4 bars
     private var level: Int {
         guard total > 0 else { return 0 }
@@ -89,12 +91,24 @@ struct RelayStatusSheet: View {
                         Text(info.usingCluster ? "◎ \(info.name)" : (info.status.contains("NIP-65") ? "あなたのリレー（NIP-65）" : "既定のリレー")).font(.headline)
                         Spacer()
                         let t = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
-                        Text("\(t.filter { $0.state == "connected" }.count)/\(t.count) 接続").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        let lt = t.filter { $0.state != "gaveup" }
+                        Text("\(lt.filter { $0.state == "connected" }.count)/\(lt.count) 接続").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Text(info.status).font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("送受信に使うリレー") {
-                    ForEach(info.relays.filter { $0.role == "active" || $0.role == "fallback" }, id: \.url) { RelayRowView(r: $0) }
+                    ForEach(info.relays.filter { ($0.role == "active" || $0.role == "fallback") && $0.state != "gaveup" }, id: \.url) { RelayRowView(r: $0) }
+                }
+                let gaveUp = info.relays.filter { ($0.role == "active" || $0.role == "fallback") && $0.state == "gaveup" }
+                if !gaveUp.isEmpty {
+                    Section {
+                        ForEach(gaveUp, id: \.url) { RelayRowView(r: $0) }
+                        Button("もう一度つなぐ") { model.engine.retryRelays() }
+                    } header: {
+                        Text("つながらないので休止中")
+                    } footer: {
+                        Text("3 回やり直してもつながらなかったリレーと、名前を引けなかったリレーです。アプリを開き直したときと 10 分ごとに、もう一度試します。つながったら、送れていなかった投稿をそのリレーにも送ります。")
+                    }
                 }
                 let others = info.relays.filter { $0.role != "active" && $0.role != "fallback" }
                 if !others.isEmpty {
