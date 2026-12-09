@@ -10,13 +10,19 @@ struct RichContent: View {
     let linkColor: Color
 
     @ObservedObject private var settings = Settings.shared
+    /// nesting level of quote cards (quotes inside quotes are shown as links)
+    var depth = 0
+
+    private var quotes: [(String, [String])] {
+        depth > 0 ? [] : segments.compactMap { if case let .quote(id, relays) = $0 { return (id, relays) } else { return nil } }
+    }
 
     var body: some View {
         let images = segments.compactMap { if case let .image(url) = $0 { return url } else { return nil } }
         let links = segments.compactMap { if case let .link(url) = $0 { return url } else { return nil } }
         VStack(alignment: .leading, spacing: 6) {
             if hasText {
-                InlineText(segments: segments, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                InlineText(segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
             }
             ForEach(images.prefix(4), id: \.self) { url in
                 InlineImage(url: url)
@@ -25,13 +31,28 @@ struct RichContent: View {
             if settings.linkPreviews, images.isEmpty, let first = links.first {
                 LinkCard(url: first)
             }
+            ForEach(Array(quotes.prefix(2).enumerated()), id: \.offset) { _, q in
+                QuoteCard(id: q.0, relays: q.1, depth: depth)
+            }
         }
+    }
+
+    /// drop the line break that only separated the text from a quote card
+    private var trimmedForQuotes: [Segment] {
+        guard depth == 0, !quotes.isEmpty else { return segments }
+        var out = segments.filter { if case .quote = $0 { return false } else { return true } }
+        if case let .text(t)? = out.last {
+            let tt = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            if tt.isEmpty { out.removeLast() } else { out[out.count - 1] = .text(text: tt) }
+        }
+        return out
     }
 
     private var hasText: Bool {
         segments.contains {
             switch $0 {
             case .image: return false
+            case .quote: return depth > 0
             case let .text(t): return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             default: return true
             }
@@ -42,6 +63,7 @@ struct RichContent: View {
 /// One Text built from segments. Custom emoji are drawn as inline images once loaded.
 struct InlineText: View {
     let segments: [Segment]
+    var showQuoteInline = false
     let fontSize: CGFloat
     let foreground: Color
     let linkColor: Color
@@ -90,8 +112,8 @@ struct InlineText: View {
                 }
             case let .mention(_, label):
                 t = t + Text("@\(label)").foregroundColor(linkColor).bold()
-            case let .quote(id):
-                t = t + Text("📝note:\(id.prefix(8))").foregroundColor(linkColor)
+            case let .quote(id, _):
+                if showQuoteInline { t = t + Text("note:\(id.prefix(8))…").foregroundColor(linkColor) }
             case let .hashtag(tag):
                 t = t + Text("#\(tag)").foregroundColor(linkColor)
             }
@@ -221,5 +243,60 @@ private struct OGImage: View {
             }
         }
         .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) }
+    }
+}
+
+/// Embedded quoted note (nostr:note / nevent), like other clients.
+struct QuoteCard: View {
+    let id: String
+    let relays: [String]
+    let depth: Int
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var settings = Settings.shared
+    @Environment(\.openProfile) private var openProfile
+    @State private var note: FeedRow?
+    @State private var waited = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let n = note {
+                HStack(spacing: 8) {
+                    RemoteImage(url: n.picture, size: 22) {
+                        Theme.color(for: n.pubkey).overlay(Text(String(n.author.prefix(1))).font(.system(size: 10, weight: .bold)).foregroundStyle(.white))
+                    }
+                    .clipShape(Circle())
+                    .onTapGesture { openProfile(n.pubkey) }
+                    Text(n.author).font(.system(size: settings.bodySize - 2, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(TimeFormat.string(n.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let t = n.targetContent, n.target != nil, n.kind == 1 {
+                    Text("返信: \(t)").font(.system(size: settings.bodySize - 3)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                RichContent(segments: n.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: depth + 1)
+                    .lineLimit(12)
+            } else {
+                HStack(spacing: 6) {
+                    if waited {
+                        Image(systemName: "questionmark.bubble").foregroundStyle(.secondary)
+                        Text("引用先の投稿が見つかりません").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text("引用を読み込み中").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground).opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+        .onAppear(perform: load)
+        .onChange(of: model.tick) { _, _ in if note == nil { load() } }
+        .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
+    }
+
+    private func load() {
+        if let n = model.engine.quotedNote(id: id, relays: relays) { note = n }
     }
 }

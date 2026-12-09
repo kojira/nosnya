@@ -17,6 +17,9 @@ pub const DEFAULT_SEED: &str = "wss://r.kojira.io/";
 /// Used when no cluster member is usable (NIP-65 style fallback).
 pub const FALLBACK_RELAYS: [&str; 3] = ["wss://yabu.me/", "wss://r.kojira.io/", "wss://x.kojira.io/"];
 pub const CONTEXT_ID: &str = "nosra";
+/// Overlap when resuming a subscription from the newest cached note (seconds).
+const SINCE_OVERLAP: u64 = 600;
+
 /// NIP-89 client name added to our events.
 pub const CLIENT_NAME: &str = "nosra";
 
@@ -393,8 +396,8 @@ impl Engine {
         self.pool.subscribe(
             "chat",
             &[
-                r#"{"kinds":[42],"limit":500}"#.to_string(),
-                r#"{"kinds":[40,41],"limit":200}"#.to_string(),
+                self.with_since(serde_json::json!({"kinds": [42], "limit": 500})),
+                self.with_since(serde_json::json!({"kinds": [40, 41], "limit": 200})),
             ],
         );
         let me = self.clone();
@@ -656,9 +659,9 @@ impl Engine {
 
     /// Subscribe to one channel's messages and fetch older ones.
     pub fn open_channel(&self, channel_id: String) {
-        let f1 = serde_json::json!({"kinds": [42], "#e": [channel_id], "limit": 200}).to_string();
+        let f1 = self.with_since(serde_json::json!({"kinds": [42], "#e": [channel_id], "limit": 200}));
         let f2 = serde_json::json!({"ids": [channel_id]}).to_string();
-        let f3 = serde_json::json!({"kinds": [41], "#e": [channel_id], "limit": 5}).to_string();
+        let f3 = self.with_since(serde_json::json!({"kinds": [41], "#e": [channel_id], "limit": 5}));
         self.pool.subscribe(&format!("ch-{}", &channel_id[..12.min(channel_id.len())]), &[f1, f2, f3]);
         self.fetch_reactions_for(&channel_id);
     }
@@ -711,7 +714,7 @@ impl Engine {
     pub fn open_feed(&self, name: String) {
         if let Some(mut f) = self.feed_filter(&name) {
             f["limit"] = 200.into();
-            self.pool.subscribe(&format!("feed-{name}"), &[f.to_string()]);
+            self.pool.subscribe(&format!("feed-{name}"), &[self.with_since(f)]);
         }
     }
 
@@ -817,7 +820,7 @@ impl Engine {
             &key,
             &[
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
-                serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100}).to_string(),
+                self.with_since(serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100})),
             ],
         );
     }
@@ -844,6 +847,37 @@ impl Engine {
         let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
         // kind 3 is replaceable and must stay a plain list: no cluster/client tags
         self.finish_plain(EventBuilder::new(Kind::ContactList, content), tags, &signer)
+    }
+
+    /// A quoted note (`nostr:note…` / `nevent…`). Returns it when stored;
+    /// otherwise asks relays (and the nevent relay hints) and returns None —
+    /// the observer fires when it arrives.
+    pub fn quoted_note(&self, id: String, relays: Vec<String>) -> Option<FeedRow> {
+        let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
+        if let Some(n) = found {
+            return self.feed_rows(vec![n]).into_iter().next();
+        }
+        {
+            let mut asked = self.asked_notes.lock().unwrap();
+            if asked.contains(&id) {
+                return None;
+            }
+            asked.insert(id.clone());
+        }
+        let f = serde_json::json!({"ids": [id]}).to_string();
+        self.pool.request_once("quote", &[f.clone()]);
+        // relays from the nevent that we are not connected to: one-shot fetch
+        let ours = self.pool.urls();
+        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
+        if !extra.is_empty() {
+            let store = self.store.clone();
+            self.rt.spawn(async move {
+                for url in extra {
+                    let _ = fetch_once(&url, &f, &store).await;
+                }
+            });
+        }
+        None
     }
 
     /// Open Graph preview of a link. Returns the cached preview, or None while
@@ -901,6 +935,25 @@ impl Engine {
     }
 }
 
+/// Connect to a relay we do not normally use, run one REQ until EOSE, store results.
+async fn fetch_once(url: &str, filter: &str, store: &Store) -> Result<(), String> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), tokio_tungstenite::connect_async(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
+    ws.send(Message::text(format!("[\"REQ\",\"q\",{filter}]"))).await.map_err(|e| e.to_string())?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    while let Ok(Some(Ok(Message::Text(t)))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if t.starts_with("[\"EOSE\"") {
+            break;
+        }
+        if t.starts_with("[\"EVENT\"") {
+            let _ = store.ingest_relay_message(t.as_str());
+        }
+    }
+    let _ = ws.close(None).await;
+    Ok(())
+}
+
 fn state_str(s: ConnState) -> &'static str {
     match s {
         ConnState::Connected => "connected",
@@ -910,6 +963,22 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// Cache-first subscriptions: when nostrdb already has notes for this filter,
+    /// ask relays only for what is newer than the newest cached one (minus a
+    /// small overlap for clock skew and late arrivals). Older history is
+    /// fetched on demand when the user scrolls past what is cached.
+    fn with_since(&self, mut f: serde_json::Value) -> String {
+        let mut probe = f.clone();
+        if let Some(o) = probe.as_object_mut() {
+            o.remove("limit");
+            o.remove("since");
+        }
+        if let Some(newest) = self.store.feed(&probe, 1, None).ok().and_then(|v| v.into_iter().last()) {
+            f["since"] = newest.created_at.saturating_sub(SINCE_OVERLAP).into();
+        }
+        f.to_string()
+    }
+
     /// Own profile, follow list, relay list, and anything that mentions us.
     fn subscribe_me(&self) {
         let Some(me) = self.my_pubkey() else { return };
@@ -1222,7 +1291,7 @@ impl Engine {
     fn fetch_reactions_for(&self, channel_id: &str) {
         let ids: Vec<String> = self.store.channel_messages(channel_id, 200, None).unwrap_or_default().into_iter().map(|m| m.id).collect();
         for chunk in ids.chunks(150) {
-            self.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
+            self.pool.request_once("rx", &[self.with_since(serde_json::json!({"kinds": [7], "#e": chunk}))]);
         }
     }
 

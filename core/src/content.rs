@@ -13,8 +13,8 @@ pub enum Segment {
     Emoji { shortcode: String, url: String },
     /// npub / nprofile → pubkey hex; label filled in by the engine
     Mention { pubkey: String, label: String },
-    /// note / nevent → event id hex
-    Quote { id: String },
+    /// note / nevent → event id hex, plus relay hints from nevent
+    Quote { id: String, relays: Vec<String> },
     Hashtag { tag: String },
 }
 
@@ -89,8 +89,8 @@ fn decode_ref(bech: &str) -> Option<Segment> {
     match Nip19::from_bech32(bech).ok()? {
         Nip19::Pubkey(p) => Some(Segment::Mention { pubkey: p.to_hex(), label: String::new() }),
         Nip19::Profile(p) => Some(Segment::Mention { pubkey: p.public_key.to_hex(), label: String::new() }),
-        Nip19::EventId(id) => Some(Segment::Quote { id: id.to_hex() }),
-        Nip19::Event(e) => Some(Segment::Quote { id: e.event_id.to_hex() }),
+        Nip19::EventId(id) => Some(Segment::Quote { id: id.to_hex(), relays: vec![] }),
+        Nip19::Event(e) => Some(Segment::Quote { id: e.event_id.to_hex(), relays: e.relays.iter().map(|r| r.to_string()).collect() }),
         _ => None,
     }
 }
@@ -164,6 +164,15 @@ mod tests {
                 Segment::Text { text: " :nope:".into() },
             ]
         );
+    }
+
+    #[test]
+    fn quotes() {
+        let id = "a".repeat(64);
+        use nostr::prelude::*;
+        let note = EventId::from_hex(&id).unwrap().to_bech32().unwrap();
+        let segs = parse(&format!("許された！\nnostr:{note}"), &[]);
+        assert_eq!(segs[1], Segment::Quote { id: id.clone(), relays: vec![] });
     }
 
     #[test]

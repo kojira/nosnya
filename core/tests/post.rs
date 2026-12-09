@@ -184,3 +184,48 @@ fn follow_keeps_existing_list() {
     assert!(!e.profile(a).followed_by_me);
     assert!(e.profile(b).followed_by_me);
 }
+
+#[test]
+#[ignore]
+fn quoted_note_uses_local_cache() {
+    // 1) fetch a quoted note through a relay
+    let port = 11700 + (std::process::id() % 40) as u16;
+    let relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let k = Keys::generate();
+    let quoted = EventBuilder::new(Kind::TextNote, "引用される投稿").finalize(&k).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(quoted.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+    let dir = std::env::temp_dir().join(format!("nosra-qc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    {
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.clone().start();
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(e.quoted_note(quoted.id.to_hex(), vec![]).is_none(), "first time: not cached, asks relays");
+        let mut got = None;
+        for _ in 0..20 {
+            got = e.quoted_note(quoted.id.to_hex(), vec![]);
+            if got.is_some() { break; }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert_eq!(got.unwrap().content, "引用される投稿");
+    }
+    drop(relay);
+    // 2) new app launch, no relay at all: served from nostrdb immediately
+    std::thread::sleep(Duration::from_millis(500));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+    e.configure_cluster(false);
+    let t = std::time::Instant::now();
+    let n = e.quoted_note(quoted.id.to_hex(), vec![]).expect("cached after restart");
+    println!("offline cache hit in {:?}", t.elapsed());
+    assert_eq!(n.content, "引用される投稿");
+}

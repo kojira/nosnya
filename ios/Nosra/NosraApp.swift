@@ -31,6 +31,9 @@ struct RootView: View {
                 .tabItem { Label("タイムライン", systemImage: "house") }.tag(1)
             NotificationsTab()
             .tabItem { Label("通知", systemImage: "bell") }.tag(2)
+            if UserDefaults.standard.string(forKey: "quoteTest") != nil {
+                QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
+            }
             MeView()
                 .tabItem { Label("自分", systemImage: "person") }.tag(3)
         }
@@ -93,6 +96,18 @@ struct TimelineView: View {
                         }
                     }
                 }
+        }
+    }
+}
+
+/// UI test only (shown when -quoteTest <nevent/note id hex> is given): renders a quote card.
+struct QuoteTestTab: View {
+    var body: some View {
+        if let id = UserDefaults.standard.string(forKey: "quoteTest") {
+            ScrollView {
+                RichContent(segments: [.text(text: "許された！\n"), .quote(id: id, relays: [])], fontSize: 16, foreground: .primary, linkColor: Theme.accent)
+                    .padding()
+            }
         }
     }
 }
