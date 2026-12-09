@@ -229,6 +229,10 @@ pub struct Engine {
     contacts_checked: Arc<std::sync::atomic::AtomicBool>,
     /// bumped when notes / reactions arrive (feeds show target text from them)
     note_gen: std::sync::atomic::AtomicU64,
+    ogp: crate::ogp::Ogp,
+    /// set when a link preview finishes loading (picked up by the change ticker)
+    dirty: Arc<std::sync::atomic::AtomicBool>,
+    ogp_enabled: std::sync::atomic::AtomicBool,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -307,6 +311,9 @@ impl Engine {
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             note_gen: std::sync::atomic::AtomicU64::new(0),
+            ogp: crate::ogp::Ogp::new(),
+            dirty: dirty.clone(),
+            ogp_enabled: std::sync::atomic::AtomicBool::new(true),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -832,6 +839,24 @@ impl Engine {
         let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
         // kind 3 is replaceable and must stay a plain list: no cluster/client tags
         self.finish_plain(EventBuilder::new(Kind::ContactList, content), tags, &signer)
+    }
+
+    /// Open Graph preview of a link. Returns the cached preview, or None while
+    /// it loads (the observer fires when it is ready) or when the page has none.
+    pub fn link_preview(&self, url: String) -> Option<crate::ogp::LinkPreview> {
+        if !self.ogp_enabled.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        if let Some(p) = self.ogp.get(&url) {
+            return p;
+        }
+        let dirty = self.dirty.clone();
+        self.ogp.request(self.rt.handle(), &url, move || dirty.store(true, std::sync::atomic::Ordering::Release));
+        None
+    }
+
+    pub fn set_link_previews(&self, on: bool) {
+        self.ogp_enabled.store(on, std::sync::atomic::Ordering::Release);
     }
 
     /// Our events that no relay has accepted yet (shown as "送信待ち").

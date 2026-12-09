@@ -262,6 +262,7 @@ struct MessageList: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration {
                 MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
                     .environment(\.openProfile, co.openProfile)
+                    .environmentObject(AppModel.shared!)
             }
             .margins(.vertical, c.showHeader ? 5 : 1)
             cell.backgroundConfiguration = .clear()

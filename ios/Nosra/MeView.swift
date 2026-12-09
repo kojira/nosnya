@@ -97,12 +97,13 @@ struct DisplaySettingsView: View {
                 }.pickerStyle(.inline).labelsHidden()
             }
             Section {
+                Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
                 Toggle("自分の投稿に via nosra を付ける", isOn: $settings.sendVia)
             } header: {
-                Text("via")
+                Text("投稿の表示")
             } footer: {
-                Text("投稿に含まれる client タグ（NIP-89）を表示します。")
+                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。")
             }
             Section("時刻の表示") {
                 Picker("", selection: $settings.relativeTime) {

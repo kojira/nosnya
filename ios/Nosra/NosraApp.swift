@@ -12,6 +12,7 @@ struct NosraApp: App {
                 .environmentObject(settings)
                 .tint(Theme.accent)
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
+                .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
         }
     }

@@ -10,6 +10,9 @@ final class ChangeRelay: Observer, @unchecked Sendable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    /// The single app model, for views hosted outside the SwiftUI environment
+    /// (UICollectionView cells).
+    static private(set) weak var shared: AppModel?
     let engine: Engine
     @Published var tick = 0
     @Published var npub: String?
@@ -19,7 +22,9 @@ final class AppModel: ObservableObject {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         engine = try! Engine(dataDir: dir.path)
+        AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
+        engine.setLinkPreviews(on: Settings.shared.linkPreviews)
         // UI test hook: -testRelays "wss://a,wss://b" (cluster off)
         if let r = UserDefaults.standard.string(forKey: "testRelays") {
             engine.setFallbackRelays(urls: r.split(separator: ",").map(String.init))
@@ -112,6 +117,8 @@ final class Settings: ObservableObject {
     @AppStorage("showVia") var showVia = true
     /// add ["client","nosra"] to our posts
     @AppStorage("sendVia") var sendVia = true
+    /// Open Graph cards for links
+    @AppStorage("linkPreviews") var linkPreviews = true
 
     static let sizes: [CGFloat] = [13, 14, 15, 17, 20]
     var bodySize: CGFloat { Self.sizes[max(0, min(4, fontStep))] }

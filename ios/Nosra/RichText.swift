@@ -9,14 +9,21 @@ struct RichContent: View {
     let foreground: Color
     let linkColor: Color
 
+    @ObservedObject private var settings = Settings.shared
+
     var body: some View {
         let images = segments.compactMap { if case let .image(url) = $0 { return url } else { return nil } }
+        let links = segments.compactMap { if case let .link(url) = $0 { return url } else { return nil } }
         VStack(alignment: .leading, spacing: 6) {
             if hasText {
                 InlineText(segments: segments, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
             }
             ForEach(images.prefix(4), id: \.self) { url in
                 InlineImage(url: url)
+            }
+            // one card for the first link, like most clients
+            if settings.linkPreviews, images.isEmpty, let first = links.first {
+                LinkCard(url: first)
             }
         }
     }
@@ -153,5 +160,66 @@ struct FullImage: View {
         }
         .onTapGesture { dismiss() }
         .task { image = await ImageLoader.shared.image(url, px: 2048) }
+    }
+}
+
+/// Open Graph card for a link (title, site, image). Data comes from the Rust
+/// core, which fetches and caches pages; this view re-asks on each change tick.
+struct LinkCard: View {
+    let url: String
+    @EnvironmentObject var model: AppModel
+    @State private var preview: LinkPreview?
+    @State private var asked = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Group {
+            if let p = preview {
+                Button { if let u = URL(string: p.url) { openURL(u) } } label: { card(p) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.tick) { _, _ in if preview == nil { load() } }
+    }
+
+    private func load() {
+        if let p = model.engine.linkPreview(url: url) { preview = p }
+    }
+
+    @ViewBuilder private func card(_ p: LinkPreview) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let img = p.image {
+                Color(.tertiarySystemFill)
+                    .frame(maxWidth: .infinity).frame(height: 130)
+                    .overlay { OGImage(url: img) }
+                    .clipped()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(p.site).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if !p.title.isEmpty { Text(p.title).font(.footnote.bold()).foregroundStyle(.primary).lineLimit(2) }
+                if !p.description.isEmpty { Text(p.description).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: 300)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+    }
+}
+
+private struct OGImage: View {
+    let url: String
+    @State private var image: UIImage?
+    @Environment(\.displayScale) private var scale
+    var body: some View {
+        GeometryReader { g in
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped()
+            }
+        }
+        .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) }
     }
 }

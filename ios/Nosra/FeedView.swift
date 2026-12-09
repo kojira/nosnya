@@ -196,6 +196,7 @@ struct FeedList: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration {
                 FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(r) }, onReact: { co.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
+                    .environmentObject(AppModel.shared!)
             }
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()

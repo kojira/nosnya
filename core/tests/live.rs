@@ -132,3 +132,18 @@ fn live_notifications_readonly() {
         println!("  target={:?} text={:?}", r.target.as_deref().map(|t| &t[..8]), r.target_content);
     }
 }
+
+#[test]
+#[ignore]
+fn live_ogp() {
+    let dir = std::env::temp_dir().join(format!("nosra-og-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    for u in ["https://github.com/kojira/nosra", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
+        assert!(e.link_preview(u.into()).is_none());
+    }
+    std::thread::sleep(Duration::from_secs(8));
+    for u in ["https://github.com/kojira/nosra", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
+        let p = e.link_preview(u.into());
+        println!("{u}: {:?}", p.as_ref().map(|p| (&p.title, &p.site, p.image.as_deref().map(|i| &i[..i.len().min(60)]))));
+    }
+}
