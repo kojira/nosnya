@@ -20,6 +20,13 @@ extension EnvironmentValues {
 /// Navigation value for profiles (distinct from channel ids, which are Strings).
 struct ProfileRoute: Hashable { let pubkey: String }
 
+/// Icon / banner opened in the full-screen viewer.
+struct ImageViewerTarget: Identifiable {
+    let urls: [String]
+    let start: Int
+    var id: String { urls.joined(separator: "|") }
+}
+
 /// Actions that push onto a tab's NavigationStack.
 struct NavActions {
     let profile: OpenProfileAction
@@ -71,6 +78,7 @@ struct ProfileView: View {
     @State private var celebrating = false
     @State private var celebrated = false
     @State private var editing = false
+    @State private var viewer: ImageViewerTarget?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,6 +114,7 @@ struct ProfileView: View {
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
         .sheet(isPresented: $editing) { ProfileEditView { reload() } }
+        .fullScreenCover(item: $viewer) { v in ImageGallery(urls: v.urls, start: v.start) }
         // their birthday: cats float up (once per opening of the profile)
         .overlay {
             if celebrating { BirthdayCats().transition(.opacity) }
@@ -134,6 +143,8 @@ struct ProfileView: View {
                     .overlay {
                         if let b = p.banner {
                             BannerImage(url: b)
+                                .contentShape(Rectangle())
+                                .onTapGesture { viewer = ImageViewerTarget(urls: [b] + (p.picture.map { [$0] } ?? []), start: 0) }
                         } else {
                             LinearGradient(colors: [Theme.color(for: p.pubkey).opacity(0.6), Theme.accent.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
                         }
@@ -144,6 +155,10 @@ struct ProfileView: View {
                 }
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 3))
+                .contentShape(Circle())
+                .onTapGesture {
+                    if let pic = p.picture { viewer = ImageViewerTarget(urls: [pic] + (p.banner.map { [$0] } ?? []), start: 0) }
+                }
                 .offset(x: 16, y: 36)
             }
             .padding(.bottom, 30)
@@ -286,3 +301,4 @@ struct BannerImage: View {
         .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(400 * scale)) }
     }
 }
+
