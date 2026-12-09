@@ -13,6 +13,10 @@ struct ChannelView: View {
     @State private var error: String?
     @State private var replyTo: Message42?
     @StateObject private var tray = AttachmentTray()
+    @State private var joined = false
+    @State private var myCategory: String?
+    @State private var categoryShown: String?
+    @State private var nsfw = false
     @State private var scrollToken = 0
     /// after posting: scroll to our message when it shows up
     @State private var awaitingMine = false
@@ -42,6 +46,8 @@ struct ChannelView: View {
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
             )
+            // adult channels: images stay blurred until tapped
+            .environment(\.blurImages, nsfw)
             composer
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -56,10 +62,35 @@ struct ChannelView: View {
                     Text(name).font(.headline).lineLimit(1)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if model.npub != nil && model.engine.signerKind() != "readonly" {
+                        Button { toggleJoin() } label: {
+                            Label(joined ? "チャンネルから抜ける" : "このチャンネルに参加する", systemImage: joined ? "minus.circle" : "plus.circle")
+                        }
+                        Menu {
+                            ForEach(model.engine.categoriesList(), id: \.self) { c in
+                                Button { setCategory(c) } label: {
+                                    if myCategory == c { Label(c, systemImage: "checkmark") } else { Text(c) }
+                                }
+                            }
+                            if myCategory != nil {
+                                Divider()
+                                Button("自分のカテゴリを外す", role: .destructive) { setCategory(nil) }
+                            }
+                        } label: { Label("カテゴリを付ける" + (myCategory.map { "（\($0)）" } ?? ""), systemImage: "tag") }
+                        Button(role: .destructive) { reportAdult() } label: { Label("成人向けとして報告", systemImage: "exclamationmark.triangle") }
+                    }
+                    if let c = categoryShown { Text("カテゴリ：\(c)") }
+                } label: {
+                    Image(systemName: joined ? "checkmark.circle.fill" : "ellipsis.circle")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { SignalButton() }
         }
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
+            refreshMeta()
             model.engine.openChannel(channelId: channelId)
             reload()
         }
@@ -100,6 +131,26 @@ struct ChannelView: View {
         }
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
+    }
+
+    private func refreshMeta() {
+        let row = model.engine.searchChannels(query: name, limit: 50).first { $0.id == channelId }
+        joined = model.engine.joinedChannels().contains { $0.id == channelId }
+        myCategory = model.engine.myChannelCategory(channelId: channelId)
+        categoryShown = row?.category
+        nsfw = row?.nsfw ?? false
+    }
+
+    private func toggleJoin() {
+        do { _ = try model.engine.setJoined(channelId: channelId, join: !joined); joined.toggle() } catch { self.error = "\(error)" }
+    }
+
+    private func setCategory(_ c: String?) {
+        do { _ = try model.engine.setChannelCategory(channelId: channelId, category: c); myCategory = c } catch { self.error = "\(error)" }
+    }
+
+    private func reportAdult() {
+        do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = "成人向けとして報告しました" } catch { self.error = "\(error)" }
     }
 
     private func send() {
@@ -249,6 +300,7 @@ struct ClusterChip: View {
 /// Keeps the visible message in place when older messages are prepended.
 struct MessageList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.blurImages) private var blurImages
     @Environment(\.openNote) private var openNote
     let messages: [Message42]
     let settings: Settings
@@ -288,6 +340,7 @@ struct MessageList: UIViewRepresentable {
             guard let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared)
+                    .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
@@ -351,6 +404,7 @@ struct MessageList: UIViewRepresentable {
         co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
         co.openNote = openNote
+        co.blurImages = blurImages
         co.followsLatest = followsLatest
         if co.olderState != olderState {
             co.olderState = olderState
@@ -436,6 +490,7 @@ struct MessageList: UIViewRepresentable {
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
         var openNote = OpenNoteAction { _ in }
+        var blurImages = false
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             guard !applying, !ids.isEmpty else { return }

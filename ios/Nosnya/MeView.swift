@@ -132,6 +132,14 @@ struct DisplaySettingsView: View {
             } footer: {
                 Text("「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。")
             }
+            Section {
+                Toggle("参加していないチャンネルの画像をぼかす", isOn: $settings.blurUnjoined)
+                Toggle("成人向けのチャンネルを表示する", isOn: $settings.showAdultChannels)
+            } header: {
+                Text("チャンネルの表示")
+            } footer: {
+                Text("成人向けは、キュレーターか 3 人以上の利用者が「成人向け」と付けたチャンネルです。表示しても、画像は最初ぼかして出します。")
+            }
             Section("アプリアイコン") { AppIconPicker() }
             Section {
                 DefaultReactionSetting()

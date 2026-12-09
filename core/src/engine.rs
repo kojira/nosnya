@@ -161,6 +161,12 @@ struct SearchState {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct CategoryCount {
+    pub name: String,
+    pub count: u32,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct AddrSummary {
     pub title: String,
     pub summary: String,
@@ -250,6 +256,12 @@ pub struct ChannelRow {
     pub last_author: String,
     pub last_content: String,
     pub recent_count: u32,
+    /// category from NIP-32 labels (curators first)
+    pub category: Option<String>,
+    /// adult channel (labelled nsfw by a curator or 3+ users, or content-warning on the channel)
+    pub nsfw: bool,
+    /// in our kind 10005 list
+    pub joined: bool,
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -330,6 +342,9 @@ pub struct Engine {
     media: Mutex<HashMap<String, crate::blossom::UploadedBlob>>,
     searches: Arc<Mutex<HashMap<u64, SearchState>>>,
     search_seq: std::sync::atomic::AtomicU64,
+    /// bumped when labels (kind 1985) or our kind 10005 change
+    cat_gen: Arc<std::sync::atomic::AtomicU64>,
+    labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -414,6 +429,8 @@ impl Engine {
             media: Mutex::new(HashMap::new()),
             searches: Arc::new(Mutex::new(HashMap::new())),
             search_seq: std::sync::atomic::AtomicU64::new(0),
+            cat_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            labels_cache: Mutex::new(None),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -426,6 +443,7 @@ impl Engine {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
+            let cat_sub = engine.store.subscribe_kinds(&[1985, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
@@ -458,6 +476,10 @@ impl Engine {
                     last_me = me_now;
                     if (e.store.poll_new(relay_sub, 16) > 0 || switched) && !e.cluster.lock().unwrap().enabled {
                         e.clone().refresh_cluster();
+                    }
+                    if e.store.poll_new(cat_sub, 1024) > 0 {
+                        e.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
@@ -501,6 +523,8 @@ impl Engine {
             &[
                 self.with_since(serde_json::json!({"kinds": [42], "limit": 500})),
                 self.with_since(serde_json::json!({"kinds": [40, 41], "limit": 200})),
+                // channel categories / adult labels (NIP-32)
+                self.with_since(serde_json::json!({"kinds": [1985], "#L": [crate::curation::NS_CATEGORY, crate::curation::NS_CW], "limit": 2000})),
             ],
         );
         {
@@ -678,21 +702,148 @@ impl Engine {
     /// A page of all known channels, most recently active first.
     pub fn channels(&self, offset: u32, limit: u32) -> Vec<ChannelRow> {
         let page = self.index.lock().unwrap().page(offset as usize, limit as usize);
-        page.into_iter()
-            .map(|s| {
-                let info = self.channel_meta(&s.id);
-                ChannelRow {
-                    name: info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", &s.id[..8])),
-                    about: info.as_ref().map(|i| i.about.clone()).unwrap_or_default(),
-                    picture: info.as_ref().map(|i| i.picture.clone()).unwrap_or_default(),
-                    last_author: if s.last_pubkey.is_empty() { String::new() } else { self.name_of(&s.last_pubkey) },
-                    id: s.id,
-                    last_at: s.last_at,
-                    last_content: s.last_content,
-                    recent_count: 0,
-                }
+        page.into_iter().filter(|s| !crate::curation::is_blocked(&s.id)).map(|s| self.channel_row(s)).collect()
+    }
+
+    // ---- joined channels (NIP-51 kind 10005) and categories (NIP-32) ----
+
+    /// Channels in our kind 10005 list, most recently active first.
+    pub fn joined_channels(&self) -> Vec<ChannelRow> {
+        let ids = self.joined_ids();
+        // names / icons / last messages of joined channels we have not seen yet
+        let missing: Vec<String> = ids.iter().filter(|id| self.channel_meta(id).is_none()).cloned().collect();
+        for chunk in missing.chunks(100) {
+            if self.asked_notes.lock().unwrap().insert(format!("joinedmeta:{}", chunk.join(","))) {
+                self.pool.request_once(
+                    "joinmeta",
+                    &[
+                        serde_json::json!({"ids": chunk}).to_string(),
+                        serde_json::json!({"kinds": [41], "#e": chunk}).to_string(),
+                        serde_json::json!({"kinds": [42], "#e": chunk, "limit": 100}).to_string(),
+                    ],
+                );
+            }
+        }
+        let mut rows: Vec<ChannelRow> = ids
+            .iter()
+            .filter(|id| !crate::curation::is_blocked(id))
+            .map(|id| {
+                let e = self.index.lock().unwrap().get(id).unwrap_or(crate::chanindex::Entry { id: id.clone(), ..Default::default() });
+                self.channel_row(e)
             })
-            .collect()
+            .collect();
+        rows.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        rows
+    }
+
+    /// Join / leave: edits our newest kind 10005 and republishes it (keeps other entries).
+    pub fn set_joined(&self, channel_id: String, join: bool) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = signer.pubkey().to_hex();
+        let cur = self.store.feed(&serde_json::json!({"kinds": [10005], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last());
+        let (mut tags, content) = cur.map(|n| (n.tags, n.content)).unwrap_or_default();
+        tags.retain(|t| !(t.first().map(String::as_str) == Some("e") && t.get(1) == Some(&channel_id)));
+        if join {
+            tags.push(vec!["e".into(), channel_id.clone()]);
+        }
+        let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
+        let r = self.finish_plain(EventBuilder::new(Kind::Custom(10005), content), tags, &signer);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+
+    /// Categories with how many (non-adult, non-blocked) channels each has.
+    pub fn channel_categories(&self) -> Vec<CategoryCount> {
+        let labels = self.labels();
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        for (id, l) in labels.iter() {
+            if crate::curation::is_blocked(id) || l.is_nsfw() {
+                continue;
+            }
+            if let Some(c) = l.category() {
+                *counts.entry(c).or_default() += 1;
+            }
+        }
+        crate::curation::CATEGORIES.iter().filter_map(|c| counts.get(*c).map(|n| CategoryCount { name: c.to_string(), count: *n })).collect()
+    }
+
+    /// Channels in a category, most recently active first. `include_adult` shows nsfw ones too.
+    /// The special name "成人向け" lists adult channels (only when `include_adult`).
+    pub fn channels_in_category(&self, category: String, include_adult: bool) -> Vec<ChannelRow> {
+        let labels = self.labels();
+        let adult_list = category == "成人向け";
+        if adult_list && !include_adult {
+            return vec![];
+        }
+        let ids: Vec<String> = labels
+            .iter()
+            .filter(|(id, _)| !crate::curation::is_blocked(id))
+            .filter(|(_, l)| if adult_list { l.is_nsfw() } else { l.category().as_deref() == Some(category.as_str()) && (include_adult || !l.is_nsfw()) })
+            .map(|(id, _)| id.clone())
+            .collect();
+        // channels we have never seen: ask relays for their kind 40/41 (observer fires)
+        let missing: Vec<String> = ids.iter().filter(|id| self.channel_meta(id).is_none()).cloned().collect();
+        for chunk in missing.chunks(100) {
+            if self.asked_notes.lock().unwrap().insert(format!("chmeta:{}", chunk[0])) {
+                self.pool.request_once("catmeta", &[serde_json::json!({"ids": chunk}).to_string(), serde_json::json!({"kinds": [41, 42], "#e": chunk, "limit": 300}).to_string()]);
+            }
+        }
+        let mut rows: Vec<ChannelRow> = ids
+            .into_iter()
+            .map(|id| {
+                let e = self.index.lock().unwrap().get(&id).unwrap_or(crate::chanindex::Entry { id: id.clone(), ..Default::default() });
+                self.channel_row(e)
+            })
+            .collect();
+        rows.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        rows
+    }
+
+    /// The user's own category for a channel (None = not set).
+    pub fn my_channel_category(&self, channel_id: String) -> Option<String> {
+        let me = self.my_pubkey()?;
+        let evs = self.store.feed(&serde_json::json!({"kinds": [1985], "authors": [me], "#e": [channel_id], "#L": [crate::curation::NS_CATEGORY]}), 50, None).ok()?;
+        let tuples: Vec<(String, u64, Vec<Vec<String>>)> = evs.into_iter().map(|n| (n.pubkey, n.created_at, n.tags)).collect();
+        crate::curation::fold(&tuples).get(&channel_id)?.category()
+    }
+
+    /// Label a channel with a category (NIP-32 kind 1985). `category = None` clears ours.
+    pub fn set_channel_category(&self, channel_id: String, category: Option<String>) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        if let Some(c) = &category {
+            if !crate::curation::CATEGORIES.contains(&c.as_str()) {
+                return Err(NosnyaError::Msg("そのカテゴリはありません".into()));
+            }
+        }
+        let tags: Vec<Tag> = crate::curation::category_label_tags(&channel_id, category.as_deref())
+            .iter()
+            .filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok())
+            .collect();
+        let r = self.finish_plain(EventBuilder::new(Kind::Custom(1985), ""), tags, &signer);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+
+    /// Mark a channel as adult (NIP-32 content-warning nsfw label).
+    pub fn report_channel_adult(&self, channel_id: String) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let tags = vec![
+            Tag::parse(["L", crate::curation::NS_CW])?,
+            Tag::parse(["l", "nsfw", crate::curation::NS_CW])?,
+            Tag::parse(["e", channel_id.as_str()])?,
+        ];
+        let r = self.finish_plain(EventBuilder::new(Kind::Custom(1985), ""), tags, &signer);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+
+    pub fn categories_list(&self) -> Vec<String> {
+        crate::curation::CATEGORIES.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Changes whenever labels or our joined list change.
+    pub fn curation_version(&self) -> u64 {
+        self.cat_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Channels whose name (or about) contains `query`, most recently active first.
@@ -721,19 +872,13 @@ impl Engine {
         let ids = self.index.lock().unwrap().ids();
         let mut out = vec![];
         for id in ids {
+            if crate::curation::is_blocked(&id) {
+                continue;
+            }
             let Some(info) = self.channel_meta(&id) else { continue };
             if info.name.to_lowercase().contains(&q) || info.about.to_lowercase().contains(&q) {
                 if let Some(e) = self.index.lock().unwrap().get(&id) {
-                    out.push(ChannelRow {
-                        id: id.clone(),
-                        name: info.name.clone(),
-                        about: info.about.clone(),
-                        picture: info.picture.clone(),
-                        last_at: e.last_at,
-                        last_author: if e.last_pubkey.is_empty() { String::new() } else { self.name_of(&e.last_pubkey) },
-                        last_content: e.last_content,
-                        recent_count: 0,
-                    });
+                    out.push(self.channel_row(e));
                 }
             }
             if out.len() >= limit as usize {
@@ -1682,6 +1827,52 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn channel_row(&self, s: crate::chanindex::Entry) -> ChannelRow {
+        let info = self.channel_meta(&s.id);
+        let labels = self.labels();
+        let l = labels.get(&s.id);
+        let joined = self.joined_ids().contains(&s.id);
+        ChannelRow {
+            name: info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", &s.id[..8.min(s.id.len())])),
+            about: info.as_ref().map(|i| i.about.clone()).unwrap_or_default(),
+            picture: info.as_ref().map(|i| i.picture.clone()).unwrap_or_default(),
+            last_author: if s.last_pubkey.is_empty() { String::new() } else { self.name_of(&s.last_pubkey) },
+            category: l.and_then(|l| l.category()),
+            nsfw: l.is_some_and(|l| l.is_nsfw()),
+            joined,
+            id: s.id,
+            last_at: s.last_at,
+            last_content: s.last_content,
+            recent_count: 0,
+        }
+    }
+
+    /// Our kind 10005 channel ids (cached per curation generation).
+    fn joined_ids(&self) -> Vec<String> {
+        let Some(me) = self.my_pubkey() else { return vec![] };
+        self.store
+            .feed(&serde_json::json!({"kinds": [10005], "authors": [me]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("e")).filter_map(|t| t.get(1).cloned()).filter(|x| x.len() == 64).collect())
+            .unwrap_or_default()
+    }
+
+    /// All category / nsfw labels folded (cached until labels change).
+    fn labels(&self) -> std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>> {
+        let g = self.cat_gen.load(std::sync::atomic::Ordering::Acquire);
+        if let Some((cg, l)) = self.labels_cache.lock().unwrap().as_ref() {
+            if *cg == g {
+                return l.clone();
+            }
+        }
+        let evs = self.store.feed(&serde_json::json!({"kinds": [1985], "#L": [crate::curation::NS_CATEGORY, crate::curation::NS_CW]}), 5000, None).unwrap_or_default();
+        let tuples: Vec<(String, u64, Vec<Vec<String>>)> = evs.into_iter().map(|n| (n.pubkey, n.created_at, n.tags)).collect();
+        let l = std::sync::Arc::new(crate::curation::fold(&tuples));
+        *self.labels_cache.lock().unwrap() = Some((g, l.clone()));
+        l
+    }
+
     /// One page of a search (100 per relay) on all search relays.
     fn run_search_page(&self, token: u64, until: Option<u64>) {
         let Some(st) = self.searches.lock().unwrap().get(&token).cloned() else { return };
@@ -1771,7 +1962,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10002, 10030], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10002, 10005, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );
