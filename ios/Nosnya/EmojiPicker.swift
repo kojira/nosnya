@@ -271,6 +271,9 @@ struct ReactionPickerHost: ViewModifier {
         .sheet(item: $model.zapTarget) { t in
             ZapSheet(target: t).environmentObject(model).environmentObject(settings)
         }
+        .sheet(item: $model.reportTarget) { t in
+            ReportSheet(target: t).environmentObject(model).environmentObject(settings)
+        }
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)
         }

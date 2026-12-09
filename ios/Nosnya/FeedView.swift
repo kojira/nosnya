@@ -439,6 +439,8 @@ struct FeedList: UIViewRepresentable {
                     UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
                     UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
+                    UIAction(title: "\(r.author) さんをミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMuted(pubkey: r.pubkey, mute: true) },
+                    UIAction(title: "通報", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: r.pubkey, name: r.author, noteId: r.id) },
                 ])
             })
         }
@@ -532,6 +534,7 @@ struct FeedRowView: View {
                         RepostButton(noteId: o.id, author: o.author, preview: plain(o.segments))
                         ReactionButtons(noteId: o.id, author: o.pubkey)
                         if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
+                        ModerationMenu(pubkey: o.pubkey, name: o.author, noteId: o.id, text: plain(o.segments))
                     }
                     .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
                 }
@@ -580,6 +583,7 @@ struct FeedRowView: View {
                         RepostButton(noteId: r.id, author: r.author, preview: r.content)
                         ReactionButtons(noteId: r.id, author: r.pubkey)
                         if !r.mine && r.zappable { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
+                        ModerationMenu(pubkey: r.pubkey, name: r.author, noteId: r.id, text: r.content)
                     }
                     .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
                 }

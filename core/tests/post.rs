@@ -770,3 +770,72 @@ fn deleted_note_hidden_even_when_reposted() {
     let r = rows.iter().find(|r| r.kind == 6).expect("repost row");
     assert!(r.reposted.is_none(), "the repost must not show the deleted note from its embedded copy");
 }
+
+/// Mute (NIP-51 kind 10000) hides people and words everywhere; reports are NIP-56.
+#[test]
+#[ignore]
+fn mute_and_report() {
+    let port = 11500 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let troll = Keys::generate();
+    let friend = Keys::generate();
+    // an existing mute list from another app: keep its entries and private content
+    let old = EventBuilder::new(Kind::MuteList, "encrypted-private-part")
+        .tag(Tag::parse(["t", "spamtag"]).unwrap())
+        .finalize(&me)
+        .unwrap();
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    };
+    send(&old);
+    let a = EventBuilder::new(Kind::TextNote, "荒らしの投稿").finalize(&troll).unwrap();
+    let b = EventBuilder::new(Kind::TextNote, "ふつうの投稿").finalize(&friend).unwrap();
+    let c = EventBuilder::new(Kind::TextNote, "宣伝です SPAMWORD").finalize(&friend).unwrap();
+    for ev in [&a, &b, &c] { send(ev); }
+    let dir = std::env::temp_dir().join(format!("nosnya-mute-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(e.feed("global".into(), 50, None).len(), 3);
+    e.set_muted(troll.public_key().to_hex(), true).unwrap();
+    e.set_muted_word("spamword".into(), true).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let rows = e.feed("global".into(), 50, None);
+    assert_eq!(rows.len(), 1, "{:?}", rows.iter().map(|r| r.content.clone()).collect::<Vec<_>>());
+    assert_eq!(rows[0].content, "ふつうの投稿");
+    assert!(e.is_muted(troll.public_key().to_hex()));
+    let list = e.mute_list();
+    assert_eq!(list.people.len(), 1);
+    assert_eq!(list.words, vec!["spamword".to_string()]);
+    // the list on the relay kept the other app's entry and private content
+    std::thread::sleep(Duration::from_millis(500));
+    let q = Command::new(nak()).args(["req", "-k", "10000", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let newest = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
+    assert_eq!(newest["content"], "encrypted-private-part");
+    let tags = newest["tags"].as_array().unwrap();
+    assert!(tags.iter().any(|t| t[0] == "t" && t[1] == "spamtag"));
+    assert!(tags.iter().any(|t| t[0] == "p" && t[1] == troll.public_key().to_hex().as_str()));
+    // unmute brings them back
+    e.set_muted(troll.public_key().to_hex(), false).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(e.feed("global".into(), 50, None).len(), 2);
+    // reports
+    e.report_note(a.id.to_hex(), troll.public_key().to_hex(), "spam".into(), "繰り返し宣伝".into()).unwrap();
+    e.report_user(troll.public_key().to_hex(), "impersonation".into(), "".into()).unwrap();
+    assert!(e.report_user(troll.public_key().to_hex(), "bogus".into(), "".into()).is_err());
+    std::thread::sleep(Duration::from_millis(500));
+    let q = Command::new(nak()).args(["req", "-k", "1984", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let reps: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(reps.len(), 2);
+    assert!(reps.iter().any(|r| r["tags"].as_array().unwrap().iter().any(|t| t[0] == "e" && t[2] == "spam")));
+    assert!(reps.iter().any(|r| r["tags"].as_array().unwrap().iter().any(|t| t[0] == "p" && t[2] == "impersonation")));
+}

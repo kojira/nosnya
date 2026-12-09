@@ -180,6 +180,19 @@ pub struct RepostedNote {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct MutedPerson {
+    pub pubkey: String,
+    pub name: String,
+    pub picture: Option<String>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct MuteList {
+    pub people: Vec<MutedPerson>,
+    pub words: Vec<String>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct ZapTotal {
     pub count: u32,
     pub sats: u64,
@@ -392,6 +405,30 @@ pub struct Engine {
     cat_gen: Arc<std::sync::atomic::AtomicU64>,
     labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
+    mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
+    /// the mute list we last published (created_at, tags, content): edits made
+    /// in a row must build on it even before the store has ingested it
+    mute_sent: Mutex<Option<(u64, Vec<Vec<String>>, String)>>,
+}
+
+/// Our NIP-51 mute list (kind 10000), public entries.
+#[derive(Default)]
+pub struct Mutes {
+    pub pubkeys: std::collections::HashSet<String>,
+    pub words: Vec<String>,
+}
+
+impl Mutes {
+    pub fn hides(&self, pubkey: &str, content: &str) -> bool {
+        if self.pubkeys.contains(pubkey) {
+            return true;
+        }
+        if self.words.is_empty() {
+            return false;
+        }
+        let c = content.to_lowercase();
+        self.words.iter().any(|w| c.contains(w.as_str()))
+    }
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -479,6 +516,8 @@ impl Engine {
             cat_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             labels_cache: Mutex::new(None),
             illegal_cache: Mutex::new(None),
+            mute_cache: Mutex::new(None),
+            mute_sent: Mutex::new(None),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -491,7 +530,7 @@ impl Engine {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
-            let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10005])?;
+            let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 9735])?;
@@ -1580,6 +1619,66 @@ impl Engine {
 
     /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
     /// and its image URL (NIP-30 `emoji` tag).
+    // ---- mute (NIP-51 kind 10000) and report (NIP-56) ----
+
+    /// Mute or unmute a person: edits our newest kind 10000 (public tags; any
+    /// private, encrypted part in content is kept as it is) and republishes it.
+    pub fn set_muted(&self, pubkey: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        self.edit_mute_list(|tags| {
+            tags.retain(|t| !(t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pk)));
+            if mute {
+                tags.push(vec!["p".into(), pk.clone()]);
+            }
+        })
+    }
+
+    /// Mute or unmute a word (case-insensitive substring of the text).
+    pub fn set_muted_word(&self, word: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
+        let w = word.trim().to_lowercase();
+        if w.is_empty() {
+            return Err(NosnyaError::Msg("言葉を入れてください".into()));
+        }
+        self.edit_mute_list(|tags| {
+            tags.retain(|t| !(t.first().map(String::as_str) == Some("word") && t.get(1).map(|x| x.to_lowercase()) == Some(w.clone())));
+            if mute {
+                tags.push(vec!["word".into(), w.clone()]);
+            }
+        })
+    }
+
+    pub fn is_muted(&self, pubkey: String) -> bool {
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
+        self.mutes().pubkeys.contains(&pk)
+    }
+
+    /// Muted people (pubkey, name) and words, for the settings screen.
+    pub fn mute_list(&self) -> MuteList {
+        let m = self.mutes();
+        let mut people: Vec<MutedPerson> = m.pubkeys.iter().map(|p| MutedPerson { pubkey: p.clone(), name: self.name_of(p), picture: self.picture_of(p) }).collect();
+        people.sort_by(|a, b| a.name.cmp(&b.name));
+        MuteList { people, words: m.words.clone() }
+    }
+
+    /// NIP-56 report of a note / channel message (kind 1984 with e + p tags).
+    /// `report_type`: nudity, malware, profanity, illegal, spam, impersonation, other.
+    pub fn report_note(&self, note_id: String, author: String, report_type: String, comment: String) -> Result<Vec<String>, NosnyaError> {
+        let t = check_report_type(&report_type)?;
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let pk = PublicKey::parse(&author).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let tags = vec![Tag::parse(["e", note_id.as_str(), t])?, Tag::parse(["p", pk.as_str(), t])?];
+        self.finish_plain(EventBuilder::new(Kind::Reporting, comment.trim()), tags, &signer)
+    }
+
+    /// NIP-56 report of a person (kind 1984 with a p tag).
+    pub fn report_user(&self, pubkey: String, report_type: String, comment: String) -> Result<Vec<String>, NosnyaError> {
+        let t = check_report_type(&report_type)?;
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let tags = vec![Tag::parse(["p", pk.as_str(), t])?];
+        self.finish_plain(EventBuilder::new(Kind::Reporting, comment.trim()), tags, &signer)
+    }
+
     /// Repost (kind 6 / 16): content is always empty. The original note is
     /// referred to only by its `e` tag (with a relay hint) and `p` tag.
     ///
@@ -2048,6 +2147,11 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
     Ok(())
 }
 
+fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
+    const TYPES: [&str; 7] = ["nudity", "malware", "profanity", "illegal", "spam", "impersonation", "other"];
+    TYPES.iter().copied().find(|x| *x == t).ok_or_else(|| NosnyaError::Msg("通報の種類が正しくありません".into()))
+}
+
 fn tag_value(tags: &[Vec<String>], name: &str) -> Option<String> {
     tags.iter().find(|t| t.first().map(String::as_str) == Some(name)).and_then(|t| t.get(1).cloned()).filter(|v| !v.trim().is_empty())
 }
@@ -2154,6 +2258,65 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn edit_mute_list(&self, f: impl FnOnce(&mut Vec<Vec<String>>)) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = signer.pubkey().to_hex();
+        // newest list from relays first, so mutes made in other apps are kept
+        let q = serde_json::json!({"kinds": [10000], "authors": [me], "limit": 1}).to_string();
+        let pool = self.pool.clone();
+        self.rt.block_on(async move { pool.query(&[q], Duration::from_secs(3)).await });
+        let (mut tags, content) = self.current_mute_list(&me);
+        f(&mut tags);
+        let now = Timestamp::now().as_secs();
+        *self.mute_sent.lock().unwrap() = Some((now, tags.clone(), content.clone()));
+        let parsed: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
+        let r = self.finish_plain(EventBuilder::new(Kind::MuteList, content), parsed, &signer);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+
+    /// Newest of: our stored kind 10000, and the one we just sent.
+    fn current_mute_list(&self, me: &str) -> (Vec<Vec<String>>, String) {
+        let stored = self.store.feed(&serde_json::json!({"kinds": [10000], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last());
+        let sent = self.mute_sent.lock().unwrap().clone();
+        match (stored, sent) {
+            (Some(n), Some((at, t, c))) => {
+                if at >= n.created_at { (t, c) } else { (n.tags, n.content) }
+            }
+            (Some(n), None) => (n.tags, n.content),
+            (None, Some((_, t, c))) => (t, c),
+            (None, None) => (vec![], String::new()),
+        }
+    }
+
+    /// Our mute list, cached per curation generation (kind 10000 bumps it).
+    fn mutes(&self) -> std::sync::Arc<Mutes> {
+        let g = self.cat_gen.load(std::sync::atomic::Ordering::Acquire);
+        if let Some((cg, m)) = self.mute_cache.lock().unwrap().as_ref() {
+            if *cg == g {
+                return m.clone();
+            }
+        }
+        let mut m = Mutes::default();
+        if let Some(me) = self.my_pubkey() {
+            let (tags, _) = self.current_mute_list(&me);
+            {
+                for t in &tags {
+                    match (t.first().map(String::as_str), t.get(1)) {
+                        (Some("p"), Some(p)) if p.len() == 64 => {
+                            m.pubkeys.insert(p.clone());
+                        }
+                        (Some("word"), Some(w)) if !w.trim().is_empty() => m.words.push(w.trim().to_lowercase()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let m = std::sync::Arc::new(m);
+        *self.mute_cache.lock().unwrap() = Some((g, m.clone()));
+        m
+    }
+
     /// NIP-09: the author published a kind 5 naming this event.
     fn is_deleted(&self, id: &str, author: &str) -> bool {
         self.store.count(&serde_json::json!({"kinds": [5], "authors": [author], "#e": [id], "limit": 1}).to_string(), 1) > 0
@@ -2368,7 +2531,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10002, 10005, 10030], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10000, 10002, 10005, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );
@@ -2423,8 +2586,12 @@ impl Engine {
             }
         }
         let me = self.my_pubkey();
+        let mutes = self.mutes();
         rows.into_iter()
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
+            .filter(|n| !mutes.hides(&n.pubkey, &n.content))
+            // reposts of a muted person's note
+            .filter(|n| n.kind != 6 || !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1).is_some_and(|p| mutes.pubkeys.contains(p))))
             .filter(|n| me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6)
             .map(|n| {
                 let target = match n.kind {
@@ -2612,7 +2779,9 @@ impl Engine {
             }
         }
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
+        let mutes = self.mutes();
         rows.into_iter()
+            .filter(|m| !mutes.hides(&m.pubkey, &m.content))
             .map(|m| {
                 let zappable = *zap_cache.entry(m.pubkey.clone()).or_insert_with(|| self.zap_address(m.pubkey.clone()).is_some());
                 let mut segments = crate::content::parse(&m.content, &m.tags);
