@@ -74,6 +74,14 @@ impl ChannelIndex {
         self.by_id.get(id).cloned()
     }
 
+    /// Channels created at or after `since`, newest creation first.
+    pub fn created_since(&self, since: u64, limit: usize) -> Vec<Entry> {
+        let mut v: Vec<Entry> = self.by_id.values().filter(|e| e.created_at >= since && e.created_at > 0).cloned().collect();
+        v.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        v.truncate(limit);
+        v
+    }
+
     /// Oldest activity time we know of (for asking relays for older channels).
     pub fn oldest(&mut self) -> Option<u64> {
         self.sort();

@@ -316,3 +316,19 @@ fn live_categories() {
     let all = e.channels(0, 2000);
     println!("all {} nsfw {}", all.len(), all.iter().filter(|r| r.nsfw).count());
 }
+
+#[test]
+#[ignore]
+fn live_new_channels() {
+    let dir = std::env::temp_dir().join(format!("nosra-new-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(4));
+    let _ = e.new_channels(30, 50, false);
+    std::thread::sleep(Duration::from_secs(8));
+    let v = e.new_channels(30, 50, false);
+    println!("new in 30 days: {}", v.len());
+    for r in v.iter().take(8) { println!("  {} nsfw={} cat={:?}", r.name, r.nsfw, r.category); }
+    assert!(v.iter().all(|r| !r.nsfw));
+}
