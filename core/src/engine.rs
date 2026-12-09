@@ -107,6 +107,8 @@ pub struct Profile {
     pub website: String,
     pub nip05: String,
     pub lud16: String,
+    /// has a lightning address (lud16 or lud06): show the zap button
+    pub zappable: bool,
     /// number of accounts this user follows (None until their kind 3 arrives)
     pub following: Option<u32>,
     /// true when we follow them
@@ -267,6 +269,8 @@ pub struct FeedRow {
     /// a valid Yo (nostr-yo SPEC rules 1-6) addressed to us
     pub is_yo: bool,
     pub mine: bool,
+    /// the author has a lightning address (lud16 / lud06): show the zap button
+    pub zappable: bool,
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -1753,6 +1757,7 @@ impl Engine {
             website: info.website.clone(),
             nip05: info.nip05.clone(),
             lud16: info.lud16.clone(),
+            zappable: self.zap_address(pk.clone()).is_some(),
             following: if has_contacts { Some(contacts.len() as u32) } else { None },
             followed_by_me,
             is_me: me.as_deref() == Some(pk.as_str()),
@@ -2262,6 +2267,7 @@ impl Engine {
 
     fn feed_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
+        let mut zap_cache: HashMap<String, bool> = HashMap::new();
         // notes that reactions / replies point at, so their text can be shown
         {
             let mut want = vec![];
@@ -2317,7 +2323,9 @@ impl Engine {
                 let is_yo = n.kind == 7
                     && crate::yo::parse_shape(7, &n.content, n.created_at, &n.pubkey, &n.tags, Timestamp::now().as_secs(), true)
                         .is_some_and(|y| me.as_deref() == Some(y.recipient.as_str()));
+                let zappable = *zap_cache.entry(n.pubkey.clone()).or_insert_with(|| self.zap_address(n.pubkey.clone()).is_some());
                 FeedRow {
+                    zappable,
                     is_yo,
                     emoji_url,
                     segments,
