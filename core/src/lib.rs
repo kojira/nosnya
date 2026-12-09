@@ -11,6 +11,7 @@ pub mod discovery;
 pub mod engine;
 pub mod relay;
 pub mod store;
+pub mod tls;
 pub mod webp;
 pub mod yo;
 pub mod zap;

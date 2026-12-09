@@ -53,7 +53,7 @@ pub fn normalize_server(s: &str) -> Option<String> {
 pub fn put(server: &str, data: &[u8], mime: &str, auth: &Event) -> Result<UploadedBlob, String> {
     use base64::Engine as _;
     let token = base64::engine::general_purpose::STANDARD.encode(auth.as_json());
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
         .timeout_global(Some(Duration::from_secs(120)))
         .http_status_as_error(false)
         .build()

@@ -72,7 +72,7 @@ impl Ogp {
 }
 
 fn fetch(url: &str) -> Option<LinkPreview> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
         .timeout_global(Some(Duration::from_secs(8)))
         // many sites (YouTube, X) only put OG tags in the page for link-preview crawlers
         .user_agent("facebookexternalhit/1.1 (compatible; nosnya)")

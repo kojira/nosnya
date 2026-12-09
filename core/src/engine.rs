@@ -162,6 +162,21 @@ struct SearchState {
     pages: u32,
 }
 
+/// The original note inside a repost.
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct RepostedNote {
+    pub id: String,
+    pub pubkey: String,
+    pub author: String,
+    pub picture: Option<String>,
+    pub created_at: u64,
+    pub segments: Vec<crate::content::Segment>,
+    pub client: Option<String>,
+    pub zappable: bool,
+    /// it is a reply: a short preview of what it answers
+    pub reply_to_content: Option<String>,
+}
+
 #[derive(uniffi::Record, Clone, PartialEq)]
 pub struct ZapTotal {
     pub count: u32,
@@ -271,6 +286,8 @@ pub struct FeedRow {
     pub mine: bool,
     /// the author has a lightning address (lud16 / lud06): show the zap button
     pub zappable: bool,
+    /// kind 6: the reposted note itself, drawn as a normal post under "X reposted"
+    pub reposted: Option<RepostedNote>,
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -1949,7 +1966,7 @@ impl Engine {
 async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl FnMut(String)) -> Result<(), String> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), tokio_tungstenite::connect_async(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), crate::tls::connect_ws(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
     ws.send(Message::text(format!("[\"REQ\",\"s\",{filter}]"))).await.map_err(|e| e.to_string())?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, ws.next()).await {
@@ -2049,7 +2066,7 @@ fn parent_of(tags: &[Vec<String>]) -> Option<String> {
 async fn fetch_once(url: &str, filter: &str, store: &Store) -> Result<(), String> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), tokio_tungstenite::connect_async(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), crate::tls::connect_ws(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
     ws.send(Message::text(format!("[\"REQ\",\"q\",{filter}]"))).await.map_err(|e| e.to_string())?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
     while let Ok(Some(Ok(Message::Text(t)))) = tokio::time::timeout_at(deadline, ws.next()).await {
@@ -2299,11 +2316,9 @@ impl Engine {
             .map(|n| {
                 let target = match n.kind {
                     6 | 7 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
-                    _ => n
-                        .tags
-                        .iter()
-                        .find(|t| t.first().map(String::as_str) == Some("e") && t.get(3).map(String::as_str) == Some("reply"))
-                        .and_then(|t| t.get(1).cloned()),
+                    // replies: the same rule as the thread view (reply marker, else root, else the last unmarked e)
+                    1 => parent_of(&n.tags),
+                    _ => None,
                 };
                 let target_content = target.as_ref().and_then(|t| {
                     if n.kind == 6 && !n.content.is_empty() {
@@ -2324,7 +2339,40 @@ impl Engine {
                     && crate::yo::parse_shape(7, &n.content, n.created_at, &n.pubkey, &n.tags, Timestamp::now().as_secs(), true)
                         .is_some_and(|y| me.as_deref() == Some(y.recipient.as_str()));
                 let zappable = *zap_cache.entry(n.pubkey.clone()).or_insert_with(|| self.zap_address(n.pubkey.clone()).is_some());
+                // kind 6: the original note (embedded JSON, else from the store)
+                let reposted = if n.kind == 6 {
+                    let orig = serde_json::from_str::<serde_json::Value>(&n.content)
+                        .ok()
+                        .and_then(|v| Event::from_json(v.to_string()).ok())
+                        .filter(|ev| ev.verify().is_ok() && ev.kind == Kind::TextNote)
+                        .map(|ev| {
+                            let _ = self.store.ingest_own_event(&ev.as_json());
+                            crate::store::FeedNote {
+                                id: ev.id.to_hex(),
+                                pubkey: ev.pubkey.to_hex(),
+                                created_at: ev.created_at.as_secs(),
+                                kind: 1,
+                                content: ev.content.clone(),
+                                tags: ev.tags.iter().map(|t| t.as_slice().to_vec()).collect(),
+                            }
+                        })
+                        .or_else(|| target.as_ref().and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next()));
+                    orig.and_then(|o| self.feed_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
+                        id: r.id,
+                        pubkey: r.pubkey,
+                        author: r.author,
+                        picture: r.picture,
+                        created_at: r.created_at,
+                        segments: r.segments,
+                        client: r.client,
+                        zappable: r.zappable,
+                        reply_to_content: r.target_content,
+                    })
+                } else {
+                    None
+                };
                 FeedRow {
+                    reposted,
                     zappable,
                     is_yo,
                     emoji_url,

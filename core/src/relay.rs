@@ -307,7 +307,7 @@ async fn run_relay(
     loop {
         set(&|s| s.state = ConnState::Connecting);
         let started = Instant::now();
-        let conn = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async(url.as_str())).await;
+        let conn = tokio::time::timeout(Duration::from_secs(10), crate::tls::connect_ws(url.as_str())).await;
         match conn {
             Ok(Ok((ws, _))) => {
                 let ms = started.elapsed().as_millis() as u32;

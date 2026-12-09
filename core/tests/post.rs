@@ -635,3 +635,29 @@ fn nwc_pay_with_fake_wallet() {
     assert_eq!(e.nwc_pay(uri.clone(), "lnbc210n1fake".into()).unwrap(), "00ff");
     assert!(e.nwc_pay("nostr+walletconnect://bad".into(), "x".into()).is_err());
 }
+
+/// wss:// is checked by the OS trust store: a self-made CA that is not trusted is refused,
+/// public relays (normal CAs) still work.
+#[test]
+#[ignore]
+fn wss_uses_platform_trust() {
+    let dir = std::env::temp_dir().join(format!("nosnya-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().to_string();
+    let sh = |c: &str| assert!(Command::new("sh").arg("-c").arg(c).current_dir(&d).status().unwrap().success(), "{c}");
+    sh("openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj /CN=nosnya-test-ca 2>/dev/null");
+    sh("openssl req -newkey rsa:2048 -nodes -keyout srv.key -out srv.csr -subj /CN=127.0.0.1 2>/dev/null");
+    sh("printf 'subjectAltName=IP:127.0.0.1\\nextendedKeyUsage=serverAuth\\n' > ext.cnf && openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out srv.pem -days 2 -extfile ext.cnf 2>/dev/null");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    // untrusted self-made CA: TLS must fail with a certificate error
+    let port = 11350 + (std::process::id() % 40) as u16;
+    let _srv = Relay(Command::new("openssl").args(["s_server", "-quiet", "-accept", &port.to_string(), "-cert", "srv.pem", "-key", "srv.key"]).current_dir(&d).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_millis(800));
+    let r = rt.block_on(nosnya_core::tls::connect_ws(&format!("wss://127.0.0.1:{port}/")));
+    let msg = format!("{:?}", r.err().expect("must not connect"));
+    println!("untrusted: {msg}");
+    assert!(msg.to_lowercase().contains("certificate") || msg.contains("UnknownIssuer") || msg.contains("InvalidCertificate"), "{msg}");
+    // a public relay still connects
+    let ok = rt.block_on(nosnya_core::tls::connect_ws("wss://yabu.me/"));
+    assert!(ok.is_ok(), "{:?}", ok.err());
+}

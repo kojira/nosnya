@@ -105,12 +105,26 @@ impl Store {
     /// Generic "chat feed" query: newest `limit` notes matching `base` (a filter
     /// JSON object without limit/until/since), oldest first. `before` exclusive.
     pub fn feed(&self, base: &serde_json::Value, limit: u32, before: Option<u64>) -> Result<Vec<FeedNote>, StoreError> {
-        let mut f = base.clone();
-        f["limit"] = limit.into();
-        if let Some(b) = before {
-            f["until"] = b.into();
+        // nostrdb fills `limit` kind by kind, so with several kinds the newest
+        // of a later kind (e.g. reposts after notes) can be cut off: query each
+        // kind on its own and keep the newest `limit` overall.
+        let kinds: Vec<serde_json::Value> = base.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let groups: Vec<Option<serde_json::Value>> = if kinds.len() > 1 { kinds.into_iter().map(Some).collect() } else { vec![None] };
+        let mut all: Vec<OwnedNote> = vec![];
+        for k in groups {
+            let mut f = base.clone();
+            if let Some(k) = k {
+                f["kinds"] = serde_json::json!([k]);
+            }
+            f["limit"] = limit.into();
+            if let Some(b) = before {
+                f["until"] = b.into();
+            }
+            all.extend(self.query_json(&f.to_string(), limit as i32)?);
         }
-        Ok(self.query_json(&f.to_string(), limit as i32)?.into_iter().map(FeedNote::from).collect())
+        all.sort_by_key(|n| n.created_at);
+        let skip = all.len().saturating_sub(limit as usize);
+        Ok(all.into_iter().skip(skip).map(FeedNote::from).collect())
     }
 
     /// Notes after `after` (exclusive) for a feed, oldest first, without gaps.
@@ -145,8 +159,23 @@ impl Store {
         let mut f = base.clone();
         f["since"] = (after + 1).into();
         f["until"] = (after + 1 + good).into();
-        f["limit"] = limit.into();
-        Ok(self.query_json(&f.to_string(), limit as i32)?.into_iter().map(FeedNote::from).collect())
+        // the window holds at most `limit` notes in total, so per-kind queries get them all
+        let kinds = base.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let mut all: Vec<OwnedNote> = vec![];
+        if kinds.len() > 1 {
+            for k in kinds {
+                let mut g = f.clone();
+                g["kinds"] = serde_json::json!([k]);
+                g["limit"] = limit.into();
+                all.extend(self.query_json(&g.to_string(), limit as i32)?);
+            }
+            all.sort_by_key(|n| n.created_at);
+            all.truncate(limit as usize);
+        } else {
+            f["limit"] = limit.into();
+            all = self.query_json(&f.to_string(), limit as i32)?;
+        }
+        Ok(all.into_iter().map(FeedNote::from).collect())
     }
 
     /// Reactions (kind 7) to these notes: (target id, reactor pubkey, content, emoji url).
@@ -386,9 +415,21 @@ impl Store {
 
     /// Number of stored notes matching a filter (bounded by `max`).
     pub fn count(&self, filter_json: &str, max: i32) -> usize {
-        let Ok(f) = Filter::from_json(filter_json) else { return 0 };
+        // per kind (see `feed`): nostrdb's limit is filled kind by kind
         let Ok(txn) = Transaction::new(&self.ndb) else { return 0 };
-        self.ndb.query(&txn, &[f], max).map(|v| v.len()).unwrap_or(0)
+        let v: serde_json::Value = serde_json::from_str(filter_json).unwrap_or_default();
+        let kinds = v.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        let filters: Vec<String> = if kinds.len() > 1 {
+            kinds.into_iter().map(|k| { let mut f = v.clone(); f["kinds"] = serde_json::json!([k]); f.to_string() }).collect()
+        } else {
+            vec![filter_json.to_string()]
+        };
+        let mut n = 0;
+        for fj in filters {
+            let Ok(f) = Filter::from_json(&fj) else { continue };
+            n += self.ndb.query(&txn, &[f], max).map(|v| v.len()).unwrap_or(0);
+        }
+        n.min(max.max(0) as usize)
     }
 
     /// Wait (bounded) until the ingester threads have written `n` notes matching `filter_json`.

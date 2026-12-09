@@ -40,7 +40,7 @@ struct FeedView: View {
             } else {
                 ZStack(alignment: .top) {
                 FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
-                         onReply: { replyTo = $0; if !settings.chatComposer { showCompose = true } }, onReact: react,
+                         onReply: { replyTo = $0.asReplyTarget; if !settings.chatComposer { showCompose = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     if let t = travelUntil, !atLatest {
                         HStack(spacing: 6) {
@@ -145,6 +145,7 @@ struct FeedView: View {
 
     private func react(_ r: FeedRow) {
         let c = settings.defaultReaction
+        let r = r.asReplyTarget   // a repost: react to the original note
         _ = try? model.engine.reactWith(noteId: r.id, author: r.pubkey, content: c.content, emojiUrl: c.url)
     }
 
@@ -444,6 +445,27 @@ struct FeedList: UIViewRepresentable {
     }
 }
 
+extension FeedRow {
+    /// Replying to a repost replies to the reposted note.
+    var asReplyTarget: FeedRow {
+        guard kind == 6, let o = reposted else { return self }
+        var r = self
+        r.id = o.id
+        r.pubkey = o.pubkey
+        r.author = o.author
+        r.content = o.segments.map { s -> String in
+            switch s {
+            case .text(let t): return t
+            case .link(let u), .image(let u): return u
+            default: return ""
+            }
+        }.joined()
+        r.kind = 1
+        r.reposted = nil
+        return r
+    }
+}
+
 struct FeedRowView: View {
     let r: FeedRow
     let settings: Settings
@@ -456,9 +478,57 @@ struct FeedRowView: View {
             YoRowView(r: r, settings: settings)
         } else if let g = NotificationGroup.members[r.id] {
             GroupedNotificationView(rows: g, settings: settings)
+        } else if r.kind == 6, let o = r.reposted {
+            repost(o)
         } else {
             single
         }
+    }
+
+    /// Repost: a small "🔁 X がリポスト" line, then the original note as a normal post.
+    private func repost(_ o: RepostedNote) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.2.squarepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
+                Text("\(r.author) がリポスト").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
+            }
+            .padding(.leading, 26)
+            .contentShape(Rectangle())
+            .onTapGesture { openProfile(r.pubkey) }
+            HStack(alignment: .top, spacing: 10) {
+                RemoteImage(url: o.picture, size: 40) {
+                    Theme.color(for: o.pubkey).overlay(Text(String(o.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
+                }
+                .clipShape(Circle())
+                .contentShape(Circle())
+                .onTapGesture { openProfile(o.pubkey) }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    if settings.showVia, let c = o.client {
+                        Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    if let t = o.replyToContent, !t.isEmpty {
+                        Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
+                            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                    }
+                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    HStack(spacing: 28) {
+                        Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        ReactionButtons(noteId: o.id, author: o.pubkey)
+                        if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
+                    }
+                    .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     private var single: some View {

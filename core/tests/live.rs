@@ -348,3 +348,75 @@ fn live_lnurl_zap_invoice() {
     println!("invoice {}…", &inv[..30]);
     assert_eq!(nosnya_core::zap::bolt11_msat(&inv), Some(21_000));
 }
+
+#[test]
+#[ignore]
+fn live_reply_with_root_only_shows_parent() {
+    let dir = std::env::temp_dir().join(format!("nosra-rp-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    // the reply (root-only e tag, as nosnya wrote before) and the note it answers
+    let feed = "user:b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f".to_string();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    e.open_feed(feed.clone());
+    let _ = e.clone().load_older_feed(feed.clone(), 1796830000);
+    std::thread::sleep(Duration::from_secs(10));
+    let _ = e.feed(feed.clone(), 300, None);
+    std::thread::sleep(Duration::from_secs(4));
+    let rows = e.feed(feed, 300, None);
+    println!("rows {}", rows.len());
+    let r = rows.iter().find(|r| r.content.contains("よく見つけた")).expect("reply in feed");
+    println!("target {:?} content {:?}", r.target, r.target_content);
+    assert_eq!(r.target.as_deref(), Some("d5a1c10eeeb66cb8689f495e8ded08f0d670748a4b83af39cf4b9ebaadaf8b02"));
+    assert!(r.target_content.as_deref().unwrap_or("").contains("えろいの"));
+}
+
+#[test]
+#[ignore]
+fn live_reposts_debug() {
+    let dir = std::env::temp_dir().join(format!("nosra-rpd-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.open_feed("global".into());
+    std::thread::sleep(Duration::from_secs(10));
+    let rows = e.feed("global".into(), 300, None);
+    let reposts: Vec<_> = rows.iter().filter(|r| r.kind == 6).collect();
+    println!("rows {} reposts {}", rows.len(), reposts.len());
+    for r in reposts.iter().take(5) {
+        println!("  {} target {:?} content {:?}", r.author, r.target, r.target_content.as_deref().map(|s| s.chars().take(40).collect::<String>()));
+    }
+    // live-arrived reposts must still be there when the feed is read again
+    let first = rows.iter().map(|r| r.created_at).min().unwrap_or(0);
+    let ids: Vec<String> = reposts.iter().map(|r| r.id.clone()).collect();
+    std::thread::sleep(Duration::from_secs(20));
+    let again = e.feed_after("global".into(), first.saturating_sub(1), 2000);
+    let missing: Vec<&String> = ids.iter().filter(|id| !again.iter().any(|r| &r.id == *id)).collect();
+    println!("again {} missing reposts {}", again.len(), missing.len());
+    let empty: Vec<_> = again.iter().filter(|r| r.kind == 6 && r.target_content.is_none()).map(|r| (r.author.clone(), r.target.clone())).collect();
+    println!("reposts without target text {:?}", empty);
+}
+
+#[test]
+#[ignore]
+fn live_home_reposts_debug() {
+    let dir = std::env::temp_dir().join(format!("nosra-hrp-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
+    std::thread::sleep(Duration::from_secs(6));
+    e.open_feed("home".into());
+    std::thread::sleep(Duration::from_secs(12));
+    let a = e.feed("home".into(), 300, None);
+    let first = a.iter().map(|r| r.created_at).min().unwrap_or(0);
+    let b = e.feed_after("home".into(), first.saturating_sub(1), 2000);
+    let ra: Vec<_> = a.iter().filter(|r| r.kind == 6).map(|r| r.id.clone()).collect();
+    let rb: Vec<_> = b.iter().filter(|r| r.kind == 6).map(|r| r.id.clone()).collect();
+    println!("feed {} (reposts {}), feed_after {} (reposts {})", a.len(), ra.len(), b.len(), rb.len());
+    for r in b.iter().filter(|r| r.kind == 6 && !ra.contains(&r.id)) {
+        println!("  only in feed_after: {} {} {}", r.author, r.created_at, r.id);
+    }
+}
