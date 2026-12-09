@@ -80,6 +80,7 @@ struct MeView: View {
                     NavigationLink("クラスタ") { ClusterView() }
                 }
                 Section {
+                    LabeledContent("バージョン", value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")（build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")）")
                     LabeledContent("のすにゃ core", value: coreVersion())
                     MemoryRow()
                 }

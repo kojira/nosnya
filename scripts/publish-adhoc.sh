@@ -29,6 +29,11 @@ xcodebuild -exportArchive -archivePath build/Nosnya.xcarchive -exportPath build/
 VER=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/Nosnya.xcarchive/Info.plist)
 REV=$(git rev-parse --short HEAD)
 mkdir -p "$DIST"
+# every release gets a new app version (MARKETING_VERSION in ios/project.yml)
+if [ -f "$DIST/versions.txt" ] && grep -q "^$VER " "$DIST/versions.txt" && [ "${ALLOW_SAME_VERSION:-}" != 1 ]; then
+  echo "version $VER was already published; bump MARKETING_VERSION in ios/project.yml" >&2
+  exit 1
+fi
 rm -f "$DIST"/Nosnya-*.ipa "$DIST/Nosnya.ipa"
 cp build/export/Nosnya.ipa "$DIST/Nosnya-$BUILD.ipa"
 sips -Z 192 ../design/icon/kojira/fukidashineko.png --out "$DIST/icon.png" >/dev/null
@@ -48,7 +53,7 @@ cat > "$OUT/index.html" <<P
 .i{width:96px;height:96px;border-radius:28px;background:linear-gradient(135deg,#8B7CFF,#3DD6C4);margin:0 auto;display:grid;place-items:center;font-size:52px;font-weight:900;color:#fff}
 a.b{display:block;margin:36px auto 0;max-width:320px;padding:16px;border-radius:14px;background:#8B7CFF;color:#fff;font-weight:700;text-decoration:none;font-size:18px}
 p{color:#9AA1AE;font-size:14px;line-height:1.6}</style></head><body>
-<img src="$BASE/icon.png" style="width:96px;height:96px;border-radius:22px"><h1>のすにゃ</h1><p>開発版 $VER (build $BUILD, $REV)<br>$(date '+%Y-%m-%d %H:%M:%S')</p>
+<img src="$BASE/icon.png" style="width:96px;height:96px;border-radius:22px"><h1>のすにゃ</h1><p>開発版 $VER（build $BUILD、$REV）<br>$(date '+%Y-%m-%d %H:%M:%S')</p>
 <a class="b" href="itms-services://?action=download-manifest&amp;url=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$BASE/manifest.plist")">インストール</a>
 <p>Ad Hoc 署名です。登録済みの端末にだけ入ります。</p></body></html>
 P
@@ -64,4 +69,5 @@ for b in "${BASES[@]}"; do
   fi
   write_page "$b" "$out"
 done
-echo "published build $BUILD ($REV) to $DIST"
+echo "$VER build $BUILD $REV $(date '+%Y-%m-%d %H:%M')" >> "$DIST/versions.txt"
+echo "published $VER build $BUILD ($REV) to $DIST"
