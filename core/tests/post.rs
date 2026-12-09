@@ -513,3 +513,34 @@ fn seen_on_relays() {
     println!("mine: {s:?}");
     assert!(s.contains(&ua) && s.contains(&ub));
 }
+
+#[test]
+#[ignore]
+fn create_channel_labels_and_joins() {
+    let port = 11050 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-mkch-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(e.create_channel("  ".into(), "".into(), "".into(), None).is_err());
+    let id = e.create_channel("テスト部屋".into(), "説明".into(), "".into(), Some("趣味".into())).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let joined = e.joined_channels();
+    assert!(joined.iter().any(|r| r.id == id && r.name == "テスト部屋" && r.joined), "joined: {:?}", joined.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
+    assert_eq!(e.my_channel_category(id.clone()).as_deref(), Some("趣味"));
+    assert!(e.new_channels(1, 50, false).iter().any(|r| r.id == id && r.category.as_deref() == Some("趣味")));
+    let q = Command::new(nak()).args(["req", "-k", "40", "-k", "1985", "-k", "10005", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let got = String::from_utf8_lossy(&q.stdout).to_string();
+    assert_eq!(got.lines().count(), 3, "{got}");
+    // leaving removes it from the list
+    e.set_joined(id.clone(), false).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!e.joined_channels().iter().any(|r| r.id == id));
+}

@@ -12,9 +12,11 @@ struct ChannelListView: View {
     @State private var path = NavigationPath()
     @State private var query = ""
     @State private var found: [ChannelRow] = []
+    @State private var newOnes: [ChannelRow] = []
     @State private var version: UInt64 = .max
     @State private var searchedAt: UInt64 = 0
-    @State private var mode = 0       // 0 参加中, 1 見つける
+    @State private var mode = 0       // 0 参加中, 2 新着, 1 見つける
+    @State private var creating = false
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -24,6 +26,7 @@ struct ChannelListView: View {
                 if !searching {
                     Picker("", selection: $mode) {
                         Text("参加中").tag(0)
+                        Text("新着").tag(2)
                         Text("見つける").tag(1)
                     }
                     .pickerStyle(.segmented)
@@ -45,6 +48,11 @@ struct ChannelListView: View {
                     } else {
                         ForEach(joined.filter(visible), id: \.id) { ch in row(ch) }
                     }
+                } else if mode == 2 {
+                    ForEach(newOnes, id: \.id) { ch in row(ch) }
+                    Text(newOnes.isEmpty ? "新しいチャンネルを探しています…" : "最近 30 日に作られたチャンネル \(newOnes.count) 件")
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else {
                     categoryRows
                 }
@@ -56,7 +64,7 @@ struct ChannelListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .profileNavigation(path: $path)
             .navigationDestination(for: String.self) { id in
-                let ch = (joined + found).first { $0.id == id }
+                let ch = (joined + found + newOnes).first { $0.id == id }
                 ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
                     .navActions(NavActions(path: $path))
             }
@@ -67,12 +75,25 @@ struct ChannelListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink(value: SearchRoute()) { Image(systemName: "magnifyingglass") }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if model.npub != nil && model.engine.signerKind() != "readonly" {
+                        Button { creating = true } label: { Image(systemName: "plus.bubble") }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
+            }
+            .sheet(isPresented: $creating) {
+                NewChannelView { id, _ in
+                    mode = 0
+                    reload(force: true)
+                    path.append(id)
+                }
             }
         }
         .onAppear { reload(force: true) }
         .onChange(of: model.tick) { _, _ in reload(force: false) }
         .onChange(of: model.npub) { _, _ in reload(force: true) }
+        .onChange(of: mode) { _, _ in reload(force: true) }
     }
 
     @ViewBuilder private var categoryRows: some View {
@@ -119,6 +140,10 @@ struct ChannelListView: View {
         version = v
         let j = model.engine.joinedChannels()
         if j != joined { joined = j }
+        if mode == 2 {
+            let n = model.engine.newChannels(days: 30, limit: 200, includeAdult: settings.showAdultChannels)
+            if n != newOnes { newOnes = n }
+        }
         let c = model.engine.channelCategories()
         if c != categories { categories = c }
         if searching, v != searchedAt {
@@ -218,6 +243,7 @@ struct ChannelRowView: View {
                 HStack(spacing: 6) {
                     Text(ch.name).font(.system(size: settings.bodySize + 1, weight: .bold)).lineLimit(1)
                     if ch.nsfw { Text("成人向け").font(.caption2.bold()).foregroundStyle(.orange) }
+                    if let c = ch.category { Text(c).font(.caption2).foregroundStyle(.secondary) }
                     Spacer()
                     if ch.lastAt > 0 {
                         Text(TimeFormat.string(ch.lastAt, settings: settings))

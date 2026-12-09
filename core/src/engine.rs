@@ -771,6 +771,45 @@ impl Engine {
         crate::curation::CATEGORIES.iter().filter_map(|c| counts.get(*c).map(|n| CategoryCount { name: c.to_string(), count: *n })).collect()
     }
 
+    /// Create a public chat channel (NIP-28 kind 40), label its category (NIP-32,
+    /// so it shows under 見つける) and join it (kind 10005). Returns the channel id.
+    pub fn create_channel(&self, name: String, about: String, picture: String, category: Option<String>) -> Result<String, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err(NosnyaError::Msg("チャンネル名を入れてください".into()));
+        }
+        let meta = serde_json::json!({"name": name, "about": about.trim(), "picture": picture.trim(), "relays": self.pool.urls()});
+        let mut tags = vec![];
+        if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
+            tags.push(Tag::parse(["client", CLIENT_NAME])?);
+        }
+        let id = self.sign_publish_now(EventBuilder::new(Kind::ChannelCreation, meta.to_string()).tags(tags), &signer)?;
+        if let Some(c) = category.filter(|c| crate::curation::CATEGORIES.contains(&c.as_str())) {
+            let _ = self.set_channel_category(id.clone(), Some(c));
+        }
+        let _ = self.set_joined(id.clone(), true);
+        Ok(id)
+    }
+
+    /// Newly created channels (kind 40 in the last `days` days), newest first.
+    /// Adult-labelled ones only with `include_adult`; curator-reported illegal ones never.
+    pub fn new_channels(&self, days: u32, limit: u32, include_adult: bool) -> Vec<ChannelRow> {
+        let since = Timestamp::now().as_secs().saturating_sub(days as u64 * 86400);
+        // ask relays for recent channel creations we may not have yet
+        if self.asked_notes.lock().unwrap().insert(format!("newch:{}", since / 3600)) {
+            self.pool.request_once("newch", &[serde_json::json!({"kinds": [40], "since": since, "limit": 300}).to_string()]);
+        }
+        let entries = self.index.lock().unwrap().created_since(since, limit as usize * 2);
+        entries
+            .into_iter()
+            .filter(|e| !self.is_blocked(&e.id))
+            .map(|e| self.channel_row(e))
+            .filter(|r| include_adult || !r.nsfw)
+            .take(limit as usize)
+            .collect()
+    }
+
     /// Channels in a category, most recently active first. `include_adult` shows nsfw ones too.
     /// The special name "成人向け" lists adult channels (only when `include_adult`).
     pub fn channels_in_category(&self, category: String, include_adult: bool) -> Vec<ChannelRow> {
@@ -2165,6 +2204,23 @@ impl Engine {
                 Ok(vec![])
             }
         }
+    }
+
+    /// Sign right away (waits for a remote signer) and publish; returns the event id.
+    fn sign_publish_now(&self, b: EventBuilder, signer: &Signer) -> Result<String, NosnyaError> {
+        let ev = match signer {
+            Signer::ReadOnly(_) => return Err(NosnyaError::Msg("閲覧専用のため投稿できません".into())),
+            Signer::Local(keys) => b.finalize(keys)?,
+            Signer::Remote(r) => {
+                let unsigned = b.finalize_unsigned(r.user_pubkey());
+                let r = r.clone();
+                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosnyaError::Msg)?
+            }
+        };
+        let json = ev.as_json();
+        self.store.ingest_own_event(&json)?;
+        self.pool.publish(&json);
+        Ok(ev.id.to_hex())
     }
 
     fn sign_error_handle(&self) -> Arc<Mutex<Option<String>>> {
