@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <filter id="g" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope="0.55"/></feComponentTransfer>
+      <feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="#15132B"/>
+  <g filter="url(#g)" fill="none" stroke="#A99CFF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M222 500 L250 230 L410 334 Q512 312 614 334 L774 230 L802 500 Q820 740 560 772 L420 846 L440 770 Q206 740 222 500 Z"/>
+    <path d="M362 502 Q404 452 446 502"/>
+    <path d="M578 502 Q620 452 662 502"/>
+    <path d="M494 572 L530 572 L512 594 Z" fill="#A99CFF" stroke-width="16"/>
+    <path d="M512 596 Q512 640 470 640 Q440 640 436 612"/>
+    <path d="M512 596 Q512 640 554 640 Q584 640 588 612"/>
+  </g>
+  <circle cx="370" cy="588" r="32" fill="#FF8FB1" opacity="0.45"/>
+  <circle cx="654" cy="588" r="32" fill="#FF8FB1" opacity="0.45"/>
+</svg>

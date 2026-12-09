@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <filter id="g" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope="0.55"/></feComponentTransfer>
+      <feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="#15132B"/>
+  <g filter="url(#g)" fill="none" stroke="#A99CFF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <!-- head with ears -->
+    <path d="M232 470 L262 212 L418 318 Q512 296 606 318 L762 212 L792 470 Q812 760 512 780 Q212 760 232 470 Z"/>
+    <!-- smiling closed eyes -->
+    <path d="M352 492 Q398 438 444 492"/>
+    <path d="M580 492 Q626 438 672 492"/>
+    <!-- nose -->
+    <path d="M492 566 L532 566 L512 590 Z" fill="#A99CFF" stroke-width="18"/>
+    <!-- omega mouth -->
+    <path d="M512 592 Q512 640 466 640 Q432 640 428 608"/>
+    <path d="M512 592 Q512 640 558 640 Q592 640 596 608"/>
+    <!-- whiskers -->
+    <path d="M330 600 L190 580" stroke-width="24"/>
+    <path d="M330 640 L196 666" stroke-width="24"/>
+    <path d="M694 600 L834 580" stroke-width="24"/>
+    <path d="M694 640 L828 666" stroke-width="24"/>
+  </g>
+  <!-- cheeks -->
+  <circle cx="360" cy="580" r="34" fill="#FF8FB1" opacity="0.45"/>
+  <circle cx="664" cy="580" r="34" fill="#FF8FB1" opacity="0.45"/>
+</svg>

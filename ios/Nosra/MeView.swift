@@ -171,10 +171,12 @@ struct MemoryRow: View {
 
 struct AppIconPicker: View {
     @State private var current = UIApplication.shared.alternateIconName
-    private let icons: [(String?, String, String)] = [(nil, "AppIcon-v3-preview", "シグナル"), ("AppIcon-v1", "AppIcon-v1-preview", "クラスタ"), ("AppIcon-v2", "AppIcon-v2-preview", "n")]
+    private let icons: [(String?, String, String)] = [
+        (nil, "AppIcon-f2-preview", "ふきだしねこ"), ("AppIcon-f1", "AppIcon-f1-preview", "ひげねこ"), ("AppIcon-f3", "AppIcon-f3-preview", "電波ねこ"),
+    ]
 
     var body: some View {
-        HStack(spacing: 18) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 14) {
             ForEach(icons, id: \.2) { icon in
                 Button {
                     UIApplication.shared.setAlternateIconName(icon.0) { _ in current = UIApplication.shared.alternateIconName }

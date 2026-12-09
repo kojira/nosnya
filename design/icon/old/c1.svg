@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#0B0C0F"/>
+      <stop offset="1" stop-color="#211B4D"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C9C1FF"/>
+      <stop offset="0.5" stop-color="#8B7CFF"/>
+      <stop offset="1" stop-color="#3DD6C4"/>
+    </linearGradient>
+    <filter id="g" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="26" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g filter="url(#g)" fill="none" stroke="url(#ink)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <!-- head with ears -->
+    <path d="M232 470 L262 212 L418 318 Q512 296 606 318 L762 212 L792 470 Q812 760 512 780 Q212 760 232 470 Z"/>
+    <!-- smiling closed eyes -->
+    <path d="M352 492 Q398 438 444 492"/>
+    <path d="M580 492 Q626 438 672 492"/>
+    <!-- nose -->
+    <path d="M492 566 L532 566 L512 590 Z" fill="url(#ink)" stroke-width="18"/>
+    <!-- omega mouth -->
+    <path d="M512 592 Q512 640 466 640 Q432 640 428 608"/>
+    <path d="M512 592 Q512 640 558 640 Q592 640 596 608"/>
+    <!-- whiskers -->
+    <path d="M330 600 L190 580" stroke-width="24"/>
+    <path d="M330 640 L196 666" stroke-width="24"/>
+    <path d="M694 600 L834 580" stroke-width="24"/>
+    <path d="M694 640 L828 666" stroke-width="24"/>
+  </g>
+  <!-- cheeks -->
+  <circle cx="360" cy="580" r="34" fill="#FF8FB1" opacity="0.35"/>
+  <circle cx="664" cy="580" r="34" fill="#FF8FB1" opacity="0.35"/>
+</svg>
