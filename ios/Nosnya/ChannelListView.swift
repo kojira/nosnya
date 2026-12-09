@@ -172,7 +172,7 @@ struct CategoryChannelsView: View {
     var body: some View {
         List {
             if category == "成人向け" {
-                Label("成人向けのチャンネルです。画像は最初はぼかして表示します。", systemImage: "exclamationmark.triangle")
+                Label("成人向けのチャンネルです。", systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.orange).listRowSeparator(.hidden)
             }
             ForEach(rows, id: \.id) { ch in
@@ -209,7 +209,7 @@ struct ChannelRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            SafeImage(url: ch.picture.isEmpty ? nil : ch.picture, size: 48, blur: ch.nsfw || (settings.blurUnjoined && !ch.joined)) {
+            RemoteImage(url: ch.picture.isEmpty ? nil : ch.picture, size: 48) {
                 Theme.color(for: ch.id).opacity(0.22)
                     .overlay(Text(String(ch.name.prefix(1))).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.color(for: ch.id)))
             }
@@ -237,23 +237,3 @@ struct ChannelRowView: View {
     }
 }
 
-/// Remote image that can start blurred (adult / not-joined channels); tap to reveal.
-struct SafeImage<Placeholder: View>: View {
-    let url: String?
-    let size: CGFloat
-    let blur: Bool
-    @ViewBuilder var placeholder: () -> Placeholder
-    @State private var revealed = false
-
-    var body: some View {
-        RemoteImage(url: url, size: size, placeholder: placeholder)
-            .blur(radius: blur && !revealed ? size / 5 : 0)
-            .overlay {
-                if blur && !revealed && url != nil {
-                    Image(systemName: "eye.slash").font(.system(size: size / 3)).foregroundStyle(.white.opacity(0.85))
-                }
-            }
-            .clipped()
-            .onTapGesture { if blur { withAnimation { revealed = true } } }
-    }
-}

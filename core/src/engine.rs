@@ -345,6 +345,7 @@ pub struct Engine {
     /// bumped when labels (kind 1985) or our kind 10005 change
     cat_gen: Arc<std::sync::atomic::AtomicU64>,
     labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
+    illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
 }
 
 /// Upper bound for the small per-engine caches. When exceeded the cache is
@@ -431,6 +432,7 @@ impl Engine {
             search_seq: std::sync::atomic::AtomicU64::new(0),
             cat_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             labels_cache: Mutex::new(None),
+            illegal_cache: Mutex::new(None),
         });
         // channel index from what nostrdb already has (all channels, not only recent)
         {
@@ -443,7 +445,7 @@ impl Engine {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
-            let cat_sub = engine.store.subscribe_kinds(&[1985, 10005])?;
+            let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 6, 7, 9735])?;
@@ -525,6 +527,8 @@ impl Engine {
                 self.with_since(serde_json::json!({"kinds": [40, 41], "limit": 200})),
                 // channel categories / adult labels (NIP-32)
                 self.with_since(serde_json::json!({"kinds": [1985], "#L": [crate::curation::NS_CATEGORY, crate::curation::NS_CW], "limit": 2000})),
+                // curators' illegal-content reports (NIP-56): those channels are never shown
+                self.with_since(serde_json::json!({"kinds": [1984], "authors": crate::curation::CURATORS, "limit": 2000})),
             ],
         );
         {
@@ -702,7 +706,7 @@ impl Engine {
     /// A page of all known channels, most recently active first.
     pub fn channels(&self, offset: u32, limit: u32) -> Vec<ChannelRow> {
         let page = self.index.lock().unwrap().page(offset as usize, limit as usize);
-        page.into_iter().filter(|s| !crate::curation::is_blocked(&s.id)).map(|s| self.channel_row(s)).collect()
+        page.into_iter().filter(|s| !self.is_blocked(&s.id)).map(|s| self.channel_row(s)).collect()
     }
 
     // ---- joined channels (NIP-51 kind 10005) and categories (NIP-32) ----
@@ -726,7 +730,7 @@ impl Engine {
         }
         let mut rows: Vec<ChannelRow> = ids
             .iter()
-            .filter(|id| !crate::curation::is_blocked(id))
+            .filter(|id| !self.is_blocked(id))
             .map(|id| {
                 let e = self.index.lock().unwrap().get(id).unwrap_or(crate::chanindex::Entry { id: id.clone(), ..Default::default() });
                 self.channel_row(e)
@@ -757,7 +761,7 @@ impl Engine {
         let labels = self.labels();
         let mut counts: HashMap<String, u32> = HashMap::new();
         for (id, l) in labels.iter() {
-            if crate::curation::is_blocked(id) || l.is_nsfw() {
+            if self.is_blocked(id) || l.is_nsfw() {
                 continue;
             }
             if let Some(c) = l.category() {
@@ -777,7 +781,7 @@ impl Engine {
         }
         let ids: Vec<String> = labels
             .iter()
-            .filter(|(id, _)| !crate::curation::is_blocked(id))
+            .filter(|(id, _)| !self.is_blocked(id))
             .filter(|(_, l)| if adult_list { l.is_nsfw() } else { l.category().as_deref() == Some(category.as_str()) && (include_adult || !l.is_nsfw()) })
             .map(|(id, _)| id.clone())
             .collect();
@@ -837,6 +841,21 @@ impl Engine {
         r
     }
 
+    /// NIP-56 report of a channel as illegal (kind 1984, against the channel and its creator).
+    /// A user's report alone does not hide anything; curators review reports.
+    pub fn report_channel_illegal(&self, channel_id: String) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let creator = self
+            .store
+            .feed(&serde_json::json!({"ids": [channel_id]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .map(|n| n.pubkey)
+            .ok_or_else(|| NosnyaError::Msg("チャンネルの作成者が分かりません".into()))?;
+        let tags = vec![Tag::parse(["e", channel_id.as_str(), "illegal"])?, Tag::parse(["p", creator.as_str(), "illegal"])?];
+        self.finish_plain(EventBuilder::new(Kind::Custom(1984), ""), tags, &signer)
+    }
+
     pub fn categories_list(&self) -> Vec<String> {
         crate::curation::CATEGORIES.iter().map(|s| s.to_string()).collect()
     }
@@ -872,7 +891,7 @@ impl Engine {
         let ids = self.index.lock().unwrap().ids();
         let mut out = vec![];
         for id in ids {
-            if crate::curation::is_blocked(&id) {
+            if self.is_blocked(&id) {
                 continue;
             }
             let Some(info) = self.channel_meta(&id) else { continue };
@@ -1856,6 +1875,24 @@ impl Engine {
             .and_then(|v| v.into_iter().last())
             .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("e")).filter_map(|t| t.get(1).cloned()).filter(|x| x.len() == 64).collect())
             .unwrap_or_default()
+    }
+
+    /// Channels a curator reported as illegal (NIP-56), cached per curation generation.
+    fn is_blocked(&self, id: &str) -> bool {
+        let g = self.cat_gen.load(std::sync::atomic::Ordering::Acquire);
+        {
+            if let Some((cg, set)) = self.illegal_cache.lock().unwrap().as_ref() {
+                if *cg == g {
+                    return set.contains(id);
+                }
+            }
+        }
+        let curators: Vec<&str> = crate::curation::CURATORS.to_vec();
+        let evs = self.store.feed(&serde_json::json!({"kinds": [1984], "authors": curators}), 5000, None).unwrap_or_default();
+        let set = crate::curation::illegal_from_reports(&evs.into_iter().map(|n| (n.pubkey, n.tags)).collect::<Vec<_>>());
+        let hit = set.contains(id);
+        *self.illegal_cache.lock().unwrap() = Some((g, set));
+        hit
     }
 
     /// All category / nsfw labels folded (cached until labels change).

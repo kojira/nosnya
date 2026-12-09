@@ -80,6 +80,7 @@ struct ChannelView: View {
                             }
                         } label: { Label("カテゴリを付ける" + (myCategory.map { "（\($0)）" } ?? ""), systemImage: "tag") }
                         Button(role: .destructive) { reportAdult() } label: { Label("成人向けとして報告", systemImage: "exclamationmark.triangle") }
+                        Button(role: .destructive) { reportIllegal() } label: { Label("違法なものとして通報", systemImage: "flag") }
                     }
                     if let c = categoryShown { Text("カテゴリ：\(c)") }
                 } label: {
@@ -151,6 +152,10 @@ struct ChannelView: View {
 
     private func reportAdult() {
         do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = "成人向けとして報告しました" } catch { self.error = "\(error)" }
+    }
+
+    private func reportIllegal() {
+        do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = "通報しました（NIP-56）。キュレーターが確認します" } catch { self.error = "\(error)" }
     }
 
     private func send() {

@@ -6,11 +6,12 @@
 //!   first, else the most-labeled user category).
 //! - Adult channels: `["L","content-warning"], ["l","nsfw","content-warning"]` from curators,
 //!   `content-warning` / `t nsfw` on the channel itself.
-//! - A built-in blocklist (hashed ids) is never shown, whatever the settings.
+//! - Channels a curator reported as illegal (NIP-56 kind 1984, report type
+//!   `illegal`) are never shown, whatever the settings. Nothing is hard-coded:
+//!   the list lives on relays as ordinary reports, where relay operators can act on it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use sha2::{Digest, Sha256};
 
 pub const NS_CATEGORY: &str = "nosnya.category";
 pub const NS_CW: &str = "content-warning";
@@ -26,17 +27,22 @@ pub const CATEGORIES: [&str; 14] = [
     "雑談", "Nostr", "技術・開発", "AI・bot", "ゲーム", "アニメ・マンガ", "スポーツ・実況", "趣味", "創作", "地域", "ニュース・情報", "お金・暗号資産", "海外", "その他",
 ];
 
-const BLOCKED: &str = include_str!("../data/blocked-channels.txt");
-
-fn blocked_set() -> &'static HashSet<String> {
-    static S: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-    S.get_or_init(|| BLOCKED.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect())
-}
-
-pub fn is_blocked(channel_id: &str) -> bool {
-    let Ok(b) = hex::decode(channel_id) else { return false };
-    let h = hex::encode(Sha256::digest(b));
-    blocked_set().contains(&h[..16])
+/// Channel ids a curator reported as illegal (folded from kind 1984 events).
+pub fn illegal_from_reports(events: &[(String, Vec<Vec<String>>)]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for (author, tags) in events {
+        if !CURATORS.contains(&author.as_str()) {
+            continue;
+        }
+        for t in tags {
+            if t.first().map(String::as_str) == Some("e") && t.get(2).map(String::as_str) == Some("illegal") {
+                if let Some(id) = t.get(1).filter(|x| x.len() == 64) {
+                    out.insert(id.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Default, Clone, Debug)]
@@ -160,8 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn blocklist_is_hashed() {
-        assert!(!is_blocked(&"0".repeat(64)));
-        assert!(blocked_set().len() >= 40);
+    fn illegal_reports_only_from_curators() {
+        let a = "a".repeat(64);
+        let rep = |who: &str| (who.to_string(), vec![vec!["e".to_string(), a.clone(), "illegal".to_string()], vec!["p".to_string(), "c".repeat(64), "illegal".to_string()]]);
+        assert!(illegal_from_reports(&[rep(CURATORS[1])]).contains(&a));
+        assert!(illegal_from_reports(&[rep(&"1".repeat(64))]).is_empty(), "user reports alone do not hide");
+        let spam = (CURATORS[0].to_string(), vec![vec!["e".to_string(), a.clone(), "spam".to_string()]]);
+        assert!(illegal_from_reports(&[spam]).is_empty());
     }
 }
