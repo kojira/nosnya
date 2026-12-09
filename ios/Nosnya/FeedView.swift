@@ -61,7 +61,8 @@ struct FeedView: View {
         // "+ button" mode: a floating button opens a separate compose sheet
         .overlay(alignment: .bottomTrailing) {
             if composer && !settings.chatComposer && model.npub != nil {
-                Button { showCompose = true } label: {
+                // + is always a new post, never a reply left over from a row's reply button
+                Button { replyTo = nil; showCompose = true } label: {
                     Image(systemName: "plus").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 58, height: 58)
                         .background(Circle().fill(Theme.accent))
@@ -71,7 +72,8 @@ struct FeedView: View {
                 .accessibilityLabel("投稿する")
             }
         }
-        .sheet(isPresented: $showCompose) {
+        // closing the sheet without posting drops the reply target, so the next + is a fresh post
+        .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
             NavigationStack {
                 ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(); showCompose = false })
             }
