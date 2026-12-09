@@ -13,6 +13,7 @@ struct NosnyaApp: App {
                 .environmentObject(settings)
                 .tint(Theme.accent)
                 .modifier(ReactionPickerHost(model: model, settings: settings))
+                .modifier(TermsGate())
                 // back in the foreground: retry relays that gave up while we were away
                 .onChange(of: phase) { _, p in if p == .active { model.engine.retryRelays() } }
                 .sheet(isPresented: $model.showRelaySheet) { NavigationStack { RelayStatusSheet() }.environmentObject(model).environmentObject(settings) }

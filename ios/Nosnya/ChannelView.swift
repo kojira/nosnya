@@ -556,6 +556,8 @@ struct MessageList: UIViewRepresentable {
                     UIAction(title: "\(Settings.shared.defaultReaction.label) でリアクション", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: "絵文字を選んでリアクション", image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
+                    UIAction(title: "\(row.message.author) さんをミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMuted(pubkey: row.message.pubkey, mute: true) },
+                    UIAction(title: "通報", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: row.message.pubkey, name: row.message.author, noteId: row.message.id) },
                 ])
             })
         }
@@ -633,6 +635,7 @@ struct MessageRow: View {
                     RepostButton(noteId: m.id, author: m.author, preview: m.content)
                     ReactionButtons(noteId: m.id, author: m.pubkey, reacted: m.reactions.contains { $0.mine })
                     if !m.mine && m.zappable { ZapButton(pubkey: m.pubkey, noteId: m.id, name: m.author) }
+                    if !m.mine { ModerationMenu(pubkey: m.pubkey, name: m.author, noteId: m.id, text: m.content) }
                     if !showHeader {
                         Spacer()
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)

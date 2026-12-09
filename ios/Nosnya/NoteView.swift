@@ -140,6 +140,7 @@ struct NoteView: View {
                 RepostButton(noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
                 if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author) }
+                if !n.mine { ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content) }
                 ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
             }
             .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(.secondary)

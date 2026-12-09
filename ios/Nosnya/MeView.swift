@@ -77,9 +77,11 @@ struct MeView: View {
                     NavigationLink("表示") { DisplaySettingsView() }
                     NavigationLink("画像の投稿") { MediaSettingsView() }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }
+                    NavigationLink { MuteSettingsView() } label: { Label("ミュート", systemImage: "speaker.slash") }
                     NavigationLink("クラスタ") { ClusterView() }
                 }
                 Section {
+                    NavigationLink("利用規約とプライバシー") { TermsView() }
                     LabeledContent("バージョン", value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")（build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")）")
                     LabeledContent("のすにゃ core", value: coreVersion())
                     MemoryRow()

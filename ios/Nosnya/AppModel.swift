@@ -26,6 +26,7 @@ final class AppModel: ObservableObject {
     /// zap sheet, hosted at the app root
     @Published var zapTarget: ZapTarget?
     @Published var quoteTarget: QuoteTarget?
+    @Published var reportTarget: ReportTarget?
     let settings = Settings.shared
 
     init() {
