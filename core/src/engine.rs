@@ -1204,6 +1204,7 @@ impl Engine {
         tags.extend(self.quote_tags(&content));
         let mentions = mention_tags(&content, &tags);
         tags.extend(mentions);
+        tags.extend(self.custom_emoji_tags(&content));
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
     }
 
@@ -1325,6 +1326,7 @@ impl Engine {
         }
         tags.extend(self.quote_tags(&content));
         tags.extend(mention_tags(&content, &tags));
+        tags.extend(self.custom_emoji_tags(&content));
         tags.extend(self.imeta_tags(&content));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
@@ -1923,6 +1925,7 @@ impl Engine {
         if notify {
             tags.push(Tag::parse(["p", orig.pubkey.as_str()])?);
         }
+        tags.extend(self.custom_emoji_tags(&body));
         tags.extend(self.imeta_tags(&body));
         self.finish(EventBuilder::new(Kind::TextNote, body), tags, &keys)
     }
@@ -2502,6 +2505,24 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// NIP-30 `emoji` tags for `:shortcode:` in content that are in our custom emoji list.
+    fn custom_emoji_tags(&self, content: &str) -> Vec<Tag> {
+        if !content.contains(':') {
+            return vec![];
+        }
+        let mine = self.my_emojis();
+        let mut out = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for e in &mine {
+            if content.contains(&format!(":{}:", e.shortcode)) && seen.insert(e.shortcode.clone()) {
+                if let Ok(t) = Tag::parse(["emoji", e.shortcode.as_str(), e.url.as_str()]) {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+
     /// Profiles (kind 0) of everyone we follow that we do not have yet, so `@`
     /// completion and names work without waiting for them to appear on screen.
     /// One batched REQ (split into 300-author filters by the pool).

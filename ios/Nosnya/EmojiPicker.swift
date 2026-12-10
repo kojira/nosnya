@@ -47,6 +47,9 @@ struct ReactionGlyph: View {
 /// Emoji picker sheet: recent, standard emoji, and the user's custom emoji sets.
 struct EmojiPicker: View {
     let onPick: (ReactionChoice) -> Void
+    /// palette mode (composers): stays open so several emoji can be entered in a row
+    var keepOpen = false
+    var title = "リアクション"
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
@@ -100,9 +103,9 @@ struct EmojiPicker: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "絵文字を検索（ねこ、cat、:shortcode など）")
         .onChange(of: query) { _, q in standardHits = EmojiCatalog.search(q.trimmingCharacters(in: CharacterSet(charactersIn: ": ")))
         }
-        .navigationTitle("リアクション")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: keepOpen ? .confirmationAction : .cancellationAction) { Button(keepOpen ? "完了" : "閉じる") { dismiss() } } }
         .onAppear {
             custom = model.engine.myEmojis()
             recent = settings.recentReactions
@@ -156,7 +159,12 @@ struct EmojiPicker: View {
                 ForEach(items, id: \.self) { c in
                     Button {
                         onPick(c)
-                        dismiss()
+                        if keepOpen {
+                            settings.noteUsed(c)
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } else {
+                            dismiss()
+                        }
                     } label: {
                         ReactionGlyph(choice: c, size: 30)
                             .frame(width: 40, height: 40)
@@ -277,5 +285,88 @@ struct ReactionPickerHost: ViewModifier {
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)
         }
+    }
+}
+
+/// Emoji palette for composers: a button that opens the picker in palette mode
+/// (stays open); every tap appends the emoji to the text. Custom emoji are
+/// inserted as `:shortcode:` (the core adds the NIP-30 emoji tag when posting).
+struct EmojiPaletteButton: View {
+    @Binding var text: String
+    @State private var open = false
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
+
+    var body: some View {
+        Button { open = true } label: {
+            Image(systemName: "face.smiling").font(.system(size: 20)).foregroundStyle(.secondary)
+                .frame(width: 34, height: 38)
+        }
+        .accessibilityLabel("絵文字")
+        .sheet(isPresented: $open) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    // what has been entered so far, so the user sees the result while tapping
+                    HStack(spacing: 8) {
+                        InlineText(segments: Self.preview(text), fontSize: 17, foreground: .primary, linkColor: Theme.accent)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { deleteLast() } label: { Image(systemName: "delete.left").font(.system(size: 18)) }
+                            .disabled(text.isEmpty)
+                            .accessibilityLabel("1 文字消す")
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Color(.secondarySystemBackground))
+                    EmojiPicker(onPick: insert, keepOpen: true, title: "絵文字")
+                }
+            }
+            .environmentObject(model)
+            .environmentObject(settings)
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func insert(_ c: ReactionChoice) {
+        if c.isCustom {
+            // a custom emoji right after a word would be read as part of it: keep `:a::b:` apart is fine
+            text += c.content
+        } else {
+            text += c.label
+        }
+    }
+
+    /// delete the last emoji: a whole `:shortcode:` or one character (grapheme)
+    private func deleteLast() {
+        if text.hasSuffix(":"), let r = text.dropLast().lastIndex(of: ":") {
+            let code = text[text.index(after: r)..<text.index(before: text.endIndex)]
+            if !code.isEmpty, code.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) {
+                text.removeSubrange(r...)
+                return
+            }
+        }
+        if !text.isEmpty { text.removeLast() }
+    }
+
+    /// show `:shortcode:` of our custom emoji as images in the preview
+    static func preview(_ text: String) -> [Segment] {
+        let mine = AppModel.shared?.engine.myEmojis() ?? []
+        var out: [Segment] = []
+        var rest = Substring(text)
+        while let i = rest.firstIndex(of: ":") {
+            let after = rest[rest.index(after: i)...]
+            if let j = after.firstIndex(of: ":") {
+                let code = String(after[..<j])
+                if let e = mine.first(where: { $0.shortcode == code }) {
+                    if i > rest.startIndex { out.append(.text(text: String(rest[..<i]))) }
+                    out.append(.emoji(shortcode: code, url: e.url))
+                    rest = after[after.index(after: j)...]
+                    continue
+                }
+            }
+            out.append(.text(text: String(rest[...i])))
+            rest = rest[rest.index(after: i)...]
+        }
+        if !rest.isEmpty { out.append(.text(text: String(rest))) }
+        return out
     }
 }
