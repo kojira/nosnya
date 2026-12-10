@@ -180,6 +180,15 @@ pub struct RepostedNote {
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
+pub struct MentionCandidate {
+    pub pubkey: String,
+    pub npub: String,
+    pub name: String,
+    pub username: String,
+    pub picture: Option<String>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
 pub struct MutedPerson {
     pub pubkey: String,
     pub name: String,
@@ -408,6 +417,8 @@ pub struct Engine {
     labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
+    /// a weak handle to ourselves, for tasks started from `&self` methods
+    me: Mutex<std::sync::Weak<Engine>>,
     /// device-only mutes (never published): JSON file in the data directory
     local_mutes: Mutex<LocalMutes>,
     local_mutes_path: String,
@@ -546,6 +557,7 @@ impl Engine {
             labels_cache: Mutex::new(None),
             illegal_cache: Mutex::new(None),
             mute_cache: Mutex::new(None),
+            me: Mutex::new(std::sync::Weak::new()),
             mute_sent: Mutex::new(None),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -568,6 +580,7 @@ impl Engine {
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735])?;
             let weak = Arc::downgrade(&engine);
+            *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
                 loop {
@@ -1181,8 +1194,16 @@ impl Engine {
         tags.extend(self.imeta_tags(&content));
         if let Some(r) = reply_to.as_deref() {
             tags.push(Tag::parse(["e", r, relay_hint.as_str(), "reply"])?);
+            // the author of the message we answer gets it in their notifications
+            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
+                if self.my_pubkey().as_deref() != Some(n.pubkey.as_str()) {
+                    tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
+                }
+            }
         }
-
+        tags.extend(self.quote_tags(&content));
+        let mentions = mention_tags(&content, &tags);
+        tags.extend(mentions);
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
     }
 
@@ -1303,6 +1324,7 @@ impl Engine {
             }
         }
         tags.extend(self.quote_tags(&content));
+        tags.extend(mention_tags(&content, &tags));
         tags.extend(self.imeta_tags(&content));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
@@ -1797,6 +1819,63 @@ impl Engine {
         self.finish_plain(EventBuilder::new(Kind::Reporting, comment.trim()), tags, &signer)
     }
 
+    /// Candidates for `@name` completion: local profiles whose name / display
+    /// name starts with (or contains) `query`. People we follow and `context`
+    /// pubkeys (the conversation) come first. Instant: local data only.
+    pub fn mention_candidates(&self, query: String, context: Vec<String>, limit: u32) -> Vec<MentionCandidate> {
+        let q = query.trim().trim_start_matches('@').to_lowercase();
+        let me = self.my_pubkey();
+        let follows: std::collections::HashSet<String> = me.as_ref().map(|m| self.store.follows(m).into_iter().collect()).unwrap_or_default();
+        let mut pool: Vec<String> = context.clone();
+        pool.extend(follows.iter().cloned());
+        if !q.is_empty() {
+            pool.extend(self.store.search_profiles(&q, 40));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut out: Vec<(u32, MentionCandidate)> = vec![];
+        for pk in pool {
+            if pk.len() != 64 || Some(&pk) == me.as_ref() || !seen.insert(pk.clone()) {
+                continue;
+            }
+            let Some(info) = self.store.profile(&pk) else { continue };
+            if info.display_name.trim().is_empty() && info.name.trim().is_empty() {
+                continue;
+            }
+            let names = [info.display_name.to_lowercase(), info.name.to_lowercase()];
+            let hit = q.is_empty() || names.iter().any(|n| n.starts_with(&q)) || names.iter().any(|n| n.contains(&q));
+            if !hit {
+                continue;
+            }
+            let prefix = names.iter().any(|n| n.starts_with(&q));
+            let rank = if context.contains(&pk) { 0 } else if follows.contains(&pk) { 1 } else { 2 } * 2 + if prefix { 0 } else { 1 };
+            let display = if info.display_name.trim().is_empty() { info.name.clone() } else { info.display_name.clone() };
+            out.push((
+                rank,
+                MentionCandidate {
+                    npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
+                    pubkey: pk,
+                    name: display,
+                    username: info.name,
+                    picture: if info.picture.is_empty() { None } else { Some(info.picture) },
+                },
+            ));
+            if out.len() > 200 {
+                break;
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.name.len().cmp(&b.1.name.len())));
+        out.into_iter().take(limit as usize).map(|(_, c)| c).collect()
+    }
+
+    /// Reply to any event from a notification: a channel message (kind 42) is
+    /// answered in its channel (kind 42 reply), everything else with a kind 1 reply.
+    pub fn reply_to_event(&self, event_id: String, content: String) -> Result<Vec<String>, NosnyaError> {
+        if let Some(channel) = self.channel_of(event_id.clone()) {
+            return self.post_message(channel, content, Some(event_id));
+        }
+        self.post_note(content, Some(event_id))
+    }
+
     /// Repost (kind 6 / 16): content is always empty. The original note is
     /// referred to only by its `e` tag (with a relay hint) and `p` tag.
     ///
@@ -2285,6 +2364,33 @@ fn has_web_link(content: &str) -> bool {
     })
 }
 
+/// `p` tags for `nostr:npub…` / `nostr:nprofile…` mentions in content
+/// (skips pubkeys that already have a p tag).
+fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
+    let have: std::collections::HashSet<String> = existing
+        .iter()
+        .filter(|t| t.as_slice().first().map(String::as_str) == Some("p"))
+        .filter_map(|t| t.as_slice().get(1).cloned())
+        .collect();
+    let mut out = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for word in content.split(|c: char| c.is_whitespace() || "()[]<>「」、。,".contains(c)) {
+        let Some(b) = word.strip_prefix("nostr:") else { continue };
+        let b: String = b.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let pk = match Nip19::from_bech32(&b) {
+            Ok(Nip19::Pubkey(p)) => p.to_hex(),
+            Ok(Nip19::Profile(p)) => p.public_key.to_hex(),
+            _ => continue,
+        };
+        if !have.contains(&pk) && seen.insert(pk.clone()) {
+            if let Ok(t) = Tag::parse(["p", pk.as_str()]) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
 fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
     const TYPES: [&str; 7] = ["nudity", "malware", "profanity", "illegal", "spam", "impersonation", "other"];
     TYPES.iter().copied().find(|x| *x == t).ok_or_else(|| NosnyaError::Msg("通報の種類が正しくありません".into()))
@@ -2396,6 +2502,25 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// Profiles (kind 0) of everyone we follow that we do not have yet, so `@`
+    /// completion and names work without waiting for them to appear on screen.
+    /// One batched REQ (split into 300-author filters by the pool).
+    fn fetch_follow_profiles(&self) {
+        let Some(me) = self.my_pubkey() else { return };
+        let follows = self.store.follows(&me);
+        let want: Vec<String> = {
+            let mut asked = self.asked_profiles.lock().unwrap();
+            follows.into_iter().filter(|p| self.store.display_name(p).is_none() && asked.insert(p.clone())).collect()
+        };
+        if !want.is_empty() {
+            self.pool.request_once("followprof", &[serde_json::json!({"kinds": [0], "authors": want}).to_string()]);
+        }
+    }
+
+    fn weak_self(&self) -> std::sync::Weak<Engine> {
+        self.me.lock().unwrap().clone()
+    }
+
     /// created_at for a new version of our replaceable event `kind`: strictly
     /// newer than the stored one (relays keep the older event on a tie).
     fn next_replaceable_at(&self, kind: u32) -> Timestamp {
@@ -2685,6 +2810,7 @@ impl Engine {
             let pool = self.pool.clone();
             let checked = self.contacts_checked.clone();
             let f = serde_json::json!({"kinds": [3], "authors": [me.clone()], "limit": 1}).to_string();
+            let weak = self.weak_self();
             self.rt.spawn(async move {
                 // wait for relays to connect, then ask until one answers EOSE
                 for _ in 0..30 {
@@ -2693,6 +2819,9 @@ impl Engine {
                         let (_, _, eose) = pool.query_eose(&[f.clone()], Duration::from_secs(8)).await;
                         if eose > 0 {
                             checked.store(true, std::sync::atomic::Ordering::Release);
+                            if let Some(e) = weak.upgrade() {
+                                e.fetch_follow_profiles();
+                            }
                             return;
                         }
                     }

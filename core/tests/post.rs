@@ -1069,3 +1069,77 @@ fn many_follows_req_is_split() {
     assert!(rows.iter().any(|r| r.content == "フォローの最後の人の投稿"), "home timeline got the note");
     assert!(n <= 2, "reconnected {n} times");
 }
+
+/// @ completion candidates, p tags for nostr:npub mentions, replying from notifications.
+#[test]
+#[ignore]
+fn mentions_and_reply_from_notifications() {
+    let port = 12200 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let alice = Keys::generate();
+    let bob = Keys::generate();
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    };
+    send(&EventBuilder::new(Kind::Metadata, r#"{"name":"alice","display_name":"ありす"}"#).finalize(&alice).unwrap());
+    send(&EventBuilder::new(Kind::Metadata, r#"{"name":"albert"}"#).finalize(&bob).unwrap());
+    send(&EventBuilder::new(Kind::ContactList, "").tag(Tag::parse(["p", alice.public_key().to_hex().as_str()]).unwrap()).finalize(&me).unwrap());
+    // alice mentions me in a note, and replies to me in a channel
+    let ch = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"room"}"#).finalize(&alice).unwrap();
+    let note = EventBuilder::new(Kind::TextNote, "やあ").tag(Tag::parse(["p", me.public_key().to_hex().as_str()]).unwrap()).finalize(&alice).unwrap();
+    let msg = EventBuilder::new(Kind::ChannelMessage, "チャンネルから")
+        .tag(Tag::parse(["e", ch.id.to_hex().as_str(), "", "root"]).unwrap())
+        .tag(Tag::parse(["p", me.public_key().to_hex().as_str()]).unwrap())
+        .finalize(&alice)
+        .unwrap();
+    for ev in [&ch, &note, &msg] { send(ev); }
+    let dir = std::env::temp_dir().join(format!("nosnya-mention-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.open_feed("global".into());
+    e.open_feed("notifications".into());
+    // profiles are fetched when shown (the profile screen opens them)
+    e.open_profile(alice.public_key().to_hex());
+    e.open_profile(bob.public_key().to_hex());
+    for _ in 0..40 {
+        let a = e.profile(alice.public_key().to_hex()).username;
+        let b = e.profile(bob.public_key().to_hex()).username;
+        if !a.is_empty() && !b.is_empty() { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // completion: "al" finds both, the followed one first
+    let c = e.mention_candidates("al".into(), vec![], 10);
+    let names: Vec<String> = c.iter().map(|m| m.username.clone()).collect();
+    println!("{names:?}");
+    assert_eq!(names.first().map(String::as_str), Some("alice"), "{names:?}");
+    assert!(names.contains(&"albert".to_string()));
+    assert!(e.mention_candidates("ありす".into(), vec![], 10).iter().any(|m| m.username == "alice"));
+    assert!(e.mention_candidates("zzz".into(), vec![], 10).is_empty());
+    // a post with nostr:npub gets a p tag
+    let npub = nostr::nips::nip19::ToBech32::to_bech32(&bob.public_key()).unwrap();
+    e.post_note(format!("こんにちは nostr:{npub} さん"), None).unwrap();
+    // reply from the notifications: note -> kind 1, channel message -> kind 42 in that channel
+    e.reply_to_event(note.id.to_hex(), "返信です".into()).unwrap();
+    e.reply_to_event(msg.id.to_hex(), "チャンネルで返信".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let evs: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let has_tag = |v: &serde_json::Value, k: &str, val: &str| v["tags"].as_array().unwrap().iter().any(|t| t[0] == k && t[1] == val);
+    let m = evs.iter().find(|v| v["content"].as_str().unwrap().starts_with("こんにちは")).unwrap();
+    assert!(has_tag(m, "p", &bob.public_key().to_hex()), "mention p tag");
+    let r1 = evs.iter().find(|v| v["content"] == "返信です").unwrap();
+    assert_eq!(r1["kind"], 1);
+    assert!(has_tag(r1, "e", &note.id.to_hex()) && has_tag(r1, "p", &alice.public_key().to_hex()));
+    let r2 = evs.iter().find(|v| v["content"] == "チャンネルで返信").unwrap();
+    assert_eq!(r2["kind"], 42, "a channel message is answered in the channel");
+    assert!(has_tag(r2, "e", &ch.id.to_hex()) && has_tag(r2, "e", &msg.id.to_hex()));
+    assert!(has_tag(r2, "p", &alice.public_key().to_hex()), "the author is notified");
+}
