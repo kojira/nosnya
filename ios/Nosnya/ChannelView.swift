@@ -118,6 +118,7 @@ struct ChannelView: View {
             MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + messages.suffix(80).reversed().map(\.pubkey))
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
+                EmojiPaletteButton(text: $text)
                 TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "\(name) へメッセージ", text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))

@@ -120,6 +120,7 @@ struct FeedView: View {
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
+                EmojiPaletteButton(text: $text)
                 TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : (replyTo == nil ? "いまどうしてる？" : "返信を書く"), text: $text, axis: .vertical)
                     .focused($composerFocused)
                     .lineLimit(1...5)
@@ -846,6 +847,7 @@ struct ComposeSheet: View {
             Spacer(minLength: 0)
             HStack {
                 AttachButton(tray: tray)
+                EmojiPaletteButton(text: $text)
                 Spacer()
                 SigningBanner()
             }

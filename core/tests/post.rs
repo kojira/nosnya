@@ -1143,3 +1143,42 @@ fn mentions_and_reply_from_notifications() {
     assert!(has_tag(r2, "e", &ch.id.to_hex()) && has_tag(r2, "e", &msg.id.to_hex()));
     assert!(has_tag(r2, "p", &alice.public_key().to_hex()), "the author is notified");
 }
+
+/// Custom emoji typed as :shortcode: (palette) get NIP-30 emoji tags when posting.
+#[test]
+#[ignore]
+fn custom_emoji_tags_on_post() {
+    let port = 12300 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let list = EventBuilder::new(Kind::Custom(10030), "")
+        .tag(Tag::parse(["emoji", "nyan", "https://e.example/nyan.png"]).unwrap())
+        .tag(Tag::parse(["emoji", "kani", "https://e.example/kani.png"]).unwrap())
+        .finalize(&me)
+        .unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    { use std::io::Write; c.stdin.take().unwrap().write_all(list.as_json().as_bytes()).unwrap(); }
+    c.wait().unwrap();
+    let dir = std::env::temp_dir().join(format!("nosnya-emo-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    for _ in 0..20 {
+        if e.my_emojis().len() == 2 { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(e.my_emojis().len(), 2);
+    e.post_note(":nyan::nyan::kani: 🐯 :unknown:".into(), None).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let q = Command::new(nak()).args(["req", "-k", "1", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&q.stdout).lines().next().unwrap()).unwrap();
+    let emoji: Vec<(String, String)> = v["tags"].as_array().unwrap().iter().filter(|t| t[0] == "emoji").map(|t| (t[1].as_str().unwrap().to_string(), t[2].as_str().unwrap().to_string())).collect();
+    println!("{emoji:?}");
+    assert_eq!(emoji.len(), 2, "one tag per shortcode, none for unknown");
+    assert!(emoji.contains(&("nyan".into(), "https://e.example/nyan.png".into())));
+    assert!(emoji.contains(&("kani".into(), "https://e.example/kani.png".into())));
+}
