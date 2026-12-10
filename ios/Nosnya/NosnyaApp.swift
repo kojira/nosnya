@@ -100,10 +100,10 @@ struct RootView: View {
             if UserDefaults.standard.string(forKey: "quoteTest") != nil {
                 QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
             }
-            MyProfileTab(openSettings: { tab = 4 })
+            DrawTab()
+                .tabItem { Image(systemName: "paintbrush.pointed").accessibilityLabel("お絵描き") }.tag(4)
+            MyProfileTab()
                 .tabItem { Image(systemName: "person.crop.circle").accessibilityLabel("自分") }.tag(3)
-            MeView()
-                .tabItem { Image(systemName: "gearshape").accessibilityLabel("設定") }.tag(4)
         }
     }
 }
@@ -121,8 +121,8 @@ struct PlaceholderView: View {
 }
 
 /// "自分" tab: our own profile (with the edit button). Not logged in: points to settings.
+/// "自分" tab: our own profile; settings (⚙️) open from its top-left.
 struct MyProfileTab: View {
-    let openSettings: () -> Void
     @EnvironmentObject var model: AppModel
     @State private var path = NavigationPath()
 
@@ -132,19 +132,27 @@ struct MyProfileTab: View {
                 if let npub = model.npub {
                     ProfileView(pubkey: model.engine.myPubkey() ?? npub, hidesTabBar: false).id(npub)
                 } else {
-                    VStack(spacing: 14) {
-                        Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 52)).foregroundStyle(.secondary)
-                        Button { openSettings() } label: { Label("鍵を設定する", systemImage: "gearshape") }
-                            .buttonStyle(.borderedProminent).tint(Theme.accent)
-                    }
+                    // not logged in: the settings screen is where keys are set up
+                    MeView(embedded: true)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.npub != nil {
+                        NavigationLink(value: SettingsRoute()) { Image(systemName: "gearshape") }
+                            .accessibilityLabel("設定")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { SignalButton() }
+            }
+            .navigationDestination(for: SettingsRoute.self) { _ in MeView(embedded: true) }
             .profileNavigation(path: $path)
         }
     }
 }
+
+struct SettingsRoute: Hashable {}
 
 struct NotificationsTab: View {
     @State private var path = NavigationPath()

@@ -13,8 +13,14 @@ struct MeView: View {
     @State private var path = NavigationPath()
     @State private var editingProfile = false
 
+    /// pushed from the profile screen: no own NavigationStack
+    var embedded = false
+
     var body: some View {
-        NavigationStack(path: $path) {
+        if embedded { settingsList } else { NavigationStack(path: $path) { settingsList.profileNavigation(path: $path) } }
+    }
+
+    private var settingsList: some View {
             List {
                 if let npub = model.npub {
                     Section("アカウント") {
@@ -88,13 +94,12 @@ struct MeView: View {
                 }
             }
             .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
-            .profileNavigation(path: $path)
             .sheet(isPresented: $editingProfile) { ProfileEditView() }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
+            .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { SignalButton() } } }
             .navigationTitle("設定")
             .onAppear { MemLog.shared.mark("settings") }
             .navigationBarTitleDisplayMode(.inline)
-        }
+            .toolbar(embedded ? .hidden : .automatic, for: .tabBar)
     }
 }
 
