@@ -3438,6 +3438,23 @@ pub struct DrawingRow {
     pub collab: String,
     /// naddr for links
     pub naddr: String,
+    /// "31892:<pubkey>:<d>" of this drawing
+    pub address: String,
+    /// address of the first drawing of the family ("" when this is it)
+    pub root: String,
+    /// address of the drawing this one was added onto ("" when none)
+    pub parent: String,
+}
+
+/// One drawing in a family tree (collab), parents before children.
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct DrawNode {
+    pub row: DrawingRow,
+    pub depth: u32,
+    /// number of direct additions shown under this one
+    pub children: u32,
+    /// part of a branch hidden because its author is muted
+    pub hidden: bool,
 }
 
 /// What the composer sends when posting a drawing.
@@ -3458,24 +3475,30 @@ pub struct DrawPost {
     pub pixel: bool,
     /// uploaded thumbnail / timeline image URL (WebP), may be empty
     pub image_url: String,
+    /// when adding onto someone's drawing: its address ("31892:<pubkey>:<d>");
+    /// content then holds only the new layers
+    pub parent: String,
     /// also post a kind 1 note with the image and an naddr link
     pub timeline: bool,
 }
 
 impl Engine {
+    fn request_drawing(&self, address: &str) {
+        if let Some((pk, d)) = split_draw_address(address) {
+            let f = serde_json::json!({"kinds": [KIND_DRAWING, KIND_DRAW_COLLAB], "authors": [pk], "#d": [d]});
+            self.pool.request_once("drawing", &[f.to_string()]);
+        }
+    }
+
     fn drawing_row(&self, n: crate::store::FeedNote) -> Option<DrawingRow> {
         if !n.content.starts_with(crate::draw::PREFIX) || n.content.len() > crate::draw::MAX_CONTENT + 64 {
             return None;
         }
         let d = tag_value(&n.tags, "d").unwrap_or_default();
-        let collab = self
-            .store
-            .feed(&serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [n.pubkey], "#d": [d]}), 1, None)
-            .ok()
-            .and_then(|v| v.into_iter().last())
-            .and_then(|c| tag_value(&c.tags, "collab"))
-            .filter(|v| ["follows", "anyone", "none"].contains(&v.as_str()))
-            .unwrap_or_else(|| "none".into());
+        let (root, parent) = draw_links(&n.tags);
+        let address = format!("{KIND_DRAWING}:{}:{d}", n.pubkey);
+        // the family's setting (an addition follows its root)
+        let collab = self.collab_of(if root.is_empty() { &address } else { &root }).0;
         let naddr = PublicKey::parse(&n.pubkey)
             .ok()
             .and_then(|pk| {
@@ -3496,8 +3519,133 @@ impl Engine {
             content: n.content,
             collab,
             naddr,
+            address,
+            root,
+            parent,
         })
     }
+
+    /// Newest drawing at an address ("31892:<pubkey>:<d>"), unless deleted.
+    fn drawing_at(&self, address: &str) -> Option<DrawingRow> {
+        let (pk, d) = split_draw_address(address)?;
+        let f = serde_json::json!({"kinds": [KIND_DRAWING], "authors": [pk], "#d": [d]});
+        let n = self.store.feed(&f, 1, None).ok()?.into_iter().last()?;
+        if self.is_deleted(&n.id, &n.pubkey) {
+            return None;
+        }
+        self.drawing_row(n)
+    }
+
+    /// The family's collab setting (by the root's author): (value, created_at).
+    fn collab_of(&self, root: &str) -> (String, u64) {
+        let Some((pk, d)) = split_draw_address(root) else { return ("none".into(), 0) };
+        self.store
+            .feed(&serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [pk], "#d": [d]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .and_then(|c| tag_value(&c.tags, "collab").filter(|v| ["follows", "anyone", "none"].contains(&v.as_str())).map(|v| (v, c.created_at)))
+            .unwrap_or_else(|| ("none".into(), 0))
+    }
+
+    /// Settings over time for a family: [(from, value)], oldest first. The
+    /// 31893 event carries earlier settings as `["history", value, from]`.
+    fn collab_history(&self, root: &str) -> Vec<(u64, String)> {
+        let Some((pk, d)) = split_draw_address(root) else { return vec![] };
+        let Some(c) = self
+            .store
+            .feed(&serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [pk], "#d": [d]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+        else {
+            return vec![];
+        };
+        let ok = |v: &str| ["follows", "anyone", "none"].contains(&v);
+        let mut h: Vec<(u64, String)> = c
+            .tags
+            .iter()
+            .filter(|t| t.first().map(String::as_str) == Some("history") && t.len() >= 3 && ok(&t[1]))
+            .filter_map(|t| Some((t[2].parse::<u64>().ok()?, t[1].clone())))
+            .filter(|(at, _)| *at < c.created_at)
+            .collect();
+        if let Some(v) = tag_value(&c.tags, "collab").filter(|v| ok(v)) {
+            h.push((c.created_at, v));
+        }
+        h.sort_by_key(|x| x.0);
+        h.dedup_by_key(|x| x.0);
+        h
+    }
+
+    fn permits(&self, setting: &str, root_pk: &str, who: &str) -> bool {
+        root_pk == who
+            || match setting {
+                "anyone" => true,
+                "follows" => self.store.follows(root_pk).iter().any(|p| p == who),
+                _ => false,
+            }
+    }
+
+    /// Tags of a 31893 setting event: the new value plus the earlier settings
+    /// (kept so additions are judged by the setting of their time; at most 50).
+    fn collab_tags(&self, address: &str, d: &str, collab: &str) -> Vec<Tag> {
+        let mut t = vec![vec!["d".to_string(), d.to_string()], vec!["a".to_string(), address.to_string()], vec!["collab".to_string(), collab.to_string()]];
+        let hist = self.collab_history(address);
+        for (from, v) in hist.iter().rev().take(50).rev() {
+            t.push(vec!["history".to_string(), v.clone(), from.to_string()]);
+        }
+        t.into_iter().filter_map(|x| Tag::parse(x).ok()).collect()
+    }
+
+    /// Whether `who` may add onto drawings of the family rooted at `root` now.
+    fn may_add(&self, root: &str, who: &str) -> bool {
+        let Some((root_pk, _)) = split_draw_address(root) else { return false };
+        self.permits(&self.collab_of(root).0, &root_pk, who)
+    }
+
+    /// Spec 6-1: an addition is shown when the setting in force when it was
+    /// made allowed its author (so turning collab off later keeps what was
+    /// already drawn, and nothing that was never allowed gets in).
+    fn addition_allowed(&self, r: &DrawingRow) -> bool {
+        if r.parent.is_empty() || r.root.is_empty() {
+            return r.parent.is_empty();
+        }
+        let Some((root_pk, _)) = split_draw_address(&r.root) else { return false };
+        let history = self.collab_history(&r.root);
+        // the setting from the newest change at or before the addition; the first
+        // setting also covers additions stamped slightly earlier (clock skew)
+        let at = history.iter().rev().find(|(from, _)| *from <= r.created_at).or(history.first());
+        at.is_some_and(|(_, v)| self.permits(v, &root_pk, &r.pubkey))
+    }
+}
+
+/// ("root", "reply") addresses from a drawing's `a` tags
+fn draw_links(tags: &[Vec<String>]) -> (String, String) {
+    let mut root = String::new();
+    let mut parent = String::new();
+    for t in tags.iter().filter(|t| t.first().map(String::as_str) == Some("a") && t.len() >= 2) {
+        if split_draw_address(&t[1]).is_none() {
+            continue;
+        }
+        match t.get(3).map(String::as_str) {
+            Some("root") => root = t[1].clone(),
+            Some("reply") => parent = t[1].clone(),
+            _ => {}
+        }
+    }
+    // a direct addition to the root may name it only once
+    if parent.is_empty() && !root.is_empty() {
+        parent = root.clone();
+    }
+    (root, parent)
+}
+
+/// "31892:<64 hex>:<d>" -> (pubkey, d)
+fn split_draw_address(a: &str) -> Option<(String, String)> {
+    let mut it = a.splitn(3, ':');
+    let (k, pk, d) = (it.next()?, it.next()?, it.next()?);
+    if k != KIND_DRAWING.to_string() || pk.len() != 64 || !pk.bytes().all(|b| b.is_ascii_hexdigit()) || d.is_empty() {
+        return None;
+    }
+    Some((pk.to_lowercase(), d.to_string()))
 }
 
 #[uniffi::export]
@@ -3521,7 +3669,7 @@ impl Engine {
         let alt = if p.pixel { "のすにゃのお絵描き（ドット絵）" } else { "のすにゃのお絵描き" };
         let mut tags: Vec<Vec<String>> = vec![
             vec!["d".into(), d.clone()],
-            vec!["alt".into(), alt.into()],
+            vec!["alt".into(), if p.parent.trim().is_empty() { alt.into() } else { "のすにゃのお絵描き（描き足し）".into() }],
             vec!["size".into(), p.width.to_string(), p.height.to_string()],
             vec!["layers".into(), p.layers.to_string()],
         ];
@@ -3540,21 +3688,35 @@ impl Engine {
         if !p.image_url.is_empty() {
             tags.push(vec!["image".into(), p.image_url.clone()]);
         }
+        let parent = p.parent.trim().to_string();
+        if !parent.is_empty() {
+            let prow = self.drawing_at(&parent).ok_or_else(|| NosnyaError::Msg("元の絵が見つかりません".into()))?;
+            let root = if prow.root.is_empty() { parent.clone() } else { prow.root.clone() };
+            if !self.may_add(&root, &me) {
+                return Err(NosnyaError::Msg("この絵には描き足せません（作者の設定）".into()));
+            }
+            let (root_pk, _) = split_draw_address(&root).unwrap_or_default();
+            let relay = self.hint_relay(&prow.id);
+            tags.push(vec!["a".into(), root.clone(), relay.clone(), "root".into()]);
+            if root != parent {
+                tags.push(vec!["a".into(), parent.clone(), relay, "reply".into()]);
+            }
+            tags.push(vec!["p".into(), root_pk.clone()]);
+            if prow.pubkey != root_pk {
+                tags.push(vec!["p".into(), prow.pubkey.clone()]);
+            }
+        }
         let tags: Vec<Tag> = tags.into_iter().filter_map(|t| Tag::parse(t).ok()).collect();
         let at = self.next_replaceable_at(KIND_DRAWING as u32);
         let mut builder_tags = tags.clone();
         builder_tags.extend(self.imeta_tags(&p.image_url));
         self.finish(EventBuilder::new(Kind::Custom(KIND_DRAWING), p.content.clone()).custom_created_at(at), builder_tags, &signer)?;
-        let ctags: Vec<Tag> = [
-            vec!["d".to_string(), d.clone()],
-            vec!["a".to_string(), format!("{KIND_DRAWING}:{me}:{d}")],
-            vec!["collab".to_string(), collab],
-        ]
-        .into_iter()
-        .filter_map(|t| Tag::parse(t).ok())
-        .collect();
-        let cat = self.next_replaceable_at(KIND_DRAW_COLLAB as u32);
-        self.finish_plain(EventBuilder::new(Kind::Custom(KIND_DRAW_COLLAB), "").custom_created_at(cat), ctags, &signer)?;
+        let address = format!("{KIND_DRAWING}:{me}:{d}");
+        let ctags = self.collab_tags(&address, &d, &collab);
+        if parent.is_empty() {
+            let cat = self.next_replaceable_at(KIND_DRAW_COLLAB as u32);
+            self.finish_plain(EventBuilder::new(Kind::Custom(KIND_DRAW_COLLAB), "").custom_created_at(cat), ctags, &signer)?;
+        }
 
         let pk = PublicKey::parse(&me).map_err(|e| NosnyaError::Msg(e.to_string()))?;
         let relays: Vec<RelayUrl> = self.pool.urls().into_iter().filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
@@ -3596,19 +3758,25 @@ impl Engine {
             .filter(|n| !mutes.hides(&n.pubkey, ""))
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
             .filter_map(|n| self.drawing_row(n))
+            .filter(|r| self.addition_allowed(r))
             .filter(|r| match section.as_str() {
-                "collab" => match r.collab.as_str() {
-                    "anyone" => true,
-                    // "follows": the author follows me
-                    "follows" => me.as_ref().is_some_and(|m| *m == r.pubkey || self.store.follows(&r.pubkey).iter().any(|p| p == m)),
-                    _ => false,
-                },
+                "collab" => {
+                    let root = if r.root.is_empty() { r.address.clone() } else { r.root.clone() };
+                    me.as_ref().is_some_and(|m| *m != r.pubkey && self.may_add(&root, m))
+                }
                 _ => true,
             })
             .collect();
         rows.truncate(limit as usize);
         self.fetch_profiles(rows.iter().map(|r| r.pubkey.as_str()));
         rows
+    }
+
+    /// Change token for one family (additions arriving, settings changing).
+    pub fn drawing_family_version(&self, address: String) -> String {
+        let root = self.drawing_at(&address).map(|r| if r.root.is_empty() { r.address } else { r.root }).unwrap_or(address);
+        let n = self.store.feed(&serde_json::json!({"kinds": [KIND_DRAWING], "#a": [root]}), 2000, None).map(|v| v.len()).unwrap_or(0);
+        format!("{n}:{}:{}", self.drawings_version(), self.cat_gen.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Subscribe drawings and their collab settings on the relays.
@@ -3640,11 +3808,150 @@ impl Engine {
             if self.is_deleted(&n.id, &n.pubkey) {
                 return None;
             }
-            return self.drawing_row(n);
+            return self.drawing_row(n).filter(|r| self.addition_allowed(r));
         }
         let c = serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [pubkey], "#d": [identifier]});
         self.pool.request_once("drawing", &[f.to_string(), c.to_string()]);
         None
+    }
+
+    /// Change who may add onto my drawing (root drawings only). Additions made
+    /// while it was allowed stay visible.
+    pub fn set_drawing_collab(&self, identifier: String, collab: String) -> Result<(), NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        if !["follows", "anyone", "none"].contains(&collab.as_str()) {
+            return Err(NosnyaError::Msg("設定が正しくありません".into()));
+        }
+        let address = format!("{KIND_DRAWING}:{me}:{identifier}");
+        let r = self.drawing_at(&address).ok_or_else(|| NosnyaError::Msg("絵が見つかりません".into()))?;
+        if !r.parent.is_empty() {
+            return Err(NosnyaError::Msg("描き足しの許可は、最初に描いた人が決めます".into()));
+        }
+        let tags = self.collab_tags(&address, &identifier, &collab);
+        let at = self.next_replaceable_at(KIND_DRAW_COLLAB as u32);
+        self.finish_plain(EventBuilder::new(Kind::Custom(KIND_DRAW_COLLAB), "").custom_created_at(at), tags, &signer)?;
+        Ok(())
+    }
+
+    /// Display name for a pubkey known only by its first hex characters
+    /// (layer authors); looks among the profiles we have.
+    pub fn name_by_prefix(&self, prefix: String) -> Option<String> {
+        if prefix.len() < 8 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let me = self.my_pubkey().unwrap_or_default();
+        // people who drew something we have (collab layers), then follows and me
+        let drawers = self.store.feed(&serde_json::json!({"kinds": [KIND_DRAWING]}), 600, None).unwrap_or_default().into_iter().map(|n| n.pubkey);
+        let mut cands = drawers.chain(self.store.follows(&me)).chain(std::iter::once(me));
+        cands.find(|p| p.starts_with(&prefix)).map(|p| self.name_of(&p))
+    }
+
+    /// Whether I may add onto the drawing at `address` (collab setting of its family).
+    pub fn can_add_to_drawing(&self, address: String) -> bool {
+        let (Some(me), Some(r)) = (self.my_pubkey(), self.drawing_at(&address)) else { return false };
+        let root = if r.root.is_empty() { r.address.clone() } else { r.root.clone() };
+        self.may_add(&root, &me)
+    }
+
+    /// Chain from the first drawing to `address` (oldest first, at most 32).
+    /// Missing (deleted) drawings on the way are left out.
+    pub fn drawing_path(&self, address: String) -> Vec<DrawingRow> {
+        let mut out = vec![];
+        let mut cur = address;
+        let mut seen = std::collections::HashSet::new();
+        while out.len() < 32 && seen.insert(cur.clone()) {
+            let Some(r) = self.drawing_at(&cur) else {
+                self.request_drawing(&cur);
+                break;
+            };
+            let next = r.parent.clone();
+            out.push(r);
+            if next.is_empty() {
+                break;
+            }
+            cur = next;
+        }
+        out.reverse();
+        out
+    }
+
+    /// The drawing at `address` with every drawing below it merged in:
+    /// canvas and background of the first, layers bottom to top.
+    pub fn drawing_merged(&self, address: String) -> Option<crate::draw::Drawing> {
+        let path = self.drawing_path(address);
+        let mut merged: Option<crate::draw::Drawing> = None;
+        for r in &path {
+            let Some(d) = crate::draw::decode_content(&r.content) else { continue };
+            let author: String = r.pubkey.chars().take(8).collect();
+            let layers = d.layers.into_iter().map(|mut l| {
+                if l.author.is_empty() {
+                    l.author = author.clone();
+                }
+                l
+            });
+            match merged.as_mut() {
+                None => {
+                    merged = Some(crate::draw::Drawing { layers: layers.collect(), ..d });
+                }
+                Some(m) => m.layers.extend(layers),
+            }
+        }
+        merged
+    }
+
+    /// The whole family of the drawing at `address`, as a tree in depth-first
+    /// order (root first). Additions not allowed by the root's setting are left
+    /// out; branches by muted people are marked hidden.
+    pub fn drawing_family(&self, address: String) -> Vec<DrawNode> {
+        let Some(r) = self.drawing_at(&address) else { return vec![] };
+        let root = if r.root.is_empty() { r.address.clone() } else { r.root.clone() };
+        let Some(root_row) = self.drawing_at(&root) else { return vec![] };
+        let mutes = self.mutes();
+        let mut kids: HashMap<String, Vec<DrawingRow>> = HashMap::new();
+        for n in self.store.feed(&serde_json::json!({"kinds": [KIND_DRAWING], "#a": [root]}), 2000, None).unwrap_or_default() {
+            if self.is_deleted(&n.id, &n.pubkey) {
+                continue;
+            }
+            let Some(row) = self.drawing_row(n) else { continue };
+            if row.root != root || !self.addition_allowed(&row) {
+                continue;
+            }
+            kids.entry(row.parent.clone()).or_default().push(row);
+        }
+        for v in kids.values_mut() {
+            v.sort_by_key(|r| r.created_at);
+        }
+        let mut out = vec![];
+        let mut stack = vec![(root_row, 0u32, false)];
+        while let Some((row, depth, hidden_above)) = stack.pop() {
+            if out.len() >= 500 || depth > 32 {
+                continue;
+            }
+            let hidden = hidden_above || mutes.hides(&row.pubkey, "");
+            let children = kids.get(&row.address).cloned().unwrap_or_default();
+            for c in children.iter().rev() {
+                stack.push((c.clone(), depth + 1, hidden));
+            }
+            out.push(DrawNode { children: children.len() as u32, depth, hidden, row });
+        }
+        self.fetch_profiles(out.iter().map(|n| n.row.pubkey.as_str()));
+        out
+    }
+
+    /// Ask relays for a drawing family: the root, its collab setting and every addition.
+    pub fn open_drawing_family(&self, address: String) {
+        let root = self.drawing_at(&address).map(|r| if r.root.is_empty() { r.address } else { r.root }).unwrap_or(address.clone());
+        let mut fs = vec![serde_json::json!({"kinds": [KIND_DRAWING], "#a": [root], "limit": 500}).to_string()];
+        if let Some((pk, d)) = split_draw_address(&root) {
+            fs.push(serde_json::json!({"kinds": [KIND_DRAWING, KIND_DRAW_COLLAB], "authors": [pk], "#d": [d]}).to_string());
+            // the root author's follow list decides "follows"
+            fs.push(serde_json::json!({"kinds": [3], "authors": [pk], "limit": 1}).to_string());
+        }
+        self.pool.request_once("draw-family", &fs);
+        for a in [address, root] {
+            self.request_drawing(&a);
+        }
     }
 
     /// Delete my drawing (NIP-09 with the address and the event id).

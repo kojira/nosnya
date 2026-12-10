@@ -388,7 +388,10 @@ pub fn merge_filters(filters: &[String]) -> Vec<String> {
         let list_key = ["ids", "authors", "#e", "#p", "#a", "#q"].into_iter().find(|k| obj.get(*k).is_some_and(|v| v.is_array()));
         match list_key {
             // one list field and no `limit` (a limit applies to the whole filter, so do not join)
-            Some(k) if !obj.contains_key("limit") && ["ids", "authors", "#e", "#p", "#a", "#q"].iter().filter(|x| obj.contains_key(**x)).count() == 1 => {
+            // any other tag filter (#d, #t, …) makes it a different query: keep it whole
+            Some(k) if !obj.contains_key("limit")
+                && ["ids", "authors", "#e", "#p", "#a", "#q"].iter().filter(|x| obj.contains_key(**x)).count() == 1
+                && !obj.keys().any(|x| x.starts_with('#') && !["#e", "#p", "#a", "#q"].contains(&x.as_str())) => {
                 let mut rest = obj.clone();
                 let list = rest.remove(k).and_then(|v| v.as_array().cloned()).unwrap_or_default();
                 let key = Value::Object(rest.clone()).to_string();
@@ -756,5 +759,18 @@ mod dns_tests {
         assert!(is_dns_error("failed to lookup address information: Name or service not known"));
         assert!(!is_dns_error("HTTP error: 200 OK"));
         assert!(!is_dns_error("Connection refused (os error 61)"));
+    }
+}
+
+#[cfg(test)]
+mod merge_d_tests {
+    use super::*;
+    #[test]
+    fn d_tag_filters_stay_apart() {
+        let a = r##"{"kinds":[31892,31893],"authors":["aa"],"#d":["x"]}"##.to_string();
+        let b = r##"{"kinds":[31892,31893],"authors":["bb"],"#d":["y"]}"##.to_string();
+        let m = merge_filters(&[a.clone(), b.clone()]);
+        println!("{m:?}");
+        assert_eq!(m.len(), 2);
     }
 }

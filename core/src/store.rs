@@ -47,6 +47,20 @@ pub struct ChannelInfo {
     pub picture: String,
 }
 
+/// nostrdb drops events whose JSON has `\uXXXX` escapes (it checks the id on
+/// the text as written), but relays written in Go escape `&`, `<`, `>` and
+/// others that way. Re-serialize such messages the NIP-01 way (serde writes
+/// those characters as they are), so the id matches again.
+pub fn normalize_escapes(json: &str) -> std::borrow::Cow<'_, str> {
+    if !json.contains("\\u") {
+        return std::borrow::Cow::Borrowed(json);
+    }
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(v) => std::borrow::Cow::Owned(v.to_string()),
+        Err(_) => std::borrow::Cow::Borrowed(json),
+    }
+}
+
 impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
@@ -56,13 +70,14 @@ impl Store {
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
     pub fn ingest_relay_message(&self, json: &str) -> Result<(), StoreError> {
-        Ok(self.ndb.process_event(json)?)
+        Ok(self.ndb.process_event(&normalize_escapes(json))?)
     }
 
     /// Ingest a relay message and record which relay it came from (nostrdb keeps
     /// every relay an event was seen on, also for duplicates).
     pub fn ingest_from(&self, json: &str, relay: &str) -> Result<(), StoreError> {
-        Ok(self.ndb.process_event_with(json, nostrdb::IngestMetadata::new().client(false).relay(relay))?)
+        let json = normalize_escapes(json);
+        Ok(self.ndb.process_event_with(&json, nostrdb::IngestMetadata::new().client(false).relay(relay))?)
     }
 
     /// Relays this event was received from, in the order first seen.
@@ -605,6 +620,28 @@ impl From<&Note<'_>> for OwnedNote {
             content: n.content().to_string(),
             tags,
         }
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    #[test]
+    fn go_style_escapes_are_normalized() {
+        use nostr::prelude::*;
+        let dir = std::env::temp_dir().join(format!("nosnya-esc-{}", std::process::id()));
+        let s = super::Store::open(dir.to_str().unwrap(), 1 << 28).unwrap();
+        let k = Keys::generate();
+        let ev = EventBuilder::new(Kind::TextNote, "https://example.com/?a=1&b=<2>").finalize(&k).unwrap().as_json();
+        let go = ev.replace('&', "\\u0026").replace('<', "\\u003c").replace('>', "\\u003e");
+        assert!(go.contains("\\u0026"));
+        s.ingest_from(&format!("[\"EVENT\",\"x\",{go}]"), "ws://x/").unwrap();
+        for _ in 0..20 {
+            if !s.feed(&serde_json::json!({"kinds": [1]}), 10, None).unwrap().is_empty() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let got = s.feed(&serde_json::json!({"kinds": [1]}), 10, None).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].content, "https://example.com/?a=1&b=<2>");
     }
 }
 
