@@ -47,6 +47,7 @@ final class AppModel: ObservableObject {
             engine.setFallbackRelays(urls: r.split(separator: ",").map(String.init))
             engine.configureCluster(enabled: false)
         }
+        MemLog.shared.start()
         engine.setObserver(observer: ChangeRelay { [weak self] in
             Task { @MainActor in self?.tick &+= 1 }
         })

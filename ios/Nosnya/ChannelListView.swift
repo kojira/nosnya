@@ -90,7 +90,7 @@ struct ChannelListView: View {
                 }
             }
         }
-        .onAppear { reload(force: true) }
+        .onAppear { MemLog.shared.mark("chat-list"); reload(force: true) }
         .onChange(of: model.tick) { _, _ in reload(force: false) }
         .onChange(of: model.npub) { _, _ in reload(force: true) }
         .onChange(of: mode) { _, _ in reload(force: true) }

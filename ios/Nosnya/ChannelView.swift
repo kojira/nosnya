@@ -91,6 +91,7 @@ struct ChannelView: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
+            MemLog.shared.mark("channel:\(name)")
             refreshMeta()
             model.engine.openChannel(channelId: channelId)
             reload()
