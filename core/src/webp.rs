@@ -81,3 +81,150 @@ mod tests {
         assert!(encode_rgba(&px, 0, 1, 80.0, &[]).is_err());
     }
 }
+
+// ---------- animated WebP (drawing timeline posts) ----------
+
+/// Builds an animated WebP one frame at a time (Swift renders each frame and
+/// hands it over, so only one bitmap is alive at once).
+#[derive(uniffi::Object)]
+pub struct AnimWebp {
+    inner: std::sync::Mutex<AnimInner>,
+}
+
+struct AnimInner {
+    enc: *mut w::WebPAnimEncoder,
+    width: u32,
+    height: u32,
+    quality: f32,
+    last_ms: i32,
+    frames: u32,
+}
+
+// the encoder pointer is only touched under the mutex
+unsafe impl Send for AnimInner {}
+
+impl Drop for AnimInner {
+    fn drop(&mut self) {
+        if !self.enc.is_null() {
+            unsafe { w::WebPAnimEncoderDelete(self.enc) };
+            self.enc = std::ptr::null_mut();
+        }
+    }
+}
+
+fn config(quality: f32) -> Option<w::WebPConfig> {
+    let mut c = std::mem::MaybeUninit::<w::WebPConfig>::uninit();
+    let ok = unsafe { w::WebPConfigInitInternal(c.as_mut_ptr(), w::WebPPreset::WEBP_PRESET_DRAWING, quality.clamp(0.0, 100.0), w::WEBP_ENCODER_ABI_VERSION as i32) };
+    if ok == 0 {
+        return None;
+    }
+    let mut c = unsafe { c.assume_init() };
+    c.method = 4;
+    Some(c)
+}
+
+#[uniffi::export]
+impl AnimWebp {
+    /// `quality` 0..100 (lossy). Loops forever.
+    #[uniffi::constructor]
+    pub fn new(width: u32, height: u32, quality: f32) -> Result<std::sync::Arc<Self>, crate::engine::NosnyaError> {
+        if width == 0 || height == 0 || width > 2048 || height > 2048 {
+            return Err(crate::engine::NosnyaError::Msg("bad size".into()));
+        }
+        let mut o = std::mem::MaybeUninit::<w::WebPAnimEncoderOptions>::uninit();
+        if unsafe { w::WebPAnimEncoderOptionsInitInternal(o.as_mut_ptr(), w::WEBP_MUX_ABI_VERSION as i32) } == 0 {
+            return Err(crate::engine::NosnyaError::Msg("WebP init failed".into()));
+        }
+        let mut o = unsafe { o.assume_init() };
+        o.anim_params.loop_count = 0;
+        o.anim_params.bgcolor = 0xffff_ffff;
+        // keyframes now and then so viewers can seek; mixed lossy/lossless per frame
+        o.kmin = 9;
+        o.kmax = 17;
+        o.allow_mixed = 1;
+        let enc = unsafe { w::WebPAnimEncoderNewInternal(width as i32, height as i32, &o, w::WEBP_MUX_ABI_VERSION as i32) };
+        if enc.is_null() {
+            return Err(crate::engine::NosnyaError::Msg("WebP encoder failed".into()));
+        }
+        Ok(std::sync::Arc::new(AnimWebp { inner: std::sync::Mutex::new(AnimInner { enc, width, height, quality, last_ms: -1, frames: 0 }) }))
+    }
+
+    /// Add a frame shown from `timestamp_ms` (increasing). RGBA, straight alpha.
+    pub fn add_frame(&self, rgba: Vec<u8>, timestamp_ms: i32) -> Result<(), crate::engine::NosnyaError> {
+        let mut g = self.inner.lock().unwrap();
+        if g.enc.is_null() {
+            return Err(crate::engine::NosnyaError::Msg("already finished".into()));
+        }
+        if rgba.len() < (g.width * g.height * 4) as usize || timestamp_ms <= g.last_ms {
+            return Err(crate::engine::NosnyaError::Msg("bad frame".into()));
+        }
+        let c = config(g.quality).ok_or_else(|| crate::engine::NosnyaError::Msg("WebP config failed".into()))?;
+        let mut pic = std::mem::MaybeUninit::<w::WebPPicture>::uninit();
+        if unsafe { w::WebPPictureInitInternal(pic.as_mut_ptr(), w::WEBP_ENCODER_ABI_VERSION as i32) } == 0 {
+            return Err(crate::engine::NosnyaError::Msg("WebP picture failed".into()));
+        }
+        let mut pic = unsafe { pic.assume_init() };
+        pic.width = g.width as i32;
+        pic.height = g.height as i32;
+        pic.use_argb = 1;
+        let ok = unsafe { w::WebPPictureImportRGBA(&mut pic, rgba.as_ptr(), (g.width * 4) as i32) } != 0
+            && unsafe { w::WebPAnimEncoderAdd(g.enc, &mut pic, timestamp_ms, &c) } != 0;
+        unsafe { w::WebPPictureFree(&mut pic) };
+        if !ok {
+            return Err(crate::engine::NosnyaError::Msg("WebP frame failed".into()));
+        }
+        g.last_ms = timestamp_ms;
+        g.frames += 1;
+        Ok(())
+    }
+
+    /// Finish; `end_ms` is when the last frame stops showing. Returns the file.
+    pub fn finish(&self, end_ms: i32) -> Result<Vec<u8>, crate::engine::NosnyaError> {
+        let mut g = self.inner.lock().unwrap();
+        if g.enc.is_null() || g.frames == 0 || end_ms <= g.last_ms {
+            return Err(crate::engine::NosnyaError::Msg("no frames".into()));
+        }
+        let ok = unsafe { w::WebPAnimEncoderAdd(g.enc, std::ptr::null_mut(), end_ms, std::ptr::null()) } != 0;
+        let mut data = w::WebPData::default();
+        let ok = ok && unsafe { w::WebPAnimEncoderAssemble(g.enc, &mut data) } != 0;
+        let out = if ok && !data.bytes.is_null() { unsafe { std::slice::from_raw_parts(data.bytes, data.size) }.to_vec() } else { vec![] };
+        unsafe { w::WebPDataClear(&mut data) };
+        unsafe { w::WebPAnimEncoderDelete(g.enc) };
+        g.enc = std::ptr::null_mut();
+        if out.is_empty() {
+            return Err(crate::engine::NosnyaError::Msg("WebP assemble failed".into()));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod anim_tests {
+    use super::*;
+
+    #[test]
+    fn animated_webp_has_frames() {
+        let (w_, h_) = (64u32, 48u32);
+        let a = AnimWebp::new(w_, h_, 80.0).unwrap();
+        for f in 0..5 {
+            let mut px = vec![255u8; (w_ * h_ * 4) as usize];
+            for y in 0..h_ {
+                for x in 0..(f * 12).min(w_) {
+                    let i = ((y * w_ + x) * 4) as usize;
+                    px[i] = 200;
+                    px[i + 1] = 30;
+                    px[i + 2] = 60;
+                }
+            }
+            a.add_frame(px, f as i32 * 100).unwrap();
+        }
+        let out = a.finish(2500).unwrap();
+        assert_eq!(&out[..4], b"RIFF");
+        assert_eq!(&out[8..12], b"WEBP");
+        assert!(out.windows(4).any(|w| w == b"ANIM"));
+        assert!(out.windows(4).filter(|w| *w == b"ANMF").count() >= 2);
+        // finished: no more frames
+        assert!(a.add_frame(vec![0; (w_ * h_ * 4) as usize], 3000).is_err());
+        std::fs::write(std::env::temp_dir().join("nosnya-anim-test.webp"), &out).unwrap();
+    }
+}
