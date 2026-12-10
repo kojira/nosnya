@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/xcode-env.sh
-xcodebuild -version | head -1
+xcodebuild -version 2>/dev/null | sed -n 1p || true
 echo "== cargo test"
 (cd core && cargo test --quiet 2>&1 | tail -3)
 echo "== xcframework (debug)"

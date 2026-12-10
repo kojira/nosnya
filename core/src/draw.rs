@@ -1,19 +1,45 @@
-//! Drawings (spec: docs/spec/drawing.html).
+//! Drawings (spec: docs/spec/drawing.html, format section).
 //!
-//! A drawing is a stack of layers. Vector layers hold strokes in the order
-//! they were drawn; pixel layers hold a grid of palette indices plus the
-//! order cells were painted. Both are written as a compact SVG (stroke order
-//! kept, for the drawing animation), then deflated and base64-encoded with
-//! the `nd1:` prefix. The result must fit in `MAX_CONTENT` bytes; if it does
-//! not, the drawing is squeezed in stages that keep its look.
+//! The posted form is a stroke-specific binary ("ND" format, version 1),
+//! compressed with brotli and written as Z85 text with the prefix `nd:`.
+//! The design was chosen by measuring 214 real hand drawings (NostrDraw
+//! events, 920k points) and 32 real pixel drawings: at a fidelity of 0.25
+//! units on an 800-unit canvas (under 0.5 px on screen) it is 3.5x smaller
+//! than NostrDraw's compressed SVG at the median.
+//!
+//! ## Layout (all integers are LEB128 varints; signed ones zigzag)
+//! ```text
+//! "ND" u8 version(=1)
+//! section*            each: u8 tag, varint length, payload — unknown tags are skipped,
+//!                     so later versions can add sections without breaking readers
+//! ```
+//! Sections (in this order):
+//! - `0x01` canvas: width, height, background (u8 flag + rgb), quantum (q in 1/100 units)
+//! - `0x02` styles: count, then rgb(3) + width*2 + alpha(u8) per style
+//! - `0x03` layers: count, then per layer: flags(u8: 1 visible, 2 pixel), alpha(u8),
+//!          name (len + utf-8, ≤ 64), author (4 bytes, first 8 hex of the pubkey)
+//! - `0x04` stroke table: per vector layer in order: stroke count; then all style
+//!          indices, then all point counts (two columns compress better than pairs)
+//! - `0x05` stroke X stream, `0x06` stroke Y stream: per stroke, first point as a
+//!          delta from the previous stroke's last point, second as a delta, then
+//!          the error against linear prediction (p + (p − prev)); quantized to q
+//! - `0x07` pixel layers: per pixel layer: grid size, palette (count + rgb), then the
+//!          paint log: count, per entry zigzag(cell − previous cell) << 1 | colour
+//!          changed, plus the palette index when it changed. Replaying the log gives
+//!          both the final grid and the paint order (for the animation).
+//!
+//! Strokes are first snapped to the q grid, then simplified (Ramer–Douglas–
+//! Peucker) on the snapped points with tolerance `eps`, so the error budget is
+//! not spent twice. Defaults: q = 0.3, eps = 0.05 → max error ≤ 0.25.
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 
-/// hard limit for the event content (compressed SVG, base64 with prefix)
+/// hard limit for the event content (text)
 pub const MAX_CONTENT: usize = 100 * 1024;
-pub const PREFIX: &str = "nd1:";
+pub const PREFIX: &str = "nd:";
 pub const MAX_LAYERS: usize = 8;
+const VERSION: u8 = 1;
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct Point {
@@ -65,35 +91,59 @@ pub struct Drawing {
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct Encoded {
-    /// event content: "nd1:" + base64(deflate(svg))
+    /// event content: "nd:" + Z85(brotli(binary))
     pub content: String,
-    pub svg_bytes: u32,
+    /// size of the uncompressed binary
+    pub raw_bytes: u32,
     /// how much squeezing was needed (0 = none)
     pub squeeze_level: u32,
 }
 
+/// quantization and simplification, raised step by step only when a drawing
+/// does not fit MAX_CONTENT
+#[derive(Clone, Copy)]
+struct Opts {
+    /// quantum in drawing units
+    q: f32,
+    /// simplification tolerance in drawing units (after snapping)
+    eps: f32,
+    drop_tiny: bool,
+}
+
+const LEVELS: [Opts; 5] = [
+    Opts { q: 0.3, eps: 0.05, drop_tiny: false },
+    Opts { q: 0.5, eps: 0.25, drop_tiny: false },
+    Opts { q: 1.0, eps: 0.5, drop_tiny: true },
+    Opts { q: 1.0, eps: 1.0, drop_tiny: true },
+    Opts { q: 2.0, eps: 1.5, drop_tiny: true },
+];
+
 // ---------- simplification ----------
 
-/// Ramer–Douglas–Peucker: keep points that deviate more than `eps`.
-pub fn simplify(points: &[Point], eps: f32) -> Vec<Point> {
-    if points.len() < 3 || eps <= 0.0 {
-        return points.to_vec();
+fn seg_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-12 {
+        return ((p.0 - a.0).powi(2) + (p.1 - a.1).powi(2)).sqrt();
     }
-    let mut keep = vec![false; points.len()];
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0);
+    ((p.0 - (a.0 + t * dx)).powi(2) + (p.1 - (a.1 + t * dy)).powi(2)).sqrt()
+}
+
+/// Ramer–Douglas–Peucker on integer grid points; tolerance in grid units.
+fn rdp(pts: &[(i32, i32)], eps: f32) -> Vec<(i32, i32)> {
+    if pts.len() < 3 || eps <= 0.0 {
+        return pts.to_vec();
+    }
+    let f = |p: &(i32, i32)| (p.0 as f32, p.1 as f32);
+    let mut keep = vec![false; pts.len()];
     keep[0] = true;
-    keep[points.len() - 1] = true;
-    let mut stack = vec![(0usize, points.len() - 1)];
+    keep[pts.len() - 1] = true;
+    let mut stack = vec![(0usize, pts.len() - 1)];
     while let Some((a, b)) = stack.pop() {
-        let (pa, pb) = (&points[a], &points[b]);
-        let (dx, dy) = (pb.x - pa.x, pb.y - pa.y);
-        let len = (dx * dx + dy * dy).sqrt();
         let mut best = (0.0f32, 0usize);
-        for (i, p) in points.iter().enumerate().take(b).skip(a + 1) {
-            let d = if len < 1e-6 {
-                ((p.x - pa.x).powi(2) + (p.y - pa.y).powi(2)).sqrt()
-            } else {
-                ((p.x - pa.x) * dy - (p.y - pa.y) * dx).abs() / len
-            };
+        for i in a + 1..b {
+            let d = seg_dist(f(&pts[i]), f(&pts[a]), f(&pts[b]));
             if d > best.0 {
                 best = (d, i);
             }
@@ -104,593 +154,32 @@ pub fn simplify(points: &[Point], eps: f32) -> Vec<Point> {
             stack.push((best.1, b));
         }
     }
-    points.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p.clone()).collect()
+    pts.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
 }
 
-// ---------- number formatting ----------
-
-/// shortest text for a coordinate rounded to `decimals` (0 or 1): "12", "-3.5", ".5"
-fn num(v: f32, decimals: u32, out: &mut String) {
-    let scale = if decimals == 0 { 1.0 } else { 10.0 };
-    let r = (v * scale).round() / scale;
-    let r = if r == 0.0 { 0.0 } else { r };
-    let mut s = if decimals == 0 || r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r:.1}") };
-    if s.starts_with("0.") {
-        s.remove(0);
-    } else if s.starts_with("-0.") {
-        s.remove(1);
-    }
-    out.push_str(&s);
-}
-
-/// append a number, adding a separator only when needed ("-" and "." separate by themselves)
-fn push_num(v: f32, decimals: u32, out: &mut String) {
-    let mut t = String::new();
-    num(v, decimals, &mut t);
-    let need_sep = !t.starts_with('-') && !(t.starts_with('.') && out.chars().last().is_some_and(|c| c.is_ascii_digit() && out_has_dot_in_last_number(out)));
-    if need_sep && out.chars().last().is_some_and(|c| c.is_ascii_digit() || c == '.') {
-        out.push(' ');
-    }
-    out.push_str(&t);
-}
-
-fn out_has_dot_in_last_number(out: &str) -> bool {
-    let tail: String = out.chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-    tail.contains('.')
-}
-
-fn color_short(c: &str) -> String {
-    let c = c.trim().to_lowercase();
-    let b = c.as_bytes();
-    if b.len() == 7 && b[1] == b[2] && b[3] == b[4] && b[5] == b[6] {
-        format!("#{}{}{}", b[1] as char, b[3] as char, b[5] as char)
-    } else {
-        c
-    }
-}
-
-// ---------- SVG writer ----------
-
-/// options for writing (raised step by step when squeezing)
-#[derive(Clone, Copy)]
-struct Opts {
-    eps: f32,
-    decimals: u32,
-    drop_tiny: bool,
-}
-
-fn path_d(points: &[Point], o: Opts, out: &mut String) {
-    let Some(first) = points.first() else { return };
-    out.push('M');
-    push_num(first.x, o.decimals, out);
-    push_num(first.y, o.decimals, out);
-    if points.len() == 1 {
-        // a dot: zero-length line so round caps draw it
-        out.push_str("l0 0");
-        return;
-    }
-    out.push('l');
-    let q = |v: f32| if o.decimals == 0 { v.round() } else { (v * 10.0).round() / 10.0 };
-    let (mut px, mut py) = (q(first.x), q(first.y));
-    for p in &points[1..] {
-        let (x, y) = (q(p.x), q(p.y));
-        push_num(x - px, o.decimals, out);
-        push_num(y - py, o.decimals, out);
-        px = x;
-        py = y;
-    }
-}
-
-fn stroke_len(points: &[Point]) -> f32 {
-    points.windows(2).map(|w| ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt()).sum()
-}
-
-fn write_svg(d: &Drawing, o: Opts) -> String {
-    let mut s = String::with_capacity(4096);
-    let _ = write!(s, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}">"#, d.width, d.height);
-    if !d.background.is_empty() {
-        let _ = write!(s, r#"<rect width="100%" height="100%" fill="{}"/>"#, color_short(&d.background));
-    }
-    for (li, l) in d.layers.iter().enumerate() {
-        if !l.visible {
+/// snap to the q grid, drop repeats, simplify
+fn prepare(points: &[Point], o: Opts) -> Vec<(i32, i32)> {
+    let mut v: Vec<(i32, i32)> = Vec::with_capacity(points.len());
+    for p in points {
+        if !p.x.is_finite() || !p.y.is_finite() {
             continue;
         }
-        let _ = write!(s, r#"<g data-l="{li}""#);
-        if !l.name.is_empty() {
-            let _ = write!(s, r#" data-n="{}""#, xml_escape(&l.name));
+        let g = ((p.x / o.q).round() as i32, (p.y / o.q).round() as i32);
+        if v.last() != Some(&g) {
+            v.push(g);
         }
-        if !l.author.is_empty() {
-            let _ = write!(s, r#" data-p="{}""#, &l.author[..l.author.len().min(8)]);
-        }
-        if l.opacity < 0.995 {
-            let _ = write!(s, r#" opacity="{}""#, fmt_unit(l.opacity));
-        }
-        if let Some(px) = &l.pixels {
-            write_pixels(px, d, &mut s);
-            s.push_str("</g>");
-            continue;
-        }
-        // vector: strokes in drawing order; consecutive strokes with the same
-        // style share one <path> (subpaths), so order is kept
-        s.push_str(r#" data-k="v" fill="none" stroke-linecap="round" stroke-linejoin="round">"#);
-        let mut i = 0;
-        while i < l.strokes.len() {
-            let st = &l.strokes[i];
-            let pts = simplify(&st.points, o.eps);
-            if o.drop_tiny && pts.len() <= 2 && stroke_len(&pts) < 1.0 && st.points.len() > 1 {
-                i += 1;
-                continue;
-            }
-            let _ = write!(s, r#"<path stroke="{}" stroke-width="#, color_short(&st.color));
-            let mut w = String::new();
-            num(st.width, 1, &mut w);
-            let _ = write!(s, r#""{w}""#);
-            if st.opacity < 0.995 {
-                let _ = write!(s, r#" stroke-opacity="{}""#, fmt_unit(st.opacity));
-            }
-            s.push_str(r#" d=""#);
-            let mut dstr = String::new();
-            path_d(&pts, o, &mut dstr);
-            let mut j = i + 1;
-            while j < l.strokes.len() && same_style(&l.strokes[j], st) {
-                let pj = simplify(&l.strokes[j].points, o.eps);
-                if !(o.drop_tiny && pj.len() <= 2 && stroke_len(&pj) < 1.0 && l.strokes[j].points.len() > 1) {
-                    path_d(&pj, o, &mut dstr);
-                }
-                j += 1;
-            }
-            s.push_str(&dstr);
-            s.push_str(r#""/>"#);
-            i = j;
-        }
-        s.push_str("</g>");
     }
-    s.push_str("</svg>");
-    s
+    let v = rdp(&v, o.eps / o.q);
+    if o.drop_tiny && v.len() <= 2 {
+        let len = v.windows(2).map(|w| (((w[1].0 - w[0].0).pow(2) + (w[1].1 - w[0].1).pow(2)) as f32).sqrt()).sum::<f32>() * o.q;
+        if len < 1.0 && points.len() > 1 {
+            return vec![];
+        }
+    }
+    v
 }
 
-fn same_style(a: &Stroke, b: &Stroke) -> bool {
-    a.color.eq_ignore_ascii_case(&b.color) && (a.width - b.width).abs() < 0.05 && (a.opacity - b.opacity).abs() < 0.005
-}
-
-fn fmt_unit(v: f32) -> String {
-    let mut s = format!("{:.2}", v.clamp(0.0, 1.0));
-    while s.ends_with('0') {
-        s.pop();
-    }
-    if s.ends_with('.') {
-        s.pop();
-    }
-    if s.starts_with("0.") {
-        s.remove(0);
-    }
-    s
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
-}
-
-/// pixel layer: one <path> per colour with runs (`M x y h n v1 h -n z`), in grid
-/// units scaled to the canvas; the paint order as base64 of u16 cell indices.
-fn write_pixels(px: &PixelGrid, d: &Drawing, s: &mut String) {
-    let n = px.size.max(1);
-    let side = d.width.min(d.height) as f32;
-    let scale = side / n as f32;
-    let ox = (d.width as f32 - side) / 2.0;
-    let oy = (d.height as f32 - side) / 2.0;
-    let _ = write!(s, r#" data-k="x" data-g="{n}" shape-rendering="crispEdges""#);
-    if !px.order.is_empty() {
-        let mut bytes = Vec::with_capacity(px.order.len() * 2);
-        for c in &px.order {
-            bytes.extend_from_slice(&(*c as u16).to_le_bytes());
-        }
-        use base64::Engine as _;
-        let _ = write!(s, r#" data-o="{}""#, base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes));
-    }
-    let mut tf = String::new();
-    if ox != 0.0 || oy != 0.0 {
-        let mut t = String::new();
-        num(ox, 1, &mut t);
-        t.push(' ');
-        num(oy, 1, &mut t);
-        let _ = write!(tf, "translate({t}) ");
-    }
-    let mut sc = String::new();
-    num(scale, 1, &mut sc);
-    let _ = write!(tf, "scale({sc})");
-    let _ = write!(s, r#" transform="{tf}">"#);
-    for (ci, color) in px.palette.iter().enumerate() {
-        let idx = (ci + 1) as u8;
-        let mut dstr = String::new();
-        for y in 0..n {
-            let mut x = 0;
-            while x < n {
-                if px.cells.get((y * n + x) as usize) != Some(&idx) {
-                    x += 1;
-                    continue;
-                }
-                let mut run = 1;
-                while x + run < n && px.cells.get((y * n + x + run) as usize) == Some(&idx) {
-                    run += 1;
-                }
-                let _ = write!(dstr, "M{x} {y}h{run}v1h-{run}z");
-                x += run;
-            }
-        }
-        if !dstr.is_empty() {
-            let _ = write!(s, r#"<path fill="{}" d="{dstr}"/>"#, color_short(color));
-        }
-    }
-}
-
-// ---------- compression ----------
-
-fn deflate(data: &[u8]) -> Vec<u8> {
-    let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-    let _ = e.write_all(data);
-    e.finish().unwrap_or_default()
-}
-
-fn inflate(data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    flate2::read::DeflateDecoder::new(data).take(8 * 1024 * 1024).read_to_end(&mut out).ok()?;
-    Some(out)
-}
-
-fn pack(svg: &str) -> String {
-    use base64::Engine as _;
-    format!("{PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(deflate(svg.as_bytes())))
-}
-
-/// event content -> SVG text
-pub fn unpack(content: &str) -> Option<String> {
-    use base64::Engine as _;
-    let b = content.trim().strip_prefix(PREFIX)?;
-    let raw = base64::engine::general_purpose::STANDARD.decode(b).ok()?;
-    String::from_utf8(inflate(&raw)?).ok()
-}
-
-/// Encode a drawing for an event: write the SVG as small as possible, then
-/// squeeze in stages (keeping the look) until it fits `MAX_CONTENT`.
-pub fn encode(d: &Drawing) -> Result<Encoded, String> {
-    let levels = [
-        Opts { eps: 0.5, decimals: 1, drop_tiny: false },
-        Opts { eps: 0.5, decimals: 0, drop_tiny: false },
-        Opts { eps: 1.0, decimals: 0, drop_tiny: true },
-        Opts { eps: 1.5, decimals: 0, drop_tiny: true },
-        Opts { eps: 2.5, decimals: 0, drop_tiny: true },
-    ];
-    let mut last = 0;
-    for (i, o) in levels.iter().enumerate() {
-        let bin = encode_bin(d, *o);
-        let content = pack2(&bin);
-        last = content.len();
-        if content.len() <= MAX_CONTENT {
-            return Ok(Encoded { content, svg_bytes: bin.len() as u32, squeeze_level: i as u32 });
-        }
-    }
-    Err(format!("絵のデータが大きすぎます（{} KB。上限 {} KB）", last / 1024, MAX_CONTENT / 1024))
-}
-
-/// Estimated share of the size budget used (0..), for the "あと何 %" hint.
-/// Uses the lightest squeeze level so it is quick and stable while drawing.
-pub fn budget_used(d: &Drawing) -> f32 {
-    pack2(&encode_bin(d, Opts { eps: 0.5, decimals: 1, drop_tiny: false })).len() as f32 / MAX_CONTENT as f32
-}
-
-// ---------- SVG reader (only what we write) ----------
-
-/// Read a drawing back from SVG we wrote (for drawing on top / the animation).
-/// Anything else (scripts, images, filters) is ignored.
-pub fn parse_svg(svg: &str) -> Option<Drawing> {
-    let head = svg.find("<svg")?;
-    let vb = attr(&svg[head..svg[head..].find('>')? + head], "viewBox")?;
-    let nums: Vec<f32> = vb.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-    let (width, height) = (*nums.get(2)? as u32, *nums.get(3)? as u32);
-    let mut d = Drawing { width, height, background: String::new(), layers: vec![] };
-    if let Some(r) = svg.find("<rect") {
-        let tag = &svg[r..svg[r..].find('>')? + r];
-        d.background = attr(tag, "fill").map(expand_color).unwrap_or_default();
-    }
-    let mut rest = svg;
-    while let Some(g) = rest.find("<g ") {
-        let gtag_end = rest[g..].find('>')? + g;
-        let gtag = &rest[g..gtag_end];
-        let close = rest[gtag_end..].find("</g>")? + gtag_end;
-        let body = &rest[gtag_end + 1..close];
-        let mut layer = Layer {
-            name: attr(gtag, "data-n").unwrap_or_default().replace("&quot;", "\"").replace("&lt;", "<").replace("&amp;", "&"),
-            visible: true,
-            opacity: attr(gtag, "opacity").and_then(|v| v.parse().ok()).unwrap_or(1.0),
-            author: attr(gtag, "data-p").unwrap_or_default(),
-            strokes: vec![],
-            pixels: None,
-        };
-        if attr(gtag, "data-k").as_deref() == Some("x") {
-            layer.pixels = Some(parse_pixels(gtag, body)?);
-        } else {
-            let mut b = body;
-            while let Some(p) = b.find("<path") {
-                let end = b[p..].find("/>")? + p;
-                let tag = &b[p..end];
-                let color = attr(tag, "stroke").map(expand_color).unwrap_or_else(|| "#000000".into());
-                let width = attr(tag, "stroke-width").and_then(|v| v.parse().ok()).unwrap_or(2.0);
-                let opacity = attr(tag, "stroke-opacity").and_then(|v| v.parse().ok()).unwrap_or(1.0);
-                for pts in parse_d(&attr(tag, "d").unwrap_or_default()) {
-                    layer.strokes.push(Stroke { color: color.clone(), width, opacity, points: pts });
-                }
-                b = &b[end..];
-            }
-        }
-        d.layers.push(layer);
-        rest = &rest[close + 4..];
-    }
-    Some(d)
-}
-
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let key = format!(" {name}=\"");
-    let i = tag.find(&key)? + key.len();
-    let j = tag[i..].find('"')? + i;
-    Some(tag[i..j].to_string())
-}
-
-fn expand_color(c: String) -> String {
-    let b = c.as_bytes();
-    if b.len() == 4 && b[0] == b'#' {
-        format!("#{0}{0}{1}{1}{2}{2}", b[1] as char, b[2] as char, b[3] as char)
-    } else {
-        c
-    }
-}
-
-/// numbers in a path: handles "1-2", ".5.5", "1 2"
-fn numbers(s: &str) -> Vec<f32> {
-    let mut out = vec![];
-    let mut cur = String::new();
-    let mut flush = |cur: &mut String, out: &mut Vec<f32>| {
-        if !cur.is_empty() {
-            if let Ok(v) = cur.parse() {
-                out.push(v);
-            }
-            cur.clear();
-        }
-    };
-    for ch in s.chars() {
-        match ch {
-            '-' => {
-                flush(&mut cur, &mut out);
-                cur.push('-');
-            }
-            '.' if cur.contains('.') => {
-                flush(&mut cur, &mut out);
-                cur.push('.');
-            }
-            c if c.is_ascii_digit() || c == '.' => cur.push(c),
-            _ => flush(&mut cur, &mut out),
-        }
-    }
-    flush(&mut cur, &mut out);
-    out
-}
-
-/// "M x y l dx dy ..." subpaths -> absolute point lists
-fn parse_d(d: &str) -> Vec<Vec<Point>> {
-    let mut out = vec![];
-    for sub in d.split('M').filter(|s| !s.trim().is_empty()) {
-        let (head, tail) = match sub.find('l') {
-            Some(i) => (&sub[..i], &sub[i + 1..]),
-            None => (sub, ""),
-        };
-        let h = numbers(head);
-        if h.len() < 2 {
-            continue;
-        }
-        let (mut x, mut y) = (h[0], h[1]);
-        let mut pts = vec![Point { x, y }];
-        let t = numbers(tail);
-        for c in t.chunks(2) {
-            if c.len() == 2 {
-                x += c[0];
-                y += c[1];
-                pts.push(Point { x, y });
-            }
-        }
-        // "l0 0" marks a single dot
-        if pts.len() == 2 && pts[0] == pts[1] {
-            pts.pop();
-        }
-        out.push(pts);
-    }
-    out
-}
-
-fn parse_pixels(gtag: &str, body: &str) -> Option<PixelGrid> {
-    let size: u32 = attr(gtag, "data-g")?.parse().ok()?;
-    if !(1..=128).contains(&size) {
-        return None;
-    }
-    let mut g = PixelGrid { size, palette: vec![], cells: vec![0; (size * size) as usize], order: vec![] };
-    let mut b = body;
-    while let Some(p) = b.find("<path") {
-        let end = b[p..].find("/>")? + p;
-        let tag = &b[p..end];
-        let color = attr(tag, "fill").map(expand_color).unwrap_or_else(|| "#000000".into());
-        g.palette.push(color);
-        let idx = g.palette.len() as u8;
-        let dstr = attr(tag, "d").unwrap_or_default();
-        for run in dstr.split('M').filter(|s| !s.is_empty()) {
-            let v = numbers(run);
-            // x y h n v 1 h -n
-            if v.len() >= 3 {
-                let (x, y, n) = (v[0] as u32, v[1] as u32, v[2] as u32);
-                for k in 0..n {
-                    if let Some(c) = g.cells.get_mut((y * size + x + k) as usize) {
-                        *c = idx;
-                    }
-                }
-            }
-        }
-        b = &b[end..];
-    }
-    if let Some(o) = attr(gtag, "data-o") {
-        use base64::Engine as _;
-        if let Ok(bytes) = base64::engine::general_purpose::STANDARD_NO_PAD.decode(o) {
-            g.order = bytes.chunks(2).filter(|c| c.len() == 2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32).collect();
-        }
-    }
-    Some(g)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn wobbly(n: usize, seed: u32) -> Vec<Point> {
-        // a hand-drawn-ish curve
-        let mut s = seed as f32;
-        (0..n)
-            .map(|i| {
-                s = (s * 1103.0 + 12345.0) % 1000.0;
-                let t = i as f32 / n as f32;
-                Point { x: 50.0 + 700.0 * t + (s / 1000.0) * 0.6, y: 300.0 + 200.0 * (t * 9.0 + seed as f32).sin() + (s / 1000.0) * 0.6 }
-            })
-            .collect()
-    }
-
-    fn vector_drawing(strokes: usize, points: usize) -> Drawing {
-        let colors = ["#e94560", "#222222", "#4d96ff", "#ffb648"];
-        Drawing {
-            width: 800,
-            height: 800,
-            background: "#ffffff".into(),
-            layers: vec![Layer {
-                name: "線".into(),
-                visible: true,
-                opacity: 1.0,
-                author: "b3e43e8c".into(),
-                strokes: (0..strokes).map(|i| Stroke { color: colors[i % 4].into(), width: 3.0 + (i % 3) as f32, opacity: 1.0, points: wobbly(points, i as u32) }).collect(),
-                pixels: None,
-            }],
-        }
-    }
-
-    #[test]
-    fn roundtrip_vector() {
-        let d = vector_drawing(5, 40);
-        let e = encode(&d).unwrap();
-        assert!(e.content.starts_with(PREFIX2));
-        let back = decode_content(&e.content).unwrap();
-        // the drawing also round-trips through SVG (display / export)
-        let via_svg = parse_svg(&write_svg(&back, Opts { eps: 0.0, decimals: 1, drop_tiny: false })).unwrap();
-        assert_eq!(via_svg.layers[0].strokes.len(), 5);
-        assert_eq!(back.width, 800);
-        assert_eq!(back.layers.len(), 1);
-        assert_eq!(back.layers[0].strokes.len(), 5, "every stroke, in order");
-        assert_eq!(back.layers[0].strokes[1].color, "#222222");
-        // points survive within the simplification tolerance
-        let a = &d.layers[0].strokes[0].points;
-        let b = &back.layers[0].strokes[0].points;
-        assert!((a[0].x - b[0].x).abs() < 0.26 && (a.last().unwrap().y - b.last().unwrap().y).abs() < 1.0);
-    }
-
-    #[test]
-    fn roundtrip_pixels_and_order() {
-        let n = 32u32;
-        let mut cells = vec![0u8; (n * n) as usize];
-        let mut order = vec![];
-        for y in 4..20 {
-            for x in 6..26 {
-                let i = (y * n + x) as usize;
-                cells[i] = if (x + y) % 5 == 0 { 2 } else { 1 };
-                order.push(i as u32);
-            }
-        }
-        let d = Drawing {
-            width: 800,
-            height: 800,
-            background: String::new(),
-            layers: vec![Layer { name: "ドット".into(), visible: true, opacity: 0.8, author: String::new(), strokes: vec![], pixels: Some(PixelGrid { size: n, palette: vec!["#000000".into(), "#ff8800".into()], cells: cells.clone(), order: order.clone() }) }],
-        };
-        let e = encode(&d).unwrap();
-        println!("pixel 32x32: content {} bytes, svg {} bytes", e.content.len(), e.svg_bytes);
-        let back = decode_content(&e.content).unwrap();
-        let g = back.layers[0].pixels.as_ref().unwrap();
-        assert_eq!(g.cells, cells);
-        assert_eq!(g.order, order);
-        assert!((back.layers[0].opacity - 0.8).abs() < 0.01);
-        assert!(e.content.len() < 2000);
-    }
-
-    #[test]
-    fn rejects_garbage() {
-        assert!(decode_content("nd2:AAAA").is_none());
-        assert!(decode_content("nd2:not base64!").is_none());
-        assert!(decode_bin(b"ND\x02\x02\xff\xff\xff\xff\xff").is_none());
-        // truncated real data
-        let e = encode(&vector_drawing(3, 20)).unwrap();
-        use base64::Engine as _;
-        let raw = inflate(&base64::engine::general_purpose::STANDARD.decode(&e.content[4..]).unwrap()).unwrap();
-        assert!(decode_bin(&raw[..raw.len() / 2]).is_none());
-    }
-
-    #[test]
-    fn simplify_keeps_shape() {
-        let line: Vec<Point> = (0..100).map(|i| Point { x: i as f32, y: 0.0 }).collect();
-        assert_eq!(simplify(&line, 0.5).len(), 2);
-        let corner = vec![Point { x: 0.0, y: 0.0 }, Point { x: 10.0, y: 0.0 }, Point { x: 10.0, y: 10.0 }];
-        assert_eq!(simplify(&corner, 0.5).len(), 3);
-    }
-
-    #[test]
-    fn sizes_and_hard_limit() {
-        // typical: 50 strokes x 120 points
-        let e = encode(&vector_drawing(50, 120)).unwrap();
-        let svg_text = pack(&write_svg(&vector_drawing(50, 120), Opts { eps: 0.5, decimals: 1, drop_tiny: false }));
-        println!("50 strokes: svg text {} bytes vs binary {} bytes", svg_text.len(), e.content.len());
-        println!("50 strokes: content {} bytes (svg {}), level {}", e.content.len(), e.svg_bytes, e.squeeze_level);
-        assert!(e.content.len() < 20 * 1024);
-        // heavy: 1500 strokes x 300 points must still fit 100 KB (squeezed)
-        let heavy = vector_drawing(1500, 300);
-        match encode(&heavy) {
-            Ok(e) => {
-                println!("heavy: content {} bytes, level {}", e.content.len(), e.squeeze_level);
-                assert!(e.content.len() <= MAX_CONTENT);
-            }
-            Err(m) => println!("heavy refused: {m}"),
-        }
-    }
-
-    #[test]
-    fn numbers_parse_compact_forms() {
-        assert_eq!(numbers("1-2.5.5-3"), vec![1.0, -2.5, 0.5, -3.0]);
-        let mut s = String::new();
-        push_num(0.5, 1, &mut s);
-        push_num(0.5, 1, &mut s);
-        push_num(-3.0, 1, &mut s);
-        assert_eq!(s, ".5.5-3");
-        assert_eq!(numbers(&s), vec![0.5, 0.5, -3.0]);
-    }
-}
-
-// ---------- stroke-specific binary format ("nd2:") ----------
-//
-// The posted content is not SVG text but a compact binary made for strokes,
-// deflated and base64-encoded:
-//   magic "ND" ver(2) | q (points per px) | width | height | background(flag+rgb)
-//   style table: count, then rgb(3) + width*2 (varint) + opacity(0..255)
-//   layers: count, then per layer
-//     flags(bit0 visible, bit1 pixel) | opacity(0..255) | name(len+utf8) | author(4 bytes)
-//     vector: stroke count | style index per stroke | point count per stroke |
-//             coordinates: first point absolute, second as a delta, then the
-//             error against a straight-line prediction (p + (p - prev)),
-//             zigzag varints, quantized to 1/q px
-//     pixel:  grid size | palette (count + rgb) | cells as runs (len, index) |
-//             paint order (count + zigzag deltas)
-// Measured against SVG text + deflate it is 2–2.4× smaller for hand drawing.
-
-pub const PREFIX2: &str = "nd2:";
+// ---------- varints ----------
 
 fn zz(v: i32) -> u32 {
     ((v << 1) ^ (v >> 31)) as u32
@@ -710,7 +199,13 @@ struct Rd<'a> {
     b: &'a [u8],
     i: usize,
 }
-impl Rd<'_> {
+impl<'a> Rd<'a> {
+    fn new(b: &'a [u8]) -> Self {
+        Rd { b, i: 0 }
+    }
+    fn done(&self) -> bool {
+        self.i >= self.b.len()
+    }
     fn u8(&mut self) -> Option<u8> {
         let v = *self.b.get(self.i)?;
         self.i += 1;
@@ -718,10 +213,13 @@ impl Rd<'_> {
     }
     fn var(&mut self) -> Option<u32> {
         let mut v = 0u32;
-        let mut shift = 0;
+        let mut shift = 0u32;
         loop {
             let b = self.u8()?;
-            v |= ((b & 0x7f) as u32).checked_shl(shift)?;
+            if shift == 28 && b > 0x0f {
+                return None;
+            }
+            v |= ((b & 0x7f) as u32) << shift;
             if b & 0x80 == 0 {
                 return Some(v);
             }
@@ -731,8 +229,11 @@ impl Rd<'_> {
             }
         }
     }
-    fn bytes(&mut self, n: usize) -> Option<&[u8]> {
-        let s = self.b.get(self.i..self.i + n)?;
+    fn svar(&mut self) -> Option<i32> {
+        self.var().map(unzz)
+    }
+    fn bytes(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.b.get(self.i..self.i.checked_add(n)?)?;
         self.i += n;
         Some(s)
     }
@@ -740,239 +241,438 @@ impl Rd<'_> {
 
 fn rgb(c: &str) -> [u8; 3] {
     let h = expand_color(c.trim().to_lowercase());
-    let h = h.trim_start_matches('#');
-    let v = u32::from_str_radix(h, 16).unwrap_or(0);
+    let v = u32::from_str_radix(h.trim_start_matches('#'), 16).unwrap_or(0);
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
-fn hex([r, g, b]: [u8; 3]) -> String {
+fn hex3([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
+}
+fn expand_color(c: String) -> String {
+    let b = c.as_bytes();
+    if b.len() == 4 && b[0] == b'#' {
+        format!("#{0}{0}{1}{1}{2}{2}", b[1] as char, b[2] as char, b[3] as char)
+    } else {
+        c
+    }
+}
+
+fn section(tag: u8, payload: &[u8], out: &mut Vec<u8>) {
+    out.push(tag);
+    put(payload.len() as u32, out);
+    out.extend_from_slice(payload);
+}
+
+// ---------- encode ----------
+
+fn style_key(s: &Stroke) -> ([u8; 3], u32, u8) {
+    (rgb(&s.color), (s.width * 2.0).round().clamp(1.0, 400.0) as u32, (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 fn encode_bin(d: &Drawing, o: Opts) -> Vec<u8> {
-    let q: u32 = if o.decimals == 0 { 1 } else { 2 };
     let mut out = b"ND".to_vec();
-    out.push(2);
-    out.push(q as u8);
-    put(d.width, &mut out);
-    put(d.height, &mut out);
+    out.push(VERSION);
+    let layers: Vec<&Layer> = d.layers.iter().filter(|l| l.visible).take(MAX_LAYERS).collect();
+
+    // canvas
+    let mut b = vec![];
+    put(d.width, &mut b);
+    put(d.height, &mut b);
     if d.background.is_empty() {
-        out.push(0);
+        b.push(0);
     } else {
-        out.push(1);
-        out.extend_from_slice(&rgb(&d.background));
+        b.push(1);
+        b.extend_from_slice(&rgb(&d.background));
     }
-    // style table
+    put((o.q * 100.0).round() as u32, &mut b);
+    section(0x01, &b, &mut out);
+
+    // styles
     let mut styles: Vec<([u8; 3], u32, u8)> = vec![];
-    let key = |s: &Stroke| (rgb(&s.color), (s.width * 2.0).round().max(1.0) as u32, (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
-    for l in &d.layers {
+    for l in &layers {
         for s in &l.strokes {
-            let k = key(s);
+            let k = style_key(s);
             if !styles.contains(&k) {
                 styles.push(k);
             }
         }
     }
-    put(styles.len() as u32, &mut out);
+    let mut b = vec![];
+    put(styles.len() as u32, &mut b);
     for (c, w, a) in &styles {
-        out.extend_from_slice(c);
-        put(*w, &mut out);
-        out.push(*a);
+        b.extend_from_slice(c);
+        put(*w, &mut b);
+        b.push(*a);
     }
-    let layers: Vec<&Layer> = d.layers.iter().filter(|l| l.visible).collect();
-    put(layers.len() as u32, &mut out);
-    for l in layers {
-        let pixel = l.pixels.is_some();
-        out.push(1 | if pixel { 2 } else { 0 });
-        out.push((l.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
-        let name = l.name.as_bytes();
-        put(name.len().min(64) as u32, &mut out);
-        out.extend_from_slice(&name[..name.len().min(64)]);
-        let a = hex::decode(l.author.get(..8).unwrap_or("")).unwrap_or_default();
-        out.extend_from_slice(&[a.first().copied().unwrap_or(0), a.get(1).copied().unwrap_or(0), a.get(2).copied().unwrap_or(0), a.get(3).copied().unwrap_or(0)]);
-        if let Some(g) = &l.pixels {
-            put(g.size, &mut out);
-            put(g.palette.len() as u32, &mut out);
-            for c in &g.palette {
-                out.extend_from_slice(&rgb(c));
+    section(0x02, &b, &mut out);
+
+    // layers
+    let mut b = vec![];
+    put(layers.len() as u32, &mut b);
+    for l in &layers {
+        b.push(1 | if l.pixels.is_some() { 2 } else { 0 });
+        b.push((l.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let mut name = l.name.as_str();
+        while name.len() > 64 {
+            let mut cut = 64;
+            while !name.is_char_boundary(cut) {
+                cut -= 1;
             }
-            let mut i = 0;
-            while i < g.cells.len() {
-                let v = g.cells[i];
-                let mut run = 1;
-                while i + run < g.cells.len() && g.cells[i + run] == v {
-                    run += 1;
-                }
-                put(run as u32, &mut out);
-                out.push(v);
-                i += run;
-            }
-            put(g.order.len() as u32, &mut out);
-            let mut prev = 0i32;
-            for c in &g.order {
-                put(zz(*c as i32 - prev), &mut out);
-                prev = *c as i32;
-            }
-            continue;
+            name = &name[..cut];
         }
-        let strokes: Vec<(usize, Vec<Point>)> = l
+        put(name.len() as u32, &mut b);
+        b.extend_from_slice(name.as_bytes());
+        let a = hex::decode(l.author.get(..8).unwrap_or("")).unwrap_or_default();
+        for i in 0..4 {
+            b.push(a.get(i).copied().unwrap_or(0));
+        }
+    }
+    section(0x03, &b, &mut out);
+
+    // strokes: table + x/y streams
+    let mut table = vec![];
+    let mut xs = vec![];
+    let mut ys = vec![];
+    let mut prev = (0i32, 0i32);
+    for l in layers.iter().filter(|l| l.pixels.is_none()) {
+        let strokes: Vec<(usize, Vec<(i32, i32)>)> = l
             .strokes
             .iter()
-            .map(|s| (styles.iter().position(|k| *k == key(s)).unwrap_or(0), simplify(&s.points, o.eps)))
-            .filter(|(_, p)| !(o.drop_tiny && p.len() <= 2 && stroke_len(p) < 1.0))
+            .map(|s| (styles.iter().position(|k| *k == style_key(s)).unwrap_or(0), prepare(&s.points, o)))
             .filter(|(_, p)| !p.is_empty())
             .collect();
-        put(strokes.len() as u32, &mut out);
+        put(strokes.len() as u32, &mut table);
         for (si, _) in &strokes {
-            put(*si as u32, &mut out);
+            put(*si as u32, &mut table);
         }
-        for (_, p) in &strokes {
-            put(p.len() as u32, &mut out);
-        }
-        let qf = q as f32;
         for (_, pts) in &strokes {
-            let (mut px, mut py, mut vx, mut vy) = (0i32, 0i32, 0i32, 0i32);
-            for (i, p) in pts.iter().enumerate() {
-                let (x, y) = ((p.x * qf).round() as i32, (p.y * qf).round() as i32);
-                let (ex, ey) = match i {
-                    0 => (x, y),
-                    1 => (x - px, y - py),
-                    _ => (x - (px + vx), y - (py + vy)),
+            put(pts.len() as u32, &mut table);
+        }
+        for (_, pts) in &strokes {
+            for (i, &(x, y)) in pts.iter().enumerate() {
+                let (px, py) = match i {
+                    0 => prev,
+                    1 => pts[0],
+                    _ => {
+                        let (a, c) = (pts[i - 1], pts[i - 2]);
+                        (2 * a.0 - c.0, 2 * a.1 - c.1)
+                    }
                 };
-                if i >= 1 {
-                    vx = x - px;
-                    vy = y - py;
-                }
-                put(zz(ex), &mut out);
-                put(zz(ey), &mut out);
-                px = x;
-                py = y;
+                put(zz(x - px), &mut xs);
+                put(zz(y - py), &mut ys);
+            }
+            prev = *pts.last().unwrap_or(&prev);
+        }
+    }
+    section(0x04, &table, &mut out);
+    section(0x05, &xs, &mut out);
+    section(0x06, &ys, &mut out);
+
+    // pixel layers: paint log
+    let mut b = vec![];
+    for l in layers.iter().filter(|l| l.pixels.is_some()) {
+        let g = l.pixels.as_ref().unwrap();
+        let n = g.size.clamp(1, 128);
+        put(n, &mut b);
+        let pal: Vec<&String> = g.palette.iter().take(255).collect();
+        put(pal.len() as u32, &mut b);
+        for c in &pal {
+            b.extend_from_slice(&rgb(c));
+        }
+        let total = (n * n) as usize;
+        // the log: cells in paint order (last paint of each cell), then any filled
+        // cell missing from the order (raster order)
+        let mut seen = vec![false; total];
+        let mut log: Vec<u32> = vec![];
+        for &c in g.order.iter().rev() {
+            let c = c as usize;
+            if c < total && !seen[c] && g.cells.get(c).copied().unwrap_or(0) != 0 {
+                seen[c] = true;
+                log.push(c as u32);
             }
         }
+        log.reverse();
+        for (i, &v) in g.cells.iter().take(total).enumerate() {
+            if v != 0 && !seen[i] {
+                log.push(i as u32);
+            }
+        }
+        put(log.len() as u32, &mut b);
+        let mut pc = 0i32;
+        let mut pcol = u8::MAX;
+        for &c in &log {
+            let col = g.cells[c as usize];
+            let changed = col != pcol;
+            put(zz(c as i32 - pc) << 1 | changed as u32, &mut b);
+            if changed {
+                b.push(col);
+                pcol = col;
+            }
+            pc = c as i32;
+        }
+    }
+    section(0x07, &b, &mut out);
+    out
+}
+
+// ---------- decode ----------
+
+fn decode_bin(b: &[u8]) -> Option<Drawing> {
+    let mut r = Rd::new(b);
+    if r.bytes(2)? != b"ND" {
+        return None;
+    }
+    let version = r.u8()?;
+    if version == 0 || version > VERSION {
+        // a newer major format: refuse rather than draw it wrong
+        return None;
+    }
+    let mut d = Drawing { width: 800, height: 800, background: String::new(), layers: vec![] };
+    let mut q = 0.3f32;
+    let mut styles: Vec<(String, f32, f32)> = vec![];
+    let mut flags: Vec<u8> = vec![];
+    let mut table: &[u8] = &[];
+    let mut xs: &[u8] = &[];
+    let mut ys: &[u8] = &[];
+    let mut pixels: &[u8] = &[];
+    while !r.done() {
+        let tag = r.u8()?;
+        let len = r.var()? as usize;
+        let body = r.bytes(len)?;
+        let mut s = Rd::new(body);
+        match tag {
+            0x01 => {
+                d.width = s.var()?.clamp(1, 8192);
+                d.height = s.var()?.clamp(1, 8192);
+                if s.u8()? == 1 {
+                    let c = s.bytes(3)?;
+                    d.background = hex3([c[0], c[1], c[2]]);
+                }
+                q = (s.var()? as f32 / 100.0).clamp(0.01, 16.0);
+            }
+            0x02 => {
+                let n = s.var()? as usize;
+                if n > 65_536 {
+                    return None;
+                }
+                for _ in 0..n {
+                    let c = s.bytes(3)?;
+                    let w = s.var()? as f32 / 2.0;
+                    let a = s.u8()? as f32 / 255.0;
+                    styles.push((hex3([c[0], c[1], c[2]]), w, a));
+                }
+            }
+            0x03 => {
+                let n = s.var()? as usize;
+                if n > 64 {
+                    return None;
+                }
+                for _ in 0..n {
+                    let f = s.u8()?;
+                    let opacity = s.u8()? as f32 / 255.0;
+                    let nl = s.var()? as usize;
+                    let name = String::from_utf8_lossy(s.bytes(nl.min(256))?).to_string();
+                    let a = s.bytes(4)?;
+                    let author = if a.iter().all(|x| *x == 0) { String::new() } else { hex::encode(a) };
+                    flags.push(f);
+                    d.layers.push(Layer { name, visible: f & 1 != 0, opacity, author, strokes: vec![], pixels: None });
+                }
+            }
+            0x04 => table = body,
+            0x05 => xs = body,
+            0x06 => ys = body,
+            0x07 => pixels = body,
+            _ => {} // unknown section: skip (forward compatible)
+        }
+    }
+
+    // strokes
+    let (mut t, mut rx, mut ry) = (Rd::new(table), Rd::new(xs), Rd::new(ys));
+    let mut prev = (0i32, 0i32);
+    let mut budget: usize = 2_000_000; // total points guard
+    for (li, f) in flags.iter().enumerate() {
+        if f & 2 != 0 {
+            continue;
+        }
+        let n = t.var()? as usize;
+        if n > 1_000_000 {
+            return None;
+        }
+        let mut sis = Vec::with_capacity(n.min(65_536));
+        for _ in 0..n {
+            sis.push(t.var()? as usize);
+        }
+        let mut nps = Vec::with_capacity(n.min(65_536));
+        for _ in 0..n {
+            nps.push(t.var()? as usize);
+        }
+        for (si, np) in sis.into_iter().zip(nps) {
+            budget = budget.checked_sub(np)?;
+            let (color, width, opacity) = styles.get(si).cloned().unwrap_or_else(|| ("#000000".into(), 2.0, 1.0));
+            let mut pts: Vec<(i32, i32)> = Vec::with_capacity(np);
+            for i in 0..np {
+                let (ex, ey) = (rx.svar()?, ry.svar()?);
+                let (px, py) = match i {
+                    0 => prev,
+                    1 => pts[0],
+                    _ => {
+                        let (a, c) = (pts[i - 1], pts[i - 2]);
+                        (2 * a.0 - c.0, 2 * a.1 - c.1)
+                    }
+                };
+                pts.push((px.checked_add(ex)?, py.checked_add(ey)?));
+            }
+            if let Some(&l) = pts.last() {
+                prev = l;
+            }
+            d.layers[li].strokes.push(Stroke {
+                color,
+                width,
+                opacity,
+                points: pts.iter().map(|&(x, y)| Point { x: x as f32 * q, y: y as f32 * q }).collect(),
+            });
+        }
+    }
+
+    // pixels
+    let mut p = Rd::new(pixels);
+    for (li, f) in flags.iter().enumerate() {
+        if f & 2 == 0 {
+            continue;
+        }
+        let n = p.var()?;
+        if !(1..=128).contains(&n) {
+            return None;
+        }
+        let np = p.var()? as usize;
+        if np > 255 {
+            return None;
+        }
+        let mut palette = vec![];
+        for _ in 0..np {
+            let c = p.bytes(3)?;
+            palette.push(hex3([c[0], c[1], c[2]]));
+        }
+        let total = (n * n) as usize;
+        let count = p.var()? as usize;
+        if count > total {
+            return None;
+        }
+        let mut cells = vec![0u8; total];
+        let mut order = Vec::with_capacity(count);
+        let (mut pc, mut col) = (0i32, 0u8);
+        for _ in 0..count {
+            let v = p.var()?;
+            pc = pc.checked_add(unzz(v >> 1))?;
+            if v & 1 == 1 {
+                col = p.u8()?;
+            }
+            let c = usize::try_from(pc).ok().filter(|c| *c < total)?;
+            cells[c] = col;
+            order.push(c as u32);
+        }
+        d.layers[li].pixels = Some(PixelGrid { size: n, palette, cells, order });
+    }
+    Some(d)
+}
+
+// ---------- text ----------
+
+fn brotli_pack(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut w = brotli::CompressorWriter::new(&mut out, 4096, 11, 22);
+        let _ = w.write_all(b);
     }
     out
 }
 
-fn decode_bin(b: &[u8]) -> Option<Drawing> {
-    let mut r = Rd { b, i: 0 };
-    if r.bytes(2)? != b"ND" || r.u8()? != 2 {
-        return None;
-    }
-    let q = r.u8()?.max(1) as f32;
-    let width = r.var()?.min(8192);
-    let height = r.var()?.min(8192);
-    let background = if r.u8()? == 1 { let c = r.bytes(3)?; hex([c[0], c[1], c[2]]) } else { String::new() };
-    let ns = r.var()? as usize;
-    if ns > 4096 {
-        return None;
-    }
-    let mut styles = vec![];
-    for _ in 0..ns {
-        let c = r.bytes(3)?;
-        let c = hex([c[0], c[1], c[2]]);
-        let w = r.var()? as f32 / 2.0;
-        let a = r.u8()? as f32 / 255.0;
-        styles.push((c, w, a));
-    }
-    let nl = r.var()? as usize;
-    if nl > 16 {
-        return None;
-    }
-    let mut layers = vec![];
-    for _ in 0..nl {
-        let flags = r.u8()?;
-        let opacity = r.u8()? as f32 / 255.0;
-        let nlen = r.var()? as usize;
-        let name = String::from_utf8_lossy(r.bytes(nlen.min(64))?).to_string();
-        let a = r.bytes(4)?;
-        let author = if a.iter().all(|x| *x == 0) { String::new() } else { hex::encode(a) };
-        let mut layer = Layer { name, visible: flags & 1 != 0, opacity, author, strokes: vec![], pixels: None };
-        if flags & 2 != 0 {
-            let size = r.var()?;
-            if !(1..=128).contains(&size) {
-                return None;
-            }
-            let np = r.var()? as usize;
-            let mut palette = vec![];
-            for _ in 0..np.min(255) {
-                let c = r.bytes(3)?;
-                palette.push(hex([c[0], c[1], c[2]]));
-            }
-            let total = (size * size) as usize;
-            let mut cells = Vec::with_capacity(total);
-            while cells.len() < total {
-                let run = r.var()? as usize;
-                let v = r.u8()?;
-                if run == 0 || cells.len() + run > total {
-                    return None;
-                }
-                cells.extend(std::iter::repeat_n(v, run));
-            }
-            let no = r.var()? as usize;
-            if no > total * 4 {
-                return None;
-            }
-            let mut order = Vec::with_capacity(no);
-            let mut prev = 0i32;
-            for _ in 0..no {
-                prev += unzz(r.var()?);
-                order.push(prev.max(0) as u32);
-            }
-            layer.pixels = Some(PixelGrid { size, palette, cells, order });
-        } else {
-            let n = r.var()? as usize;
-            if n > 200_000 {
-                return None;
-            }
-            let mut si = Vec::with_capacity(n);
-            for _ in 0..n {
-                si.push(r.var()? as usize);
-            }
-            let mut counts = Vec::with_capacity(n);
-            for _ in 0..n {
-                counts.push(r.var()? as usize);
-            }
-            for k in 0..n {
-                let (c, w, a) = styles.get(si[k]).cloned().unwrap_or_else(|| ("#000000".into(), 2.0, 1.0));
-                let mut pts = Vec::with_capacity(counts[k].min(100_000));
-                let (mut px, mut py, mut vx, mut vy) = (0i32, 0i32, 0i32, 0i32);
-                for i in 0..counts[k] {
-                    let (ex, ey) = (unzz(r.var()?), unzz(r.var()?));
-                    let (x, y) = match i {
-                        0 => (ex, ey),
-                        1 => (px + ex, py + ey),
-                        _ => (px + vx + ex, py + vy + ey),
-                    };
-                    if i >= 1 {
-                        vx = x - px;
-                        vy = y - py;
-                    }
-                    px = x;
-                    py = y;
-                    pts.push(Point { x: x as f32 / q, y: y as f32 / q });
-                }
-                layer.strokes.push(Stroke { color: c, width: w, opacity: a, points: pts });
-            }
+fn brotli_unpack(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    brotli::Decompressor::new(b, 4096).take(16 * 1024 * 1024).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+const Z85: &[u8; 85] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+
+/// Z85 with the length padded to 4 by a final byte telling how many pad bytes there are
+fn z85_encode(data: &[u8]) -> String {
+    let pad = (4 - (data.len() + 1) % 4) % 4;
+    let mut buf = data.to_vec();
+    buf.extend(std::iter::repeat_n(0u8, pad));
+    buf.push(pad as u8);
+    let mut s = String::with_capacity(buf.len() / 4 * 5);
+    for c in buf.chunks(4) {
+        let mut v = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+        let mut five = [0u8; 5];
+        for i in (0..5).rev() {
+            five[i] = Z85[(v % 85) as usize];
+            v /= 85;
         }
-        layers.push(layer);
+        s.push_str(std::str::from_utf8(&five).unwrap_or(""));
     }
-    Some(Drawing { width, height, background, layers })
+    s
 }
 
-fn pack2(bin: &[u8]) -> String {
-    use base64::Engine as _;
-    format!("{PREFIX2}{}", base64::engine::general_purpose::STANDARD.encode(deflate(bin)))
+fn z85_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() % 5 != 0 {
+        return None;
+    }
+    let mut map = [255u8; 128];
+    for (i, c) in Z85.iter().enumerate() {
+        map[*c as usize] = i as u8;
+    }
+    let mut out = Vec::with_capacity(b.len() / 5 * 4);
+    for c in b.chunks(5) {
+        let mut v: u64 = 0;
+        for &ch in c {
+            let d = *map.get(ch as usize)?;
+            if d == 255 {
+                return None;
+            }
+            v = v * 85 + d as u64;
+        }
+        if v > u32::MAX as u64 {
+            return None;
+        }
+        out.extend_from_slice(&(v as u32).to_be_bytes());
+    }
+    let pad = *out.last()? as usize;
+    if pad > 3 || out.len() < pad + 1 {
+        return None;
+    }
+    out.truncate(out.len() - 1 - pad);
+    Some(out)
 }
 
-/// event content ("nd2:" binary, or older "nd1:" SVG) -> drawing
+// ---------- public ----------
+
+/// Encode for an event: smallest form that fits MAX_CONTENT.
+pub fn encode(d: &Drawing) -> Result<Encoded, String> {
+    let mut last = 0;
+    for (i, o) in LEVELS.iter().enumerate() {
+        let bin = encode_bin(d, *o);
+        let content = format!("{PREFIX}{}", z85_encode(&brotli_pack(&bin)));
+        last = content.len();
+        if content.len() <= MAX_CONTENT {
+            return Ok(Encoded { content, raw_bytes: bin.len() as u32, squeeze_level: i as u32 });
+        }
+    }
+    Err(format!("絵のデータが大きすぎます（{} KB。上限 {} KB）", last / 1024, MAX_CONTENT / 1024))
+}
+
+/// Share of the budget used (0..1+), at the finest level, for the hint while drawing.
+pub fn budget_used(d: &Drawing) -> f32 {
+    let bin = encode_bin(d, LEVELS[0]);
+    // Z85 is 5/4 of the brotli output
+    (PREFIX.len() + brotli_pack(&bin).len() * 5 / 4 + 5) as f32 / MAX_CONTENT as f32
+}
+
+/// event content -> drawing
 pub fn decode_content(content: &str) -> Option<Drawing> {
-    use base64::Engine as _;
     let c = content.trim();
-    if let Some(b) = c.strip_prefix(PREFIX2) {
-        let raw = base64::engine::general_purpose::STANDARD.decode(b).ok()?;
-        return decode_bin(&inflate(&raw)?);
-    }
-    if c.starts_with(PREFIX) {
-        return parse_svg(&unpack(c)?);
+    if let Some(t) = c.strip_prefix(PREFIX) {
+        return decode_bin(&brotli_unpack(&z85_decode(t)?)?);
     }
     if c.starts_with('<') {
         return parse_svg(c);
@@ -980,9 +680,225 @@ pub fn decode_content(content: &str) -> Option<Drawing> {
     None
 }
 
+// ---------- SVG (display, export, drafts) ----------
+
+fn num(v: f32, out: &mut String) {
+    let r = (v * 10.0).round() / 10.0;
+    let r = if r == 0.0 { 0.0 } else { r };
+    if r.fract() == 0.0 {
+        let _ = write!(out, "{}", r as i64);
+    } else {
+        let _ = write!(out, "{r:.1}");
+    }
+}
+
+fn color_short(c: &str) -> String {
+    let c = expand_color(c.trim().to_lowercase());
+    let b = c.as_bytes();
+    if b.len() == 7 && b[1] == b[2] && b[3] == b[4] && b[5] == b[6] {
+        format!("#{}{}{}", b[1] as char, b[3] as char, b[5] as char)
+    } else {
+        c
+    }
+}
+
+fn unit(v: f32) -> String {
+    let mut s = format!("{:.3}", v.clamp(0.0, 1.0));
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    s
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+
+/// Plain SVG, every point kept, strokes in drawing order; pixel layers with the
+/// paint order in `data-o`. Used for drafts (lossless) and export.
+pub fn write_svg(d: &Drawing) -> String {
+    let mut s = String::with_capacity(4096);
+    let _ = write!(s, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}">"#, d.width, d.height);
+    if !d.background.is_empty() {
+        let _ = write!(s, r#"<rect width="100%" height="100%" fill="{}"/>"#, color_short(&d.background));
+    }
+    for (li, l) in d.layers.iter().enumerate() {
+        let _ = write!(s, r#"<g data-l="{li}" data-n="{}""#, xml_escape(&l.name));
+        if !l.visible {
+            s.push_str(r#" data-hidden="1" display="none""#);
+        }
+        if !l.author.is_empty() {
+            let _ = write!(s, r#" data-p="{}""#, xml_escape(&l.author));
+        }
+        if l.opacity < 0.9995 {
+            let _ = write!(s, r#" opacity="{}""#, unit(l.opacity));
+        }
+        if let Some(g) = &l.pixels {
+            let n = g.size.max(1);
+            let side = d.width.min(d.height) as f32;
+            let scale = side / n as f32;
+            let (ox, oy) = ((d.width as f32 - side) / 2.0, (d.height as f32 - side) / 2.0);
+            let _ = write!(s, r#" data-k="x" data-g="{n}" shape-rendering="crispEdges""#);
+            if !g.order.is_empty() {
+                let o: Vec<String> = g.order.iter().map(|v| v.to_string()).collect();
+                let _ = write!(s, r#" data-o="{}""#, o.join(","));
+            }
+            let mut t = String::new();
+            num(ox, &mut t);
+            t.push(' ');
+            num(oy, &mut t);
+            let mut sc = String::new();
+            let _ = write!(sc, "{scale}");
+            let _ = write!(s, r#" transform="translate({t}) scale({sc})">"#);
+            for (ci, color) in g.palette.iter().enumerate() {
+                let idx = (ci + 1) as u8;
+                let mut dd = String::new();
+                for y in 0..n {
+                    let mut x = 0;
+                    while x < n {
+                        if g.cells.get((y * n + x) as usize) != Some(&idx) {
+                            x += 1;
+                            continue;
+                        }
+                        let mut run = 1;
+                        while x + run < n && g.cells.get((y * n + x + run) as usize) == Some(&idx) {
+                            run += 1;
+                        }
+                        let _ = write!(dd, "M{x} {y}h{run}v1h-{run}z");
+                        x += run;
+                    }
+                }
+                // keep palette entries (even unused) so indices survive a round trip
+                let _ = write!(s, r#"<path fill="{}" d="{dd}"/>"#, color_short(color));
+            }
+            s.push_str("</g>");
+            continue;
+        }
+        s.push_str(r#" data-k="v" fill="none" stroke-linecap="round" stroke-linejoin="round">"#);
+        for st in &l.strokes {
+            let _ = write!(s, r#"<path stroke="{}" stroke-width=""#, color_short(&st.color));
+            num(st.width, &mut s);
+            s.push('"');
+            if st.opacity < 0.9995 {
+                let _ = write!(s, r#" stroke-opacity="{}""#, unit(st.opacity));
+            }
+            s.push_str(r#" d=""#);
+            for (i, p) in st.points.iter().enumerate() {
+                s.push(if i == 0 { 'M' } else { 'L' });
+                let _ = write!(s, "{} {}", p.x, p.y);
+            }
+            if st.points.len() == 1 {
+                let p = &st.points[0];
+                let _ = write!(s, "L{} {}", p.x, p.y);
+            }
+            s.push_str(r#""/>"#);
+        }
+        s.push_str("</g>");
+    }
+    s.push_str("</svg>");
+    s
+}
+
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let key = format!(" {name}=\"");
+    let i = tag.find(&key)? + key.len();
+    let j = tag[i..].find('"')? + i;
+    Some(tag[i..j].replace("&quot;", "\"").replace("&lt;", "<").replace("&amp;", "&"))
+}
+
+fn numbers(s: &str) -> Vec<f32> {
+    s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E'))
+        .filter(|t| !t.is_empty())
+        .filter_map(|t| t.parse().ok())
+        .collect()
+}
+
+/// Read back SVG written by `write_svg` (drafts). Anything else is ignored.
+pub fn parse_svg(svg: &str) -> Option<Drawing> {
+    let head = svg.find("<svg")?;
+    let head_end = svg[head..].find('>')? + head;
+    let vb = numbers(&attr(&svg[head..head_end], "viewBox")?);
+    let mut d = Drawing { width: *vb.get(2)? as u32, height: *vb.get(3)? as u32, background: String::new(), layers: vec![] };
+    if let Some(r) = svg[head_end..].find("<rect").map(|r| r + head_end) {
+        if svg[head_end..r].find("<g").is_none() {
+            let tag = &svg[r..svg[r..].find('>')? + r];
+            d.background = attr(tag, "fill").map(expand_color).unwrap_or_default();
+        }
+    }
+    let mut rest = &svg[head_end..];
+    while let Some(g) = rest.find("<g ") {
+        let gtag_end = rest[g..].find('>')? + g;
+        let gtag = &rest[g..gtag_end];
+        let close = rest[gtag_end..].find("</g>")? + gtag_end;
+        let body = &rest[gtag_end + 1..close];
+        let mut layer = Layer {
+            name: attr(gtag, "data-n").unwrap_or_default(),
+            visible: attr(gtag, "data-hidden").is_none(),
+            opacity: attr(gtag, "opacity").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+            author: attr(gtag, "data-p").unwrap_or_default(),
+            strokes: vec![],
+            pixels: None,
+        };
+        if attr(gtag, "data-k").as_deref() == Some("x") {
+            let size: u32 = attr(gtag, "data-g")?.parse().ok()?;
+            if !(1..=128).contains(&size) {
+                return None;
+            }
+            let mut g = PixelGrid { size, palette: vec![], cells: vec![0; (size * size) as usize], order: vec![] };
+            let mut b = body;
+            while let Some(p) = b.find("<path") {
+                let end = b[p..].find("/>")? + p;
+                let tag = &b[p..end];
+                g.palette.push(attr(tag, "fill").map(expand_color).unwrap_or_else(|| "#000000".into()));
+                let idx = g.palette.len() as u8;
+                for run in attr(tag, "d").unwrap_or_default().split('M').filter(|s| !s.is_empty()) {
+                    let v = numbers(run);
+                    if v.len() >= 3 {
+                        let (x, y, n) = (v[0] as u32, v[1] as u32, v[2] as u32);
+                        for k in 0..n {
+                            if let Some(c) = g.cells.get_mut((y * size + x + k) as usize) {
+                                *c = idx;
+                            }
+                        }
+                    }
+                }
+                b = &b[end..];
+            }
+            if let Some(o) = attr(gtag, "data-o") {
+                g.order = o.split(',').filter_map(|v| v.parse().ok()).collect();
+            }
+            layer.pixels = Some(g);
+        } else {
+            let mut b = body;
+            while let Some(p) = b.find("<path") {
+                let end = b[p..].find("/>")? + p;
+                let tag = &b[p..end];
+                let v = numbers(&attr(tag, "d").unwrap_or_default());
+                let mut pts: Vec<Point> = v.chunks(2).filter(|c| c.len() == 2).map(|c| Point { x: c[0], y: c[1] }).collect();
+                if pts.len() == 2 && pts[0] == pts[1] {
+                    pts.pop();
+                }
+                layer.strokes.push(Stroke {
+                    color: attr(tag, "stroke").map(expand_color).unwrap_or_else(|| "#000000".into()),
+                    width: attr(tag, "stroke-width").and_then(|v| v.parse().ok()).unwrap_or(2.0),
+                    opacity: attr(tag, "stroke-opacity").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+                    points: pts,
+                });
+                b = &b[end..];
+            }
+        }
+        d.layers.push(layer);
+        rest = &rest[close + 4..];
+    }
+    Some(d)
+}
+
 // ---------- exported to Swift ----------
 
-/// Encode for posting: "nd1:" + base64(deflate(svg)), at most 100 KB.
+/// Encode for posting: "nd:" + Z85(brotli(binary)), at most 100 KB.
 #[uniffi::export]
 pub fn draw_encode(drawing: Drawing) -> Result<Encoded, crate::engine::NosnyaError> {
     encode(&drawing).map_err(crate::engine::NosnyaError::Msg)
@@ -994,14 +910,197 @@ pub fn draw_budget(drawing: Drawing) -> f32 {
     budget_used(&drawing)
 }
 
-/// Event content (or raw SVG) -> drawing; None when it is not ours.
+/// Event content (or a draft's SVG) -> drawing; None when it is not ours.
 #[uniffi::export]
 pub fn draw_decode(content: String) -> Option<Drawing> {
     decode_content(&content)
 }
 
-/// Drawing -> plain SVG text (for saving drafts / sharing).
+/// Drawing -> plain SVG text (drafts are saved like this, lossless).
 #[uniffi::export]
 pub fn draw_svg(drawing: Drawing) -> String {
-    write_svg(&drawing, Opts { eps: 0.0, decimals: 1, drop_tiny: false })
+    write_svg(&drawing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wobbly(n: usize, seed: u32) -> Vec<Point> {
+        let mut s = seed.wrapping_mul(2654435761).wrapping_add(1);
+        let mut rnd = move || {
+            s = s.wrapping_mul(1103515245).wrapping_add(12345);
+            (s >> 16) as f32 / 65536.0
+        };
+        let (mut x, mut y, mut a) = (rnd() * 800.0, rnd() * 800.0, rnd() * 6.28);
+        (0..n)
+            .map(|_| {
+                a += (rnd() - 0.5) * 0.3;
+                x += a.cos() * 2.5 + (rnd() - 0.5) * 0.4;
+                y += a.sin() * 2.5 + (rnd() - 0.5) * 0.4;
+                Point { x, y }
+            })
+            .collect()
+    }
+
+    fn vector(strokes: usize, points: usize) -> Drawing {
+        let colors = ["#e94560", "#222222", "#4d96ff", "#ffb648"];
+        Drawing {
+            width: 800,
+            height: 800,
+            background: "#ffffff".into(),
+            layers: vec![
+                Layer {
+                    name: "下書き".into(),
+                    visible: true,
+                    opacity: 0.6,
+                    author: "b3e43e8c".into(),
+                    strokes: (0..strokes / 2).map(|i| Stroke { color: colors[i % 4].into(), width: 2.0 + (i % 5) as f32, opacity: 1.0, points: wobbly(points, i as u32) }).collect(),
+                    pixels: None,
+                },
+                Layer {
+                    name: "線".into(),
+                    visible: true,
+                    opacity: 1.0,
+                    author: String::new(),
+                    strokes: (strokes / 2..strokes).map(|i| Stroke { color: colors[i % 4].into(), width: 2.5, opacity: 0.5, points: wobbly(points, i as u32) }).collect(),
+                    pixels: None,
+                },
+            ],
+        }
+    }
+
+    fn poly_dist(p: &Point, poly: &[Point]) -> f32 {
+        if poly.len() == 1 {
+            return ((p.x - poly[0].x).powi(2) + (p.y - poly[0].y).powi(2)).sqrt();
+        }
+        poly.windows(2).map(|w| seg_dist((p.x, p.y), (w[0].x, w[0].y), (w[1].x, w[1].y))).fold(f32::MAX, f32::min)
+    }
+
+    /// two-sided vertex Hausdorff distance
+    fn hausdorff(a: &[Point], b: &[Point]) -> f32 {
+        let ab = a.iter().map(|p| poly_dist(p, b)).fold(0.0, f32::max);
+        let ba = b.iter().map(|p| poly_dist(p, a)).fold(0.0, f32::max);
+        ab.max(ba)
+    }
+
+    #[test]
+    fn fidelity_and_roundtrip() {
+        let d = vector(40, 150);
+        let e = encode(&d).unwrap();
+        assert!(e.content.starts_with(PREFIX));
+        assert_eq!(e.squeeze_level, 0);
+        let back = decode_content(&e.content).unwrap();
+        assert_eq!(back.width, 800);
+        assert_eq!(back.background, "#ffffff");
+        assert_eq!(back.layers.len(), 2);
+        assert_eq!(back.layers[0].name, "下書き");
+        assert_eq!(back.layers[0].author, "b3e43e8c");
+        assert!((back.layers[0].opacity - 0.6).abs() < 0.01);
+        let mut worst = 0.0f32;
+        for (la, lb) in d.layers.iter().zip(&back.layers) {
+            assert_eq!(la.strokes.len(), lb.strokes.len(), "every stroke kept, in order");
+            for (a, b) in la.strokes.iter().zip(&lb.strokes) {
+                assert_eq!(a.color, b.color);
+                assert!((a.width - b.width).abs() < 0.26);
+                assert!((a.opacity - b.opacity).abs() < 0.01);
+                worst = worst.max(hausdorff(&a.points, &b.points));
+            }
+        }
+        println!("max error {worst:.3}, content {} bytes, raw {}", e.content.len(), e.raw_bytes);
+        assert!(worst <= 0.25, "fidelity {worst}");
+    }
+
+    #[test]
+    fn pixels_roundtrip_with_order_and_overpaint() {
+        let n = 32u32;
+        let total = (n * n) as usize;
+        let mut cells = vec![0u8; total];
+        let mut order = vec![];
+        for y in 4..20u32 {
+            for x in 6..26u32 {
+                let i = (y * n + x) as usize;
+                cells[i] = if (x + y) % 5 == 0 { 2 } else { 1 };
+                order.push(i as u32);
+            }
+        }
+        // repaint a few cells later (only the last paint counts)
+        for i in [5 * 32 + 7, 6 * 32 + 8] {
+            cells[i] = 3;
+            order.push(i as u32);
+        }
+        let d = Drawing {
+            width: 800,
+            height: 600,
+            background: String::new(),
+            layers: vec![Layer { name: "ドット".into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![], pixels: Some(PixelGrid { size: n, palette: vec!["#000000".into(), "#ff8800".into(), "#00aaff".into()], cells: cells.clone(), order }) }],
+        };
+        let e = encode(&d).unwrap();
+        println!("pixel 32x32: {} bytes", e.content.len());
+        let back = decode_content(&e.content).unwrap();
+        let g = back.layers[0].pixels.as_ref().unwrap();
+        assert_eq!(g.cells, cells);
+        assert_eq!(g.order.len(), cells.iter().filter(|c| **c != 0).count(), "one entry per painted cell");
+        assert_eq!(*g.order.last().unwrap(), (6 * 32 + 8) as u32, "repainted cell comes last");
+        assert!(e.content.len() < 400);
+    }
+
+    #[test]
+    fn sizes_and_hard_limit() {
+        let e = encode(&vector(50, 120)).unwrap();
+        println!("50 strokes: {} bytes", e.content.len());
+        // random-walk test strokes are noisier than real ones; real-data sizes are
+        // checked by tests/draw_real.rs
+        assert!(e.content.len() < 10 * 1024);
+        let heavy = vector(2000, 400);
+        match encode(&heavy) {
+            Ok(e) => {
+                println!("heavy: {} bytes, level {}", e.content.len(), e.squeeze_level);
+                assert!(e.content.len() <= MAX_CONTENT);
+            }
+            Err(m) => println!("heavy refused: {m}"),
+        }
+    }
+
+    #[test]
+    fn z85_roundtrip_all_lengths() {
+        for n in 0..40usize {
+            let data: Vec<u8> = (0..n).map(|i| (i * 37 + 11) as u8).collect();
+            let s = z85_encode(&data);
+            assert!(!s.contains('"') && !s.contains('\\'));
+            assert_eq!(z85_decode(&s).unwrap(), data, "len {n}");
+        }
+    }
+
+    #[test]
+    fn skips_unknown_sections_and_rejects_garbage() {
+        let d = vector(4, 30);
+        let mut bin = encode_bin(&d, LEVELS[0]);
+        // a future section is ignored
+        section(0x40, b"future data", &mut bin);
+        let back = decode_bin(&bin).unwrap();
+        assert_eq!(back.layers.iter().map(|l| l.strokes.len()).sum::<usize>(), 4);
+        // a newer major version is refused
+        let mut v2 = bin.clone();
+        v2[2] = 2;
+        assert!(decode_bin(&v2).is_none());
+        // truncation and junk
+        assert!(decode_bin(&bin[..bin.len() / 2]).is_none());
+        assert!(decode_content("nd:!!!!!").is_none());
+        assert!(decode_content("nd:00000").is_none());
+        assert!(decode_content("hello").is_none());
+    }
+
+    #[test]
+    fn svg_draft_roundtrip_is_lossless() {
+        let mut d = vector(6, 20);
+        d.layers[1].visible = false;
+        d.layers.push(Layer { name: "ド\"ット<&".into(), visible: true, opacity: 0.5, author: String::new(), strokes: vec![], pixels: Some(PixelGrid { size: 16, palette: vec!["#123456".into(), "#abcdef".into()], cells: (0..256).map(|i| (i % 3) as u8).collect(), order: vec![3, 1, 4, 1, 5] }) });
+        let back = parse_svg(&write_svg(&d)).unwrap();
+        assert_eq!(back.layers.len(), 3);
+        assert!(!back.layers[1].visible);
+        assert_eq!(back.layers[2].name, "ド\"ット<&");
+        assert_eq!(back.layers[0].strokes, d.layers[0].strokes);
+        assert_eq!(back.layers[2].pixels, d.layers[2].pixels);
+    }
 }
