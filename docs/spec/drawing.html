@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>のすにゃ お絵描き機能 仕様（案）</title>
+<style>
+  :root { --bg:#0f1014; --card:#181a20; --line:#2a2d36; --text:#e8eaf0; --sub:#9aa1ae; --accent:#8b7cff; --ok:#3dd6a3; --warn:#ffb648; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--text); line-height:1.75; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 48px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 28px 0 8px; color: var(--accent); }
+  p, li { color: var(--text); }
+  .sub { color: var(--sub); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 14px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); color:var(--sub); margin-right:6px; }
+  .must { border-color: var(--accent); color: var(--accent); }
+  .q { border-left: 3px solid var(--warn); padding-left: 12px; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+  th { color: var(--sub); font-weight: 600; }
+  code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  pre { background:#111217; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; }
+  code { background:#22252e; padding:1px 5px; border-radius:5px; }
+  pre code { background:none; padding:0; }
+  .toc a { color: var(--sub); text-decoration: none; }
+  .toc a:hover { color: var(--text); }
+  .toc ol { margin: 6px 0; padding-left: 22px; }
+  /* phone mockups */
+  .phones { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; }
+  .phone { width: 240px; height: 560px; border-radius: 34px; border: 2px solid #3a3d48; background:#0b0c10; position: relative; overflow:hidden; }
+  .phone .bar { position:absolute; left:0; right:0; top:0; height:44px; display:flex; align-items:center; justify-content:space-between; padding: 0 14px; font-size:12px; color:var(--sub); }
+  .phone .title { position:absolute; top:40px; left:0; right:0; text-align:center; font-size:13px; font-weight:700; }
+  .phone .canvas { position:absolute; left:14px; right:14px; top:70px; height:250px; background:#fff; border-radius:8px; }
+  .phone .tools { position:absolute; left:10px; right:10px; top:332px; display:flex; gap:6px; flex-wrap:wrap; }
+  .phone .tool { width:30px; height:30px; border-radius:8px; background:#22252e; display:grid; place-items:center; font-size:15px; }
+  .phone .tool.on { background: var(--accent); }
+  .phone .layers { position:absolute; left:10px; right:10px; top:420px; font-size:11px; color:var(--sub); }
+  .phone .layerrow { display:flex; align-items:center; gap:6px; background:#181a20; border-radius:8px; padding:4px 8px; margin-bottom:4px; }
+  .phone .tab { position:absolute; left:10px; right:10px; bottom:10px; height:40px; border-radius:20px; background:#1b1d24; display:flex; justify-content:space-around; align-items:center; font-size:16px; }
+  .phone .tab span.on { background:#2c2f3a; border-radius:14px; padding:2px 10px; }
+  .pix { position:absolute; left:14px; right:14px; top:70px; height:250px; border-radius:8px; background:
+      linear-gradient(90deg, rgba(0,0,0,.08) 1px, transparent 1px) 0 0/13.25px 13.25px,
+      linear-gradient(rgba(0,0,0,.08) 1px, transparent 1px) 0 0/13.25px 13.25px, #fff; }
+  .flow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .flow .box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:14px; }
+  .flow .arrow { color: var(--sub); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); }
+  footer { margin-top: 60px; color: var(--sub); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>のすにゃ お絵描き機能 仕様（案）</h1>
+  <p class="sub">版 0.3（kojira さんの回答と、枝分かれする系図を反映）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
+
+  <div class="card">
+    <strong>このページについて</strong><br>
+    のすにゃにお絵描き機能を入れる前の仕様です。まだ実装はしていません。0.1 の「決めてほしいこと」への回答を反映しました（<a href="#questions" style="color:var(--warn)">13 章</a>）。
+  </div>
+
+  <div class="toc card">
+    <strong>目次</strong>
+    <ol>
+      <li><a href="#goal">目的と範囲</a></li>
+      <li><a href="#screens">画面</a></li>
+      <li><a href="#tools">道具と操作</a></li>
+      <li><a href="#layers">レイヤー</a></li>
+      <li><a href="#pixel">ピクセルアート</a></li>
+      <li><a href="#collab">コラボ（描き足し）と許可</a></li>
+      <li><a href="#data">データ形式（イベント）</a></li>
+      <li><a href="#svg">SVG と圧縮</a></li>
+      <li><a href="#show">表示（タイムライン・他クライアント）</a></li>
+      <li><a href="#impl">作り方（Rust と Swift の分担）</a></li>
+      <li><a href="#limits">上限と安全</a></li>
+      <li><a href="#steps">進め方</a></li>
+      <li><a href="#questions">決めたこと</a></li>
+    </ol>
+  </div>
+
+  <h2 id="goal">1. 目的と範囲</h2>
+  <p>タブに「お絵描き」を足し、iPhone で絵を描いて Nostr に投稿できるようにします。ほかの人の絵に描き足す「コラボ」もできるようにします。</p>
+  <div class="grid">
+    <div class="card">
+      <span class="tag must">必須</span><strong>入れるもの</strong>
+      <ul>
+        <li>レイヤー（増やす・消す・並べ替え・表示切替・不透明度）</li>
+        <li>ピクセルアート（ドット絵）</li>
+        <li>SVG の圧縮（小さいイベントにする）</li>
+        <li>コラボの可否を、元の投稿者が選べる</li>
+        <li>ペン・消しゴム・塗りつぶし・取り消し／やり直し</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="tag">入れない</span><strong>今回は入れないもの</strong>
+      <ul>
+        <li>スタンプ</li>
+        <li>テンプレート（年賀状の枠など）</li>
+        <li>NostrDraw との互換（kind もデータ形式も独自）</li>
+        <li>リアルタイムの共同編集</li>
+        <li>文字入れ（あとで足せる形にはしておく）</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 id="screens">2. 画面</h2>
+  <p>タブバーに <strong>🖌（お絵描き）</strong> を足し、⚙️ 設定は「自分」の画面（自分のプロフィール）の右上に移します。タブは「チャット・タイムライン・通知・お絵描き・自分」の <strong>5 つのまま</strong>です。</p>
+
+  <div class="phones">
+    <div class="phone">
+      <div class="bar"><span>9:41</span><span>●●●</span></div>
+      <div class="title">お絵描き</div>
+      <div style="position:absolute;top:70px;left:12px;right:12px;font-size:12px;color:var(--sub)">
+        <div style="display:flex;gap:6px;margin-bottom:8px"><span style="background:var(--accent);color:#fff;border-radius:999px;padding:2px 10px">新着</span><span style="border:1px solid var(--line);border-radius:999px;padding:2px 10px">コラボ募集</span><span style="border:1px solid var(--line);border-radius:999px;padding:2px 10px">自分</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div style="height:88px;background:#fff;border-radius:8px"></div>
+          <div style="height:88px;background:#fde7f0;border-radius:8px"></div>
+          <div style="height:88px;background:#e7f3fd;border-radius:8px"></div>
+          <div style="height:88px;background:#fff;border-radius:8px;outline:2px solid var(--ok)"></div>
+          <div style="height:88px;background:#f2f2f2;border-radius:8px"></div>
+          <div style="height:88px;background:#fff8e1;border-radius:8px"></div>
+        </div>
+      </div>
+      <div style="position:absolute;right:18px;bottom:62px;width:44px;height:44px;border-radius:22px;background:var(--accent);display:grid;place-items:center;color:#fff;font-size:22px">＋</div>
+      <div class="tab"><span>💬</span><span>🏠</span><span>🔔</span><span class="on">🖌</span><span>👤</span></div>
+    </div>
+    <div class="phone">
+      <div class="bar"><span>×</span><span style="color:var(--accent)">投稿</span></div>
+      <div class="title">ベクター</div>
+      <div class="canvas"></div>
+      <div class="tools"><div class="tool on">✏️</div><div class="tool">🩹</div><div class="tool">🪣</div><div class="tool">🎨</div><div class="tool">↶</div><div class="tool">↷</div><div class="tool">▦</div></div>
+      <div class="layers">
+        <div class="layerrow">👁 レイヤー 2（線画）<span style="margin-left:auto">100%</span></div>
+        <div class="layerrow" style="outline:1px solid var(--accent)">👁 レイヤー 1（色）<span style="margin-left:auto">80%</span></div>
+      </div>
+      <div class="tab"><span>💬</span><span>🏠</span><span>🔔</span><span class="on">🖌</span><span>👤</span></div>
+    </div>
+    <div class="phone">
+      <div class="bar"><span>×</span><span style="color:var(--accent)">投稿</span></div>
+      <div class="title">ドット絵 32×32</div>
+      <div class="pix"></div>
+      <div class="tools"><div class="tool on">▪️</div><div class="tool">🩹</div><div class="tool">🪣</div><div class="tool">💧</div><div class="tool">↶</div><div class="tool">↷</div><div class="tool">#</div></div>
+      <div class="layers">
+        <div class="layerrow">パレット 12/64 ■■■■■■■■■</div>
+        <div class="layerrow" style="outline:1px solid var(--accent)">👁 ドット 1</div>
+      </div>
+      <div class="tab"><span>💬</span><span>🏠</span><span>🔔</span><span class="on">🖌</span><span>👤</span></div>
+    </div>
+  </div>
+
+  <h3>2-1. お絵描きタブ（ギャラリー）</h3>
+  <ul>
+    <li>上の切り替え：<strong>新着</strong>（フォローしている人と、みんなの新しい絵）・<strong>コラボ募集</strong>（描き足しを許可している絵）・<strong>自分</strong>（自分の絵と、描きかけ）。</li>
+    <li>2 列のサムネイル。押すと、その絵の画面を開き、<strong>描いた順に線が引かれていくアニメーション</strong>で絵が出来上がっていきます（もう一度押すと最初から、長押しで最後まで飛ばす）。画面には、描き足しの系図、リアクション・リポスト・Zap、描き足すボタンもあります。</li>
+    <li>描き足しの絵では、元の絵が先に出て、描き足した部分がそのあとに線の順で描かれていきます。</li>
+    <li>右下の <strong>＋</strong> で新しい絵を描き始めます。最初に「ベクター（ふつうの絵）」か「ドット絵」かと、キャンバスの大きさを選びます。</li>
+  </ul>
+
+  <h3>2-2. キャンバス画面</h3>
+  <ul>
+    <li>2 本指でピンチ拡大・移動、1 本指で描く。Apple Pencil の筆圧で線の太さを変えます（指のときは一定）。</li>
+    <li>下に道具バー、その下にレイヤーの一覧（たたむこともできます）。</li>
+    <li>右上の <strong>投稿</strong> で、ひとこと・タグ・<strong>コラボの許可</strong>・<strong>タイムラインに出すか</strong>を選んで投稿します（9 章）。</li>
+    <li>描きかけは端末に自動で保存し、ギャラリーの「自分」から続きを描けます（下書きはリレーに送りません）。</li>
+  </ul>
+
+  <h2 id="tools">3. 道具と操作</h2>
+  <table>
+    <tr><th>道具</th><th>ベクター</th><th>ドット絵</th></tr>
+    <tr><td>ペン</td><td>線（太さ 1〜40、色、不透明度）。手ぶれを少しならします。</td><td>1 マスずつ塗る（ペンの太さ 1〜4 マス）</td></tr>
+    <tr><td>消しゴム</td><td>触れた線をまるごと消す</td><td>マスを透明に戻す</td></tr>
+    <tr><td>塗りつぶし</td><td>閉じた形の内側を塗る（図形として 1 つの path にする）</td><td>同じ色のつながったマスを塗る</td></tr>
+    <tr><td>スポイト</td><td>キャンバスから色を取る</td><td>マスの色を取る</td></tr>
+    <tr><td>図形</td><td>直線・四角・丸（あとで）</td><td>直線・四角（あとで）</td></tr>
+    <tr><td>取り消し／やり直し</td><td colspan="2">50 回まで。2 本指タップで取り消し、3 本指タップでやり直し。</td></tr>
+    <tr><td>色</td><td colspan="2">最近使った色、パレット（自分で保存できる）、カラーピッカー</td></tr>
+  </table>
+
+  <h2 id="layers">4. レイヤー</h2>
+  <div class="card">
+    <ul>
+      <li>1 枚の絵に、<strong>最大 8 枚</strong>のレイヤー（ベクターもドット絵も同じ）。</li>
+      <li>レイヤーごとに：名前・表示／非表示・ロック・不透明度（0〜100%）・並び順。</li>
+      <li>ベクターの絵の中にドット絵のレイヤーを混ぜられます（下書きをドットで描いて、上から線を引くなど）。レイヤーの種類は「ベクター」か「ドット」です。</li>
+      <li>コラボで描き足すときは、元の絵のレイヤーは<strong>読み取り専用</strong>（下に敷かれた形）で、描き足す人は自分のレイヤーを上に重ねます。</li>
+      <li>レイヤーには、描いた人（pubkey）を記録します。コラボの絵で「どのレイヤーを誰が描いたか」を表示できます。</li>
+    </ul>
+  </div>
+
+  <h2 id="pixel">5. ピクセルアート</h2>
+  <div class="card">
+    <ul>
+      <li>マスの数：<strong>16 / 24 / 32 / 48 / 64</strong>（正方形）。あとで 128 も検討。</li>
+      <li>パレットは 1 枚の絵で <strong>最大 64 色</strong>。マスにはパレットの番号（0 は透明）を入れます。</li>
+      <li>表示は、にじまないように最近傍で拡大します（どの大きさでもくっきり）。</li>
+      <li>グリッド線の表示・非表示、左右対称に描くモード（ミラー）。</li>
+      <li>保存の形：マスの並びを「同じ色が続く長さ」でまとめて（RLE）、SVG の <code>&lt;rect&gt;</code> の代わりに 1 本の <code>&lt;path&gt;</code> にします（下の 8 章）。32×32 の絵なら、ふつうは数 KB になります。</li>
+    </ul>
+  </div>
+
+  <h2 id="collab">6. コラボ（描き足し）と許可</h2>
+  <p>ほかの人の絵の上に描き足して、新しい投稿として出せます。描き足しを受け付けるかどうかは、<strong>最初に描いた人（大元の投稿者）</strong>が決めます。</p>
+
+  <div class="flow">
+    <div class="box">A さんが描く<br><span class="sub">コラボ: 許可</span></div><div class="arrow">→</div>
+    <div class="box">B さんが描き足す<br><span class="sub">A の絵＋B のレイヤー</span></div><div class="arrow">→</div>
+    <div class="box">C さんが B の絵に描き足す<br><span class="sub">A＋B＋C</span></div>
+  </div>
+
+  <h3>6-1. 許可の決め方</h3>
+  <table>
+    <tr><th>設定</th><th>意味</th></tr>
+    <tr><td><strong>フォローしている人だけ</strong>（既定）</td><td>大元の投稿者がフォローしている人だけ描き足せる。</td></tr>
+    <tr><td><strong>誰でも</strong></td><td>誰でも描き足せる。</td></tr>
+    <tr><td><strong>許可しない</strong></td><td>誰も描き足せない。描き足すボタンを出さない。</td></tr>
+  </table>
+  <ul>
+    <li>許可は「大元の投稿者」のものだけが効きます。途中で描き足した人（B さん）は、その下の許可を広げることはできません（狭めることはできます）。</li>
+    <li>大元の投稿者は、<strong>あとから許可を変えられます</strong>（9 章の「コラボ設定」イベントを出し直す）。止めた後に出された描き足しは、のすにゃでは表示しません（それより前に描かれたものはそのまま）。</li>
+    <li>許可は、絵の本体とは別のイベントにします。こうすると、本体を出し直さずに変えられ、リアクションも消えません。</li>
+    <li>のすにゃは、許可されていない描き足しをタイムラインやギャラリーで表示しません。Nostr は誰でもイベントを出せるので、送ること自体は止められません。そのため、「表示しない」で守ります。</li>
+  </ul>
+
+  <h3>6-2. 描き足しのしかた</h3>
+  <ul>
+    <li>描き足すときは、元の絵（それまでの描き足しを全部重ねたもの）を下に敷きます。自分のレイヤーは、その上に重ねるだけです。元の絵を消したり隠したりはできません（上から塗って見えなくするのは自由です）。</li>
+    <li>投稿するのは、<strong>自分が足したレイヤーだけ</strong>（差分）です。元の絵は id で指すだけで、写しません。元の投稿者が自分の絵を消したら、それに描き足したものも元の部分が消えて表示されます。この扱いは、リポストの方針（元を写さない）と同じです。</li>
+    <li>描き足しの系図（誰の絵に誰が描き足したか）を、絵の画面で見られます。1 枚の絵に何人もが描き足せるので、系図は<strong>枝分かれ</strong>します（6-3）。</li>
+  </ul>
+
+  <h3>6-3. 枝分かれする系図</h3>
+  <p>同じ絵に別々の人が描き足すと、そこから先は別の枝になります。どの枝もたどれるように表示します。</p>
+<pre><code>A（大元）
+├─ B が描き足し
+│   ├─ C が描き足し
+│   │   └─ E が描き足し   ← いま見ている絵
+│   └─ D が描き足し
+└─ F が描き足し
+    └─ G が描き足し</code></pre>
+  <ul>
+    <li><strong>絵の画面の下に「系図」</strong>：いま見ている絵の<strong>ここまでの道</strong>（A → B → C → E）を横に並べて出します。押すと、その段階の絵に移ります（その段階までを重ねた絵が、線を引くアニメーションで出る）。</li>
+    <li><strong>分かれ道の印</strong>：ある段階から別の描き足しもあるとき、その段階に「⑂ 2」のように枝の数を出します。押すと、そこから出ているほかの枝を並べて見せ、選ぶとその枝に移ります。</li>
+    <li><strong>系図の全体</strong>：「系図をすべて見る」で、大元から全部の枝を木の形で表示します。各段階はサムネイル・描いた人・日時で、押せばその絵へ移ります。描き足しが多いときは、枝ごとにたたんで出します。</li>
+    <li><strong>この先</strong>：いま見ている絵に、さらに描き足しがあれば「この絵への描き足し（3）」として下に並べます。</li>
+    <li>系図に出すのは、大元の投稿者のコラボの許可に合う描き足しだけです（6-1）。ミュートした人の描き足しは出さず、その先の枝は「隠れた枝」としてたたみます。</li>
+    <li>しくみ：描き足しは <code>a</code> タグで大元（root）と直前（reply）を指すので、大元の <code>a</code> で 1 回問い合わせれば、その絵から生まれた描き足しが全部集まります。それを直前（reply）でつないで木にします（Rust 側）。</li>
+  </ul>
+
+  <h2 id="data">7. データ形式（イベント）</h2>
+  <p>NostrDraw とは互換にしないので、新しい kind を使います：本体 <strong>31892</strong>、コラボ設定 <strong>31893</strong>（どちらも使われていないのを確かめました）。NIP としてはまだ出さず、長く安定して使えたら提案を考えます。</p>
+
+  <h3>7-1. 絵の本体（kind 31892・置き換え可能）</h3>
+<pre><code>{
+  "kind": 31892,
+  "tags": [
+    ["d", "&lt;絵の id（ランダム）&gt;"],
+    ["alt", "のすにゃのお絵描き（32×32 ドット絵）"],      // 対応していないクライアント向けの説明（NIP-31）
+    ["title", "ねこ"],
+    ["summary", "ひとこと"],
+    ["t", "pixelart"],                                    // タグ
+    ["size", "800", "800"],                               // キャンバスの大きさ
+    ["layers", "3"],
+    ["image", "https://share.yabu.me/…/thumb.webp"],      // 小さなサムネイル（WebP、Blossom）
+    // 描き足しのときだけ:
+    ["a", "31892:&lt;大元の pubkey&gt;:&lt;d&gt;", "&lt;relay&gt;", "root"],
+    ["a", "31892:&lt;直前の pubkey&gt;:&lt;d&gt;", "&lt;relay&gt;", "reply"],
+    ["p", "&lt;大元の pubkey&gt;"],                         // 通知に届く
+    ["p", "&lt;直前の pubkey&gt;"]
+  ],
+  "content": "&lt;圧縮した SVG（8 章）&gt;"
+}</code></pre>
+  <ul>
+    <li><code>content</code> は圧縮した SVG だけにします（JSON で包まない）。ひとことは <code>summary</code> タグに入れ、タイムラインに出すときは、その投稿の本文にも書きます（9 章）。</li>
+    <li>描き足しは、元の絵を <code>a</code> タグ（大元を <code>root</code>、直前を <code>reply</code>）で指します。</li>
+  </ul>
+
+  <h3>7-2. コラボ設定（kind 31893・置き換え可能）</h3>
+<pre><code>{
+  "kind": 31893,
+  "tags": [
+    ["d", "&lt;絵の d と同じ&gt;"],
+    ["a", "31892:&lt;自分の pubkey&gt;:&lt;d&gt;"],
+    ["collab", "follows"]         // "follows"（既定） | "anyone" | "none"
+  ],
+  "content": ""
+}</code></pre>
+  <ul>
+    <li>大元の投稿者だけが出します。最新のものが効きます（置き換え可能なので、変えるときは出し直すだけ）。</li>
+    <li>コラボ設定のイベントが見つからないときは「許可しない」として扱います（投稿するときに必ず一緒に出すので、ふつうは見つかります）。</li>
+  </ul>
+
+  <h2 id="svg">8. SVG と圧縮</h2>
+  <h3>8-1. SVG の作り</h3>
+<pre><code>&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"&gt;
+  &lt;g data-l="0" data-k="v" data-p="&lt;pubkey 先頭 8 文字&gt;" opacity=".8"&gt;   ← ベクターのレイヤー
+    &lt;path d="M10 20q5 3 9 1…" stroke="#e94560" stroke-width="4" fill="none"/&gt;
+  &lt;/g&gt;
+  &lt;g data-l="1" data-k="x" data-g="32" shape-rendering="crispEdges"&gt;  ← ドットのレイヤー
+    &lt;path fill="#000" d="M0 0h3v1h-3zM5 0h1v1h-1z…" transform="scale(25)"/&gt;  ← 色ごとに 1 本
+  &lt;/g&gt;
+&lt;/svg&gt;</code></pre>
+  <ul>
+    <li>ふつうの SVG なので、ほかのアプリやブラウザでもそのまま表示できます。</li>
+    <li>ドットのレイヤーは、同じ色のマスを横に続く長さでまとめ（RLE）、色ごとに 1 本の <code>&lt;path&gt;</code> にします。マス目の座標のまま書き、<code>scale</code> で拡大します（数字が短くなる）。</li>
+  </ul>
+
+  <h3>8-2. 描いた順を残す（アニメーションのため）</h3>
+  <ul>
+    <li>ベクターの線は、描いた順に path を並べます。アニメーションはこの順で線を引いていきます。</li>
+    <li>ドット絵は、マスを最後に塗った順番を、マスの番号の列（1 マス 1〜2 バイト）として、レイヤーに <code>data-o</code> で持たせます。64×64 でも最大 8 KB で、圧縮すると数 KB です。アニメーションでは、この順でマスが塗られていきます。</li>
+  </ul>
+
+  <h3>8-3. 小さくする手順</h3>
+  <ol>
+    <li><strong>線を間引く</strong>：手ぶれ程度のずれを残して点を減らす（Ramer–Douglas–Peucker、許容 0.5px）。</li>
+    <li><strong>座標を短く</strong>：小数を整数か小数 1 桁に丸め、2 点目からは前の点からの差（小文字の相対コマンド）で書く。不要な空白や 0 を落とす。</li>
+    <li><strong>まとめる</strong>：同じ色・太さで<em>続けて</em>描いた線を 1 本の path にまとめる（順番は変えない）。色や太さは、レイヤーの先頭で既定値として 1 回だけ書く。</li>
+    <li><strong>圧縮</strong>：deflate（raw、level 9）で圧縮して base64 にし、<code>content</code> に入れる。先頭に形式の印を付ける：<code>nd1:</code> + base64。</li>
+  </ol>
+  <table>
+    <tr><th>例</th><th>SVG（そのまま）</th><th>手順 1〜3 のあと</th><th>圧縮後（content）</th></tr>
+    <tr><td>手描きの絵（線 50 本）</td><td>約 60 KB</td><td>約 15 KB</td><td>約 6 KB</td></tr>
+    <tr><td>ドット絵 32×32・12 色</td><td>約 40 KB（rect で書いた場合）</td><td>約 3 KB</td><td>約 1 KB</td></tr>
+  </table>
+  <p class="sub">数字は目安です。NostrDraw の実際のイベントでは、圧縮した SVG が 0.5〜4 KB でした。実装のときに実測して、この表を直します。</p>
+  <ul>
+    <li><strong>上限：圧縮後の <code>content</code> は必ず 100 KB 以内</strong>。多くのリレーは 1 通 128 KB まで（NIP-11）なので、タグなどを入れても収まる大きさにしています。
+      <ol>
+        <li>まず上の手順で最大限に小さくする。</li>
+        <li>それでも 100 KB を超えるときは、自動で段階的に詰める：間引きの許容を 0.5px → 1px → 1.5px と広げる、座標を整数に丸める、ごく短い線（2 点以下で 1px 未満）を落とす。見た目がほとんど変わらない範囲だけで行う。</li>
+        <li>それでも収まらないときは投稿できないので、描いている途中から残りの目安（「あと 18%」など）を出し、超えそうなら知らせる。</li>
+      </ol>
+    </li>
+  </ul>
+
+  <h2 id="show">9. 表示（タイムライン・他クライアント）</h2>
+  <ul>
+    <li>投稿の画面に <strong>「タイムラインに出す」</strong> のスイッチ（既定はオン）と、出す形の選択を置きます。</li>
+    <li>出す形：
+      <ul>
+        <li><strong>アニメーション</strong>（既定）：描いた順に線が引かれていくアニメーション WebP。</li>
+        <li><strong>完成品</strong>：出来上がった絵の静止画（WebP）。</li>
+      </ul>
+      画像は Blossom（設定の画像サーバー）にアップロードし、タイムラインには「ひとこと＋画像＋お絵描きへのリンク（<code>nostr:naddr…</code>）」として出します。お絵描きに対応していないクライアントでも、画像として見えます。</li>
+    <li>アニメーション WebP：長さは最大 6 秒、1 秒あたり 15 コマ、辺 720px まで、最後のコマで 2 秒止まる、くり返し再生。大きさは 2 MB を目安にし、超えるときはコマを減らします。</li>
+    <li>のすにゃでは、タイムラインに出した投稿を「お絵描きカード」として表示します。押すと、絵の画面を開きます（SVG をその場で描くので、拡大してもきれい）。</li>
+    <li>描き足しをタイムラインに出すときは、元の絵の投稿への返信にします。描き足しは、元の絵のスレッドに並びます。</li>
+    <li>コラボが許可されていない描き足しは、のすにゃでは表示しません（6 章）。</li>
+  </ul>
+
+  <h2 id="impl">10. 作り方（Rust と Swift の分担）</h2>
+  <div class="grid">
+    <div class="card"><strong>Rust（core）</strong>
+      <ul>
+        <li>絵のデータの形（レイヤー、線、ドット）</li>
+        <li>SVG を作る・読む、線の間引き、座標を短くする</li>
+        <li>圧縮と展開（deflate + base64）</li>
+        <li>描き足しの重ね合わせ（系図をたどって、全部のレイヤーを重ねた SVG を作る）</li>
+        <li>イベントを作る（本体 31892、コラボ設定 31893、タイムラインに出す投稿）、コラボの許可の判定</li>
+        <li>100 KB に収める最適化（段階的に詰める）</li>
+        <li>描き足しの系図（木）を作る問い合わせ</li>
+        <li>アニメーション WebP の書き出し（libwebp の WebPAnimEncoder。のすにゃが画像の投稿で使っているものと同じ）</li>
+        <li>ギャラリー用の問い合わせ（新着・コラボ募集・自分）</li>
+      </ul>
+    </div>
+    <div class="card"><strong>Swift（iOS）</strong>
+      <ul>
+        <li>キャンバス（描いている途中の線は Core Graphics でその場に描き、確定したら Rust に渡す）</li>
+        <li>道具バー、色、レイヤーの一覧</li>
+        <li>SVG の表示（WKWebView は使わず、Rust で作った path を Core Graphics で描く。メモリを抑えるため）</li>
+        <li>アニメーションのコマ（線を順に描いた画像）を作って Rust に渡す。出来上がった WebP を Blossom にアップロード</li>
+        <li>ギャラリーと絵の画面で、線を描いた順に引いていくアニメーション（SVG の path を、順番に・少しずつ描く）</li>
+        <li>系図の画面（枝分かれをたどれる）</li>
+        <li>下書きを端末に保存</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 id="limits">11. 上限と安全</h2>
+  <table>
+    <tr><th>項目</th><th>上限</th></tr>
+    <tr><td>キャンバス</td><td>最大 2048×2048（ベクター）、64×64 マス（ドット）</td></tr>
+    <tr><td>レイヤー</td><td>8 枚</td></tr>
+    <tr><td>描き足しの段数</td><td>表示のときにたどるのは 32 段まで</td></tr>
+    <tr><td>圧縮後の大きさ</td><td><strong>100 KB 以内</strong>（とことん小さくし、足りなければ自動で詰める。描いている途中から残りの目安を出す）</td></tr>
+    <tr><td>アニメーション WebP</td><td>最大 6 秒・15 コマ/秒・辺 720px・2 MB 目安</td></tr>
+    <tr><td>メモリ</td><td>キャンバス画面で 80 MB 以内を目標（タイル状に描いて、見えている部分だけ持つ）</td></tr>
+  </table>
+  <ul>
+    <li>読み込む SVG は、のすにゃが作る形（<code>path</code>・<code>g</code>・色・太さ・不透明度）だけを読みます。<code>script</code>・外部の画像・フィルターは読みません（安全とメモリのため）。</li>
+    <li>成人向けや違法な絵への対策は、ミュートと通報をそのまま使います。ギャラリーで、ミュートした人の絵や、キュレーターが違法として通報した絵は表示しません。</li>
+  </ul>
+
+  <h2 id="steps">12. 進め方</h2>
+  <ol>
+    <li><strong>この仕様を決める</strong>（済み）</li>
+    <li>Rust：データの形・SVG・圧縮・100 KB に収める最適化・テスト（実測でサイズの表を直す）</li>
+    <li>⚙️ を「自分」の画面に移し、タブに 🖌 を足す。iOS：キャンバス（ベクター、ペン・消しゴム・取り消し）＋レイヤー</li>
+    <li>ドット絵</li>
+    <li>投稿（本体＋コラボ設定）、ギャラリーと線を引くアニメーション</li>
+    <li>タイムラインに出す（アニメーション WebP／完成品）</li>
+    <li>コラボ（描き足し・許可・枝分かれをたどれる系図）</li>
+    <li>メモリの測定、TestFlight</li>
+  </ol>
+
+  <h2 id="questions">13. 決めたこと（0.1 への回答）</h2>
+  <table>
+    <tr><th>項目</th><th>決めたこと</th></tr>
+    <tr><td>タブ</td><td>⚙️ 設定を「自分」の画面に移し、タブは 5 つのまま。</td></tr>
+    <tr><td>コラボの許可</td><td>「フォローしている人だけ／誰でも／許可しない」。既定は「フォローしている人だけ」。</td></tr>
+    <tr><td>消しゴム</td><td>触れた線をまるごと消す。</td></tr>
+    <tr><td>kind</td><td>本体 31892、コラボ設定 31893。NIP はまだ出さない（長く安定したら提案を考える）。</td></tr>
+    <tr><td>タイムラインに出す</td><td>出すかどうかは投稿者が選ぶ。出すときは「アニメーション（既定）」か「完成品」を選ぶ。アニメーションは WebP。</td></tr>
+    <tr><td>描き足し</td><td>元の絵の上に重ねるだけ。上から塗って見えなくなるのはかまわない。</td></tr>
+    <tr><td>ギャラリー</td><td>絵を押すと、描いた順に線が引かれていくアニメーションで出す。</td></tr>
+    <tr><td>系図</td><td>描き足しは枝分かれするので、どの枝もたどれるように表示する（6-3）。</td></tr>
+    <tr><td>大きさ</td><td>圧縮した SVG は必ず 100 KB 以内。とことん小さくし、足りなければ見た目を保てる範囲で自動で詰める。</td></tr>
+  </table>
+
+  <footer>のすにゃ（nosnya）お絵描き機能 仕様案 · 不明な点があれば Discord で聞いてください。</footer>
+</main>
+</body>
+</html>
