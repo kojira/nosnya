@@ -29,6 +29,10 @@ final class DrawDocument: ObservableObject {
     let id: String
     /// drawn as pixel art (first layer is a pixel layer)
     let pixelArt: Bool
+    /// adding onto someone's drawing: its address, and how many layers at the
+    /// bottom belong to it (shown, never edited or posted)
+    var parent: String = ""
+    var baseLayers = 0
     static let maxPalette = 64
 
     init(id: String = UUID().uuidString, drawing: Drawing? = nil, pixelGrid: Int? = nil) {
@@ -47,6 +51,25 @@ final class DrawDocument: ObservableObject {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var activeLayer: Layer? { drawing.layers.indices.contains(active) ? drawing.layers[active] : nil }
+    func isBase(_ i: Int) -> Bool { i < baseLayers }
+    /// what gets posted: only my layers when adding onto a drawing
+    var ownDrawing: Drawing {
+        var d = drawing
+        d.layers = Array(d.layers.dropFirst(baseLayers))
+        return d
+    }
+
+    /// Start an addition: `base` (merged drawing below) at the bottom, one new layer on top.
+    convenience init(addingTo parent: String, base: Drawing) {
+        let pixel = base.layers.last?.pixels.map { Int($0.size) }
+        var d = base
+        d.layers.append(DrawDocument.newLayer("描き足し", pixelGrid: pixel))
+        self.init(id: UUID().uuidString, drawing: d)
+        self.parent = parent
+        self.baseLayers = base.layers.count
+        self.active = d.layers.count - 1
+        DrawDrafts.saveMeta(id, parent: parent, baseLayers: baseLayers)
+    }
     var activeIsPixel: Bool { activeLayer?.pixels != nil }
 
     private func snapshot() {
@@ -59,7 +82,7 @@ final class DrawDocument: ObservableObject {
     func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append(drawing); drawing = d; refresh() }
 
     func add(stroke: Stroke) {
-        guard drawing.layers.indices.contains(active), drawing.layers[active].visible else { return }
+        guard drawing.layers.indices.contains(active), drawing.layers[active].visible, !isBase(active) else { return }
         snapshot()
         drawing.layers[active].strokes.append(stroke)
         if !recentColors.contains(stroke.color) { recentColors.insert(stroke.color, at: 0); recentColors = Array(recentColors.prefix(8)) }
@@ -68,7 +91,7 @@ final class DrawDocument: ObservableObject {
 
     /// Eraser: removes whole strokes (on the active layer) that pass within `r` of `p`.
     func erase(at p: CGPoint, radius r: CGFloat) {
-        guard drawing.layers.indices.contains(active) else { return }
+        guard drawing.layers.indices.contains(active), !isBase(active) else { return }
         let strokes = drawing.layers[active].strokes
         let keep = strokes.filter { !DrawDocument.hits($0, p, r) }
         guard keep.count != strokes.count else { return }
@@ -149,7 +172,7 @@ final class DrawDocument: ObservableObject {
 
     /// paint (or erase) the brush along the cells from `from` to `to` (drawing space)
     func paint(from: CGPoint?, to: CGPoint, erase: Bool) {
-        guard drawing.layers.indices.contains(active), drawing.layers[active].visible,
+        guard drawing.layers.indices.contains(active), drawing.layers[active].visible, !isBase(active),
               var g = drawing.layers[active].pixels else { return }
         let n = Int(g.size)
         guard let b = cell(at: to, n: n) else { return }
@@ -185,7 +208,7 @@ final class DrawDocument: ObservableObject {
 
     /// flood fill (4-connected, same colour) on the active pixel layer
     func fill(at p: CGPoint) {
-        guard drawing.layers.indices.contains(active), drawing.layers[active].visible,
+        guard drawing.layers.indices.contains(active), drawing.layers[active].visible, !isBase(active),
               var g = drawing.layers[active].pixels else { return }
         let n = Int(g.size)
         guard let c = cell(at: p, n: n), let v = paletteIndex(&g) else { return }
@@ -225,13 +248,13 @@ final class DrawDocument: ObservableObject {
 
     // layers
     func addLayer(pixelGrid: Int? = nil) {
-        guard drawing.layers.count < 8 else { return }
+        guard drawing.layers.count - baseLayers < 8 else { return }
         snapshot()
         drawing.layers.append(DrawDocument.newLayer("レイヤー \(drawing.layers.count + 1)", pixelGrid: pixelGrid))
         active = drawing.layers.count - 1
     }
     func deleteLayer(_ i: Int) {
-        guard drawing.layers.count > 1, drawing.layers.indices.contains(i) else { return }
+        guard drawing.layers.count > baseLayers + 1, drawing.layers.indices.contains(i), !isBase(i) else { return }
         snapshot()
         drawing.layers.remove(at: i)
         active = min(active, drawing.layers.count - 1)
@@ -239,16 +262,16 @@ final class DrawDocument: ObservableObject {
     }
     func moveLayer(_ i: Int, by d: Int) {
         let j = i + d
-        guard drawing.layers.indices.contains(i), drawing.layers.indices.contains(j) else { return }
+        guard drawing.layers.indices.contains(i), drawing.layers.indices.contains(j), !isBase(i), !isBase(j) else { return }
         snapshot()
         drawing.layers.swapAt(i, j)
         if active == i { active = j } else if active == j { active = i }
     }
-    func toggleVisible(_ i: Int) { snapshot(); drawing.layers[i].visible.toggle() }
-    func setOpacity(_ i: Int, _ v: Float) { drawing.layers[i].opacity = v }
+    func toggleVisible(_ i: Int) { guard !isBase(i) else { return }; snapshot(); drawing.layers[i].visible.toggle() }
+    func setOpacity(_ i: Int, _ v: Float) { guard !isBase(i) else { return }; drawing.layers[i].opacity = v }
 
     func refresh() {
-        let d = drawing
+        let d = ownDrawing
         Task.detached(priority: .utility) {
             let b = drawBudget(drawing: d)
             await MainActor.run { self.budget = b }
@@ -273,6 +296,18 @@ enum DrawDrafts {
         try? svg.write(to: dir.appendingPathComponent("\(doc.id).svg"), atomically: true, encoding: .utf8)
     }
 
+    /// additions: which drawing the draft adds onto (Application Support/drafts/<id>.json)
+    static func saveMeta(_ id: String, parent: String, baseLayers: Int) {
+        let j = try? JSONSerialization.data(withJSONObject: ["parent": parent, "base": baseLayers])
+        try? j?.write(to: dir.appendingPathComponent("\(id).json"))
+    }
+    static func meta(_ id: String) -> (parent: String, baseLayers: Int)? {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent("\(id).json")),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let p = o["parent"] as? String, let b = o["base"] as? Int else { return nil }
+        return (p, b)
+    }
+
     static func list() -> [(id: String, date: Date)] {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -287,7 +322,19 @@ enum DrawDrafts {
         return drawDecode(content: s)
     }
 
-    static func delete(_ id: String) { try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).svg")) }
+    static func delete(_ id: String) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).svg"))
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(id).json"))
+    }
+}
+
+/// Short name for a layer's author (first 8 hex of the pubkey).
+enum LayerAuthor {
+    @MainActor static func name(_ short: String, model: AppModel) -> String {
+        guard !short.isEmpty else { return "" }
+        if let me = model.engine.myPubkey(), me.hasPrefix(short) { return "自分" }
+        return model.engine.nameByPrefix(prefix: short) ?? short
+    }
 }
 
 // MARK: - Rendering
@@ -624,13 +671,13 @@ struct DrawEditor: View {
                     .task { try? await Task.sleep(for: .seconds(2.5)); doc.notice = nil }
             }
         }
-        .navigationTitle(doc.pixelArt ? "ドット絵" : "ベクター")
+        .navigationTitle(doc.parent.isEmpty ? (doc.pixelArt ? "ドット絵" : "ベクター") : "描き足し")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("投稿") { showPost = true }
-                    .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.drawing) == 0 || doc.budget > 1)
+                    .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.ownDrawing) == 0 || doc.budget > 1)
             }
         }
         .sheet(isPresented: $showColors) { ColorSheet(doc: doc).presentationDetents([.medium]) }
@@ -715,26 +762,33 @@ struct DrawEditor: View {
         VStack(spacing: 4) {
             ForEach(Array(doc.drawing.layers.enumerated()).reversed(), id: \.offset) { i, l in
                 HStack(spacing: 8) {
-                    Button { doc.toggleVisible(i) } label: { Image(systemName: l.visible ? "eye" : "eye.slash") }.buttonStyle(.plain)
+                    if doc.isBase(i) {
+                        Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button { doc.toggleVisible(i) } label: { Image(systemName: l.visible ? "eye" : "eye.slash") }.buttonStyle(.plain)
+                    }
                     Image(systemName: l.pixels == nil ? "scribble" : "square.grid.3x3").font(.caption).foregroundStyle(.secondary)
-                    Text(l.name).font(.footnote).lineLimit(1)
+                    Text(doc.isBase(i) ? "\(l.name)（\(LayerAuthor.name(l.author, model: model))）" : l.name).font(.footnote).lineLimit(1)
                     Text("\(l.pixels.map { $0.cells.filter { $0 > 0 }.count } ?? l.strokes.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
+                    if !doc.isBase(i) {
                     Slider(value: Binding(get: { Double(l.opacity) }, set: { doc.setOpacity(i, Float($0)) }), in: 0...1).frame(width: 80)
                     Button { doc.moveLayer(i, by: 1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(i == doc.drawing.layers.count - 1)
                     Button { doc.moveLayer(i, by: -1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(i == 0)
-                    Button(role: .destructive) { doc.deleteLayer(i) } label: { Image(systemName: "trash") }.buttonStyle(.plain).disabled(doc.drawing.layers.count <= 1)
+                    Button(role: .destructive) { doc.deleteLayer(i) } label: { Image(systemName: "trash") }.buttonStyle(.plain).disabled(doc.drawing.layers.count <= doc.baseLayers + 1)
+                    }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 10).fill(i == doc.active ? Theme.accent.opacity(0.18) : Color(.secondarySystemBackground)))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(i == doc.active ? Theme.accent : .clear))
                 .contentShape(Rectangle())
                 .onTapGesture {
+                    guard !doc.isBase(i) else { return }
                     doc.active = i
                     if l.pixels == nil && doc.tool == .fill { doc.tool = .pen }
                 }
             }
-            if doc.drawing.layers.count < 8 {
+            if doc.drawing.layers.count - doc.baseLayers < 8 {
                 Menu {
                     Button { doc.addLayer() } label: { Label("線のレイヤー", systemImage: "scribble") }
                     Button { doc.addLayer(pixelGrid: doc.drawing.layers.compactMap(\.pixels).first.map { Int($0.size) } ?? 32) } label: {

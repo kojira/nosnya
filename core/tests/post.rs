@@ -1219,16 +1219,18 @@ fn drawing_post_gallery_and_delete() {
             layers: 1,
             pixel: false,
             image_url: "https://example.com/a.webp".into(),
+            parent: String::new(),
             timeline: true,
         })
         .unwrap();
     assert!(naddr.starts_with("naddr1"));
-    // local gallery right away
+    // local gallery (nostrdb ingests on its own threads: a moment)
+    std::thread::sleep(Duration::from_millis(300));
     let rows = e.drawings("mine".into(), 10);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].title, "ねこ");
     assert_eq!(rows[0].collab, "anyone");
-    assert_eq!(e.drawings("collab".into(), 10).len(), 1);
+    assert_eq!(e.drawings("collab".into(), 10).len(), 0, "my own drawing is not in コラボ募集");
     assert!(draw_decode(rows[0].content.clone()).is_some());
     // relay got the drawing, the collab setting and the timeline note
     let mut got = String::new();
@@ -1254,8 +1256,163 @@ fn drawing_post_gallery_and_delete() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(e.drawings("mine".into(), 10).len(), 0);
     // garbage is refused
-    let mut bad = DrawPost { identifier: "x".into(), title: String::new(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: "nd:zzzzz".into(), width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), timeline: false };
+    let mut bad = DrawPost { identifier: "x".into(), title: String::new(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: "nd:zzzzz".into(), width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: String::new(), timeline: false };
     assert!(e.post_drawing(bad.clone()).is_err());
     bad.content = "hello".into();
     assert!(e.post_drawing(bad).is_err());
+}
+
+#[test]
+#[ignore]
+fn drawing_collab_family() {
+    use nosnya_core::draw::*;
+    use nosnya_core::engine::DrawPost;
+    let port: u16 = std::env::var("DRAWPORT").ok().and_then(|v| v.parse().ok()).unwrap_or(12550 + (std::process::id() % 40) as u16);
+    let _relay = if std::env::var("DRAWPORT").is_err() { Some(Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())) } else { None };
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let (ka, kb, kc) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let engine = |k: &Keys, n: &str| {
+        let dir = std::env::temp_dir().join(format!("nosnya-collab-{n}-{}", std::process::id()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.clone().start();
+        e.login(k.secret_key().to_bech32().unwrap()).unwrap();
+        e
+    };
+    let (a, b, c) = (engine(&ka, "a"), engine(&kb, "b"), engine(&kc, "c"));
+    // A follows B (not C); the first follow list needs a moment after login
+    let mut ok = false;
+    for _ in 0..40 {
+        if a.set_following(kb.public_key().to_hex(), true).is_ok() { ok = true; break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(ok);
+    let layer = |name: &str, y: f32, color: &str| Drawing {
+        width: 800,
+        height: 800,
+        background: "#ffffff".into(),
+        layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { color: color.into(), width: 6.0, opacity: 1.0, points: (0..20).map(|i| Point { x: 100.0 + i as f32 * 30.0, y }).collect() }], pixels: None }],
+    };
+    let post = |e: &Engine, id: &str, d: &Drawing, parent: &str, collab: &str| {
+        e.post_drawing(DrawPost { identifier: id.into(), title: id.into(), summary: String::new(), hashtags: vec![], collab: collab.into(), content: encode(d).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false })
+    };
+    post(&a, "a1", &layer("A", 100.0, "#e94560"), "", "follows").unwrap();
+    let root = format!("31892:{}:a1", ka.public_key().to_hex());
+    std::thread::sleep(Duration::from_millis(800));
+    // B and C see A's drawing, its setting and A's follow list
+    let wait = |e: &Engine, cond: &dyn Fn(&Engine) -> bool| {
+        for _ in 0..40 {
+            if cond(e) { return true; }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        false
+    };
+    for e in [&b, &c] {
+        e.open_drawing_family(root.clone());
+        e.open_drawings();
+    }
+    let okb = wait(&b, &|e| { e.open_drawing_family(root.clone()); e.can_add_to_drawing(root.clone()) });
+    assert!(okb, "B (followed) may add");
+    assert!(wait(&c, &|e| { e.open_drawing_family(root.clone()); e.drawing(ka.public_key().to_hex(), "a1".into()).is_some() && e.drawing_family(root.clone()).len() == 1 }));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!c.can_add_to_drawing(root.clone()), "C (not followed) may not");
+    assert!(post(&c, "c1", &layer("C", 300.0, "#222222"), &root, "anyone").is_err(), "refused locally");
+    // B adds onto A
+    post(&b, "b1", &layer("B", 200.0, "#4d96ff"), &root, "anyone").unwrap();
+    let addr_b = format!("31892:{}:b1", kb.public_key().to_hex());
+    // A sees the family: A -> B
+    a.open_drawing_family(root.clone());
+    assert!(wait(&a, &|e| { e.open_drawing_family(root.clone()); e.drawing_family(root.clone()).len() == 2 }), "family {:?}", a.drawing_family(root.clone()).len());
+    let fam = a.drawing_family(root.clone());
+    assert_eq!(fam[0].row.address, root);
+    assert_eq!(fam[0].children, 1);
+    assert_eq!(fam[1].row.address, addr_b);
+    assert_eq!(fam[1].depth, 1);
+    // merged picture: A's layer under B's, authors recorded
+    let m = a.drawing_merged(addr_b.clone()).unwrap();
+    assert_eq!(m.layers.len(), 2);
+    assert_eq!(m.layers[0].name, "A");
+    assert_eq!(m.layers[1].name, "B");
+    assert_eq!(m.layers[1].author, kb.public_key().to_hex()[..8]);
+    let path = a.drawing_path(addr_b.clone());
+    assert_eq!(path.iter().map(|r| r.title.clone()).collect::<Vec<_>>(), vec!["a1", "b1"]);
+    // the addition names both and notifies A
+    let q = Command::new(nak()).args(["req", "-k", "31892", "-a", &kb.public_key().to_hex(), &url]).output().unwrap();
+    let ev: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&q.stdout).lines().next().unwrap()).unwrap();
+    let tags = ev["tags"].to_string();
+    assert!(tags.contains(&format!("[\"a\",\"{root}\"")) && tags.contains("\"root\"") && tags.contains(&format!("[\"p\",\"{}\"]", ka.public_key().to_hex())), "{tags}");
+    // an addition by C made outside the rules (another client) is not shown
+    let forged = EventBuilder::new(Kind::Custom(31892), encode(&layer("C", 300.0, "#222222")).unwrap().content)
+        .tags([Tag::parse(["d", "c1"]).unwrap(), Tag::parse(["a", root.as_str(), "", "root"]).unwrap()])
+        .finalize(&kc)
+        .unwrap();
+    let mut cmd = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        cmd.stdin.take().unwrap().write_all(forged.as_json().as_bytes()).unwrap();
+    }
+    cmd.wait().unwrap();
+    a.open_drawing_family(root.clone());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(a.drawing_family(root.clone()).len(), 2, "C's addition is hidden");
+    // A closes the family: B's earlier addition stays
+    std::thread::sleep(Duration::from_millis(1100));
+    a.set_drawing_collab("a1".into(), "none".into()).unwrap();
+    assert!(b.set_drawing_collab("b1".into(), "anyone".into()).is_err(), "only the first drawer decides");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(a.drawing_family(root.clone()).len(), 2, "made while allowed: stays");
+    assert!(!b.can_add_to_drawing(root.clone()) || { b.open_drawing_family(root.clone()); wait(&b, &|e| !e.can_add_to_drawing(root.clone())) });
+}
+
+/// Seeds a relay (DRAWPORT) with a small drawing family for UI checks; prints the root address.
+#[test]
+#[ignore]
+fn seed_drawing_family() {
+    use nosnya_core::draw::*;
+    use nosnya_core::engine::DrawPost;
+    let Ok(port) = std::env::var("DRAWPORT") else { return };
+    let url = format!("ws://localhost:{port}/");
+    let mk = |n: &str| {
+        let k = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-seed-{n}-{}", std::process::id()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.clone().start();
+        e.login(k.secret_key().to_bech32().unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = e.update_profile(nosnya_core::engine::EditableProfile { name: n.to_string(), display_name: n.to_string(), about: String::new(), picture: String::new(), banner: String::new(), website: String::new(), nip05: String::new(), lud16: String::new(), birth_year: 0, birth_month: 0, birth_day: 0 });
+        (k, e)
+    };
+    let wave = |y: f32, color: &str, n: usize| (0..n).map(|i| Stroke { color: color.into(), width: 8.0, opacity: 1.0, points: (0..30).map(|j| Point { x: 80.0 + j as f32 * 22.0, y: y + i as f32 * 30.0 + (j as f32 / 3.0 + i as f32).sin() * 12.0 }).collect() }).collect::<Vec<_>>();
+    let d = |name: &str, s: Vec<Stroke>| Drawing { width: 800, height: 800, background: "#ffffff".into(), layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: s, pixels: None }] };
+    let post = |e: &Engine, id: &str, dr: Drawing, parent: &str, title: &str| {
+        let mut r = Err(nosnya_core::engine::NosnyaError::Msg("x".into()));
+        for _ in 0..20 {
+            r = e.post_drawing(DrawPost { identifier: id.into(), title: title.into(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: encode(&dr).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false });
+            if r.is_ok() { break; }
+            e.open_drawing_family(parent.into());
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        r.unwrap();
+    };
+    let (ka, a) = mk("あおい");
+    std::thread::sleep(Duration::from_secs(1));
+    post(&a, "root", d("空", wave(120.0, "#4d96ff", 4)), "", "海の絵");
+    let root = format!("31892:{}:root", ka.public_key().to_hex());
+    std::thread::sleep(Duration::from_secs(1));
+    let (kb, b) = mk("べに");
+    post(&b, "b", d("太陽", wave(320.0, "#e94560", 3)), &root, "夕日を足した");
+    let addr_b = format!("31892:{}:b", kb.public_key().to_hex());
+    std::thread::sleep(Duration::from_secs(1));
+    let (_kc, c) = mk("くろ");
+    post(&c, "c", d("鳥", wave(480.0, "#222222", 2)), &addr_b, "鳥");
+    let (_kd, dd) = mk("みどり");
+    post(&dd, "d", d("草", wave(620.0, "#3dd6a3", 3)), &addr_b, "草");
+    let (_kf, f) = mk("きいろ");
+    post(&f, "f", d("星", wave(560.0, "#ffb648", 2)), &root, "星");
+    std::thread::sleep(Duration::from_secs(1));
+    println!("ROOT {root}\nB {addr_b}");
 }

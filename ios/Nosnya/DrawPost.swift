@@ -42,13 +42,17 @@ struct DrawPostSheet: View {
                     TextField("ひとこと", text: $summary, axis: .vertical).lineLimit(1...4)
                     TextField("タグ（空白で区切る）", text: $tags).textInputAutocapitalization(.never)
                 }
-                Section {
-                    Picker("描き足し", selection: $collab) {
-                        Text("フォローしている人だけ").tag("follows")
-                        Text("誰でも").tag("anyone")
-                        Text("許可しない").tag("none")
-                    }
-                } footer: { Text("描き足しは、元の絵を消さずに上にレイヤーを重ねます。") }
+                if doc.parent.isEmpty {
+                    Section {
+                        Picker("描き足し", selection: $collab) {
+                            Text("フォローしている人だけ").tag("follows")
+                            Text("誰でも").tag("anyone")
+                            Text("許可しない").tag("none")
+                        }
+                    } footer: { Text("描き足しは、元の絵を消さずに上にレイヤーを重ねます。") }
+                } else {
+                    Section { Label("自分のレイヤーだけを投稿します。元の絵は写さずに指すだけです。", systemImage: "square.3.layers.3d").font(.footnote) }
+                }
                 Section {
                     Toggle("タイムラインに出す", isOn: $timeline)
                     if timeline {
@@ -84,7 +88,9 @@ struct DrawPostSheet: View {
     private func post() async {
         busy = true; error = nil
         defer { busy = false }
-        let d = doc.drawing
+        let full = doc.drawing
+        let d = doc.ownDrawing
+        let parent = doc.parent
         let pixel = doc.pixelArt
         let server = settings.blossomServer
         let engine = model.engine
@@ -92,16 +98,17 @@ struct DrawPostSheet: View {
         do {
             let enc = try drawEncode(drawing: d)
             // the image for the timeline and the gallery thumbnail
-            let anim = timeline && animated && DrawRender.steps(d) > 1
+            // the picture shown is the whole drawing (with what it adds onto)
+            let anim = timeline && animated && DrawRender.steps(full) > 1
             progress = anim ? "動く画像を作っています" : "画像を用意しています"
             let imageURL: String = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 let data: Data
                 let mime: String
                 if anim {
-                    data = try DrawAnimation.webp(d, pixel: pixel)
+                    data = try DrawAnimation.webp(full, pixel: pixel, from: DrawRender.steps(full) - DrawRender.steps(d))
                     mime = "image/webp"
                 } else {
-                    let png = DrawRender.image(d, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
+                    let png = DrawRender.image(full, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
                     guard let (c, m) = ImageCompressor.compress(png, type: .png, level: .high) else { return "" }
                     data = c; mime = m
                 }
@@ -112,7 +119,7 @@ struct DrawPostSheet: View {
             let post = DrawPost(identifier: id, title: title, summary: summary, hashtags: hashtags, collab: collab,
                                 content: enc.content, width: d.width, height: d.height,
                                 layers: UInt32(d.layers.filter(\.visible).count), pixel: pixel,
-                                imageUrl: imageURL, timeline: timeline)
+                                imageUrl: imageURL, parent: parent, timeline: timeline)
             _ = try await Task.detached { try engine.postDrawing(p: post) }.value
             DrawPosted.mark(id)
             dismiss()
@@ -127,31 +134,34 @@ struct DrawPostSheet: View {
 /// The stroke-order animation as an animated WebP for the timeline
 /// (spec 9: ≤ 6 s, 15 fps, ≤ 720 px, holds the finished picture 2 s, ~2 MB).
 enum DrawAnimation {
-    static func webp(_ d: Drawing, pixel: Bool) throws -> Data {
+    /// `from`: steps already there when the animation starts (additions show the
+    /// drawing below them right away and animate only the new part)
+    static func webp(_ d: Drawing, pixel: Bool, from: Int = 0) throws -> Data {
         let total = DrawRender.steps(d)
+        let start = max(0, min(from, total - 1))
         var side: CGFloat = 720
         var quality: Float = 75
         // shrink when the result is too large
         for _ in 0..<3 {
-            let out = try encode(d, total: total, side: side, quality: quality, pixel: pixel)
+            let out = try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel)
             if out.count <= 2_000_000 { return out }
             side *= 0.75; quality -= 10
         }
-        return try encode(d, total: total, side: side, quality: quality, pixel: pixel)
+        return try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel)
     }
 
-    private static func encode(_ d: Drawing, total: Int, side: CGFloat, quality: Float, pixel: Bool) throws -> Data {
+    private static func encode(_ d: Drawing, start: Int, total: Int, side: CGFloat, quality: Float, pixel: Bool) throws -> Data {
         let scale = side / CGFloat(max(d.width, d.height))
         let w = max(1, Int(CGFloat(d.width) * scale)), h = max(1, Int(CGFloat(d.height) * scale))
         let fps = 15
         // drawing time: up to 4 s (a few strokes take less), then the picture stays 2 s
-        let drawMs = min(4000, max(1000, total * 250))
+        let drawMs = min(4000, max(1000, (total - start) * 250))
         let frames = max(2, drawMs * fps / 1000)
         let enc = try AnimWebp(width: UInt32(w), height: UInt32(h), quality: quality)
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
         for f in 0...frames {
-            let pos = Double(total) * Double(f) / Double(frames)
+            let pos = Double(start) + Double(total - start) * Double(f) / Double(frames)
             let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
                 guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                           space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
@@ -214,6 +224,28 @@ struct DrawingCell: View {
     }
 }
 
+/// Start adding onto a drawing (the merged picture below is read-only).
+struct AddRoute: Hashable {
+    let parent: String
+    let base: Drawing
+    let id = UUID()
+    static func == (a: AddRoute, b: AddRoute) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+extension DrawDocument {
+    /// reopen a draft (an addition keeps its base layers locked)
+    static func draft(_ id: String) -> DrawDocument {
+        let doc = DrawDocument(id: id, drawing: DrawDrafts.load(id))
+        if let m = DrawDrafts.meta(id) {
+            doc.parent = m.parent
+            doc.baseLayers = m.baseLayers
+            doc.active = max(doc.active, m.baseLayers)
+        }
+        return doc
+    }
+}
+
 struct DrawingRoute: Hashable {
     let pubkey: String
     let identifier: String
@@ -232,22 +264,38 @@ extension NavigationPath {
     }
 }
 
-/// One drawing: plays the strokes in the order they were drawn, then stays.
+/// One drawing: the whole picture (with everything it adds onto) drawn in
+/// stroke order, its family tree (collab), and "描き足す".
 struct DrawingView: View {
     let pubkey: String
     let identifier: String
     @EnvironmentObject var model: AppModel
     @ObservedObject private var settings = Settings.shared
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
     @Environment(\.dismiss) private var dismiss
     @State private var row: DrawingRow?
     @State private var drawing: Drawing?
+    /// steps of the drawings below this one (shown at once, not animated)
+    @State private var baseSteps = 0
     @State private var pos = 0.0
-    private var step: Int { Int(pos) }
     @State private var total = 0
     @State private var playing = false
+    @State private var path: [DrawingRow] = []
+    @State private var family: [DrawNode] = []
+    @State private var version = ""
+    @State private var canAdd = false
+    @State private var branchesOf: DrawingRow?
+    @State private var showTree = false
     @State private var confirmDelete = false
     @State private var error: String?
+    @State private var addRoute: AddRoute?
+
+    private var address: String { "31892:\(pubkey):\(identifier)" }
+    private var children: [DrawNode] {
+        guard let me = family.first(where: { $0.row.address == address }) else { return [] }
+        return family.filter { $0.row.parent == address && $0.depth == me.depth + 1 && !$0.hidden }
+    }
 
     var body: some View {
         ScrollView {
@@ -268,7 +316,10 @@ struct DrawingView: View {
                         Button { replay() } label: { Label(playing ? "再生中" : "描いた順に見る", systemImage: playing ? "pause.fill" : "play.fill") }
                             .font(.footnote).disabled(playing)
                         Spacer()
-                        Text("\(min(step, total)) / \(total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        if canAdd, let d = drawing {
+                            Button { addRoute = AddRoute(parent: address, base: d) } label: { Label("描き足す", systemImage: "plus.square.on.square") }
+                                .buttonStyle(.borderedProminent).tint(Theme.accent).font(.footnote.bold())
+                        }
                     }
                 }
                 if let r = row {
@@ -282,14 +333,15 @@ struct DrawingView: View {
                         }
                     }
                     .onTapGesture { openProfile(r.pubkey) }
-                    Label(collabText(r.collab), systemImage: r.collab == "none" ? "lock" : "person.2")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    collabRow(r)
+                    if path.count > 1 || !children.isEmpty || family.count > 1 { lineage }
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
             }
             .padding(14)
         }
         .navigationTitle("お絵描き").navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -314,8 +366,78 @@ struct DrawingView: View {
                 catch { self.error = error.localizedDescription }
             }
         } message: { Text("リレーに削除をお願いします（NIP-09）。すでに見た人の端末には残ることがあります。") }
-        .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if row == nil { load() } }
+        .sheet(item: $branchesOf) { b in
+            BranchList(title: "ここからの描き足し", nodes: family.filter { $0.row.parent == b.address && !$0.hidden }, open: open)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showTree) {
+            BranchList(title: "系図", nodes: family, open: open, tree: true, current: address).presentationDetents([.large])
+        }
+        .navigationDestination(item: $addRoute) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)) }
+        .onAppear { model.engine.openDrawingFamily(address: address); load() }
+        .onChange(of: model.tick) { _, _ in load() }
+    }
+
+    @ViewBuilder private func collabRow(_ r: DrawingRow) -> some View {
+        let mine = r.pubkey == model.engine.myPubkey() && r.parent.isEmpty
+        HStack {
+            Label(collabText(r.collab), systemImage: r.collab == "none" ? "lock" : "person.2")
+                .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            if mine {
+                Menu("変える") {
+                    ForEach([("follows", "フォローしている人だけ"), ("anyone", "誰でも"), ("none", "許可しない")], id: \.0) { v, label in
+                        Button { setCollab(v) } label: { if r.collab == v { Label(label, systemImage: "checkmark") } else { Text(label) } }
+                    }
+                }
+                .font(.footnote)
+            }
+        }
+    }
+
+    /// path from the first drawing to this one; branch counts; additions below
+    private var lineage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("系図").font(.caption.bold()).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(path.enumerated()), id: \.element.address) { i, p in
+                        if i > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+                        let others = family.filter { $0.row.parent == p.address && !$0.hidden }.count
+                        VStack(spacing: 3) {
+                            DrawingThumb(content: p.content, side: 160).frame(width: 64)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.address == address ? Theme.accent : .clear, lineWidth: 2))
+                            Text(p.author).font(.caption2).lineLimit(1).frame(maxWidth: 70)
+                            if others > 1 {
+                                Button { branchesOf = p } label: { Label("\(others)", systemImage: "arrow.triangle.branch").font(.caption2) }
+                            }
+                        }
+                        .onTapGesture { if p.address != address { open(p) } }
+                    }
+                }
+            }
+            if !children.isEmpty {
+                Text("この絵への描き足し（\(children.count)）").font(.caption.bold()).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(children, id: \.row.address) { c in
+                        Button { open(c.row) } label: { DrawingCell(row: c.row) }.buttonStyle(.plain)
+                    }
+                }
+            }
+            if family.count > 1 {
+                Button { showTree = true } label: { Label("系図をすべて見る（\(family.filter { !$0.hidden }.count) 枚）", systemImage: "list.bullet.indent") }.font(.footnote)
+            }
+        }
+    }
+
+    private func open(_ r: DrawingRow) {
+        branchesOf = nil; showTree = false
+        openNote(DrawingRoute(pubkey: r.pubkey, identifier: r.identifier).noteId)
+    }
+
+    private func setCollab(_ v: String) {
+        do { try model.engine.setDrawingCollab(identifier: identifier, collab: v); version = ""; Task { try? await Task.sleep(for: .milliseconds(300)); load() } }
+        catch { self.error = error.localizedDescription }
     }
 
     private func collabText(_ c: String) -> String {
@@ -327,28 +449,84 @@ struct DrawingView: View {
     }
 
     private func load() {
-        guard row == nil, let r = model.engine.drawing(pubkey: pubkey, identifier: identifier) else { return }
+        let v = model.engine.drawingFamilyVersion(address: address)
+        guard v != version else { return }
+        version = v
+        guard let r = model.engine.drawing(pubkey: pubkey, identifier: identifier) else { return }
+        let first = row == nil
         row = r
+        path = model.engine.drawingPath(address: address)
+        family = model.engine.drawingFamily(address: address)
+        canAdd = model.engine.canAddToDrawing(address: address)
+        let engine = model.engine, a = address
         Task {
-            let c = r.content
-            let d = await Task.detached { drawDecode(content: c) }.value
-            drawing = d
-            if let d { total = DrawRender.steps(d); pos = 0; replay() }
+            let (merged, own) = await Task.detached { (engine.drawingMerged(address: a), drawDecode(content: r.content)) }.value
+            guard let merged else { return }
+            let changed = drawing == nil || drawing!.layers.count != merged.layers.count
+            drawing = merged
+            total = DrawRender.steps(merged)
+            baseSteps = max(0, total - (own.map { DrawRender.steps($0) } ?? total))
+            if first || changed { replay() } else { pos = Double(total) }
         }
     }
 
-    /// stroke-order animation: about 4 s whatever the number of strokes
+    /// the drawings below appear at once; this drawing's strokes are drawn in about 4 s
     private func replay() {
         guard !playing, total > 0 else { return }
         playing = true
-        pos = 0
+        let start = Double(baseSteps)
+        pos = start
         let frames = 120
         Task {
             for f in 1...frames {
                 try? await Task.sleep(for: .milliseconds(33))
-                pos = Double(total) * Double(f) / Double(frames)
+                pos = start + (Double(total) - start) * Double(f) / Double(frames)
             }
             playing = false
+        }
+    }
+}
+
+extension DrawingRow: Identifiable {}
+
+/// Additions as a list (branches from one stage) or the whole tree, indented.
+struct BranchList: View {
+    let title: String
+    let nodes: [DrawNode]
+    let open: (DrawingRow) -> Void
+    var tree = false
+    var current = ""
+    @ObservedObject private var settings = Settings.shared
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                let minDepth = nodes.map(\.depth).min() ?? 0
+                ForEach(nodes, id: \.row.address) { n in
+                    if n.hidden {
+                        Label("ミュートした人の枝（隠しています）", systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
+                            .padding(.leading, tree ? CGFloat(n.depth - minDepth) * 18 : 0)
+                    } else {
+                        Button { dismiss(); open(n.row) } label: {
+                            HStack(spacing: 10) {
+                                DrawingThumb(content: n.row.content, side: 160).frame(width: 52)
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(n.row.address == current ? Theme.accent : .clear, lineWidth: 2))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(n.row.title.isEmpty ? n.row.author : n.row.title).font(.subheadline).lineLimit(1)
+                                    Text("\(n.row.author) · \(TimeFormat.absolute(n.row.createdAt, settings: settings))").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                if n.children > 0 { Label("\(n.children)", systemImage: "arrow.triangle.branch").font(.caption2).foregroundStyle(.secondary) }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, tree ? CGFloat(n.depth - minDepth) * 18 : 0)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("閉じる") { dismiss() } } }
         }
     }
 }

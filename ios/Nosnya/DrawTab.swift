@@ -81,7 +81,8 @@ struct DrawTab: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
             .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
-            .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument(id: r.id, drawing: DrawDrafts.load(r.id))) }
+            .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
+            .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
             .profileNavigation(path: $path)
             .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload() }
             .onDisappear { model.engine.closeDrawings() }
