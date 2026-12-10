@@ -96,7 +96,12 @@ fn fetch(url: &str) -> Option<LinkPreview> {
 
 /// Extract the preview from HTML. Public for tests.
 pub fn parse(url: &str, html: &str) -> Option<LinkPreview> {
-    let head_end = html.find("</head>").unwrap_or(html.len().min(MAX_BYTES as usize));
+    // byte limit rounded down to a char boundary (slicing inside a multi-byte
+    // character panics, and from_utf8_lossy can make the text longer than the bytes)
+    let mut head_end = html.find("</head>").unwrap_or(html.len().min(MAX_BYTES as usize));
+    while !html.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
     let head = &html[..head_end];
     let mut meta: HashMap<String, String> = HashMap::new();
     let mut rest = head;
@@ -167,6 +172,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_head_end_multibyte_at_limit() {
+        // no </head>, and a multi-byte character straddles the byte limit
+        let mut html = String::from("<html><head><title>テスト</title>");
+        while html.len() < MAX_BYTES as usize - 1 {
+            html.push('a');
+        }
+        html.push_str("あいうえお");
+        let p = parse("https://example.com/", &html).expect("preview");
+        assert_eq!(p.title, "テスト");
+        // invalid bytes become U+FFFD (3 bytes each), pushing text past the limit
+        let mut bytes = b"<html><head><title>x</title>".to_vec();
+        bytes.extend(std::iter::repeat(0xffu8).take(MAX_BYTES as usize));
+        let s = String::from_utf8_lossy(&bytes);
+        let _ = parse("https://example.com/", &s);
+    }
+
+    #[test]
     fn parses_og_tags() {
         let html = r#"<html><head><title>Fallback &amp; title</title>
             <meta property="og:title" content="記事のタイトル">
@@ -181,5 +203,25 @@ mod tests {
         let p = parse("https://ex.com/", "<head><title>Only &amp; title</title></head>").unwrap();
         assert_eq!((p.title.as_str(), p.site.as_str(), p.image), ("Only & title", "ex.com", None));
         assert!(parse("https://ex.com/", "<head></head>").is_none());
+    }
+}
+
+#[cfg(test)]
+mod fuzz {
+    use super::parse;
+
+    /// No input may panic (release builds abort on panic).
+    #[test]
+    fn never_panics() {
+        let pieces = ["<head>", "</head>", "<meta property=\"og:title\" content=\"", "\">", "<title>", "</title>", "あ", "🦀", "é", "'", "\"", "=", " ", "<meta name=", "content='", "&amp;", "\u{fffd}"];
+        let mut seed: u64 = 7;
+        for _ in 0..3000 {
+            let mut s = String::new();
+            for _ in 0..(seed % 40) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            let _ = parse("https://e.example/", &s);
+        }
     }
 }
