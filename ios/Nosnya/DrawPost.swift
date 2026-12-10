@@ -131,7 +131,8 @@ struct DrawPostSheet: View {
         let d = doc.ownDrawing
         let parent = doc.parent
         let pixel = doc.pixelArt
-        let server = settings.blossomServer
+        let animServer = settings.animServer
+        let stillServer = settings.blossomServer
         let engine = model.engine
         let id = doc.id
         do {
@@ -142,6 +143,7 @@ struct DrawPostSheet: View {
             progress = anim ? "動く画像を作っています" : "画像を用意しています"
             let fmt = AnimFormat(rawValue: format) ?? .gif
             let sent = anim ? fmt : nil
+            let server = anim ? animServer : stillServer
             let blob: (url: String, sameFile: Bool) = try await Task.detached(priority: .userInitiated) { () throws -> (url: String, sameFile: Bool) in
                 let data: Data
                 let mime: String
@@ -182,7 +184,7 @@ struct DrawPostSheet: View {
             let fmt = AnimFormat(rawValue: format) ?? .gif
             if timeline && animated && fmt != .webp && (msg.contains("not allowed") || msg.contains("type") || msg.contains("（4")) {
                 // e.g. share.yabu.me accepts PNG only as a still picture
-                self.error = "画像サーバー（\(settings.blossomServer.replacingOccurrences(of: "https://", with: ""))）が \(fmt.label) の動く画像を受け付けませんでした。\n\(msg)"
+                self.error = "画像サーバー（\(settings.animServer.replacingOccurrences(of: "https://", with: ""))）が \(fmt.label) の動く画像を受け付けませんでした。\n\(msg)"
                 refusedFormat = true
             } else {
                 self.error = msg
@@ -202,8 +204,8 @@ enum AnimFormat: String, CaseIterable, Identifiable {
     var note: String {
         switch self {
         case .webp: return "いちばん小さく、色もきれいです。"
-        case .apng: return "色はきれいですが、大きくなります。share.yabu.me は動く PNG を受け付けません（blossom.primal.net などは受け付けます）。"
-        case .gif: return "色が 256 色に減ります。share.yabu.me は GIF を WebP に変えて保存します（blossom.primal.net などはそのまま）。"
+        case .apng: return "色はきれいですが、大きくなります。"
+        case .gif: return "多くのアプリで動きます。色は 256 色に減ります。"
         }
     }
 }
