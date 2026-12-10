@@ -116,6 +116,16 @@ struct DisplaySettingsView: View {
                 MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
             }
             Section {
+                Picker("", selection: $settings.feedNewestFirst) {
+                    Text("下が新しい（チャット式）").tag(false)
+                    Text("上が新しい").tag(true)
+                }.pickerStyle(.inline).labelsHidden()
+            } header: {
+                Text("タイムラインの並び")
+            } footer: {
+                Text("タイムラインと通知の並び順です。プロフィールの投稿は、いつも上が新しい順です。")
+            }
+            Section {
                 Picker("", selection: $settings.chatBubbles) {
                     Text("タイムラインと同じ").tag(false)
                     Text("吹き出し").tag(true)

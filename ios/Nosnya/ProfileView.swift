@@ -81,10 +81,9 @@ struct ProfileView: View {
     @State private var viewer: ImageViewerTarget?
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let p { header(p) }
-            FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1)
-        }
+        // the profile scrolls away with the posts (newest first)
+        FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true,
+                 header: p.map { AnyView(header($0).environmentObject(model).environmentObject(settings)) })
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
