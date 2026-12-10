@@ -329,9 +329,32 @@ impl Store {
     }
 
     /// nostrdb profile index search (name / display name prefix).
+    /// nostrdb's search index is ordered by key, not filtered: walking it from the
+    /// query returns every later name too, so keep only names that start with it.
     pub fn search_profiles(&self, query: &str, limit: u32) -> Vec<String> {
-        let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
-        self.ndb.search_profile(&txn, query, limit).map(|v| v.into_iter().map(hex::encode).collect()).unwrap_or_default()
+        let q = query.to_lowercase();
+        // collect ids and close the read transaction before looking profiles up
+        let found: Vec<String> = {
+            let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
+            let Ok(v) = self.ndb.search_profile(&txn, query, limit.saturating_mul(4).max(40)) else { return vec![] };
+            v.into_iter().map(hex::encode).collect()
+        };
+        let mut out: Vec<String> = vec![];
+        for hex_pk in found {
+            if out.contains(&hex_pk) {
+                continue;
+            }
+            let ok = self.profile(&hex_pk).is_some_and(|p| {
+                [p.name, p.display_name].iter().any(|n| n.to_lowercase().starts_with(&q) || n.to_lowercase().split_whitespace().any(|w| w.starts_with(&q)))
+            });
+            if ok {
+                out.push(hex_pk);
+                if out.len() >= limit as usize {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     pub fn picture(&self, pubkey_hex: &str) -> Option<String> {
@@ -664,5 +687,30 @@ mod tests {
         assert_eq!(info.name, "nostr-dev");
         assert_eq!(info.about, "Nostr 開発の雑談");
         assert_eq!(info.creator, alice.public_key().to_hex());
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::Store;
+    use nostr::prelude::*;
+
+    #[test]
+    fn search_finds_every_prefix_match() {
+        let dir = std::env::temp_dir().join(format!("nosnya-srch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::open(dir.to_str().unwrap(), 64 * 1024 * 1024).unwrap();
+        for (n, d) in [("alice", "ありす"), ("albert", ""), ("bob", "")] {
+            let k = Keys::generate();
+            let c = if d.is_empty() { format!(r#"{{"name":"{n}"}}"#) } else { format!(r#"{{"name":"{n}","display_name":"{d}"}}"#) };
+            let ev = EventBuilder::new(Kind::Metadata, c).finalize(&k).unwrap();
+            s.ingest_relay_message(&format!(r#"["EVENT","s",{}]"#, ev.as_json())).unwrap();
+        }
+        assert!(s.wait_for(r#"{"kinds":[0]}"#, 3, std::time::Duration::from_secs(3)));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let r = s.search_profiles("al", 10);
+        assert_eq!(r.len(), 2);
+        assert_eq!(s.search_profiles("ありす", 10).len(), 1);
+        assert_eq!(s.search_profiles("zz", 10).len(), 0);
     }
 }

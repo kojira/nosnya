@@ -453,6 +453,16 @@ pub fn split_req(sub_id: &str, filters: &[String]) -> Vec<(String, String)> {
                 for chunk in list.chunks(MAX_LIST) {
                     let mut o = obj.clone();
                     o.insert(k.to_string(), serde_json::Value::Array(chunk.to_vec()));
+                    // replaceable kinds (profiles, lists): one event per author is
+                    // expected, so ask for as many (relays cut at their default limit otherwise)
+                    if *k == "authors" && !o.contains_key("limit") {
+                        let replaceable = o.get("kinds").and_then(|v| v.as_array()).is_some_and(|ks| {
+                            !ks.is_empty() && ks.iter().all(|x| x.as_u64().is_some_and(|n| n == 0 || n == 3 || (10000..20000).contains(&n)))
+                        });
+                        if replaceable {
+                            o.insert("limit".into(), serde_json::json!(chunk.len()));
+                        }
+                    }
                     small.push(serde_json::Value::Object(o).to_string());
                 }
             }

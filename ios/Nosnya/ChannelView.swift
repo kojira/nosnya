@@ -114,6 +114,8 @@ struct ChannelView: View {
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
+            // people who spoke here recently come first
+            MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + messages.suffix(80).reversed().map(\.pubkey))
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "\(name) へメッセージ", text: $text, axis: .vertical)

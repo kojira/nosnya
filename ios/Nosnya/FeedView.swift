@@ -16,6 +16,7 @@ struct FeedView: View {
     @State private var version = ""
     @State private var text = ""
     @State private var replyTo: FeedRow?
+    @FocusState private var composerFocused: Bool
     @StateObject private var tray = AttachmentTray()
     @State private var error: String?
     /// bumped to make the list scroll to its bottom (latest / end of a jump)
@@ -40,7 +41,7 @@ struct FeedView: View {
             } else {
                 ZStack(alignment: .top) {
                 FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
-                         onReply: { replyTo = $0.asReplyTarget; if !settings.chatComposer { showCompose = true } }, onReact: react,
+                         onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     if let t = travelUntil, !atLatest {
                         HStack(spacing: 6) {
@@ -57,6 +58,8 @@ struct FeedView: View {
                 }
             }
             if composer && settings.chatComposer { composerBar }
+            // notifications have no composer; replying opens one under the list
+            if !composer && replyTo != nil { composerBar }
         }
         // "+ button" mode: a floating button opens a separate compose sheet
         .overlay(alignment: .bottomTrailing) {
@@ -109,9 +112,11 @@ struct FeedView: View {
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
+            MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "いまどうしてる？", text: $text, axis: .vertical)
+                TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : (replyTo == nil ? "いまどうしてる？" : "返信を書く"), text: $text, axis: .vertical)
+                    .focused($composerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
                     .padding(.horizontal, 14).padding(.vertical, 9)
@@ -135,8 +140,11 @@ struct FeedView: View {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
-            let sent = try model.engine.postNote(content: body, replyTo: replyTo?.id)
+            // a reply from the notifications may answer a channel message: the core decides
+            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body) } ?? model.engine.postNote(content: body, replyTo: nil)
+            let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear()
+            if wasReply && !composer { composerFocused = false; error = "返信しました"; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
@@ -783,6 +791,7 @@ struct ComposeSheet: View {
                 .font(.system(size: settings.bodySize + 1))
                 .lineLimit(5...20)
                 .focused($focused)
+            MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             AttachmentStrip(tray: tray)
             Spacer(minLength: 0)
             HStack {
