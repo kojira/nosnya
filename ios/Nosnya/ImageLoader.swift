@@ -12,9 +12,19 @@ actor ImageLoader {
 
     private let memory: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.totalCostLimit = 30 * 1024 * 1024
+        c.totalCostLimit = 16 * 1024 * 1024
+        c.countLimit = 400
         return c
     }()
+
+    private init() {
+        // drop decoded bitmaps when iOS is short on memory or we go to the background
+        let purge: @Sendable (Notification) -> Void = { _ in Task { await ImageLoader.shared.purge() } }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil, using: purge)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil, using: purge)
+    }
+
+    func purge() { memory.removeAllObjects() }
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     /// at most 6 downloads at a time (opening the emoji picker starts hundreds)
     private let gate = AsyncGate(limit: 6)
