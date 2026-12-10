@@ -52,3 +52,21 @@ final class KeepBottomContainer: UIView {
         lastGap = maxY - sv.contentOffset.y
     }
 }
+
+extension UICollectionView {
+    /// scrollToItem that never raises: checks the index path against what the
+    /// collection view has right now (the data may have changed since the call
+    /// was scheduled, e.g. in DispatchQueue.main.async).
+    func safeScrollToItem(at ip: IndexPath, at pos: UICollectionView.ScrollPosition, animated: Bool) {
+        guard ip.section >= 0, ip.section < numberOfSections, ip.item >= 0, ip.item < numberOfItems(inSection: ip.section) else { return }
+        scrollToItem(at: ip, at: pos, animated: animated)
+    }
+
+    /// Scroll to the last item of section 0, if there is one.
+    func scrollToLastItem(animated: Bool) {
+        guard numberOfSections > 0 else { return }
+        let n = numberOfItems(inSection: 0)
+        guard n > 0 else { return }
+        scrollToItem(at: IndexPath(item: n - 1, section: 0), at: .bottom, animated: animated)
+    }
+}

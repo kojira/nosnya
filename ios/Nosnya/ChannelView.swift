@@ -456,7 +456,7 @@ struct MessageList: UIViewRepresentable {
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
         if forceBottom && ids == co.ids && co.fontStep == settings.fontStep * 2 + (settings.chatBubbles ? 1 : 0) && changedRows.isEmpty {
-            if !ids.isEmpty { cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true) }
+            if !ids.isEmpty { cv.scrollToLastItem(animated: true) }
             co.updateJump()
             return
         }
@@ -485,10 +485,10 @@ struct MessageList: UIViewRepresentable {
             if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
                 let last = IndexPath(item: ids.count - 1, section: 0)
                 cv.layoutIfNeeded()
-                cv.scrollToItem(at: last, at: .bottom, animated: false)
+                cv.safeScrollToItem(at: last, at: .bottom, animated: false)
                 DispatchQueue.main.async {
                     cv.layoutIfNeeded()
-                    cv.scrollToItem(at: last, at: .bottom, animated: false)
+                    cv.safeScrollToItem(at: last, at: .bottom, animated: false)
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
@@ -542,7 +542,7 @@ struct MessageList: UIViewRepresentable {
 
         func jumpToLatest() {
             if followsLatest, let cv, !ids.isEmpty {
-                cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true)
+                cv.scrollToLastItem(animated: true)
             } else {
                 ids = []          // treat the next update as a fresh load (scrolls to bottom)
                 onJumpLatest?()

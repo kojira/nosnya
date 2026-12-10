@@ -350,7 +350,7 @@ struct FeedList: UIViewRepresentable {
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
         if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changed.isEmpty {
-            if !ids.isEmpty { cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true) }
+            if !ids.isEmpty { cv.scrollToLastItem(animated: true) }
             co.updateJump()
             return
         }
@@ -372,8 +372,8 @@ struct FeedList: UIViewRepresentable {
             defer { co.applying = false }
             if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
                 let last = IndexPath(item: ids.count - 1, section: 0)
-                cv.layoutIfNeeded(); cv.scrollToItem(at: last, at: .bottom, animated: false)
-                DispatchQueue.main.async { cv.layoutIfNeeded(); cv.scrollToItem(at: last, at: .bottom, animated: false) }
+                cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false)
+                DispatchQueue.main.async { cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false) }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
                 if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.contentOffset.y = attr.frame.minY - a.offset }
@@ -429,7 +429,7 @@ struct FeedList: UIViewRepresentable {
 
         func jumpToLatest() {
             if followsLatest, let cv, !ids.isEmpty {
-                cv.scrollToItem(at: IndexPath(item: ids.count - 1, section: 0), at: .bottom, animated: true)
+                cv.scrollToLastItem(animated: true)
             } else { ids = []; onJumpLatest?() }
         }
 
