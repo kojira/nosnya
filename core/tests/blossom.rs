@@ -73,3 +73,20 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !c
 }
+
+/// Uploads a file given by NOSNYA_UPLOAD (+ NOSNYA_UPLOAD_MIME) to share.yabu.me with a throwaway key.
+#[test]
+#[ignore]
+fn upload_file_env() {
+    let (Ok(path), Ok(mime)) = (std::env::var("NOSNYA_UPLOAD"), std::env::var("NOSNYA_UPLOAD_MIME")) else { return };
+    let dir = std::env::temp_dir().join(format!("nosnya-bl2-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.generate_key().unwrap();
+    let data = std::fs::read(path).unwrap();
+    let t0 = std::time::Instant::now();
+    let server = std::env::var("NOSNYA_SERVER").unwrap_or_else(|_| "https://share.yabu.me".into());
+    match e.upload_media(data, mime, server) {
+        Ok(b) => println!("OK {} {} bytes type {} in {:?}", b.url, b.size, b.mime, t0.elapsed()),
+        Err(err) => println!("ERR {err:?} after {:?}", t0.elapsed()),
+    }
+}
