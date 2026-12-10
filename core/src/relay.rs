@@ -120,7 +120,14 @@ impl RelayPool {
 
     /// Connect to exactly these relays: start new ones, stop the others.
     pub fn set_relays(&self, urls: &[String]) {
+        // compare normalized URLs ("wss://a.b" and "wss://a.b/" are the same relay)
+        let urls: Vec<String> = urls.iter().map(|u| crate::cluster::normalize_relay_url(u).unwrap_or_else(|| u.clone())).collect();
+        let urls = &urls[..];
         let mut relays = self.relays.lock().unwrap();
+        // the same set again: nothing to do (no reconnects)
+        if relays.len() == urls.len() && urls.iter().all(|u| relays.contains_key(u)) {
+            return;
+        }
         relays.retain(|url, h| {
             let keep = urls.contains(url);
             if !keep {
@@ -158,15 +165,38 @@ impl RelayPool {
     /// Open (or replace) a subscription on every relay, now and after reconnects.
     /// `filters` is a list of filter JSON objects.
     pub fn subscribe(&self, sub_id: &str, filters: &[String]) {
-        let body = filters.join(",");
-        let msg = format!("[\"REQ\",{},{body}]", json_str(sub_id));
-        self.subs.lock().unwrap().insert(sub_id.to_string(), body);
-        self.broadcast(&msg);
+        // replace: close parts of the old subscription that the new one does not use
+        let old = self.close_parts(sub_id);
+        let parts = split_req(sub_id, filters);
+        let mut subs = self.subs.lock().unwrap();
+        for (id, body) in &parts {
+            subs.insert(id.clone(), body.clone());
+        }
+        drop(subs);
+        for id in old.iter().filter(|o| !parts.iter().any(|(id, _)| id == *o)) {
+            self.broadcast(&format!("[\"CLOSE\",{}]", json_str(id)));
+        }
+        for (id, body) in parts {
+            self.broadcast(&format!("[\"REQ\",{},{body}]", json_str(&id)));
+        }
     }
 
     /// One-shot request: sent to connected relays now, not replayed on reconnect.
     pub fn request_once(&self, sub_id: &str, filters: &[String]) {
-        self.broadcast(&format!("[\"REQ\",{},{}]", json_str(sub_id), filters.join(",")));
+        for (id, body) in split_req(sub_id, filters) {
+            self.broadcast(&format!("[\"REQ\",{},{body}]", json_str(&id)));
+        }
+    }
+
+    /// Remove `sub_id` and its split parts (`sub_id~N`) from the replayed set; returns their ids.
+    fn close_parts(&self, sub_id: &str) -> Vec<String> {
+        let mut subs = self.subs.lock().unwrap();
+        let prefix = format!("{sub_id}~");
+        let ids: Vec<String> = subs.keys().filter(|k| *k == sub_id || k.starts_with(&prefix)).cloned().collect();
+        for k in &ids {
+            subs.remove(k);
+        }
+        ids
     }
 
     /// One-shot query to every connected relay; waits for EOSE from all of them
@@ -190,11 +220,20 @@ impl RelayPool {
             .filter(|h| h.status.lock().unwrap().state == ConnState::Connected)
             .map(|h| h.tx.clone())
             .collect();
-        let msg = format!("[\"REQ\",{},{}]", json_str(&id), filters.join(","));
+        // one subscription id; if the filters are too big for one message, the
+        // extra parts get their own ids that reply to the same waiter
+        let parts = split_req(&id, filters);
+        for (pid, _) in parts.iter().skip(1) {
+            if let Some(tx) = self.pending.lock().unwrap().get(&id).cloned() {
+                self.pending.lock().unwrap().insert(pid.clone(), tx);
+            }
+        }
         let mut waiting = 0;
         for t in &targets {
-            if t.send(Cmd::Send(msg.clone())).is_ok() {
-                waiting += 1;
+            for (pid, body) in &parts {
+                if t.send(Cmd::Send(format!("[\"REQ\",{},{body}]", json_str(pid)))).is_ok() {
+                    waiting += 1;
+                }
             }
         }
         let (mut n, mut oldest, mut eose) = (0usize, None::<u64>, 0usize);
@@ -212,17 +251,21 @@ impl RelayPool {
                 _ => break,
             }
         }
-        self.pending.lock().unwrap().remove(&id);
-        let close = format!("[\"CLOSE\",{}]", json_str(&id));
+        for (pid, _) in &parts {
+            self.pending.lock().unwrap().remove(pid);
+        }
         for t in &targets {
-            let _ = t.send(Cmd::Send(close.clone()));
+            for (pid, _) in &parts {
+                let _ = t.send(Cmd::Send(format!("[\"CLOSE\",{}]", json_str(pid))));
+            }
         }
         (n, oldest, eose)
     }
 
     pub fn unsubscribe(&self, sub_id: &str) {
-        self.subs.lock().unwrap().remove(sub_id);
-        self.broadcast(&format!("[\"CLOSE\",{}]", json_str(sub_id)));
+        for id in self.close_parts(sub_id) {
+            self.broadcast(&format!("[\"CLOSE\",{}]", json_str(&id)));
+        }
     }
 
     /// Send a signed event to every relay that is connected and not backing off.
@@ -283,6 +326,52 @@ impl RelayPool {
     }
 }
 
+/// Most relays drop the connection on messages over 128 KB (NIP-11 max_message_length).
+const MAX_REQ_BYTES: usize = 96 * 1024;
+/// Long lists in one filter are split into filters of at most this many entries.
+const MAX_LIST: usize = 300;
+
+/// Split filters so that no list (authors / ids / #e / #p) is longer than MAX_LIST
+/// and no REQ message is bigger than MAX_REQ_BYTES. Returns (subscription id,
+/// comma-joined filters); the first part keeps `sub_id`, the rest are `sub_id~1`, ...
+pub fn split_req(sub_id: &str, filters: &[String]) -> Vec<(String, String)> {
+    let mut small: Vec<String> = vec![];
+    for f in filters {
+        let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(f) else {
+            small.push(f.clone());
+            continue;
+        };
+        let long = ["authors", "ids", "#e", "#p"].iter().find(|k| obj.get(**k).and_then(|v| v.as_array()).is_some_and(|a| a.len() > MAX_LIST));
+        match long {
+            Some(k) => {
+                let list = obj[*k].as_array().cloned().unwrap_or_default();
+                for chunk in list.chunks(MAX_LIST) {
+                    let mut o = obj.clone();
+                    o.insert(k.to_string(), serde_json::Value::Array(chunk.to_vec()));
+                    small.push(serde_json::Value::Object(o).to_string());
+                }
+            }
+            None => small.push(f.clone()),
+        }
+    }
+    let mut out: Vec<(String, String)> = vec![];
+    let mut cur: Vec<String> = vec![];
+    let mut size = 0;
+    for f in small {
+        if !cur.is_empty() && size + f.len() + 1 > MAX_REQ_BYTES {
+            out.push((String::new(), cur.join(",")));
+            cur.clear();
+            size = 0;
+        }
+        size += f.len() + 1;
+        cur.push(f);
+    }
+    if !cur.is_empty() || out.is_empty() {
+        out.push((String::new(), cur.join(",")));
+    }
+    out.into_iter().enumerate().map(|(i, (_, b))| (if i == 0 { sub_id.to_string() } else { format!("{sub_id}~{i}") }, b)).collect()
+}
+
 fn json_str(s: &str) -> String {
     serde_json::Value::String(s.to_string()).to_string()
 }
@@ -316,8 +405,7 @@ async fn run_relay(
                     s.connect_ms = Some(ms);
                     s.last_error = None;
                 });
-                backoff = Duration::from_secs(1);
-                failures = 0;
+                let connected_at = Instant::now();
                 let (mut w, mut r) = ws.split();
                 let mut reqs: Vec<String> = subs
                     .lock()
@@ -357,6 +445,15 @@ async fn run_relay(
                             }
                         },
                     }
+                }
+                // a connection that lasted a while: start over with a short wait.
+                // one that dropped right away (auth required, rejects our REQ, ...)
+                // counts as a failure, so it is not redialed every second.
+                if connected_at.elapsed() >= Duration::from_secs(30) {
+                    backoff = Duration::from_secs(1);
+                    failures = 0;
+                } else {
+                    failures += 1;
                 }
             }
             Ok(Err(e)) => {
@@ -481,6 +578,32 @@ mod tests {
         assert_eq!(sub_id_of(e, "[\"EVENT\"").as_deref(), Some("q12"));
         assert_eq!(created_at_of(e), Some(1700000123));
         assert_eq!(sub_id_of(r#"["EOSE","q3"]"#, "[\"EOSE\"").as_deref(), Some("q3"));
+    }
+
+    #[test]
+    fn big_filters_are_split() {
+        let authors: Vec<String> = (0..1101).map(|i| format!("{:064x}", i)).collect();
+        let f = serde_json::json!({"kinds": [1, 6], "authors": authors, "limit": 200}).to_string();
+        let small = serde_json::json!({"kinds": [5], "#p": ["a"]}).to_string();
+        let parts = split_req("feed-home", &[f, small.clone()]);
+        let mut total = 0;
+        for (i, (id, body)) in parts.iter().enumerate() {
+            assert_eq!(id, &if i == 0 { "feed-home".to_string() } else { format!("feed-home~{i}") });
+            assert!(body.len() + 40 < 128 * 1024, "part {i} is {} bytes", body.len());
+            let v: Vec<serde_json::Value> = serde_json::from_str(&format!("[{body}]")).unwrap();
+            for f in &v {
+                if let Some(a) = f.get("authors").and_then(|a| a.as_array()) {
+                    assert!(a.len() <= 300);
+                    total += a.len();
+                }
+            }
+        }
+        assert_eq!(total, 1101, "no author lost");
+        assert!(parts.last().unwrap().1.contains("\"#p\""));
+        // small requests stay one message with the same id
+        let one = split_req("x", &[small]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].0, "x");
     }
 }
 

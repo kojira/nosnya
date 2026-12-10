@@ -987,3 +987,78 @@ fn repost_and_quote_chat_message() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(e2.quoted_note(id, vec![]).is_some(), "fetched by id without a kind filter");
 }
+
+/// 1,100 follows: the home REQ must stay under the relay's message limit (it is
+/// split), so the relay does not drop us and the timeline arrives.
+#[test]
+#[ignore]
+fn many_follows_req_is_split() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    // a tiny relay in front of nak serve that drops any message over 128 KB and counts connections
+    let port = 11700 + (std::process::id() % 40) as u16;
+    let back = port + 50;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &back.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let c2 = conns.clone();
+    rt.spawn(async move {
+        let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            c2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let Ok(ws) = tokio_tungstenite::accept_async(s).await else { return };
+                let (up, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{back}/")).await.unwrap();
+                let (mut cw, mut cr) = ws.split();
+                let (mut uw, mut ur) = up.split();
+                loop {
+                    tokio::select! {
+                        m = cr.next() => match m {
+                            Some(Ok(Message::Text(t))) => {
+                                if t.len() > 128 * 1024 { return; } // like strfry: drop the connection
+                                if uw.send(Message::text(t.to_string())).await.is_err() { return; }
+                            }
+                            _ => return,
+                        },
+                        m = ur.next() => match m {
+                            Some(Ok(Message::Text(t))) => { if cw.send(Message::text(t.to_string())).await.is_err() { return; } }
+                            _ => return,
+                        },
+                    }
+                }
+            });
+        }
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let url = format!("ws://127.0.0.1:{port}/");
+    let me = Keys::generate();
+    let friends: Vec<Keys> = (0..1100).map(|_| Keys::generate()).collect();
+    let mut contact = EventBuilder::new(Kind::ContactList, "");
+    for f in &friends {
+        contact = contact.tag(Tag::parse(["p", f.public_key().to_hex().as_str()]).unwrap());
+    }
+    let contact = contact.finalize(&me).unwrap();
+    // the last friend posted; it must reach the home timeline
+    let note = EventBuilder::new(Kind::TextNote, "フォローの最後の人の投稿").finalize(&friends[1099]).unwrap();
+    for ev in [&contact, &note] {
+        let mut c = Command::new(nak()).args(["event", &format!("ws://127.0.0.1:{back}/")]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("nosnya-mf-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    e.open_feed("home".into());
+    std::thread::sleep(Duration::from_secs(6));
+    let rows = e.feed("home".into(), 50, None);
+    let n = conns.load(std::sync::atomic::Ordering::SeqCst);
+    println!("connections {n}, rows {}", rows.len());
+    assert!(rows.iter().any(|r| r.content == "フォローの最後の人の投稿"), "home timeline got the note");
+    assert!(n <= 2, "reconnected {n} times");
+}
