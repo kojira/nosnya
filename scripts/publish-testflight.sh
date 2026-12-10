@@ -29,5 +29,8 @@ cat > build/ExportTestFlight.plist <<P
 P
 xcodebuild -exportArchive -archivePath build/TF.xcarchive -exportPath build/tf \
   -exportOptionsPlist build/ExportTestFlight.plist -allowProvisioningUpdates 2>&1 | grep -E "Upload|EXPORT|error|Progress 100" || true
+# keep the archive (dSYM) to symbolicate crash reports later
+ARCH="${NOSNYA_ARCHIVES:-$HOME/develop/nosnya-archives}"
+mkdir -p "$ARCH" && rm -rf "$ARCH/$BUILD.xcarchive" && cp -R build/TF.xcarchive "$ARCH/$BUILD.xcarchive"
 VER=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/TF.xcarchive/Info.plist)
 echo "uploaded $VER build $BUILD ($(git rev-parse --short HEAD)) to App Store Connect (TestFlight)"
