@@ -321,23 +321,38 @@ enum DrawRender {
 
     /// Draws `d` into `ctx` (in drawing coordinates). `upTo`: number of strokes
     /// to draw, counted across layers bottom to top (for the animation); nil = all.
-    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil) {
+    /// `partial` (0..1): how much of the next stroke to draw after `upTo` (animation)
+    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil, partial: CGFloat = 0) {
         if !d.background.isEmpty {
             ctx.setFillColor(color(d.background).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
         }
         var left = upTo ?? Int.max
+        var part = partial
         for l in d.layers where l.visible {
-            guard left > 0 else { break }
+            guard left > 0 || part > 0 else { break }
             ctx.saveGState()
             ctx.setAlpha(CGFloat(l.opacity))
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             if let g = l.pixels {
+                if left <= 0 { part = 0 }
                 drawPixels(g, d, in: ctx, upTo: &left)
             } else {
                 ctx.setLineCap(.round); ctx.setLineJoin(.round)
                 for s in l.strokes {
-                    guard left > 0 else { break }
+                    if left <= 0 {
+                        // the stroke being drawn: the first part of its points
+                        guard part > 0, !s.points.isEmpty else { break }
+                        let k = max(1, Int((CGFloat(s.points.count) * part).rounded(.up)))
+                        var cut = s
+                        cut.points = Array(s.points.prefix(k))
+                        ctx.setStrokeColor(color(s.color).withAlphaComponent(CGFloat(s.opacity)).cgColor)
+                        ctx.setLineWidth(CGFloat(s.width))
+                        ctx.addPath(path(cut))
+                        ctx.strokePath()
+                        part = 0
+                        break
+                    }
                     ctx.setStrokeColor(color(s.color).withAlphaComponent(CGFloat(s.opacity)).cgColor)
                     ctx.setLineWidth(CGFloat(s.width))
                     ctx.addPath(path(s))
@@ -372,11 +387,13 @@ enum DrawRender {
         d.layers.filter(\.visible).reduce(0) { $0 + ($1.pixels.map { $0.order.isEmpty ? $0.cells.filter { $0 > 0 }.count : $0.order.count } ?? $1.strokes.count) }
     }
 
-    static func image(_ d: Drawing, maxSide: CGFloat, upTo: Int? = nil) -> UIImage {
+    /// `pixelSharp`: pixel layers drawn without smoothing (cell edges on whole pixels)
+    static func image(_ d: Drawing, maxSide: CGFloat, upTo: Int? = nil, pixelSharp: Bool = false) -> UIImage {
         let scale = maxSide / CGFloat(max(d.width, d.height))
         let size = CGSize(width: CGFloat(d.width) * scale, height: CGFloat(d.height) * scale)
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { c in
+            if pixelSharp && d.layers.allSatisfy({ $0.pixels != nil }) { c.cgContext.setShouldAntialias(false) }
             c.cgContext.scaleBy(x: scale, y: scale)
             draw(d, in: c.cgContext, upTo: upTo)
         }
@@ -587,8 +604,11 @@ struct CanvasRepresentable: UIViewRepresentable {
 struct DrawEditor: View {
     @StateObject var doc: DrawDocument
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var model: AppModel
     @State private var showLayers = true
     @State private var showColors = false
+    @State private var showPost = false
+    @State private var showPlayer = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -609,10 +629,13 @@ struct DrawEditor: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("投稿") {}.disabled(true) // posting comes in step 4
+                Button("投稿") { showPost = true }
+                    .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.drawing) == 0 || doc.budget > 1)
             }
         }
         .sheet(isPresented: $showColors) { ColorSheet(doc: doc).presentationDetents([.medium]) }
+        .sheet(isPresented: $showPlayer) { StrokePlayer(drawing: doc.drawing).presentationDetents([.large]) }
+        .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
         .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh() }
     }
 
@@ -640,6 +663,8 @@ struct DrawEditor: View {
                     .accessibilityLabel("取り消す")
                 toolButton("arrow.uturn.forward", on: false) { doc.redo() }.disabled(!doc.canRedo)
                     .accessibilityLabel("やり直す")
+                toolButton("play.fill", on: false) { showPlayer = true }.disabled(DrawRender.steps(doc.drawing) == 0)
+                    .accessibilityLabel("描いた順に見る")
                 toolButton("square.3.layers.3d", on: showLayers) { withAnimation { showLayers.toggle() } }
                     .accessibilityLabel("レイヤー")
             }

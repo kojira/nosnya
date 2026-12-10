@@ -39,7 +39,11 @@ struct RichContent: View {
                 QuoteCard(id: q.0, relays: q.1, depth: depth)
             }
             ForEach(Array(addrs.prefix(2).enumerated()), id: \.offset) { _, a in
-                AddrCard(kind: a.0, pubkey: a.1, identifier: a.2, relays: a.3)
+                if a.0 == 31892 {
+                    DrawingCard(pubkey: a.1, identifier: a.2)
+                } else {
+                    AddrCard(kind: a.0, pubkey: a.1, identifier: a.2, relays: a.3)
+                }
             }
         }
     }
@@ -302,7 +306,20 @@ struct InlineImage: View {
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit()
+                Group {
+                    if image.images != nil {
+                        // animated GIF / WebP / APNG: fixed box with the image's shape
+                        let s = min(240 / max(1, image.size.width), 240 / max(1, image.size.height))
+                        AnimatedImage(image: image).frame(width: image.size.width * s, height: image.size.height * s)
+                            .overlay(alignment: .bottomLeading) {
+                                Image(systemName: "play.fill").font(.system(size: 8, weight: .bold)).padding(4)
+                                    .background(Circle().fill(.black.opacity(0.5))).foregroundStyle(.white).padding(5)
+                                    .accessibilityHidden(true)
+                            }
+                    } else {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
+                }
                     .frame(maxWidth: 240, maxHeight: 240, alignment: .leading)
                     .blur(radius: blurImages && !revealed ? 24 : 0)
                     .overlay { if blurImages && !revealed { Label("タップで表示", systemImage: "eye.slash").font(.caption.bold()).foregroundStyle(.white) } }
@@ -318,7 +335,7 @@ struct InlineImage: View {
             }
         }
         .task(id: url) {
-            image = await ImageLoader.shared.image(url, px: Int(240 * scale))
+            image = await ImageLoader.shared.image(url, px: Int(240 * scale), animated: true)
             failed = image == nil
         }
         .fullScreenCover(isPresented: $showFull) {
@@ -486,7 +503,7 @@ final class ZoomPage: UIView, UIScrollViewDelegate {
 
         task = Task { [weak self] in
             guard let self else { return }
-            let img = await ImageLoader.shared.image(url, px: 2048)
+            let img = await ImageLoader.shared.image(url, px: 2048, animated: true)
             await MainActor.run {
                 self.spinner.stopAnimating()
                 self.imageView.image = img

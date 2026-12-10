@@ -1182,3 +1182,80 @@ fn custom_emoji_tags_on_post() {
     assert!(emoji.contains(&("nyan".into(), "https://e.example/nyan.png".into())));
     assert!(emoji.contains(&("kani".into(), "https://e.example/kani.png".into())));
 }
+
+#[test]
+#[ignore]
+fn drawing_post_gallery_and_delete() {
+    use nosnya_core::draw::*;
+    use nosnya_core::engine::DrawPost;
+    let port = 12500 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-draw-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    let d = Drawing {
+        width: 800,
+        height: 800,
+        background: "#ffffff".into(),
+        layers: vec![Layer { name: "a".into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { color: "#e94560".into(), width: 4.0, opacity: 1.0, points: (0..50).map(|i| Point { x: i as f32 * 10.0, y: 400.0 + (i as f32 / 4.0).sin() * 40.0 }).collect() }], pixels: None }],
+    };
+    let enc = encode(&d).unwrap();
+    let naddr = e
+        .post_drawing(DrawPost {
+            identifier: "test-1".into(),
+            title: "ねこ".into(),
+            summary: "はじめての絵".into(),
+            hashtags: vec!["#Cat".into()],
+            collab: "anyone".into(),
+            content: enc.content.clone(),
+            width: 800,
+            height: 800,
+            layers: 1,
+            pixel: false,
+            image_url: "https://example.com/a.webp".into(),
+            timeline: true,
+        })
+        .unwrap();
+    assert!(naddr.starts_with("naddr1"));
+    // local gallery right away
+    let rows = e.drawings("mine".into(), 10);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "ねこ");
+    assert_eq!(rows[0].collab, "anyone");
+    assert_eq!(e.drawings("collab".into(), 10).len(), 1);
+    assert!(draw_decode(rows[0].content.clone()).is_some());
+    // relay got the drawing, the collab setting and the timeline note
+    let mut got = String::new();
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
+        let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+        got = String::from_utf8_lossy(&q.stdout).to_string();
+        if got.lines().count() >= 3 { break; }
+    }
+    let evs: Vec<serde_json::Value> = got.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let kinds: Vec<u64> = evs.iter().map(|v| v["kind"].as_u64().unwrap()).collect();
+    assert!(kinds.contains(&31892) && kinds.contains(&31893) && kinds.contains(&1), "{kinds:?}");
+    let note = evs.iter().find(|v| v["kind"] == 1).unwrap();
+    let text = note["content"].as_str().unwrap();
+    assert!(text.contains("はじめての絵") && text.contains("https://example.com/a.webp") && text.contains("nostr:naddr1"), "{text}");
+    assert!(!text.contains("kind"), "no kind number in the text");
+    let drawing = evs.iter().find(|v| v["kind"] == 31892).unwrap();
+    let tags = drawing["tags"].to_string();
+    assert!(tags.contains("[\"t\",\"cat\"]") && tags.contains("[\"alt\""));
+    // replacing keeps one drawing; deleting hides it
+    let id = rows[0].id.clone();
+    e.delete_drawing(id, "test-1".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(e.drawings("mine".into(), 10).len(), 0);
+    // garbage is refused
+    let mut bad = DrawPost { identifier: "x".into(), title: String::new(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: "nd:zzzzz".into(), width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), timeline: false };
+    assert!(e.post_drawing(bad.clone()).is_err());
+    bad.content = "hello".into();
+    assert!(e.post_drawing(bad).is_err());
+}
