@@ -28,6 +28,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # certificates checked by the OS trust store (iOS: includes CAs the user trusted in Settings)
 rustls-platform-verifier = "0.7"
+# drawings: brotli for the stroke format (measured best with LZMA, pure Rust)
+brotli = { version = "8", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
