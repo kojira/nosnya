@@ -286,11 +286,11 @@ struct NoteView: View {
                 _ = try model.engine.postNote(content: body, replyTo: id)
             }
             text = ""; tray.clear(); focused = false; error = nil
-        } catch { self.error = "\(error)" }
+        } catch { self.error = error.message }
     }
 
     private func react(_ n: FeedRow, _ c: String) {
-        do { _ = try model.engine.react(noteId: n.id, author: n.pubkey, content: c) } catch { self.error = "\(error)" }
+        do { _ = try model.engine.react(noteId: n.id, author: n.pubkey, content: c) } catch { self.error = error.message }
     }
 
     private func fullDate(_ ts: UInt64) -> String {

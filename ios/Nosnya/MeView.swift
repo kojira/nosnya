@@ -40,7 +40,7 @@ struct MeView: View {
                 } else {
                     Section("はじめる") {
                         Button("鍵を作る") {
-                            do { try model.createKey(); newNsec = Keychain.load() } catch { self.error = "\(error)" }
+                            do { try model.createKey(); newNsec = Keychain.load() } catch { self.error = error.message }
                         }
                     }
                     Section {

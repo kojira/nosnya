@@ -84,7 +84,8 @@ struct DrawTab: View {
             .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
             .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
             .profileNavigation(path: $path)
-            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload() }
+            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload()
+            }
             .onDisappear { model.engine.closeDrawings() }
             .onChange(of: path) { _, _ in drafts = DrawDrafts.list(); reload() }
             .onChange(of: section) { _, _ in version = ""; reload() }

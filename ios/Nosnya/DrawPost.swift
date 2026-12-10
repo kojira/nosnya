@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
@@ -20,7 +21,12 @@ struct DrawPostSheet: View {
     /// timeline image: the drawing being drawn (animated WebP) or the finished picture
     @AppStorage("drawAnimated") private var animated = true
     /// file format of the moving picture (other clients differ in what they play)
-    @AppStorage("drawAnimFormat") private var format = AnimFormat.webp.rawValue
+    /// GIF by default: other clients play it most widely (new key, so the new default applies)
+    @AppStorage("drawAnimFormat2") private var format = AnimFormat.gif.rawValue
+    @State private var showError = false
+    /// the server stored the picture in another format (e.g. GIF turned into WebP)
+    @State private var converted: String?
+    @State private var notice: String?
     @State private var progress: String?
     /// the server refused the chosen format: offer WebP instead
     @State private var refusedFormat = false
@@ -75,7 +81,7 @@ struct DrawPostSheet: View {
                     }
                 } footer: {
                     Text(timeline
-                         ? (animated ? "描いた順に線が引かれていく動く画像（\((AnimFormat(rawValue: format) ?? .webp).label)）と、お絵描きへのリンクを投稿します。\((AnimFormat(rawValue: format) ?? .webp).note)" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
+                         ? (animated ? "描いた順に線が引かれていく動く画像（\((AnimFormat(rawValue: format) ?? .gif).label)）と、お絵描きへのリンクを投稿します。\((AnimFormat(rawValue: format) ?? .gif).note)" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
                          : "お絵描きのギャラリーにだけ出します。")
                 }
                 if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
@@ -89,7 +95,19 @@ struct DrawPostSheet: View {
                     .id("error")
                 }
             }
-            .onChange(of: error) { _, e in if e != nil { withAnimation { proxy.scrollTo("error", anchor: .bottom) } } }
+            .onChange(of: error) { _, e in
+                if e != nil { showError = true; withAnimation { proxy.scrollTo("error", anchor: .bottom) } }
+            }
+            .alert("投稿しました", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil; dismiss(); onPosted() } })) {
+                Button("OK") {}
+            } message: { Text(notice ?? "") }
+            .alert("投稿できませんでした", isPresented: $showError) {
+                if refusedFormat {
+                    Button("WebP にして投稿する") { format = AnimFormat.webp.rawValue; Task { await post() } }
+                    Button("完成品の静止画で投稿する") { animated = false; Task { await post() } }
+                }
+                Button("閉じる", role: .cancel) {}
+            } message: { Text(error ?? "") }
             }
             .navigationTitle("絵を投稿").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -122,8 +140,9 @@ struct DrawPostSheet: View {
             // the picture shown is the whole drawing (with what it adds onto)
             let anim = timeline && animated && DrawRender.steps(full) > 1
             progress = anim ? "動く画像を作っています" : "画像を用意しています"
-            let fmt = AnimFormat(rawValue: format) ?? .webp
-            let imageURL: String = try await Task.detached(priority: .userInitiated) { () throws -> String in
+            let fmt = AnimFormat(rawValue: format) ?? .gif
+            let sent = anim ? fmt : nil
+            let blob: (url: String, sameFile: Bool) = try await Task.detached(priority: .userInitiated) { () throws -> (url: String, sameFile: Bool) in
                 let data: Data
                 let mime: String
                 if anim {
@@ -131,11 +150,16 @@ struct DrawPostSheet: View {
                     mime = fmt.mime
                 } else {
                     let png = DrawRender.image(full, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
-                    guard let (c, m) = ImageCompressor.compress(png, type: .png, level: .high) else { return "" }
+                    guard let (c, m) = ImageCompressor.compress(png, type: .png, level: .high) else { return ("", true) }
                     data = c; mime = m
                 }
-                return try engine.uploadMedia(data: data, mime: mime, server: server).url
+                let b = try engine.uploadMedia(data: data, mime: mime, server: server)
+                return (b.url, b.sha256 == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
             }.value
+            let imageURL = blob.url
+            if let sent, sent != .webp, !blob.sameFile {
+                converted = "画像サーバーが \(sent.label) を別の形式に変えて保存しました（\(URL(string: imageURL)?.pathExtension ?? "")）。ほかのアプリで動かないことがあります。"
+            }
             progress = "投稿しています"
             let hashtags = tags.split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
             let post = DrawPost(identifier: id, title: title, summary: summary, hashtags: hashtags, collab: collab,
@@ -144,11 +168,18 @@ struct DrawPostSheet: View {
                                 imageUrl: imageURL, parent: parent, timeline: timeline)
             _ = try await Task.detached { try engine.postDrawing(p: post) }.value
             DrawPosted.mark(id)
+            if let converted {
+                // posted, but tell what happened to the picture
+                progress = nil
+                self.error = nil
+                notice = converted
+                return
+            }
             dismiss()
             onPosted()
         } catch {
-            let msg = error.localizedDescription
-            let fmt = AnimFormat(rawValue: format) ?? .webp
+            let msg = error.message
+            let fmt = AnimFormat(rawValue: format) ?? .gif
             if timeline && animated && fmt != .webp && (msg.contains("not allowed") || msg.contains("type") || msg.contains("（4")) {
                 // e.g. share.yabu.me accepts PNG only as a still picture
                 self.error = "画像サーバー（\(settings.blossomServer.replacingOccurrences(of: "https://", with: ""))）が \(fmt.label) の動く画像を受け付けませんでした。\n\(msg)"
@@ -453,7 +484,7 @@ struct DrawingView: View {
             Button("消す", role: .destructive) {
                 guard let r = row else { return }
                 do { try model.engine.deleteDrawing(id: r.id, identifier: r.identifier); dismiss() }
-                catch { self.error = error.localizedDescription }
+                catch { self.error = error.message }
             }
         } message: { Text("リレーに削除をお願いします（NIP-09）。すでに見た人の端末には残ることがあります。") }
         .sheet(item: $branchesOf) { b in
@@ -527,7 +558,7 @@ struct DrawingView: View {
 
     private func setCollab(_ v: String) {
         do { try model.engine.setDrawingCollab(identifier: identifier, collab: v); version = ""; Task { try? await Task.sleep(for: .milliseconds(300)); load() } }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = error.message }
     }
 
     private func collabText(_ c: String) -> String {

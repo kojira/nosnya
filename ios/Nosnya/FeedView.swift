@@ -155,7 +155,7 @@ struct FeedView: View {
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
             awaitingMine = true
-        } catch { self.error = "\(error)" }
+        } catch { self.error = error.message }
     }
 
     private func react(_ r: FeedRow) {
@@ -940,7 +940,7 @@ struct YoButton: View {
                 _ = try await Task.detached { try engine.sendYo(pubkey: pk) }.value
                 state = .sent
             } catch {
-                state = .failed(error.localizedDescription)
+                state = .failed(error.message)
             }
         }
     }

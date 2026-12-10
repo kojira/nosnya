@@ -123,7 +123,7 @@ final class AttachmentTray: ObservableObject {
             }.value
             a.url = url
         } catch {
-            a.error = error.localizedDescription
+            a.error = error.message
         }
         objectWillChange.send()
     }

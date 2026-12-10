@@ -147,19 +147,19 @@ struct ChannelView: View {
     }
 
     private func toggleJoin() {
-        do { _ = try model.engine.setJoined(channelId: channelId, join: !joined); joined.toggle() } catch { self.error = "\(error)" }
+        do { _ = try model.engine.setJoined(channelId: channelId, join: !joined); joined.toggle() } catch { self.error = error.message }
     }
 
     private func setCategory(_ c: String?) {
-        do { _ = try model.engine.setChannelCategory(channelId: channelId, category: c); myCategory = c } catch { self.error = "\(error)" }
+        do { _ = try model.engine.setChannelCategory(channelId: channelId, category: c); myCategory = c } catch { self.error = error.message }
     }
 
     private func reportAdult() {
-        do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = "成人向けとして報告しました" } catch { self.error = "\(error)" }
+        do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = "成人向けとして報告しました" } catch { self.error = error.message }
     }
 
     private func reportIllegal() {
-        do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = "通報しました（NIP-56）。キュレーターが確認します" } catch { self.error = "\(error)" }
+        do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = "通報しました（NIP-56）。キュレーターが確認します" } catch { self.error = error.message }
     }
 
     private func send() {
@@ -176,7 +176,7 @@ struct ChannelView: View {
             awaitingMine = true
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
         } catch {
-            self.error = "\(error)"
+            self.error = error.message
         }
     }
 

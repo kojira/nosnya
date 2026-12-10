@@ -306,7 +306,7 @@ struct ProfileView: View {
         error = nil
         do {
             _ = try model.engine.setFollowing(pubkey: p.pubkey, follow: !p.followedByMe)
-        } catch { self.error = "\(error)" }
+        } catch { self.error = error.message }
         busy = false
         reload()
     }

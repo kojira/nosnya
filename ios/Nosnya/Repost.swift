@@ -79,7 +79,7 @@ struct QuoteSheet: View {
             _ = try model.engine.quoteNote(noteId: target.noteId, content: text, notify: settings.quoteNotify)
             dismiss()
         } catch {
-            self.error = "\(error)"
+            self.error = error.message
         }
     }
 }
