@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 // MARK: - Posting
@@ -18,6 +19,8 @@ struct DrawPostSheet: View {
     @AppStorage("drawTimeline") private var timeline = true
     /// timeline image: the drawing being drawn (animated WebP) or the finished picture
     @AppStorage("drawAnimated") private var animated = true
+    /// file format of the moving picture (other clients differ in what they play)
+    @AppStorage("drawAnimFormat") private var format = AnimFormat.webp.rawValue
     @State private var progress: String?
     @State private var busy = false
     @State private var error: String?
@@ -61,10 +64,15 @@ struct DrawPostSheet: View {
                             Text("完成品").tag(false)
                         }
                         .pickerStyle(.segmented)
+                        if animated {
+                            Picker("形式", selection: $format) {
+                                ForEach(AnimFormat.allCases) { Text($0.label).tag($0.rawValue) }
+                            }
+                        }
                     }
                 } footer: {
                     Text(timeline
-                         ? (animated ? "描いた順に線が引かれていく動く画像（WebP）と、お絵描きへのリンクを投稿します。" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
+                         ? (animated ? "描いた順に線が引かれていく動く画像（\((AnimFormat(rawValue: format) ?? .webp).label)）と、お絵描きへのリンクを投稿します。\((AnimFormat(rawValue: format) ?? .webp).note)" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
                          : "お絵描きのギャラリーにだけ出します。")
                 }
                 if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
@@ -101,12 +109,13 @@ struct DrawPostSheet: View {
             // the picture shown is the whole drawing (with what it adds onto)
             let anim = timeline && animated && DrawRender.steps(full) > 1
             progress = anim ? "動く画像を作っています" : "画像を用意しています"
+            let fmt = AnimFormat(rawValue: format) ?? .webp
             let imageURL: String = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 let data: Data
                 let mime: String
                 if anim {
-                    data = try DrawAnimation.webp(full, pixel: pixel, from: DrawRender.steps(full) - DrawRender.steps(d))
-                    mime = "image/webp"
+                    data = try DrawAnimation.make(full, pixel: pixel, from: DrawRender.steps(full) - DrawRender.steps(d), format: fmt)
+                    mime = fmt.mime
                 } else {
                     let png = DrawRender.image(full, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
                     guard let (c, m) = ImageCompressor.compress(png, type: .png, level: .high) else { return "" }
@@ -131,29 +140,49 @@ struct DrawPostSheet: View {
     }
 }
 
-/// The stroke-order animation as an animated WebP for the timeline
+/// File format of the moving picture.
+enum AnimFormat: String, CaseIterable, Identifiable {
+    case webp, apng, gif
+    var id: String { rawValue }
+    var label: String { ["webp": "WebP", "apng": "PNG（APNG）", "gif": "GIF"][rawValue]! }
+    /// APNG is sent as image/png: it is a PNG to everyone, and .png URLs are what other clients recognize
+    var mime: String { ["webp": "image/webp", "apng": "image/png", "gif": "image/gif"][rawValue]! }
+    var note: String {
+        switch self {
+        case .webp: return "いちばん小さく、色もきれいです。"
+        case .apng: return "色はきれいですが、大きくなります。"
+        case .gif: return "多くのアプリで動きますが、色が 256 色に減ります。"
+        }
+    }
+}
+
+/// The stroke-order animation for the timeline
 /// (spec 9: ≤ 6 s, 15 fps, ≤ 720 px, holds the finished picture 2 s, ~2 MB).
 enum DrawAnimation {
+    static func webp(_ d: Drawing, pixel: Bool, from: Int = 0) throws -> Data { try make(d, pixel: pixel, from: from, format: .webp) }
+
     /// `from`: steps already there when the animation starts (additions show the
     /// drawing below them right away and animate only the new part)
-    static func webp(_ d: Drawing, pixel: Bool, from: Int = 0) throws -> Data {
+    static func make(_ d: Drawing, pixel: Bool, from: Int = 0, format: AnimFormat) throws -> Data {
         let total = DrawRender.steps(d)
         let start = max(0, min(from, total - 1))
-        var side: CGFloat = 720
+        // PNG / GIF are much larger than WebP: start smaller and with fewer frames
+        var side: CGFloat = format == .webp ? 720 : 540
         var quality: Float = 75
+        var fps = format == .webp ? 15 : 10
         // shrink when the result is too large
-        for _ in 0..<3 {
-            let out = try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel)
+        for _ in 0..<4 {
+            let out = try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel, fps: fps, format: format)
             if out.count <= 2_000_000 { return out }
-            side *= 0.75; quality -= 10
+            side *= 0.75; quality -= 10; fps = max(6, fps - 2)
         }
-        return try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel)
+        return try encode(d, start: start, total: total, side: side, quality: quality, pixel: pixel, fps: fps, format: format)
     }
 
-    private static func encode(_ d: Drawing, start: Int, total: Int, side: CGFloat, quality: Float, pixel: Bool) throws -> Data {
+    private static func encode(_ d: Drawing, start: Int, total: Int, side: CGFloat, quality: Float, pixel: Bool, fps: Int, format: AnimFormat) throws -> Data {
+        if format != .webp { return try encodeImageIO(d, start: start, total: total, side: side, pixel: pixel, fps: fps, format: format) }
         let scale = side / CGFloat(max(d.width, d.height))
         let w = max(1, Int(CGFloat(d.width) * scale)), h = max(1, Int(CGFloat(d.height) * scale))
-        let fps = 15
         // drawing time: up to 4 s (a few strokes take less), then the picture stays 2 s
         let drawMs = min(4000, max(1000, (total - start) * 250))
         let frames = max(2, drawMs * fps / 1000)
@@ -177,6 +206,46 @@ enum DrawAnimation {
             try enc.addFrame(rgba: Data(rgba), timestampMs: Int32(f * 1000 / fps))
         }
         return try enc.finish(endMs: Int32(frames * 1000 / fps + 2000))
+    }
+
+    /// One frame of the animation at `pos` steps, as a CGImage (white background).
+    private static func frame(_ d: Drawing, pos: Double, w: Int, h: Int, scale: CGFloat, pixel: Bool) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: scale, y: scale)
+        if pixel { ctx.setShouldAntialias(false) }
+        DrawRender.draw(d, in: ctx, upTo: Int(pos), partial: CGFloat(pos - floor(pos)))
+        return ctx.makeImage()
+    }
+
+    /// Animated PNG (APNG) or GIF with ImageIO; loops forever, last frame held 2 s.
+    private static func encodeImageIO(_ d: Drawing, start: Int, total: Int, side: CGFloat, pixel: Bool, fps: Int, format: AnimFormat) throws -> Data {
+        let scale = side / CGFloat(max(d.width, d.height))
+        let w = max(1, Int(CGFloat(d.width) * scale)), h = max(1, Int(CGFloat(d.height) * scale))
+        let drawMs = min(4000, max(1000, (total - start) * 250))
+        let frames = max(2, drawMs * fps / 1000)
+        let out = NSMutableData()
+        let type = (format == .gif ? UTType.gif : UTType.png).identifier as CFString
+        let key = format == .gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
+        let loopKey = format == .gif ? kCGImagePropertyGIFLoopCount : kCGImagePropertyAPNGLoopCount
+        let delayKey = format == .gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime
+        guard let dst = CGImageDestinationCreateWithData(out, type, frames + 1, nil) else {
+            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"])
+        }
+        CGImageDestinationSetProperties(dst, [key: [loopKey: 0]] as CFDictionary)
+        for f in 0...frames {
+            let pos = Double(start) + Double(total - start) * Double(f) / Double(frames)
+            guard let img = autoreleasepool(invoking: { frame(d, pos: pos, w: w, h: h, scale: scale, pixel: pixel) }) else { continue }
+            let delay = f == frames ? 2.0 : 1.0 / Double(fps)
+            CGImageDestinationAddImage(dst, img, [key: [delayKey: delay]] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(dst) else {
+            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"])
+        }
+        return out as Data
     }
 }
 
