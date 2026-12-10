@@ -161,6 +161,8 @@ final class Settings: ObservableObject {
     @AppStorage("linkPreviews") var linkPreviews = true
     /// Blossom server for image uploads
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
+    /// moving pictures of drawings go here (share.yabu.me refuses animated PNG and turns GIF into WebP)
+    @AppStorage("animServer") var animServer = "https://blossom.primal.net"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
     /// hide replies / mentions with links from people we do not follow (spam)

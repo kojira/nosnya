@@ -291,6 +291,17 @@ struct MediaSettingsView: View {
                 Text("画像は選んだサーバーにアップロードし、その URL を投稿に入れます。サーバーによっては事前の登録や支払いが必要です。")
             }
             Section {
+                Picker("", selection: $settings.animServer) {
+                    ForEach(Self.presets, id: \.self) { s in Text(URL(string: s)?.host ?? s).tag(s) }
+                    if !Self.presets.contains(settings.animServer) { Text(settings.animServer).tag(settings.animServer) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } header: {
+                Text("お絵描きの動く画像のアップロード先")
+            } footer: {
+                Text("動く GIF・PNG をそのまま保存するサーバーにしています（share.yabu.me は動く PNG を受け付けず、GIF は WebP に変えます）。")
+            }
+            Section {
                 Picker("", selection: $settings.imageCompression) {
                     ForEach(Compression.allCases) { Text($0.label).tag($0.rawValue) }
                 }
