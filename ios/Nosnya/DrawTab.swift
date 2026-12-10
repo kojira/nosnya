@@ -8,6 +8,7 @@ struct DrawTab: View {
     @State private var path = NavigationPath()
     @State private var section = 0
     @State private var starting = false
+    @State private var drafts: [(id: String, date: Date)] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -20,13 +21,26 @@ struct DrawTab: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 ScrollView {
-                    VStack(spacing: 12) {
-                        Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
-                        Text("お絵描きは準備中です").font(.headline)
-                        Text("右下の ＋ から、ベクターかドット絵を選んで描けるようになります。")
-                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    if section == 2 && !drafts.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 14)
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                ForEach(drafts, id: \.id) { d in
+                                    NavigationLink(value: DraftRoute(id: d.id)) { DraftThumb(id: d.id) }
+                                        .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                        }
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
+                            Text(section == 2 ? "まだ絵がありません" : "みんなの絵は、投稿ができるようになったら並びます").font(.headline).multilineTextAlignment(.center)
+                            Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        .padding(.top, 80).padding(.horizontal, 30)
                     }
-                    .padding(.top, 80).padding(.horizontal, 30)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -42,14 +56,36 @@ struct DrawTab: View {
             .navigationTitle("お絵描き")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
-            .sheet(isPresented: $starting) { NewDrawingSheet() }
-            .onAppear { MemLog.shared.mark("draw") }
+            .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
+            .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument()) .id(r.id) }
+            .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument(id: r.id, drawing: DrawDrafts.load(r.id))) }
+            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list() }
+            .onChange(of: path) { _, _ in drafts = DrawDrafts.list() }
         }
+    }
+}
+
+struct NewDrawingRoute: Hashable { let pixel: Bool; let grid: Int; let id = UUID() }
+struct DraftRoute: Hashable { let id: String }
+
+struct DraftThumb: View {
+    let id: String
+    @State private var img: UIImage?
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12).fill(Color.white)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { if let img { Image(uiImage: img).resizable().scaledToFit() } }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .task {
+                let id = self.id
+                img = await Task.detached { DrawDrafts.load(id).map { DrawRender.image($0, maxSide: 360) } }.value
+            }
     }
 }
 
 /// First choice for a new drawing: vector or pixel art, and the size.
 struct NewDrawingSheet: View {
+    var onStart: (NewDrawingRoute) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var pixel = false
     @State private var grid = 32
@@ -72,13 +108,16 @@ struct NewDrawingSheet: View {
                         .pickerStyle(.inline).labelsHidden()
                     }
                 }
-                Section {
-                    Text("キャンバスは次の版で使えるようになります。").font(.footnote).foregroundStyle(.secondary)
+                if pixel {
+                    Section { Text("ドット絵は次の版で描けるようになります。").font(.footnote).foregroundStyle(.secondary) }
                 }
             }
             .navigationTitle("新しい絵")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("描く") { onStart(NewDrawingRoute(pixel: pixel, grid: grid)) }.disabled(pixel) }
+            }
         }
         .presentationDetents([.medium, .large])
     }

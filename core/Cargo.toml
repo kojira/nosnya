@@ -28,6 +28,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # certificates checked by the OS trust store (iOS: includes CAs the user trusted in Settings)
 rustls-platform-verifier = "0.7"
+# drawings: deflate for the compressed SVG (pure Rust backend)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }

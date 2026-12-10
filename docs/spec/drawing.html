@@ -55,7 +55,7 @@
 <body>
 <main>
   <h1>のすにゃ お絵描き機能 仕様（案）</h1>
-  <p class="sub">版 0.3（kojira さんの回答と、枝分かれする系図を反映）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
+  <p class="sub">版 0.4（ストローク専用の圧縮に変更）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
 
   <div class="card">
     <strong>このページについて</strong><br>
@@ -72,7 +72,7 @@
       <li><a href="#pixel">ピクセルアート</a></li>
       <li><a href="#collab">コラボ（描き足し）と許可</a></li>
       <li><a href="#data">データ形式（イベント）</a></li>
-      <li><a href="#svg">SVG と圧縮</a></li>
+      <li><a href="#svg">保存形式と圧縮（ストローク専用）</a></li>
       <li><a href="#show">表示（タイムライン・他クライアント）</a></li>
       <li><a href="#impl">作り方（Rust と Swift の分担）</a></li>
       <li><a href="#limits">上限と安全</a></li>
@@ -89,7 +89,7 @@
       <ul>
         <li>レイヤー（増やす・消す・並べ替え・表示切替・不透明度）</li>
         <li>ピクセルアート（ドット絵）</li>
-        <li>SVG の圧縮（小さいイベントにする）</li>
+        <li>圧縮（線に特化した形式で、小さいイベントにする）</li>
         <li>コラボの可否を、元の投稿者が選べる</li>
         <li>ペン・消しゴム・塗りつぶし・取り消し／やり直し</li>
       </ul>
@@ -270,10 +270,10 @@
     ["p", "&lt;大元の pubkey&gt;"],                         // 通知に届く
     ["p", "&lt;直前の pubkey&gt;"]
   ],
-  "content": "&lt;圧縮した SVG（8 章）&gt;"
+  "content": "nd2:&lt;線に特化した形式を圧縮したもの（8 章）&gt;"
 }</code></pre>
   <ul>
-    <li><code>content</code> は圧縮した SVG だけにします（JSON で包まない）。ひとことは <code>summary</code> タグに入れ、タイムラインに出すときは、その投稿の本文にも書きます（9 章）。</li>
+    <li><code>content</code> は、線に特化した形式を圧縮したものだけにします（JSON で包まない）。ひとことは <code>summary</code> タグに入れ、タイムラインに出すときは、その投稿の本文にも書きます（9 章）。</li>
     <li>描き足しは、元の絵を <code>a</code> タグ（大元を <code>root</code>、直前を <code>reply</code>）で指します。</li>
   </ul>
 
@@ -292,48 +292,46 @@
     <li>コラボ設定のイベントが見つからないときは「許可しない」として扱います（投稿するときに必ず一緒に出すので、ふつうは見つかります）。</li>
   </ul>
 
-  <h2 id="svg">8. SVG と圧縮</h2>
-  <h3>8-1. SVG の作り</h3>
-<pre><code>&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"&gt;
-  &lt;g data-l="0" data-k="v" data-p="&lt;pubkey 先頭 8 文字&gt;" opacity=".8"&gt;   ← ベクターのレイヤー
-    &lt;path d="M10 20q5 3 9 1…" stroke="#e94560" stroke-width="4" fill="none"/&gt;
-  &lt;/g&gt;
-  &lt;g data-l="1" data-k="x" data-g="32" shape-rendering="crispEdges"&gt;  ← ドットのレイヤー
-    &lt;path fill="#000" d="M0 0h3v1h-3zM5 0h1v1h-1z…" transform="scale(25)"/&gt;  ← 色ごとに 1 本
-  &lt;/g&gt;
-&lt;/svg&gt;</code></pre>
-  <ul>
-    <li>ふつうの SVG なので、ほかのアプリやブラウザでもそのまま表示できます。</li>
-    <li>ドットのレイヤーは、同じ色のマスを横に続く長さでまとめ（RLE）、色ごとに 1 本の <code>&lt;path&gt;</code> にします。マス目の座標のまま書き、<code>scale</code> で拡大します（数字が短くなる）。</li>
-  </ul>
+  <h2 id="svg">8. 保存形式と圧縮（ストローク専用）</h2>
+  <p>投稿するデータは、SVG の文字ではなく、<strong>線（ストローク）のためだけに作った小さなバイナリ</strong>にします。SVG は、表示や書き出しのときにその場で作ります。同じ見た目で、SVG の文字を圧縮するより 2〜2.4 倍小さくなりました（実測）。</p>
 
-  <h3>8-2. 描いた順を残す（アニメーションのため）</h3>
-  <ul>
-    <li>ベクターの線は、描いた順に path を並べます。アニメーションはこの順で線を引いていきます。</li>
-    <li>ドット絵は、マスを最後に塗った順番を、マスの番号の列（1 マス 1〜2 バイト）として、レイヤーに <code>data-o</code> で持たせます。64×64 でも最大 8 KB で、圧縮すると数 KB です。アニメーションでは、この順でマスが塗られていきます。</li>
-  </ul>
+  <h3>8-1. 中身</h3>
+  <table>
+    <tr><th>部分</th><th>書き方</th></tr>
+    <tr><td>見出し</td><td>印 <code>ND</code>・版・座標の細かさ（0.5px か 1px）・キャンバスの大きさ・背景色</td></tr>
+    <tr><td>線の見た目の表</td><td>色（3 バイト）・太さ・不透明度の組み合わせを表にし、線は番号で指す</td></tr>
+    <tr><td>レイヤー</td><td>表示・不透明度・名前・描いた人（公開鍵の先頭 4 バイト）</td></tr>
+    <tr><td>線（ベクター）</td><td>描いた順に並べる。1 点目は座標、2 点目は前の点との差、3 点目からは「前の動きをそのまま延ばした予測」とのずれだけを書く。手描きの線はなめらかなので、ずれはほとんど 0〜数で、1 バイトに収まる。数は可変長の整数（小さい数ほど短い）。</td></tr>
+    <tr><td>マス（ドット）</td><td>大きさ・パレット・マスを「同じ色が続く長さ」でまとめて（RLE）書く。塗った順番は、前のマスとの差で書く。</td></tr>
+  </table>
+  <p>それを deflate で圧縮し、base64 にして、先頭に <code>nd2:</code> を付けて <code>content</code> に入れます。</p>
 
-  <h3>8-3. 小さくする手順</h3>
+  <h3>8-2. 小さくする手順</h3>
   <ol>
     <li><strong>線を間引く</strong>：手ぶれ程度のずれを残して点を減らす（Ramer–Douglas–Peucker、許容 0.5px）。</li>
-    <li><strong>座標を短く</strong>：小数を整数か小数 1 桁に丸め、2 点目からは前の点からの差（小文字の相対コマンド）で書く。不要な空白や 0 を落とす。</li>
-    <li><strong>まとめる</strong>：同じ色・太さで<em>続けて</em>描いた線を 1 本の path にまとめる（順番は変えない）。色や太さは、レイヤーの先頭で既定値として 1 回だけ書く。</li>
-    <li><strong>圧縮</strong>：deflate（raw、level 9）で圧縮して base64 にし、<code>content</code> に入れる。先頭に形式の印を付ける：<code>nd1:</code> + base64。</li>
+    <li><strong>座標を 0.5px 単位に</strong>そろえ、上の予測のずれで書く。</li>
+    <li><strong>色・太さは表の番号</strong>で書く。</li>
+    <li><strong>deflate</strong>（level 9）で圧縮し、base64 にする。</li>
   </ol>
   <table>
-    <tr><th>例</th><th>SVG（そのまま）</th><th>手順 1〜3 のあと</th><th>圧縮後（content）</th></tr>
-    <tr><td>手描きの絵（線 50 本）</td><td>約 60 KB</td><td>約 15 KB</td><td>約 6 KB</td></tr>
-    <tr><td>ドット絵 32×32・12 色</td><td>約 40 KB（rect で書いた場合）</td><td>約 3 KB</td><td>約 1 KB</td></tr>
+    <tr><th>例（実測）</th><th>SVG の文字を圧縮</th><th>ストローク専用</th></tr>
+    <tr><td>手描き 50 本（各 120 点）</td><td>11.0 KB</td><td><strong>6.0 KB</strong></td></tr>
+    <tr><td>手描き 300 本（各 200 点）</td><td>約 34 KB</td><td><strong>約 17 KB</strong></td></tr>
+    <tr><td>ドット絵 32×32・2 色</td><td>1.6 KB</td><td><strong>0.13 KB</strong></td></tr>
+    <tr><td>重い絵 1,500 本（各 300 点）</td><td>100 KB に入らない</td><td><strong>92 KB</strong>（自動で詰めて）</td></tr>
   </table>
-  <p class="sub">数字は目安です。NostrDraw の実際のイベントでは、圧縮した SVG が 0.5〜4 KB でした。実装のときに実測して、この表を直します。</p>
+
+  <h3>8-3. 100 KB 以内に収める</h3>
   <ul>
-    <li><strong>上限：圧縮後の <code>content</code> は必ず 100 KB 以内</strong>。多くのリレーは 1 通 128 KB まで（NIP-11）なので、タグなどを入れても収まる大きさにしています。
-      <ol>
-        <li>まず上の手順で最大限に小さくする。</li>
-        <li>それでも 100 KB を超えるときは、自動で段階的に詰める：間引きの許容を 0.5px → 1px → 1.5px と広げる、座標を整数に丸める、ごく短い線（2 点以下で 1px 未満）を落とす。見た目がほとんど変わらない範囲だけで行う。</li>
-        <li>それでも収まらないときは投稿できないので、描いている途中から残りの目安（「あと 18%」など）を出し、超えそうなら知らせる。</li>
-      </ol>
-    </li>
+    <li><strong>圧縮後の <code>content</code> は必ず 100 KB 以内</strong>。多くのリレーは 1 通 128 KB まで（NIP-11）なので、タグなどを入れても収まる大きさにしています。</li>
+    <li>まず上の手順で小さくし、それでも超えるときは、見た目をほとんど変えない範囲で段階的に詰めます：座標を 1px 単位に → 間引きの許容を 1px → 1.5px → 2.5px、ごく短い線（1px 未満）を落とす。</li>
+    <li>それでも収まらないときは投稿できないので、描いている途中から「あと何 %」の目安を出します。</li>
+  </ul>
+
+  <h3>8-4. SVG（表示と書き出し）</h3>
+  <ul>
+    <li>表示や画像の書き出し、ほかのアプリへの共有には、この形式から SVG を作ります（描いた順に path を並べ、ドットは色ごとに 1 本の path）。</li>
+    <li>読み込むときは、のすにゃが作る形だけを読みます。壊れたデータや大きすぎる数は、読み込みの途中で止めます。</li>
   </ul>
 
   <h2 id="show">9. 表示（タイムライン・他クライアント）</h2>
@@ -356,8 +354,8 @@
     <div class="card"><strong>Rust（core）</strong>
       <ul>
         <li>絵のデータの形（レイヤー、線、ドット）</li>
-        <li>SVG を作る・読む、線の間引き、座標を短くする</li>
-        <li>圧縮と展開（deflate + base64）</li>
+        <li>ストローク専用の形式で書く・読む、線の間引き、SVG を作る・読む</li>
+        <li>圧縮と展開（ストローク専用の形式 + deflate + base64）</li>
         <li>描き足しの重ね合わせ（系図をたどって、全部のレイヤーを重ねた SVG を作る）</li>
         <li>イベントを作る（本体 31892、コラボ設定 31893、タイムラインに出す投稿）、コラボの許可の判定</li>
         <li>100 KB に収める最適化（段階的に詰める）</li>
@@ -417,7 +415,7 @@
     <tr><td>描き足し</td><td>元の絵の上に重ねるだけ。上から塗って見えなくなるのはかまわない。</td></tr>
     <tr><td>ギャラリー</td><td>絵を押すと、描いた順に線が引かれていくアニメーションで出す。</td></tr>
     <tr><td>系図</td><td>描き足しは枝分かれするので、どの枝もたどれるように表示する（6-3）。</td></tr>
-    <tr><td>大きさ</td><td>圧縮した SVG は必ず 100 KB 以内。とことん小さくし、足りなければ見た目を保てる範囲で自動で詰める。</td></tr>
+    <tr><td>大きさ</td><td>必ず 100 KB 以内。線に特化した形式でとことん小さくし、足りなければ見た目を保てる範囲で自動で詰める。</td></tr>
   </table>
 
   <footer>のすにゃ（nosnya）お絵描き機能 仕様案 · 不明な点があれば Discord で聞いてください。</footer>
