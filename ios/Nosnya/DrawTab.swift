@@ -9,6 +9,11 @@ struct DrawTab: View {
     @State private var section = 0
     @State private var starting = false
     @State private var drafts: [(id: String, date: Date)] = []
+    @State private var rows: [DrawingRow] = []
+    @State private var version = ""
+
+    private var sectionKey: String { ["new", "collab", "mine"][section] }
+    private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -21,27 +26,45 @@ struct DrawTab: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 ScrollView {
-                    if section == 2 && !drafts.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 14)
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if section == 2 && !drafts.isEmpty {
+                            Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary)
+                            LazyVGrid(columns: grid, spacing: 10) {
                                 ForEach(drafts, id: \.id) { d in
-                                    NavigationLink(value: DraftRoute(id: d.id)) { DraftThumb(id: d.id) }
-                                        .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
+                                    NavigationLink(value: DraftRoute(id: d.id)) {
+                                        DraftThumb(id: d.id)
+                                            .overlay(alignment: .topTrailing) {
+                                                if DrawPosted.contains(d.id) {
+                                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Theme.accent).padding(6)
+                                                }
+                                            }
+                                    }
+                                    .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
                                 }
                             }
-                            .padding(.horizontal, 14)
                         }
-                    } else {
-                        VStack(spacing: 12) {
-                            Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
-                            Text(section == 2 ? "まだ絵がありません" : "みんなの絵は、投稿ができるようになったら並びます").font(.headline).multilineTextAlignment(.center)
-                            Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
-                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        if !rows.isEmpty {
+                            if section == 2 { Text("投稿した絵").font(.caption.bold()).foregroundStyle(.secondary) }
+                            LazyVGrid(columns: grid, spacing: 14) {
+                                ForEach(rows, id: \.id) { r in
+                                    NavigationLink(value: DrawingRoute(pubkey: r.pubkey, identifier: r.identifier)) { DrawingCell(row: r) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                        } else if !(section == 2 && !drafts.isEmpty) {
+                            VStack(spacing: 12) {
+                                Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
+                                Text(emptyTitle).font(.headline).multilineTextAlignment(.center)
+                                Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
+                                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 80).padding(.horizontal, 16)
                         }
-                        .padding(.top, 80).padding(.horizontal, 30)
                     }
+                    .padding(.horizontal, 14).padding(.bottom, 90)
                 }
+                .refreshable { model.engine.openDrawings(); reload() }
             }
             .overlay(alignment: .bottomTrailing) {
                 Button { starting = true } label: {
@@ -59,9 +82,28 @@ struct DrawTab: View {
             .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
             .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
             .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument(id: r.id, drawing: DrawDrafts.load(r.id))) }
-            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list() }
-            .onChange(of: path) { _, _ in drafts = DrawDrafts.list() }
+            .profileNavigation(path: $path)
+            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload() }
+            .onDisappear { model.engine.closeDrawings() }
+            .onChange(of: path) { _, _ in drafts = DrawDrafts.list(); reload() }
+            .onChange(of: section) { _, _ in version = ""; reload() }
+            .onChange(of: model.tick) { _, _ in reload() }
         }
+    }
+
+    private var emptyTitle: String {
+        switch section {
+        case 1: return "描き足しを募集している絵は、まだありません"
+        case 2: return "まだ絵がありません"
+        default: return "まだ絵がありません"
+        }
+    }
+
+    private func reload() {
+        let v = model.engine.drawingsVersion() + sectionKey
+        guard v != version else { return }
+        version = v
+        rows = model.engine.drawings(section: sectionKey, limit: 120)
     }
 }
 

@@ -578,7 +578,7 @@ impl Engine {
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -3413,5 +3413,253 @@ mod link_tests {
         assert!(!has_web_link("nostr:npub1abc を見て"));
         assert!(!has_web_link("ver 1.2.3 です"));
         assert!(!has_web_link("kojira@example.com"));
+    }
+}
+
+// ---- drawings (spec: docs/spec/drawing.html) ----
+
+pub const KIND_DRAWING: u16 = 31892;
+pub const KIND_DRAW_COLLAB: u16 = 31893;
+
+/// One drawing for the gallery.
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct DrawingRow {
+    pub id: String,
+    pub pubkey: String,
+    pub author: String,
+    pub picture: Option<String>,
+    pub identifier: String,
+    pub created_at: u64,
+    pub title: String,
+    pub summary: String,
+    /// the encoded drawing ("nd:…"); decode with draw_decode
+    pub content: String,
+    /// "follows" | "anyone" | "none"
+    pub collab: String,
+    /// naddr for links
+    pub naddr: String,
+}
+
+/// What the composer sends when posting a drawing.
+#[derive(uniffi::Record, Clone)]
+pub struct DrawPost {
+    /// d tag; reuse to replace an earlier version of the same drawing
+    pub identifier: String,
+    pub title: String,
+    pub summary: String,
+    pub hashtags: Vec<String>,
+    /// "follows" | "anyone" | "none"
+    pub collab: String,
+    /// encoded drawing (draw_encode)
+    pub content: String,
+    pub width: u32,
+    pub height: u32,
+    pub layers: u32,
+    pub pixel: bool,
+    /// uploaded thumbnail / timeline image URL (WebP), may be empty
+    pub image_url: String,
+    /// also post a kind 1 note with the image and an naddr link
+    pub timeline: bool,
+}
+
+impl Engine {
+    fn drawing_row(&self, n: crate::store::FeedNote) -> Option<DrawingRow> {
+        if !n.content.starts_with(crate::draw::PREFIX) || n.content.len() > crate::draw::MAX_CONTENT + 64 {
+            return None;
+        }
+        let d = tag_value(&n.tags, "d").unwrap_or_default();
+        let collab = self
+            .store
+            .feed(&serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [n.pubkey], "#d": [d]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().last())
+            .and_then(|c| tag_value(&c.tags, "collab"))
+            .filter(|v| ["follows", "anyone", "none"].contains(&v.as_str()))
+            .unwrap_or_else(|| "none".into());
+        let naddr = PublicKey::parse(&n.pubkey)
+            .ok()
+            .and_then(|pk| {
+                let c = Coordinate::new(Kind::Custom(KIND_DRAWING), pk).identifier(d.clone());
+                let relays: Vec<RelayUrl> = self.store.seen_on(&n.id).into_iter().filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
+                Nip19Coordinate::new(c, relays).to_bech32().ok()
+            })
+            .unwrap_or_default();
+        Some(DrawingRow {
+            author: self.name_of(&n.pubkey),
+            picture: self.picture_of(&n.pubkey),
+            title: tag_value(&n.tags, "title").unwrap_or_default().chars().take(80).collect(),
+            summary: tag_value(&n.tags, "summary").unwrap_or_default().chars().take(280).collect(),
+            id: n.id,
+            pubkey: n.pubkey,
+            identifier: d,
+            created_at: n.created_at,
+            content: n.content,
+            collab,
+            naddr,
+        })
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Publish a drawing: the drawing (31892), its collab setting (31893) and,
+    /// when asked, a timeline note with the image and a link. Returns the naddr.
+    pub fn post_drawing(&self, p: DrawPost) -> Result<String, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        if !p.content.starts_with(crate::draw::PREFIX) || p.content.len() > crate::draw::MAX_CONTENT {
+            return Err(NosnyaError::Msg("絵のデータが正しくないか、大きすぎます".into()));
+        }
+        if crate::draw::decode_content(&p.content).is_none() {
+            return Err(NosnyaError::Msg("絵のデータを読めません".into()));
+        }
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let collab = if ["follows", "anyone", "none"].contains(&p.collab.as_str()) { p.collab.clone() } else { "follows".into() };
+        let d = p.identifier.trim().to_string();
+        if d.is_empty() || d.len() > 64 {
+            return Err(NosnyaError::Msg("絵の id が正しくありません".into()));
+        }
+        let alt = if p.pixel { "のすにゃのお絵描き（ドット絵）" } else { "のすにゃのお絵描き" };
+        let mut tags: Vec<Vec<String>> = vec![
+            vec!["d".into(), d.clone()],
+            vec!["alt".into(), alt.into()],
+            vec!["size".into(), p.width.to_string(), p.height.to_string()],
+            vec!["layers".into(), p.layers.to_string()],
+        ];
+        if !p.title.trim().is_empty() {
+            tags.push(vec!["title".into(), p.title.trim().chars().take(80).collect()]);
+        }
+        if !p.summary.trim().is_empty() {
+            tags.push(vec!["summary".into(), p.summary.trim().chars().take(280).collect()]);
+        }
+        if p.pixel {
+            tags.push(vec!["t".into(), "pixelart".into()]);
+        }
+        for h in p.hashtags.iter().map(|h| h.trim().trim_start_matches('#').to_lowercase()).filter(|h| !h.is_empty()).take(10) {
+            tags.push(vec!["t".into(), h]);
+        }
+        if !p.image_url.is_empty() {
+            tags.push(vec!["image".into(), p.image_url.clone()]);
+        }
+        let tags: Vec<Tag> = tags.into_iter().filter_map(|t| Tag::parse(t).ok()).collect();
+        let at = self.next_replaceable_at(KIND_DRAWING as u32);
+        let mut builder_tags = tags.clone();
+        builder_tags.extend(self.imeta_tags(&p.image_url));
+        self.finish(EventBuilder::new(Kind::Custom(KIND_DRAWING), p.content.clone()).custom_created_at(at), builder_tags, &signer)?;
+        let ctags: Vec<Tag> = [
+            vec!["d".to_string(), d.clone()],
+            vec!["a".to_string(), format!("{KIND_DRAWING}:{me}:{d}")],
+            vec!["collab".to_string(), collab],
+        ]
+        .into_iter()
+        .filter_map(|t| Tag::parse(t).ok())
+        .collect();
+        let cat = self.next_replaceable_at(KIND_DRAW_COLLAB as u32);
+        self.finish_plain(EventBuilder::new(Kind::Custom(KIND_DRAW_COLLAB), "").custom_created_at(cat), ctags, &signer)?;
+
+        let pk = PublicKey::parse(&me).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let relays: Vec<RelayUrl> = self.pool.urls().into_iter().filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
+        let naddr = Nip19Coordinate::new(Coordinate::new(Kind::Custom(KIND_DRAWING), pk).identifier(d), relays)
+            .to_bech32()
+            .map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        if p.timeline {
+            let mut text = String::new();
+            let words = if !p.summary.trim().is_empty() { p.summary.trim() } else { p.title.trim() };
+            if !words.is_empty() {
+                text.push_str(words);
+                text.push('\n');
+            }
+            if !p.image_url.is_empty() {
+                text.push_str(&p.image_url);
+                text.push('\n');
+            }
+            text.push_str(&format!("nostr:{naddr}"));
+            self.post_note(text, None)?;
+        }
+        Ok(naddr)
+    }
+
+    /// Gallery: "new" (everyone), "collab" (open to me), "mine". Newest first.
+    pub fn drawings(&self, section: String, limit: u32) -> Vec<DrawingRow> {
+        let me = self.my_pubkey();
+        let mut f = serde_json::json!({"kinds": [KIND_DRAWING]});
+        if section == "mine" {
+            let Some(me) = me.as_ref() else { return vec![] };
+            f["authors"] = serde_json::json!([me]);
+        }
+        let mutes = self.mutes();
+        let mut rows: Vec<DrawingRow> = self
+            .store
+            .feed(&f, (limit * 3).min(600), None)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .filter(|n| !mutes.hides(&n.pubkey, ""))
+            .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
+            .filter_map(|n| self.drawing_row(n))
+            .filter(|r| match section.as_str() {
+                "collab" => match r.collab.as_str() {
+                    "anyone" => true,
+                    // "follows": the author follows me
+                    "follows" => me.as_ref().is_some_and(|m| *m == r.pubkey || self.store.follows(&r.pubkey).iter().any(|p| p == m)),
+                    _ => false,
+                },
+                _ => true,
+            })
+            .collect();
+        rows.truncate(limit as usize);
+        self.fetch_profiles(rows.iter().map(|r| r.pubkey.as_str()));
+        rows
+    }
+
+    /// Subscribe drawings and their collab settings on the relays.
+    pub fn open_drawings(&self) {
+        let f = serde_json::json!({"kinds": [KIND_DRAWING], "limit": 200});
+        let c = serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "limit": 400});
+        let filters = vec![self.with_since(f), self.with_since(c)];
+        self.pool.subscribe("drawings", &filters);
+        if let Some(me) = self.my_pubkey() {
+            let mine = serde_json::json!({"kinds": [KIND_DRAWING, KIND_DRAW_COLLAB, 5], "authors": [me], "limit": 200});
+            self.pool.request_once("drawings-mine", &[mine.to_string()]);
+        }
+    }
+
+    pub fn close_drawings(&self) {
+        self.pool.unsubscribe("drawings");
+    }
+
+    /// Change token for the gallery.
+    pub fn drawings_version(&self) -> String {
+        let head = self.store.feed(&serde_json::json!({"kinds": [KIND_DRAWING, KIND_DRAW_COLLAB]}), 50, None).unwrap_or_default();
+        format!("{}:{}:{}", head.last().map(|n| n.created_at).unwrap_or(0), head.len(), self.meta_gen.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// One drawing by address (for naddr links); fetched when missing.
+    pub fn drawing(&self, pubkey: String, identifier: String) -> Option<DrawingRow> {
+        let f = serde_json::json!({"kinds": [KIND_DRAWING], "authors": [pubkey], "#d": [identifier]});
+        if let Some(n) = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last()) {
+            if self.is_deleted(&n.id, &n.pubkey) {
+                return None;
+            }
+            return self.drawing_row(n);
+        }
+        let c = serde_json::json!({"kinds": [KIND_DRAW_COLLAB], "authors": [pubkey], "#d": [identifier]});
+        self.pool.request_once("drawing", &[f.to_string(), c.to_string()]);
+        None
+    }
+
+    /// Delete my drawing (NIP-09 with the address and the event id).
+    pub fn delete_drawing(&self, id: String, identifier: String) -> Result<(), NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let tags: Vec<Tag> = [
+            vec!["e".to_string(), id],
+            vec!["a".to_string(), format!("{KIND_DRAWING}:{me}:{identifier}")],
+            vec!["k".to_string(), KIND_DRAWING.to_string()],
+        ]
+        .into_iter()
+        .filter_map(|t| Tag::parse(t).ok())
+        .collect();
+        self.finish_plain(EventBuilder::new(Kind::EventDeletion, ""), tags, &signer)?;
+        Ok(())
     }
 }

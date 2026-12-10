@@ -45,8 +45,11 @@ actor ImageLoader {
         memory.object(forKey: "\(px)|\(url)" as NSString)
     }
 
-    func image(_ url: String, px: Int) async -> UIImage? {
-        let key = "\(px)|\(url)"
+    /// `animated`: keep every frame of a GIF / APNG / animated WebP (as an
+    /// animated UIImage, shown with `AnimatedImage`). Frames are decoded small
+    /// enough to stay within a memory budget per image.
+    func image(_ url: String, px: Int, animated: Bool = false) async -> UIImage? {
+        let key = "\(animated ? "a" : "")\(px)|\(url)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await t.value }
         // stable across launches (String.hashValue is randomized per process)
@@ -57,28 +60,36 @@ actor ImageLoader {
         let t = Task<UIImage?, Never>.detached(priority: .utility) {
             // decode straight to bitmap at the target size (UIImage(data:) decodes lazily,
             // keeping the file data and a full-size bitmap around)
-            if let d = try? Data(contentsOf: file), let img = Self.downsample(d, maxPixel: px) { return img }
+            if let d = try? Data(contentsOf: file), let img = Self.downsample(d, maxPixel: px, animated: animated) { return img }
             await gate.wait()
             defer { Task { await gate.signal() } }
             guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
                   let (data, resp) = try? await session.data(from: u),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
-                  let img = Self.downsample(data, maxPixel: px) else { return nil }
-            if let jpg = img.jpegData(compressionQuality: 0.85) { try? jpg.write(to: file, options: .atomic) }
+                  let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
+            if img.images != nil {
+                // keep the original so the animation can be decoded again
+                try? data.write(to: file, options: .atomic)
+            } else if let jpg = img.jpegData(compressionQuality: 0.85) {
+                try? jpg.write(to: file, options: .atomic)
+            }
             return img
         }
         inflight[key] = t
         let img = await t.value
         inflight[key] = nil
         if let img {
-            let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+            let frames = max(1, img.images?.count ?? 1)
+            let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4) * frames
             memory.setObject(img, forKey: key as NSString, cost: cost)
         }
         return img
     }
 
-    private static func downsample(_ data: Data, maxPixel: Int) -> UIImage? {
+    private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let count = CGImageSourceGetCount(src)
+        if animated && count > 1 && data.count < 30 * 1024 * 1024, let a = animation(src, count: count, maxPixel: maxPixel) { return a }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -87,6 +98,67 @@ actor ImageLoader {
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)
+    }
+
+    /// Frames of an animated image, at most 90 (skipping evenly) and about
+    /// 12 MB of bitmaps in total (smaller frames for long animations).
+    private static func animation(_ src: CGImageSource, count: Int, maxPixel: Int) -> UIImage? {
+        let budget = maxPixel >= 1024 ? 24_000_000 : 12_000_000
+        let maxFrames = 90
+        let stride = max(1, Int((Double(count) / Double(maxFrames)).rounded(.up)))
+        let used = (count + stride - 1) / stride
+        let side = min(maxPixel, Int((Double(budget) / 4 / Double(used)).squareRoot()))
+        guard side >= 48 else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+        ]
+        var frames: [UIImage] = []
+        var total = 0.0
+        for i in Swift.stride(from: 0, to: count, by: stride) {
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(src, i, opts as CFDictionary) else { continue }
+            frames.append(UIImage(cgImage: cg))
+            for j in i..<min(count, i + stride) { total += delay(src, j) }
+        }
+        guard frames.count > 1 else { return frames.first }
+        return UIImage.animatedImage(with: frames, duration: total)
+    }
+
+    /// frame delay in seconds; very short delays play at 0.1 s like browsers do
+    private static func delay(_ src: CGImageSource, _ i: Int) -> Double {
+        let p = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any] ?? [:]
+        let dicts = [kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary, kCGImagePropertyWebPDictionary, kCGImagePropertyHEICSDictionary]
+        for k in dicts {
+            guard let d = p[k] as? [CFString: Any] else { continue }
+            let v = (d[kCGImagePropertyGIFUnclampedDelayTime] ?? d[kCGImagePropertyAPNGUnclampedDelayTime] ?? d[kCGImagePropertyWebPUnclampedDelayTime]
+                     ?? d[kCGImagePropertyHEICSUnclampedDelayTime] ?? d[kCGImagePropertyGIFDelayTime] ?? d[kCGImagePropertyAPNGDelayTime]
+                     ?? d[kCGImagePropertyWebPDelayTime] ?? d[kCGImagePropertyHEICSDelayTime]) as? Double
+            if let v { return v < 0.011 ? 0.1 : v }
+        }
+        return 0.1
+    }
+}
+
+/// Shows a still or animated UIImage (SwiftUI's Image only shows one frame).
+/// Plays while on screen; UIImageView stops by itself when off screen.
+struct AnimatedImage: UIViewRepresentable {
+    let image: UIImage
+    var contentMode: UIView.ContentMode = .scaleAspectFit
+    func makeUIView(context: Context) -> UIImageView {
+        let v = UIImageView()
+        v.contentMode = contentMode
+        v.clipsToBounds = true
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        v.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        v.setContentHuggingPriority(.defaultLow, for: .vertical)
+        return v
+    }
+    func updateUIView(_ v: UIImageView, context: Context) {
+        if v.image !== image { v.image = image }
+        if image.images != nil && UIAccessibility.isReduceMotionEnabled { v.stopAnimating() } else if image.images != nil { v.startAnimating() }
     }
 }
 
