@@ -72,7 +72,7 @@ pub const SEND_BACKOFF: Duration = Duration::from_secs(120);
 pub struct RelayPool {
     rt: tokio::runtime::Handle,
     store: Arc<Store>,
-    relays: Mutex<BTreeMap<String, Handle>>,
+    relays: Arc<Mutex<BTreeMap<String, Handle>>>,
     /// sub id -> filters JSON array body, e.g. `{"kinds":[42]},{"kinds":[40]}`
     subs: Arc<Mutex<BTreeMap<String, String>>>,
     /// called whenever a relay changes state
@@ -82,6 +82,9 @@ pub struct RelayPool {
     /// our events not yet accepted (OK true) by any relay: id -> EVENT message
     outbox: Outbox,
     accepted: Accepted,
+    /// one-shot filters waiting to be sent together (see `request_once`)
+    batch: Arc<Mutex<Vec<String>>>,
+    batch_seq: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Our event id -> relays that accepted it (bounded).
@@ -108,13 +111,15 @@ impl RelayPool {
         Self {
             rt,
             store,
-            relays: Mutex::new(BTreeMap::new()),
+            relays: Arc::new(Mutex::new(BTreeMap::new())),
             subs: Arc::new(Mutex::new(BTreeMap::new())),
             on_change,
             pending: Arc::new(Mutex::new(BTreeMap::new())),
             next_query: std::sync::atomic::AtomicU64::new(1),
             outbox: Arc::new(Mutex::new(BTreeMap::new())),
             accepted: Arc::new(Mutex::new(Default::default())),
+            batch: Arc::new(Mutex::new(vec![])),
+            batch_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
@@ -181,10 +186,52 @@ impl RelayPool {
         }
     }
 
-    /// One-shot request: sent to connected relays now, not replayed on reconnect.
-    pub fn request_once(&self, sub_id: &str, filters: &[String]) {
-        for (id, body) in split_req(sub_id, filters) {
-            self.broadcast(&format!("[\"REQ\",{},{body}]", json_str(&id)));
+    /// One-shot request, not replayed on reconnect. Filters from all callers are
+    /// collected for BATCH_DELAY, merged (lists of the same shape joined, repeats
+    /// dropped) and sent as one REQ; relays answer with EVENTs that are stored and
+    /// sorted out by kind on our side. `_sub_id` only names the caller.
+    pub fn request_once(&self, _sub_id: &str, filters: &[String]) {
+        let first = {
+            let mut b = self.batch.lock().unwrap();
+            let first = b.is_empty();
+            b.extend(filters.iter().cloned());
+            first
+        };
+        if !first {
+            return;
+        }
+        let batch = self.batch.clone();
+        let seq = self.batch_seq.clone();
+        let me = self.sender();
+        self.rt.spawn(async move {
+            tokio::time::sleep(BATCH_DELAY).await;
+            let filters: Vec<String> = std::mem::take(&mut *batch.lock().unwrap());
+            let merged = merge_filters(&filters);
+            if merged.is_empty() {
+                return;
+            }
+            // unique id per batch, so the delayed CLOSE of one batch never closes another
+            let n = seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let id = format!("b{n}");
+            let parts = split_req(&id, &merged);
+            for (pid, body) in &parts {
+                me(&format!("[\"REQ\",{},{body}]", json_str(pid)));
+            }
+            // relays keep subscriptions open until CLOSE; one-shots are closed after a while
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            for (pid, _) in &parts {
+                me(&format!("[\"CLOSE\",{}]", json_str(pid)));
+            }
+        });
+    }
+
+    /// A function that sends a message to every relay connected at the time it is called.
+    fn sender(&self) -> impl Fn(&str) + Send + 'static {
+        let relays = self.relays.clone();
+        move |msg: &str| {
+            for h in relays.lock().unwrap().values() {
+                let _ = h.tx.send(Cmd::Send(msg.to_string()));
+            }
         }
     }
 
@@ -324,6 +371,64 @@ impl RelayPool {
             let _ = h.tx.send(Cmd::Send(msg.to_string()));
         }
     }
+}
+
+/// How long one-shot filters are collected before they go out as one REQ.
+const BATCH_DELAY: Duration = Duration::from_millis(300);
+
+/// Merge one-shot filters: filters that differ only in one list field (ids,
+/// authors, #e, #p, ...) are joined into one; exact repeats are dropped.
+pub fn merge_filters(filters: &[String]) -> Vec<String> {
+    use serde_json::{Map, Value};
+    // key: the filter without its list field (as JSON) + the list field name
+    let mut groups: Vec<(String, String, Map<String, Value>, Vec<Value>)> = vec![];
+    let mut others: Vec<String> = vec![];
+    for f in filters {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(f) else { continue };
+        let list_key = ["ids", "authors", "#e", "#p", "#a", "#q"].into_iter().find(|k| obj.get(*k).is_some_and(|v| v.is_array()));
+        match list_key {
+            // one list field and no `limit` (a limit applies to the whole filter, so do not join)
+            Some(k) if !obj.contains_key("limit") && ["ids", "authors", "#e", "#p", "#a", "#q"].iter().filter(|x| obj.contains_key(**x)).count() == 1 => {
+                let mut rest = obj.clone();
+                let list = rest.remove(k).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let key = Value::Object(rest.clone()).to_string();
+                match groups.iter_mut().find(|g| g.0 == key && g.1 == k) {
+                    Some(g) => {
+                        for v in list {
+                            if !g.3.contains(&v) {
+                                g.3.push(v);
+                            }
+                        }
+                    }
+                    None => {
+                        let mut uniq = vec![];
+                        for v in list {
+                            if !uniq.contains(&v) {
+                                uniq.push(v);
+                            }
+                        }
+                        groups.push((key, k.to_string(), rest, uniq));
+                    }
+                }
+            }
+            _ => {
+                let s = Value::Object(obj).to_string();
+                if !others.contains(&s) {
+                    others.push(s);
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = groups
+        .into_iter()
+        .filter(|g| !g.3.is_empty())
+        .map(|(_, k, mut rest, list)| {
+            rest.insert(k, Value::Array(list));
+            Value::Object(rest).to_string()
+        })
+        .collect();
+    out.extend(others);
+    out
 }
 
 /// Most relays drop the connection on messages over 128 KB (NIP-11 max_message_length).
@@ -578,6 +683,30 @@ mod tests {
         assert_eq!(sub_id_of(e, "[\"EVENT\"").as_deref(), Some("q12"));
         assert_eq!(created_at_of(e), Some(1700000123));
         assert_eq!(sub_id_of(r#"["EOSE","q3"]"#, "[\"EOSE\"").as_deref(), Some("q3"));
+    }
+
+    #[test]
+    fn one_shots_are_merged() {
+        let f = |s: &str| s.to_string();
+        let merged = merge_filters(&[
+            f(r##"{"ids":["a","b"]}"##),
+            f(r##"{"kinds":[0],"authors":["p1"]}"##),
+            f(r##"{"ids":["b","c"]}"##),
+            f(r##"{"kinds":[0],"authors":["p2","p1"]}"##),
+            f(r##"{"kinds":[7],"#e":["x"],"since":5}"##),
+            f(r##"{"kinds":[7],"#e":["y"],"since":5}"##),
+            f(r##"{"kinds":[40],"since":9,"limit":300}"##),
+            f(r##"{"kinds":[40],"since":9,"limit":300}"##),
+            f(r##"{"kinds":[9735],"#e":["z"],"limit":10}"##),
+        ]);
+        let vals: Vec<serde_json::Value> = merged.iter().map(|m| serde_json::from_str(m).unwrap()).collect();
+        assert_eq!(vals.len(), 5, "{merged:?}");
+        assert!(vals.iter().any(|v| v["ids"] == serde_json::json!(["a", "b", "c"])));
+        assert!(vals.iter().any(|v| v["authors"] == serde_json::json!(["p1", "p2"]) && v["kinds"] == serde_json::json!([0])));
+        assert!(vals.iter().any(|v| v["#e"] == serde_json::json!(["x", "y"]) && v["since"] == 5));
+        // limit filters are kept as they are, repeats dropped
+        assert_eq!(vals.iter().filter(|v| v["kinds"] == serde_json::json!([40])).count(), 1);
+        assert!(vals.iter().any(|v| v["kinds"] == serde_json::json!([9735]) && v["limit"] == 10));
     }
 
     #[test]
