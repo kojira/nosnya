@@ -170,9 +170,16 @@ fn follow_keeps_existing_list() {
     assert_eq!(e.profile(me.public_key().to_hex()).following, Some(1));
     assert!(e.profile(a.clone()).followed_by_me);
     e.set_following(b.clone(), true).unwrap();
-    std::thread::sleep(Duration::from_millis(700));
-    let q = Command::new(nak()).args(["req", "-k", "3", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
-    let got = String::from_utf8_lossy(&q.stdout).to_string();
+    // the relay has the new list once a kind 3 with two p tags is there (publishing is async)
+    let mut got = String::new();
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(250));
+        let q = Command::new(nak()).args(["req", "-k", "3", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+        got = String::from_utf8_lossy(&q.stdout).to_string();
+        if got.lines().any(|l| l.matches("[\"p\"").count() == 2) {
+            break;
+        }
+    }
     println!("{got}");
     let newest = got.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
     let ps: Vec<String> = newest["tags"].as_array().unwrap().iter().map(|t| t[1].as_str().unwrap().to_string()).collect();
@@ -996,7 +1003,7 @@ fn many_follows_req_is_split() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
     // a tiny relay in front of nak serve that drops any message over 128 KB and counts connections
-    let port = 11700 + (std::process::id() % 40) as u16;
+    let port = 12100 + (std::process::id() % 40) as u16;
     let back = port + 50;
     let _relay = Relay(Command::new(nak()).args(["serve", "--port", &back.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_secs(1));

@@ -890,7 +890,7 @@ impl Engine {
             tags.push(vec!["e".into(), channel_id.clone()]);
         }
         let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
-        let r = self.finish_plain(EventBuilder::new(Kind::Custom(10005), content), tags, &signer);
+        let r = self.finish_plain(EventBuilder::new(Kind::Custom(10005), content).custom_created_at(self.next_replaceable_at(10005)), tags, &signer);
         self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         r
     }
@@ -1973,7 +1973,7 @@ impl Engine {
         } else {
             m.remove("birthday");
         }
-        let r = self.finish_plain(EventBuilder::new(Kind::Metadata, serde_json::Value::Object(m).to_string()), vec![], &signer);
+        let r = self.finish_plain(EventBuilder::new(Kind::Metadata, serde_json::Value::Object(m).to_string()).custom_created_at(self.next_replaceable_at(0)), vec![], &signer);
         self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         r
     }
@@ -2086,9 +2086,9 @@ impl Engine {
     pub fn set_following(&self, pubkey: String, follow: bool) -> Result<Vec<String>, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let me = signer.pubkey().to_hex();
-        let (tags, content) = match self.store.contact_list(&me) {
-            Some((t, c, _)) => (t, c),
-            None if self.contacts_checked.load(std::sync::atomic::Ordering::Acquire) => (vec![], String::new()),
+        let (tags, content, prev_at) = match self.store.contact_list(&me) {
+            Some((t, c, at)) => (t, c, at),
+            None if self.contacts_checked.load(std::sync::atomic::Ordering::Acquire) => (vec![], String::new(), 0),
             None => return Err(NosnyaError::Msg("フォローリストをまだ読み込めていません。少し待ってからもう一度試してください".into())),
         };
         let mut tags: Vec<Vec<String>> = tags.into_iter().filter(|t| !(t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pubkey))).collect();
@@ -2096,8 +2096,10 @@ impl Engine {
             tags.push(vec!["p".into(), pubkey.clone()]);
         }
         let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
-        // kind 3 is replaceable and must stay a plain list: no cluster/client tags
-        self.finish_plain(EventBuilder::new(Kind::ContactList, content), tags, &signer)
+        // kind 3 is replaceable and must stay a plain list: no cluster/client tags.
+        // newer than the list it replaces (same second would let relays keep the old one)
+        let at = Timestamp::now().as_secs().max(prev_at + 1);
+        self.finish_plain(EventBuilder::new(Kind::ContactList, content).custom_created_at(Timestamp::from(at)), tags, &signer)
     }
 
     /// A quoted note (`nostr:note…` / `nevent…`). Returns it when stored;
@@ -2394,6 +2396,14 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    /// created_at for a new version of our replaceable event `kind`: strictly
+    /// newer than the stored one (relays keep the older event on a tie).
+    fn next_replaceable_at(&self, kind: u32) -> Timestamp {
+        let me = self.my_pubkey().unwrap_or_default();
+        let prev = self.store.feed(&serde_json::json!({"kinds": [kind], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last()).map(|n| n.created_at).unwrap_or(0);
+        Timestamp::from(Timestamp::now().as_secs().max(prev + 1))
+    }
+
     /// A predicate for link spam: a kind 1 that replies to something or tags
     /// us, has an http(s) URL, and comes from someone we do not follow.
     fn stranger_link_filter(&self) -> impl Fn(&str, u32, &str, &[Vec<String>]) -> bool {
@@ -2422,10 +2432,11 @@ impl Engine {
         self.rt.block_on(async move { pool.query(&[q], Duration::from_secs(3)).await });
         let (mut tags, content) = self.current_mute_list(&me);
         f(&mut tags);
-        let now = Timestamp::now().as_secs();
-        *self.mute_sent.lock().unwrap() = Some((now, tags.clone(), content.clone()));
+        let prev = self.mute_sent.lock().unwrap().as_ref().map(|m| m.0).unwrap_or(0);
+        let at = self.next_replaceable_at(10000).as_secs().max(prev + 1);
+        *self.mute_sent.lock().unwrap() = Some((at, tags.clone(), content.clone()));
         let parsed: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
-        let r = self.finish_plain(EventBuilder::new(Kind::MuteList, content), parsed, &signer);
+        let r = self.finish_plain(EventBuilder::new(Kind::MuteList, content).custom_created_at(Timestamp::from(at)), parsed, &signer);
         self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         r
     }
