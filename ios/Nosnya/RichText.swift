@@ -80,11 +80,7 @@ struct InlineText: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        build()
-            .font(.system(size: fontSize))
-            .foregroundStyle(foreground)
-            .tint(linkColor)
-            .textSelection(.enabled)
+        content
             .task(id: emojiURLs) {
                 let px = Int(fontSize * 1.3 * scale)
                 for url in emojiURLs where emoji[url] == nil {
@@ -93,17 +89,149 @@ struct InlineText: View {
             }
     }
 
+    /// Plain case: one Text. When some lines hold only emoji (custom or standard),
+    /// the text is split into lines and runs of emoji-only lines are drawn with
+    /// no gap between them, so emoji meant as tiles (e.g. a 3x3 picture) join up.
+    @ViewBuilder private var content: some View {
+        let lines = Self.splitLines(segments)
+        if lines.contains(where: Self.isEmojiOnly) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(Self.blocks(lines).enumerated()), id: \.offset) { _, block in
+                    if block.emoji {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(block.lines.enumerated()), id: \.offset) { _, line in emojiRow(line) }
+                        }
+                    } else {
+                        styled(build(Self.join(block.lines)))
+                    }
+                }
+            }
+        } else {
+            styled(build(segments))
+        }
+    }
+
+    private func styled(_ t: Text) -> some View {
+        t.font(.system(size: fontSize))
+            .foregroundStyle(foreground)
+            .tint(linkColor)
+            .textSelection(.enabled)
+    }
+
+    /// one emoji-only line: images and emoji characters side by side, no gaps
+    private func emojiRow(_ line: [Segment]) -> some View {
+        let h = fontSize * 1.3
+        return HStack(spacing: 0) {
+            ForEach(Array(line.enumerated()), id: \.offset) { _, s in
+                switch s {
+                case let .emoji(code, url):
+                    if let img = emoji[url] {
+                        let w = img.size.height > 0 ? h * img.size.width / img.size.height : h
+                        Image(uiImage: img).resizable().interpolation(.high).frame(width: w, height: h)
+                    } else {
+                        Text(":\(code):").font(.system(size: fontSize * 0.8)).foregroundStyle(.secondary).frame(height: h)
+                    }
+                case let .text(t):
+                    // each emoji in a fixed square, like a custom emoji tile (no font line gap)
+                    ForEach(Array(t.filter { !$0.isWhitespace }.enumerated()), id: \.offset) { _, ch in
+                        Text(String(ch)).font(.system(size: h * 0.86)).fixedSize()
+                            .frame(width: h, height: h).clipped()
+                    }
+                default:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    // MARK: line splitting
+
+    struct Block { var emoji: Bool; var lines: [[Segment]] }
+
+    /// segments split at newlines inside text segments
+    static func splitLines(_ segs: [Segment]) -> [[Segment]] {
+        var lines: [[Segment]] = [[]]
+        for s in segs {
+            if case let .text(t) = s {
+                let parts = t.components(separatedBy: "\n")
+                for (i, p) in parts.enumerated() {
+                    if i > 0 { lines.append([]) }
+                    if !p.isEmpty { lines[lines.count - 1].append(.text(text: p)) }
+                }
+            } else {
+                lines[lines.count - 1].append(s)
+            }
+        }
+        return lines
+    }
+
+    static func join(_ lines: [[Segment]]) -> [Segment] {
+        var out: [Segment] = []
+        for (i, l) in lines.enumerated() {
+            if i > 0 { out.append(.text(text: "\n")) }
+            out.append(contentsOf: l)
+        }
+        return out
+    }
+
+    /// a line with at least one emoji and nothing but emoji and spaces
+    static func isEmojiOnly(_ line: [Segment]) -> Bool {
+        var any = false
+        for s in line {
+            switch s {
+            case .emoji: any = true
+            case let .text(t):
+                for ch in t where !ch.isWhitespace {
+                    guard isEmojiChar(ch) else { return false }
+                    any = true
+                }
+            case .image: continue
+            default: return false
+            }
+        }
+        return any
+    }
+
+    static func isEmojiChar(_ ch: Character) -> Bool {
+        guard let first = ch.unicodeScalars.first else { return false }
+        if first.properties.isEmojiPresentation { return true }
+        // text-default emoji made emoji by a variation selector / joiner sequence
+        return first.properties.isEmoji && ch.unicodeScalars.count > 1
+    }
+
+    /// runs of emoji-only lines and runs of other lines
+    static func blocks(_ lines: [[Segment]]) -> [Block] {
+        var out: [Block] = []
+        for l in lines {
+            let e = isEmojiOnly(l)
+            if var last = out.last, last.emoji == e {
+                last.lines.append(l)
+                out[out.count - 1] = last
+            } else {
+                out.append(Block(emoji: e, lines: [l]))
+            }
+        }
+        // empty lines at the edges of a text block are just separators
+        return out.compactMap { b in
+            if b.emoji { return b }
+            var ls = b.lines
+            while let f = ls.first, f.isEmpty { ls.removeFirst() }
+            while let l = ls.last, l.isEmpty { ls.removeLast() }
+            return ls.isEmpty ? nil : Block(emoji: false, lines: ls)
+        }
+    }
+
     private var emojiURLs: [String] {
         segments.compactMap { if case let .emoji(_, url) = $0 { return url } else { return nil } }
     }
 
-    private func build() -> Text {
+    private func build(_ segments: [Segment]) -> Text {
         var t = Text("")
         for (i, s) in segments.enumerated() {
             switch s {
             case let .text(text):
                 // drop the newline right before a trailing image
-                let trimmed = isOnlyImagesAfter(i) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
+                let trimmed = isOnlyImagesAfter(i, in: segments) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
                 t = t + Text(trimmed)
             case let .link(url):
                 var a = AttributedString(shortURL(url))
@@ -132,7 +260,7 @@ struct InlineText: View {
         return t
     }
 
-    private func isOnlyImagesAfter(_ i: Int) -> Bool {
+    private func isOnlyImagesAfter(_ i: Int, in segments: [Segment]) -> Bool {
         let rest = segments.dropFirst(i + 1)
         return !rest.isEmpty && rest.allSatisfy { if case .image = $0 { return true } else { return false } }
     }
