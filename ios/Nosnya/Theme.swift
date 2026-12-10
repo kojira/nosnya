@@ -52,3 +52,12 @@ enum TimeFormat {
         return "\(s / 86400)日前"
     }
 }
+
+/// Errors from the Rust core read as their message ("サーバーが…"), not
+/// "Nosnya.NosnyaError.Msg(…)" (the generated LocalizedError uses String(reflecting:)).
+extension Error {
+    var message: String {
+        if let e = self as? NosnyaError, case .Msg(let m) = e { return m }
+        return localizedDescription
+    }
+}

@@ -104,7 +104,7 @@ struct ProfileEditView: View {
                 let r = await Task.detached { Result { try engine.myProfileFields() } }.value
                 switch r {
                 case .success(let v): p = v
-                case .failure(let e): error = "\(e)"
+                case .failure(let e): error = e.message
                 }
                 loaded = true
             }
@@ -133,7 +133,7 @@ struct ProfileEditView: View {
                 _ = try engine.updateProfile(p: q)
                 await MainActor.run { busy = false; onSaved(); dismiss() }
             } catch {
-                await MainActor.run { busy = false; self.error = "\(error)" }
+                await MainActor.run { busy = false; self.error = error.message }
             }
         }
     }

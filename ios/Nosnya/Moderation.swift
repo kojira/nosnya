@@ -86,7 +86,7 @@ struct ReportSheet: View {
             }
             done = true
         } catch {
-            self.error = "\(error)"
+            self.error = error.message
         }
     }
 }

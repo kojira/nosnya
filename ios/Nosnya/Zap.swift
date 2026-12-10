@@ -148,7 +148,7 @@ struct WalletSettingsView: View {
                 busy = false
                 switch r {
                 case .success(let b): balance = b; message = nil
-                case .failure(let e): message = "\(e)"
+                case .failure(let e): message = e.message
                 }
             }
         }
@@ -274,7 +274,7 @@ struct ZapSheet: View {
                         open(settings.zapWallet)
                     }
                 case .failure(let e):
-                    stage = .failed("\(e)")
+                    stage = .failed(e.message)
                 }
             }
         }
@@ -291,7 +291,7 @@ struct ZapSheet: View {
                 case .success:
                     stage = .done("\(amount) sats を Zap しました")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { dismiss() }
-                case .failure(let e): stage = .failed("\(e)")
+                case .failure(let e): stage = .failed(e.message)
                 }
             }
         }

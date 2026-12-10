@@ -78,7 +78,7 @@ struct NewChannelView: View {
                 let id = try engine.createChannel(name: n, about: a, picture: p, category: c)
                 await MainActor.run { busy = false; dismiss(); onCreated(id, n) }
             } catch {
-                await MainActor.run { busy = false; self.error = "\(error)" }
+                await MainActor.run { busy = false; self.error = error.message }
             }
         }
     }

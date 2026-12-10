@@ -683,7 +683,8 @@ struct DrawEditor: View {
         .sheet(isPresented: $showColors) { ColorSheet(doc: doc).presentationDetents([.medium]) }
         .sheet(isPresented: $showPlayer) { StrokePlayer(drawing: doc.drawing).presentationDetents([.large]) }
         .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
-        .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh() }
+        .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh()
+        }
     }
 
     private var toolbar: some View {

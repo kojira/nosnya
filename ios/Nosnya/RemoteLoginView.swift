@@ -83,11 +83,11 @@ struct RemoteLoginView: View {
                     try await model.waitNostrConnect()
                     dismiss()
                 } catch {
-                    self.error = "\(error)"
+                    self.error = error.message
                     connectURI = nil
                 }
             }
-        } catch { self.error = "\(error)" }
+        } catch { self.error = error.message }
     }
 
     private func loginBunker() async {
@@ -96,7 +96,7 @@ struct RemoteLoginView: View {
         do {
             try await model.loginBunker(bunker)
             dismiss()
-        } catch { self.error = "\(error)" }
+        } catch { self.error = error.message }
         busy = false
     }
 
