@@ -292,10 +292,10 @@ struct FeedList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
-        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in
-            guard let r = co.byId[id] else { return }
+        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+            guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(r) }, onReact: { co.onReact?(r) })
+                FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
@@ -304,8 +304,9 @@ struct FeedList: UIViewRepresentable {
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
         }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: co.olderState) }
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
+            let state = co?.olderState ?? .idle
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state) }
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -319,7 +320,7 @@ struct FeedList: UIViewRepresentable {
         }())
         jump.translatesAutoresizingMaskIntoConstraints = false
         jump.isHidden = true
-        jump.addAction(UIAction { _ in co.jumpToLatest() }, for: .touchUpInside)
+        jump.addAction(UIAction { [weak co] _ in co?.jumpToLatest() }, for: .touchUpInside)
         container.addSubview(jump)
         NSLayoutConstraint.activate([
             jump.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),

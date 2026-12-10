@@ -365,10 +365,10 @@ struct MessageList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
-        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, id in
-            guard let c = co.rows[id] else { return }
+        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+            guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { co.onReply?(c.message) })
+                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
@@ -378,8 +378,9 @@ struct MessageList: UIViewRepresentable {
             .margins(.vertical, (co.settings?.chatBubbles ?? false) ? (c.showHeader ? 5 : 1) : (c.showHeader ? 8 : 2))
             cell.backgroundConfiguration = .clear()
         }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: co.olderState) }
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
+            let state = co?.olderState ?? .idle
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state) }
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -399,7 +400,7 @@ struct MessageList: UIViewRepresentable {
         }())
         jump.translatesAutoresizingMaskIntoConstraints = false
         jump.isHidden = true
-        jump.addAction(UIAction { _ in co.jumpToLatest() }, for: .touchUpInside)
+        jump.addAction(UIAction { [weak co] _ in co?.jumpToLatest() }, for: .touchUpInside)
         container.addSubview(jump)
         NSLayoutConstraint.activate([
             jump.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
