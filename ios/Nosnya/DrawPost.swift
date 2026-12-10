@@ -16,6 +16,9 @@ struct DrawPostSheet: View {
     @State private var tags = ""
     @AppStorage("drawCollab") private var collab = "follows"
     @AppStorage("drawTimeline") private var timeline = true
+    /// timeline image: the drawing being drawn (animated WebP) or the finished picture
+    @AppStorage("drawAnimated") private var animated = true
+    @State private var progress: String?
     @State private var busy = false
     @State private var error: String?
     @State private var preview: UIImage?
@@ -48,9 +51,19 @@ struct DrawPostSheet: View {
                 } footer: { Text("描き足しは、元の絵を消さずに上にレイヤーを重ねます。") }
                 Section {
                     Toggle("タイムラインに出す", isOn: $timeline)
+                    if timeline {
+                        Picker("出す画像", selection: $animated) {
+                            Text("描いていく様子").tag(true)
+                            Text("完成品").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                    }
                 } footer: {
-                    Text(timeline ? "絵の画像とお絵描きへのリンクを、タイムラインに投稿します。" : "お絵描きのギャラリーにだけ出します。")
+                    Text(timeline
+                         ? (animated ? "描いた順に線が引かれていく動く画像（WebP）と、お絵描きへのリンクを投稿します。" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
+                         : "お絵描きのギャラリーにだけ出します。")
                 }
+                if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
             }
             .navigationTitle("絵を投稿").navigationBarTitleDisplayMode(.inline)
@@ -78,12 +91,23 @@ struct DrawPostSheet: View {
         let id = doc.id
         do {
             let enc = try drawEncode(drawing: d)
-            // the still image for the timeline and the gallery thumbnail
+            // the image for the timeline and the gallery thumbnail
+            let anim = timeline && animated && DrawRender.steps(d) > 1
+            progress = anim ? "動く画像を作っています" : "画像を用意しています"
             let imageURL: String = try await Task.detached(priority: .userInitiated) { () throws -> String in
-                let png = DrawRender.image(d, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
-                guard let (data, mime) = ImageCompressor.compress(png, type: .png, level: .high) else { return "" }
+                let data: Data
+                let mime: String
+                if anim {
+                    data = try DrawAnimation.webp(d, pixel: pixel)
+                    mime = "image/webp"
+                } else {
+                    let png = DrawRender.image(d, maxSide: 720, pixelSharp: pixel).pngData() ?? Data()
+                    guard let (c, m) = ImageCompressor.compress(png, type: .png, level: .high) else { return "" }
+                    data = c; mime = m
+                }
                 return try engine.uploadMedia(data: data, mime: mime, server: server).url
             }.value
+            progress = "投稿しています"
             let hashtags = tags.split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
             let post = DrawPost(identifier: id, title: title, summary: summary, hashtags: hashtags, collab: collab,
                                 content: enc.content, width: d.width, height: d.height,
@@ -96,6 +120,53 @@ struct DrawPostSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
+        progress = nil
+    }
+}
+
+/// The stroke-order animation as an animated WebP for the timeline
+/// (spec 9: ≤ 6 s, 15 fps, ≤ 720 px, holds the finished picture 2 s, ~2 MB).
+enum DrawAnimation {
+    static func webp(_ d: Drawing, pixel: Bool) throws -> Data {
+        let total = DrawRender.steps(d)
+        var side: CGFloat = 720
+        var quality: Float = 75
+        // shrink when the result is too large
+        for _ in 0..<3 {
+            let out = try encode(d, total: total, side: side, quality: quality, pixel: pixel)
+            if out.count <= 2_000_000 { return out }
+            side *= 0.75; quality -= 10
+        }
+        return try encode(d, total: total, side: side, quality: quality, pixel: pixel)
+    }
+
+    private static func encode(_ d: Drawing, total: Int, side: CGFloat, quality: Float, pixel: Bool) throws -> Data {
+        let scale = side / CGFloat(max(d.width, d.height))
+        let w = max(1, Int(CGFloat(d.width) * scale)), h = max(1, Int(CGFloat(d.height) * scale))
+        let fps = 15
+        // drawing time: up to 4 s (a few strokes take less), then the picture stays 2 s
+        let drawMs = min(4000, max(1000, total * 250))
+        let frames = max(2, drawMs * fps / 1000)
+        let enc = try AnimWebp(width: UInt32(w), height: UInt32(h), quality: quality)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        for f in 0...frames {
+            let pos = Double(total) * Double(f) / Double(frames)
+            let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
+                guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.setFillColor(UIColor.white.cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)   // UIKit orientation
+                ctx.scaleBy(x: scale, y: scale)
+                if pixel { ctx.setShouldAntialias(false) }
+                DrawRender.draw(d, in: ctx, upTo: Int(pos), partial: CGFloat(pos - floor(pos)))
+                return true
+            }
+            guard ok else { throw NSError(domain: "nosnya", code: 2, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"]) }
+            try enc.addFrame(rgba: Data(rgba), timestampMs: Int32(f * 1000 / fps))
+        }
+        return try enc.finish(endMs: Int32(frames * 1000 / fps + 2000))
     }
 }
 

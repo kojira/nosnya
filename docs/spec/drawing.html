@@ -55,7 +55,7 @@
 <body>
 <main>
   <h1>のすにゃ お絵描き機能 仕様（案）</h1>
-  <p class="sub">版 0.7（投稿とギャラリーを実装）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
+  <p class="sub">版 0.8（タイムラインに動く画像）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
 
   <div class="card">
     <strong>このページについて</strong><br>
@@ -427,7 +427,7 @@
     <li>⚙️ を「自分」の画面に移し、タブに 🖌 を足す。iOS：キャンバス（ベクター、ペン・消しゴム・取り消し）＋レイヤー</li>
     <li>ドット絵</li>
     <li>投稿（本体＋コラボ設定）、ギャラリーと線を引くアニメーション、描いている途中のアニメーション確認（済み。タイムラインには完成品の静止画を出す）</li>
-    <li>タイムラインに出すアニメーション WebP</li>
+    <li>タイムラインに出すアニメーション WebP（済み。描く時間は線の数に合わせて 1〜4 秒、完成品で 2 秒止まる。2 MB を超えたら小さくし直す）</li>
     <li>コラボ（描き足し・許可・枝分かれをたどれる系図）</li>
     <li>メモリの測定、TestFlight</li>
   </ol>
