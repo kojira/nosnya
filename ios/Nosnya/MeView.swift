@@ -92,6 +92,7 @@ struct MeView: View {
             .sheet(isPresented: $editingProfile) { ProfileEditView() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .navigationTitle("設定")
+            .onAppear { MemLog.shared.mark("settings") }
             .navigationBarTitleDisplayMode(.inline)
         }
     }

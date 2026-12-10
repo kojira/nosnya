@@ -80,6 +80,7 @@ struct FeedView: View {
             .presentationDetents([.medium, .large])
         }
         .onAppear {
+            MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
             model.engine.openFeed(name: feed)
             version = ""

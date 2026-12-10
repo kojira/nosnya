@@ -561,6 +561,8 @@ impl Engine {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
+            // our own relay list (created_at), to tell it apart from everyone else's 10002
+            let mut last_list_at: u64 = 0;
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
@@ -591,8 +593,22 @@ impl Engine {
                     // our relay list changed: re-pick relays when the cluster is off
                     let me_now = e.my_pubkey();
                     let switched = me_now != last_me;
-                    last_me = me_now;
-                    if (e.store.poll_new(relay_sub, 16) > 0 || switched) && !e.cluster.lock().unwrap().enabled {
+                    last_me = me_now.clone();
+                    // only OUR relay list changing matters (others' kind 10002 arrive all the time)
+                    let mut mine_changed = false;
+                    if e.store.poll_new(relay_sub, 256) > 0 {
+                        if let Some(me) = me_now.as_ref() {
+                            let at = e.store.feed(&serde_json::json!({"kinds": [10002], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last()).map(|n| n.created_at).unwrap_or(0);
+                            if at != last_list_at {
+                                last_list_at = at;
+                                mine_changed = true;
+                            }
+                        }
+                    }
+                    if switched {
+                        last_list_at = 0;
+                    }
+                    if (mine_changed || switched) && !e.cluster.lock().unwrap().enabled {
                         e.clone().refresh_cluster();
                     }
                     if e.store.poll_new(cat_sub, 1024) > 0 {
@@ -3095,16 +3111,22 @@ impl Engine {
         self.names.lock().unwrap().clear();
         self.pictures.lock().unwrap().clear();
         self.chan_meta.lock().unwrap().clear();
+        // only what we have not asked for yet (the relays answered before, or do not have it)
+        {
+            let mut asked = self.asked_notes.lock().unwrap();
+            ids.retain(|id| asked.insert(format!("meta:{id}")));
+        }
+        let authors: Vec<String> = {
+            let mut asked = self.asked_profiles.lock().unwrap();
+            authors.into_iter().filter(|a| asked.insert(a.clone())).take(300).collect()
+        };
         let mut filters = vec![];
         if !ids.is_empty() {
-            for chunk in ids.chunks(100) {
-                filters.push(serde_json::json!({"ids": chunk}).to_string());
-                filters.push(serde_json::json!({"kinds": [41], "#e": chunk}).to_string());
-            }
+            filters.push(serde_json::json!({"ids": ids}).to_string());
+            filters.push(serde_json::json!({"kinds": [41], "#e": ids}).to_string());
         }
         if !authors.is_empty() {
-            let a: Vec<String> = authors.into_iter().take(300).collect();
-            filters.push(serde_json::json!({"kinds": [0], "authors": a}).to_string());
+            filters.push(serde_json::json!({"kinds": [0], "authors": authors}).to_string());
         }
         if !filters.is_empty() {
             self.pool.request_once("meta", &filters);

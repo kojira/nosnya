@@ -95,6 +95,7 @@ struct NoteView: View {
         .sheet(isPresented: $showJSON) { NavigationStack { EventJSONView(id: id) } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
         .onAppear {
+            MemLog.shared.mark("note")
             model.engine.openThread(id: id)
             reload()
         }
