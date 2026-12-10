@@ -8,6 +8,10 @@ struct FeedView: View {
     let composer: Bool
     /// tab this feed is the root of (re-tapping the tab acts on it); -1 = none
     var tabTag = -1
+    /// order override (profile: always newest first); nil = the user's setting
+    var newestFirst: Bool? = nil
+    /// shown above the posts, scrolling with them (profile header)
+    var header: AnyView? = nil
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var rows: [FeedRow] = []
@@ -40,9 +44,10 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
                          onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
+                    .id(newestFirst ?? settings.feedNewestFirst)
                     if let t = travelUntil, !atLatest {
                         HStack(spacing: 6) {
                             Image(systemName: "clock.arrow.circlepath")
@@ -270,6 +275,8 @@ struct FeedList: UIViewRepresentable {
     @Environment(\.openNote) private var openNote
     let rows: [FeedRow]
     let settings: Settings
+    let newestFirst: Bool
+    var header: AnyView? = nil
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     var scrollToken = 0
@@ -281,15 +288,24 @@ struct FeedList: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// item id of the header cell (always the first item when there is a header)
+    static let headerId = "__header"
+
     func makeUIView(context: Context) -> UIView {
         let container = KeepBottomContainer()
+        let top = newestFirst
+        context.coordinator.newestFirst = top
+        context.coordinator.header = header
         var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
         cfg.showsSeparators = true
         cfg.backgroundColor = .systemBackground
-        cfg.headerMode = .supplementary
+        // the "older history" row sits where older posts are: top, or bottom when newest is first
+        if top { cfg.footerMode = .supplementary } else { cfg.headerMode = .supplementary }
         let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
         cv.keyboardDismissMode = .interactive
-        container.scrollView = cv
+        // newest at the bottom: keep the bottom in view when the keyboard comes up.
+        // newest at the top: the top stays put by itself.
+        container.scrollView = top ? nil : cv
         // the system "scroll to top" would page older history in again and again
         cv.scrollsToTop = false
         cv.delegate = context.coordinator
@@ -301,6 +317,11 @@ struct FeedList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
+        let headerReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, _ in
+            guard let co, let h = co.header else { return }
+            cell.contentConfiguration = UIHostingConfiguration { h }.margins(.all, 0)
+            cell.backgroundConfiguration = .clear()
+        }
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
             guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
@@ -313,18 +334,18 @@ struct FeedList: UIViewRepresentable {
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
         }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: top ? UICollectionView.elementKindSectionFooter : UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
             let state = co?.olderState ?? .idle
             cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state) }
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
-            cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
+            id == FeedList.headerId ? cv.dequeueConfiguredReusableCell(using: headerReg, for: ip, item: id) : cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
         }
         co.dataSource?.supplementaryViewProvider = { cv, _, ip in cv.dequeueConfiguredReusableSupplementary(using: header, for: ip) }
         let jump = UIButton(configuration: {
             var c = UIButton.Configuration.filled()
-            c.title = "↓ 最新へ"; c.baseBackgroundColor = .secondarySystemBackground; c.baseForegroundColor = .label; c.cornerStyle = .capsule
+            c.title = top ? "↑ 最新へ" : "↓ 最新へ"; c.baseBackgroundColor = .secondarySystemBackground; c.baseForegroundColor = .label; c.cornerStyle = .capsule
             return c
         }())
         jump.translatesAutoresizingMaskIntoConstraints = false
@@ -333,7 +354,7 @@ struct FeedList: UIViewRepresentable {
         container.addSubview(jump)
         NSLayoutConstraint.activate([
             jump.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            jump.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+            top ? jump.topAnchor.constraint(equalTo: container.topAnchor, constant: 12) : jump.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
         ])
         co.jumpButton = jump
         return container
@@ -354,24 +375,39 @@ struct FeedList: UIViewRepresentable {
             }
         }
         let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let ids = rows.map(\.id).reduce(into: [String]()) { acc, id in if acc.last != id && !acc.contains(id) { acc.append(id) } }
+        let chrono = rows.map(\.id).reduce(into: [String]()) { acc, id in if acc.last != id && !acc.contains(id) { acc.append(id) } }
+        let top = co.newestFirst
+        // the header (profile) is redrawn whenever the parent passes a new one
+        co.header = header
+        if header != nil, co.ids.first == FeedList.headerId, let ds = co.dataSource {
+            var snap = ds.snapshot()
+            if snap.itemIdentifiers.contains(FeedList.headerId) {
+                snap.reconfigureItems([FeedList.headerId])
+                ds.apply(snap, animatingDifferences: false)
+            }
+        }
+        let ids = (header == nil ? [] : [FeedList.headerId]) + (top ? Array(chrono.reversed()) : chrono)
         let changed = ids.filter { co.byId[$0].map { $0 != byId[$0.id] } ?? false }
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
         if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changed.isEmpty {
-            if !ids.isEmpty { cv.scrollToLastItem(animated: true) }
+            if !ids.isEmpty { if top { cv.safeScrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: true) } else { cv.scrollToLastItem(animated: true) } }
             co.updateJump()
             return
         }
         guard ids != co.ids || co.fontStep != settings.fontStep || !changed.isEmpty else { return }
-        let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
+        // "at the latest edge": the bottom, or the top when newest is first
+        let atBottom = top
+            ? cv.contentOffset.y + cv.adjustedContentInset.top <= 80
+            : cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
         let first = co.ids.isEmpty || forceBottom
         let relayout = co.fontStep != settings.fontStep
         let anchor: (id: String, offset: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
             return (co.ids[ip.item], a.frame.minY - cv.contentOffset.y)
         }()
-        let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
+        // older history arrived at the far end from the latest edge
+        let prepended = top ? false : (!first && co.ids.first != ids.first && ids.contains(co.ids.first ?? ""))
         co.byId = byId; co.ids = ids; co.fontStep = settings.fontStep
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0]); snap.appendItems(ids)
@@ -380,9 +416,15 @@ struct FeedList: UIViewRepresentable {
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
             if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
-                let last = IndexPath(item: ids.count - 1, section: 0)
-                cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false)
-                DispatchQueue.main.async { cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false) }
+                if top {
+                    // newest first: stay at the top
+                    let firstIP = IndexPath(item: 0, section: 0)
+                    cv.layoutIfNeeded(); cv.safeScrollToItem(at: firstIP, at: .top, animated: false)
+                } else {
+                    let last = IndexPath(item: ids.count - 1, section: 0)
+                    cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false)
+                    DispatchQueue.main.async { cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false) }
+                }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
                 if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.contentOffset.y = attr.frame.minY - a.offset }
@@ -403,6 +445,9 @@ struct FeedList: UIViewRepresentable {
         var olderState: ChannelView.OlderState = .idle
         var followsLatest = true
         var applying = false
+        /// newest posts at the top (the list is shown in reverse)
+        var newestFirst = false
+        var header: AnyView?
         var onReply: ((FeedRow) -> Void)?
         var onReact: ((FeedRow) -> Void)?
         var onTop: (() -> Void)?
@@ -423,22 +468,27 @@ struct FeedList: UIViewRepresentable {
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
             guard !applying, !ids.isEmpty else { return }
-            if sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5 { DispatchQueue.main.async { self.onTop?() } }
-            if sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5, !followsLatest {
-                DispatchQueue.main.async { self.onBottom?() }
-            }
+            let nearTop = sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5
+            let nearBottom = sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5
+            // onTop loads older posts, onBottom newer ones (when not following the latest)
+            let nearOlder = newestFirst ? nearBottom : nearTop
+            let nearNewer = newestFirst ? nearTop : nearBottom
+            if nearOlder { DispatchQueue.main.async { self.onTop?() } }
+            if nearNewer, !followsLatest { DispatchQueue.main.async { self.onBottom?() } }
             updateJump()
         }
 
         func updateJump() {
             guard let cv else { return }
-            let far = cv.contentOffset.y + cv.bounds.height < cv.contentSize.height - cv.bounds.height * 2
+            let far = newestFirst
+                ? cv.contentOffset.y + cv.adjustedContentInset.top > cv.bounds.height * 2
+                : cv.contentOffset.y + cv.bounds.height < cv.contentSize.height - cv.bounds.height * 2
             jumpButton?.isHidden = !(far || !followsLatest)
         }
 
         func jumpToLatest() {
             if followsLatest, let cv, !ids.isEmpty {
-                cv.scrollToLastItem(animated: true)
+                if newestFirst { cv.safeScrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: true) } else { cv.scrollToLastItem(animated: true) }
             } else { ids = []; onJumpLatest?() }
         }
 

@@ -167,6 +167,8 @@ final class Settings: ObservableObject {
     @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered
     @AppStorage("quoteNotify") var quoteNotify = true
+    /// timelines (FeedList): newest posts at the top instead of the bottom
+    @AppStorage("feedNewestFirst") var feedNewestFirst = false
     /// chat: speech bubbles (LINE-like) instead of the timeline look
     @AppStorage("chatBubbles") var chatBubbles = false
     /// wallet app for zap invoices when NWC is not connected ("ask", "system" or a WalletApp id)
