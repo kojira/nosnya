@@ -15,20 +15,39 @@ final class DrawDocument: ObservableObject {
     /// 0..1+ share of the 100 KB budget (updated after each stroke)
     @Published var budget: Float = 0
     @Published var recentColors: [String] = ["#222222", "#e94560", "#4d96ff", "#3dd6a3", "#ffb648", "#ffffff"]
+    /// pixel layers: brush size in cells (1..4), grid lines, left-right mirror
+    @Published var brush = 1
+    @Published var showGrid = true
+    @Published var mirror = false
+    /// short message shown over the canvas (e.g. palette full)
+    @Published var notice: String?
 
     private var undoStack: [Drawing] = []
     private var redoStack: [Drawing] = []
+    /// state before the current touch; pushed to undo only when something changed
+    private var pending: Drawing?
     let id: String
+    /// drawn as pixel art (first layer is a pixel layer)
+    let pixelArt: Bool
+    static let maxPalette = 64
 
-    init(id: String = UUID().uuidString, drawing: Drawing? = nil, width: UInt32 = 800, height: UInt32 = 800) {
+    init(id: String = UUID().uuidString, drawing: Drawing? = nil, pixelGrid: Int? = nil) {
         self.id = id
-        self.drawing = drawing ?? Drawing(width: width, height: height, background: "#ffffff",
-                                          layers: [Layer(name: "レイヤー 1", visible: true, opacity: 1, author: "", strokes: [], pixels: nil)])
+        let d = drawing ?? Drawing(width: 800, height: 800, background: "#ffffff",
+                                   layers: [DrawDocument.newLayer("レイヤー 1", pixelGrid: pixelGrid)])
+        self.drawing = d
+        pixelArt = d.layers.first?.pixels != nil
+    }
+
+    static func newLayer(_ name: String, pixelGrid: Int?) -> Layer {
+        let g = pixelGrid.map { n in PixelGrid(size: UInt32(n), palette: [], cells: Data(count: n * n), order: []) }
+        return Layer(name: name, visible: true, opacity: 1, author: "", strokes: [], pixels: g)
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var activeLayer: Layer? { drawing.layers.indices.contains(active) ? drawing.layers[active] : nil }
+    var activeIsPixel: Bool { activeLayer?.pixels != nil }
 
     private func snapshot() {
         undoStack.append(drawing)
@@ -78,11 +97,137 @@ final class DrawDocument: ObservableObject {
         return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
+    // MARK: pixel editing
+
+    /// cell index under a drawing-space point for a pixel grid of size n
+    func cell(at p: CGPoint, n: Int) -> (x: Int, y: Int)? {
+        let side = CGFloat(min(drawing.width, drawing.height))
+        let ox = (CGFloat(drawing.width) - side) / 2, oy = (CGFloat(drawing.height) - side) / 2
+        let x = Int(floor((p.x - ox) / side * CGFloat(n))), y = Int(floor((p.y - oy) / side * CGFloat(n)))
+        guard (0..<n).contains(x), (0..<n).contains(y) else { return nil }
+        return (x, y)
+    }
+
+    func beginEdit() { pending = drawing }
+    func endEdit() {
+        if let p = pending, p != drawing {
+            undoStack.append(p)
+            if undoStack.count > 50 { undoStack.removeFirst() }
+            redoStack.removeAll()
+            refresh()
+        }
+        pending = nil
+    }
+
+    /// palette index (1-based) for the current colour, adding it when new; nil when the palette is full
+    private func paletteIndex(_ g: inout PixelGrid) -> UInt8? {
+        let c = color.lowercased()
+        if let i = g.palette.firstIndex(of: c) { return UInt8(i + 1) }
+        // reuse a slot whose colour no longer appears on the grid
+        if g.palette.count >= DrawDocument.maxPalette {
+            let used = Set(g.cells)
+            guard let free = g.palette.indices.first(where: { !used.contains(UInt8($0 + 1)) }) else {
+                notice = "1 枚の絵で使える色は \(DrawDocument.maxPalette) 色までです"
+                return nil
+            }
+            g.palette[free] = c
+            return UInt8(free + 1)
+        }
+        g.palette.append(c)
+        return UInt8(g.palette.count)
+    }
+
+    private static func set(_ g: inout PixelGrid, _ i: Int, _ v: UInt8) {
+        guard g.cells.indices.contains(i), g.cells[i] != v || v != 0 else { return }
+        if let k = g.order.lastIndex(of: UInt32(i)) {
+            if g.cells[i] == v && k == g.order.count - 1 { return }
+            g.order.remove(at: k)
+        }
+        g.cells[i] = v
+        if v != 0 { g.order.append(UInt32(i)) }
+    }
+
+    /// paint (or erase) the brush along the cells from `from` to `to` (drawing space)
+    func paint(from: CGPoint?, to: CGPoint, erase: Bool) {
+        guard drawing.layers.indices.contains(active), drawing.layers[active].visible,
+              var g = drawing.layers[active].pixels else { return }
+        let n = Int(g.size)
+        guard let b = cell(at: to, n: n) else { return }
+        let a = from.flatMap { cell(at: $0, n: n) } ?? b
+        var v: UInt8 = 0
+        if !erase {
+            guard let idx = paletteIndex(&g) else { return }
+            v = idx
+        }
+        let r0 = (brush - 1) / 2, r1 = brush / 2
+        func stamp(_ cx: Int, _ cy: Int) {
+            for y in (cy - r0)...(cy + r1) where (0..<n).contains(y) {
+                for x in (cx - r0)...(cx + r1) where (0..<n).contains(x) {
+                    DrawDocument.set(&g, y * n + x, v)
+                    if mirror { DrawDocument.set(&g, y * n + (n - 1 - x), v) }
+                }
+            }
+        }
+        // Bresenham between the previous and current cell so fast drags leave no gaps
+        var (x, y) = a
+        let dx = abs(b.x - a.x), dy = -abs(b.y - a.y), sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1
+        var err = dx + dy
+        while true {
+            stamp(x, y)
+            if x == b.x && y == b.y { break }
+            let e2 = 2 * err
+            if e2 >= dy { err += dy; x += sx }
+            if e2 <= dx { err += dx; y += sy }
+        }
+        if !erase && !recentColors.contains(color) { recentColors.insert(color, at: 0); recentColors = Array(recentColors.prefix(8)) }
+        drawing.layers[active].pixels = g
+    }
+
+    /// flood fill (4-connected, same colour) on the active pixel layer
+    func fill(at p: CGPoint) {
+        guard drawing.layers.indices.contains(active), drawing.layers[active].visible,
+              var g = drawing.layers[active].pixels else { return }
+        let n = Int(g.size)
+        guard let c = cell(at: p, n: n), let v = paletteIndex(&g) else { return }
+        let start = c.y * n + c.x
+        let target = g.cells[start]
+        guard target != v else { return }
+        snapshot()
+        var queue = [start], seen = Set([start]), head = 0
+        while head < queue.count {
+            let i = queue[head]; head += 1
+            DrawDocument.set(&g, i, v)
+            let (x, y) = (i % n, i / n)
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] where (0..<n).contains(nx) && (0..<n).contains(ny) {
+                let j = ny * n + nx
+                if g.cells[j] == target && !seen.contains(j) { seen.insert(j); queue.append(j) }
+            }
+        }
+        drawing.layers[active].pixels = g
+        refresh()
+    }
+
+    /// eyedropper: colour of the topmost visible thing under the point
+    func pick(at p: CGPoint) {
+        for l in drawing.layers.reversed() where l.visible {
+            if let g = l.pixels {
+                let n = Int(g.size)
+                if let c = cell(at: p, n: n) {
+                    let v = Int(g.cells[c.y * n + c.x])
+                    if v > 0, v <= g.palette.count { color = g.palette[v - 1]; tool = .pen; return }
+                }
+            } else if let s = l.strokes.last(where: { DrawDocument.hits($0, p, 4) }) {
+                color = s.color; tool = .pen; return
+            }
+        }
+        if !drawing.background.isEmpty { color = drawing.background; tool = .pen }
+    }
+
     // layers
-    func addLayer() {
+    func addLayer(pixelGrid: Int? = nil) {
         guard drawing.layers.count < 8 else { return }
         snapshot()
-        drawing.layers.append(Layer(name: "レイヤー \(drawing.layers.count + 1)", visible: true, opacity: 1, author: "", strokes: [], pixels: nil))
+        drawing.layers.append(DrawDocument.newLayer("レイヤー \(drawing.layers.count + 1)", pixelGrid: pixelGrid))
         active = drawing.layers.count - 1
     }
     func deleteLayer(_ i: Int) {
@@ -112,7 +257,7 @@ final class DrawDocument: ObservableObject {
     }
 }
 
-enum DrawTool { case pen, eraser }
+enum DrawTool { case pen, eraser, fill, picker }
 
 // MARK: - Drafts (device only, never sent to relays)
 
@@ -274,6 +419,33 @@ final class CanvasView: UIView {
 
     override func layoutSubviews() { super.layoutSubviews(); if zoom == 1 && pan == .zero { fit() } }
 
+    /// The navigation stack's swipe-back gestures (edge, and the iOS 26 full-width
+    /// content swipe) would steal horizontal strokes, so they are off while the
+    /// canvas is on screen and restored when it leaves.
+    private weak var navForSwipe: UINavigationController?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            var r: UIResponder? = self
+            while let n = r?.next { if let nav = n as? UINavigationController { navForSwipe = nav; break }; r = n }
+            if navForSwipe == nil, let root = window?.rootViewController { navForSwipe = CanvasView.findNav(root) }
+            setSwipeBack(false)
+        } else {
+            setSwipeBack(true)
+        }
+    }
+    private func setSwipeBack(_ on: Bool) {
+        guard let nav = navForSwipe else { return }
+        nav.interactivePopGestureRecognizer?.isEnabled = on
+        if #available(iOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.isEnabled = on }
+    }
+    private static func findNav(_ vc: UIViewController) -> UINavigationController? {
+        if let n = vc as? UINavigationController, n.viewControllers.count > 1 { return n }
+        for c in vc.children { if let n = findNav(c) { return n } }
+        if let p = vc.presentedViewController { return findNav(p) }
+        return nil
+    }
+
     private func toDrawing(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - pan.x) / zoom, y: (p.y - pan.y) / zoom) }
 
     @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
@@ -295,15 +467,37 @@ final class CanvasView: UIView {
 
     func invalidate() { cacheKey = -1; setNeedsDisplay() }
 
+    /// last point of a pixel drag (drawing space); nil when not dragging pixels
+    private var pixelLast: CGPoint?
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard event?.allTouches?.count == 1, let t = touches.first else { current = []; return }
+        guard event?.allTouches?.count == 1, let t = touches.first, let doc else { current = []; return }
         let p = toDrawing(t.location(in: self))
-        if doc?.tool == .eraser { Task { @MainActor in doc?.erase(at: p, radius: 10 / zoom); invalidate() }; return }
+        switch doc.tool {
+        case .picker: doc.pick(at: p); return
+        case .fill: if doc.activeIsPixel { doc.fill(at: p); invalidate() }; return
+        default: break
+        }
+        if doc.activeIsPixel {
+            doc.beginEdit()
+            doc.paint(from: nil, to: p, erase: doc.tool == .eraser)
+            pixelLast = p
+            invalidate()
+            return
+        }
+        if doc.tool == .eraser { doc.erase(at: p, radius: 10 / zoom); invalidate(); return }
         current = [Point(x: Float(p.x), y: Float(p.y))]
         setNeedsDisplay()
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard event?.allTouches?.count == 1, let t = touches.first else { current = []; setNeedsDisplay(); return }
+        guard event?.allTouches?.count == 1, let t = touches.first else { current = []; pixelLast = nil; setNeedsDisplay(); return }
+        if let last = pixelLast, let doc {
+            let p = toDrawing(t.location(in: self))
+            doc.paint(from: last, to: p, erase: doc.tool == .eraser)
+            pixelLast = p
+            invalidate()
+            return
+        }
         if doc?.tool == .eraser {
             let p = toDrawing(t.location(in: self))
             Task { @MainActor in doc?.erase(at: p, radius: 10 / zoom); invalidate() }
@@ -318,12 +512,16 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard !current.isEmpty, let doc else { return }
+        if pixelLast != nil { pixelLast = nil; doc?.endEdit(); return }
+        guard !current.isEmpty, let doc, doc.tool == .pen else { current = []; return }
         let s = Stroke(color: doc.color, width: doc.width, opacity: 1, points: current)
         current = []
         Task { @MainActor in doc.add(stroke: s); invalidate() }
     }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { current = []; setNeedsDisplay() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if pixelLast != nil { pixelLast = nil; doc?.endEdit() }
+        current = []; setNeedsDisplay()
+    }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let doc else { return }
@@ -337,6 +535,7 @@ final class CanvasView: UIView {
         ctx.setShadow(offset: .zero, blur: 0)
         ctx.clip(to: CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
         DrawRender.draw(d, in: ctx)
+        if let g = doc.activeLayer?.pixels, doc.activeLayer?.visible == true { drawGrid(g, d, ctx) }
         if current.count > 0 {
             ctx.setLineCap(.round); ctx.setLineJoin(.round)
             ctx.setStrokeColor(DrawRender.color(doc.color).cgColor)
@@ -345,6 +544,35 @@ final class CanvasView: UIView {
             ctx.strokePath()
         }
         ctx.restoreGState()
+    }
+}
+
+extension CanvasView {
+    /// grid lines and the mirror axis for the active pixel layer
+    fileprivate func drawGrid(_ g: PixelGrid, _ d: Drawing, _ ctx: CGContext) {
+        guard let doc else { return }
+        let n = Int(g.size)
+        let side = CGFloat(min(d.width, d.height))
+        let cell = side / CGFloat(n)
+        let ox = (CGFloat(d.width) - side) / 2, oy = (CGFloat(d.height) - side) / 2
+        if doc.showGrid && cell * zoom >= 5 {
+            ctx.setStrokeColor(UIColor.gray.withAlphaComponent(0.28).cgColor)
+            ctx.setLineWidth(0.5 / zoom)
+            for i in 0...n {
+                let v = CGFloat(i) * cell
+                ctx.move(to: CGPoint(x: ox + v, y: oy)); ctx.addLine(to: CGPoint(x: ox + v, y: oy + side))
+                ctx.move(to: CGPoint(x: ox, y: oy + v)); ctx.addLine(to: CGPoint(x: ox + side, y: oy + v))
+            }
+            ctx.strokePath()
+        }
+        if doc.mirror {
+            ctx.setStrokeColor(UIColor(Theme.accent).withAlphaComponent(0.7).cgColor)
+            ctx.setLineWidth(1.5 / zoom)
+            ctx.setLineDash(phase: 0, lengths: [6 / zoom, 4 / zoom])
+            ctx.move(to: CGPoint(x: ox + side / 2, y: oy)); ctx.addLine(to: CGPoint(x: ox + side / 2, y: oy + side))
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
     }
 }
 
@@ -368,7 +596,15 @@ struct DrawEditor: View {
             toolbar
             if showLayers { layerList }
         }
-        .navigationTitle("ベクター")
+        .overlay(alignment: .top) {
+            if let m = doc.notice {
+                Text(m).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    .padding(.top, 8)
+                    .task { try? await Task.sleep(for: .seconds(2.5)); doc.notice = nil }
+            }
+        }
+        .navigationTitle(doc.pixelArt ? "ドット絵" : "ベクター")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -383,21 +619,50 @@ struct DrawEditor: View {
     private var toolbar: some View {
         VStack(spacing: 6) {
             HStack(spacing: 10) {
-                toolButton("pencil.tip", on: doc.tool == .pen) { doc.tool = .pen }
+                toolButton(doc.activeIsPixel ? "square.fill" : "pencil.tip", on: doc.tool == .pen) { doc.tool = .pen }
+                    .accessibilityLabel("ペン")
                 toolButton("eraser", on: doc.tool == .eraser) { doc.tool = .eraser }
+                    .accessibilityLabel("消しゴム")
+                if doc.activeIsPixel {
+                    toolButton("drop.fill", on: doc.tool == .fill) { doc.tool = .fill }
+                        .accessibilityLabel("塗りつぶし")
+                }
+                toolButton("eyedropper", on: doc.tool == .picker) { doc.tool = .picker }
+                    .accessibilityLabel("スポイト")
                 Button { showColors = true } label: {
                     Circle().fill(Color(DrawRender.color(doc.color))).frame(width: 26, height: 26)
                         .overlay(Circle().stroke(Color(.separator), lineWidth: 1))
                         .frame(width: 38, height: 38)
                 }
                 .accessibilityLabel("色")
-                Slider(value: Binding(get: { Double(doc.width) }, set: { doc.width = Float($0) }), in: 1...40)
-                    .frame(maxWidth: 120)
-                Text("\(Int(doc.width))").font(.caption.monospacedDigit()).frame(width: 22)
                 Spacer(minLength: 0)
                 toolButton("arrow.uturn.backward", on: false) { doc.undo() }.disabled(!doc.canUndo)
+                    .accessibilityLabel("取り消す")
                 toolButton("arrow.uturn.forward", on: false) { doc.redo() }.disabled(!doc.canRedo)
+                    .accessibilityLabel("やり直す")
                 toolButton("square.3.layers.3d", on: showLayers) { withAnimation { showLayers.toggle() } }
+                    .accessibilityLabel("レイヤー")
+            }
+            HStack(spacing: 10) {
+                if doc.activeIsPixel {
+                    Picker("ペンの大きさ", selection: $doc.brush) {
+                        ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented).frame(maxWidth: 150)
+                    toolButton("grid", on: doc.showGrid) { doc.showGrid.toggle() }
+                        .accessibilityLabel("マスの線")
+                    toolButton("arrow.left.and.right.righttriangle.left.righttriangle.right", on: doc.mirror) { doc.mirror.toggle() }
+                        .accessibilityLabel("左右対称")
+                    Spacer(minLength: 0)
+                    if let g = doc.activeLayer?.pixels {
+                        Text("\(g.palette.count)/\(DrawDocument.maxPalette) 色").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Slider(value: Binding(get: { Double(doc.width) }, set: { doc.width = Float($0) }), in: 1...40)
+                        .frame(maxWidth: 160)
+                    Text("\(Int(doc.width))").font(.caption.monospacedDigit()).frame(width: 22)
+                    Spacer(minLength: 0)
+                }
             }
             // size budget (100 KB)
             HStack(spacing: 6) {
@@ -426,8 +691,9 @@ struct DrawEditor: View {
             ForEach(Array(doc.drawing.layers.enumerated()).reversed(), id: \.offset) { i, l in
                 HStack(spacing: 8) {
                     Button { doc.toggleVisible(i) } label: { Image(systemName: l.visible ? "eye" : "eye.slash") }.buttonStyle(.plain)
+                    Image(systemName: l.pixels == nil ? "scribble" : "square.grid.3x3").font(.caption).foregroundStyle(.secondary)
                     Text(l.name).font(.footnote).lineLimit(1)
-                    Text("\(l.strokes.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(l.pixels.map { $0.cells.filter { $0 > 0 }.count } ?? l.strokes.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
                     Slider(value: Binding(get: { Double(l.opacity) }, set: { doc.setOpacity(i, Float($0)) }), in: 0...1).frame(width: 80)
                     Button { doc.moveLayer(i, by: 1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(i == doc.drawing.layers.count - 1)
@@ -438,10 +704,18 @@ struct DrawEditor: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(i == doc.active ? Theme.accent.opacity(0.18) : Color(.secondarySystemBackground)))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(i == doc.active ? Theme.accent : .clear))
                 .contentShape(Rectangle())
-                .onTapGesture { doc.active = i }
+                .onTapGesture {
+                    doc.active = i
+                    if l.pixels == nil && doc.tool == .fill { doc.tool = .pen }
+                }
             }
             if doc.drawing.layers.count < 8 {
-                Button { doc.addLayer() } label: { Label("レイヤーを足す", systemImage: "plus") .font(.footnote) }
+                Menu {
+                    Button { doc.addLayer() } label: { Label("線のレイヤー", systemImage: "scribble") }
+                    Button { doc.addLayer(pixelGrid: doc.drawing.layers.compactMap(\.pixels).first.map { Int($0.size) } ?? 32) } label: {
+                        Label("ドットのレイヤー", systemImage: "square.grid.3x3")
+                    }
+                } label: { Label("レイヤーを足す", systemImage: "plus").font(.footnote) }
                     .padding(.top, 2)
             }
         }

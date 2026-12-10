@@ -57,7 +57,7 @@ struct DrawTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
             .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
-            .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument()) .id(r.id) }
+            .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
             .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument(id: r.id, drawing: DrawDrafts.load(r.id))) }
             .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list() }
             .onChange(of: path) { _, _ in drafts = DrawDrafts.list() }
@@ -108,15 +108,12 @@ struct NewDrawingSheet: View {
                         .pickerStyle(.inline).labelsHidden()
                     }
                 }
-                if pixel {
-                    Section { Text("ドット絵は次の版で描けるようになります。").font(.footnote).foregroundStyle(.secondary) }
-                }
             }
             .navigationTitle("新しい絵")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("描く") { onStart(NewDrawingRoute(pixel: pixel, grid: grid)) }.disabled(pixel) }
+                ToolbarItem(placement: .confirmationAction) { Button("描く") { onStart(NewDrawingRoute(pixel: pixel, grid: grid)) } }
             }
         }
         .presentationDetents([.medium, .large])
