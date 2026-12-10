@@ -22,12 +22,15 @@ struct DrawPostSheet: View {
     /// file format of the moving picture (other clients differ in what they play)
     @AppStorage("drawAnimFormat") private var format = AnimFormat.webp.rawValue
     @State private var progress: String?
+    /// the server refused the chosen format: offer WebP instead
+    @State private var refusedFormat = false
     @State private var busy = false
     @State private var error: String?
     @State private var preview: UIImage?
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section {
                     HStack {
@@ -76,7 +79,17 @@ struct DrawPostSheet: View {
                          : "お絵描きのギャラリーにだけ出します。")
                 }
                 if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
-                if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
+                if let error {
+                    Section {
+                        Text(error).foregroundStyle(.red).font(.footnote)
+                        if refusedFormat {
+                            Button("WebP にして投稿する") { format = AnimFormat.webp.rawValue; Task { await post() } }
+                        }
+                    }
+                    .id("error")
+                }
+            }
+            .onChange(of: error) { _, e in if e != nil { withAnimation { proxy.scrollTo("error", anchor: .bottom) } } }
             }
             .navigationTitle("絵を投稿").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -94,7 +107,7 @@ struct DrawPostSheet: View {
     }
 
     private func post() async {
-        busy = true; error = nil
+        busy = true; error = nil; refusedFormat = false
         defer { busy = false }
         let full = doc.drawing
         let d = doc.ownDrawing
@@ -134,7 +147,15 @@ struct DrawPostSheet: View {
             dismiss()
             onPosted()
         } catch {
-            self.error = error.localizedDescription
+            let msg = error.localizedDescription
+            let fmt = AnimFormat(rawValue: format) ?? .webp
+            if timeline && animated && fmt != .webp && (msg.contains("not allowed") || msg.contains("type") || msg.contains("（4")) {
+                // e.g. share.yabu.me accepts PNG only as a still picture
+                self.error = "画像サーバー（\(settings.blossomServer.replacingOccurrences(of: "https://", with: ""))）が \(fmt.label) の動く画像を受け付けませんでした。\n\(msg)"
+                refusedFormat = true
+            } else {
+                self.error = msg
+            }
         }
         progress = nil
     }
@@ -150,8 +171,8 @@ enum AnimFormat: String, CaseIterable, Identifiable {
     var note: String {
         switch self {
         case .webp: return "いちばん小さく、色もきれいです。"
-        case .apng: return "色はきれいですが、大きくなります。"
-        case .gif: return "多くのアプリで動きますが、色が 256 色に減ります。"
+        case .apng: return "色はきれいですが、大きくなります。share.yabu.me は動く PNG を受け付けません（blossom.primal.net などは受け付けます）。"
+        case .gif: return "色が 256 色に減ります。share.yabu.me は GIF を WebP に変えて保存します（blossom.primal.net などはそのまま）。"
         }
     }
 }
