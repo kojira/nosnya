@@ -55,7 +55,7 @@
 <body>
 <main>
   <h1>のすにゃ お絵描き機能 仕様（案）</h1>
-  <p class="sub">版 0.5（保存形式を実データで決定）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
+  <p class="sub">版 0.6（ドット絵を実装）・2026-12-11・参考: <a href="https://github.com/kojira/NostrDraw" style="color:var(--accent)">kojira/NostrDraw</a>（互換性は持たない）</p>
 
   <div class="card">
     <strong>このページについて</strong><br>
@@ -197,7 +197,9 @@
       <li>パレットは 1 枚の絵で <strong>最大 64 色</strong>。マスにはパレットの番号（0 は透明）を入れます。</li>
       <li>表示は、にじまないように最近傍で拡大します（どの大きさでもくっきり）。</li>
       <li>グリッド線の表示・非表示、左右対称に描くモード（ミラー）。</li>
-      <li>保存の形：マスの並びを「同じ色が続く長さ」でまとめて（RLE）、SVG の <code>&lt;rect&gt;</code> の代わりに 1 本の <code>&lt;path&gt;</code> にします（下の 8 章）。32×32 の絵なら、ふつうは数 KB になります。</li>
+      <li>ペンの大きさは 1〜4 マス。速くなぞっても、間のマスを埋めます。</li>
+      <li>パレットが 64 色でいっぱいのときは、絵の上から消えた色の枠を使い回します。それもないときは「64 色まで」と出します。</li>
+      <li>保存の形：「塗った記録」（8 章）。完成形と塗った順番の両方がわかります。32×32 の絵なら、ふつうは 1 KB 以下です。</li>
     </ul>
   </div>
 
