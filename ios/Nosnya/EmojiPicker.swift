@@ -282,6 +282,19 @@ struct ReactionPickerHost: ViewModifier {
         .sheet(item: $model.reportTarget) { t in
             ReportSheet(target: t).environmentObject(model).environmentObject(settings)
         }
+        .confirmationDialog("この投稿を消しますか？", isPresented: Binding(get: { model.deleteTarget != nil }, set: { if !$0 { model.deleteTarget = nil } }), titleVisibility: .visible, presenting: model.deleteTarget) { t in
+            Button("消す", role: .destructive) { DeletePost.run(t.id, model: model) }
+        } message: { _ in Text(DeletePost.note) }
+        .overlay(alignment: .top) {
+            if let t = model.toast {
+                Text(t).font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    .overlay(Capsule().stroke(Color(.separator), lineWidth: 0.5))
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: t) { try? await Task.sleep(for: .seconds(3)); withAnimation { model.toast = nil } }
+            }
+        }
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)
         }

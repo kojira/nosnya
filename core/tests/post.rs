@@ -1472,3 +1472,55 @@ fn relay_list_edit_read_write() {
         assert!(tags.contains("x-client"), "other tags kept");
     }
 }
+
+#[test]
+#[ignore]
+fn delete_own_note_and_message() {
+    let port = 12720 + (std::process::id() % 20) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let other = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-del-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    // a channel and a message in it, and a note
+    let ch = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"t","about":"","picture":""}"#).finalize(&other).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(ch.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+    let cid = ch.id.to_hex();
+    e.open_channel(cid.clone());
+    std::thread::sleep(Duration::from_millis(800));
+    e.post_message(cid.clone(), "消すメッセージ".into(), None).unwrap();
+    e.post_note("消すノート".into(), None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let msg = e.messages(cid.clone(), 50, None).into_iter().find(|m| m.content == "消すメッセージ").unwrap();
+    let note = e.feed("global".into(), 50, None).into_iter().find(|r| r.content == "消すノート").expect("note in global");
+    let v0 = e.channel_version(cid.clone(), 50);
+    // someone else's event cannot be deleted
+    assert!(e.delete_event(ch.id.to_hex()).is_err());
+    e.delete_event(msg.id.clone()).unwrap();
+    e.delete_event(note.id.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(e.messages(cid.clone(), 50, None).iter().all(|m| m.id != msg.id), "message hidden");
+    assert!(e.feed("global".into(), 50, None).iter().all(|r| r.id != note.id), "note hidden");
+    assert_ne!(e.channel_version(cid.clone(), 50), v0, "channel redraws");
+    // the relay honours NIP-09 (nak serve drops the deleted events): both are gone there too
+    let mut gone = false;
+    for _ in 0..20 {
+        let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), "-k", "1", "-k", "42", &url]).output().unwrap();
+        let out = String::from_utf8_lossy(&q.stdout).to_string();
+        if !out.contains(&msg.id) && !out.contains(&note.id) { gone = true; break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(gone, "relay deleted both");
+}
