@@ -13,6 +13,21 @@ pub struct LinkPreview {
     pub description: String,
     pub image: Option<String>,
     pub site: String,
+    /// set for posts on X / Twitter: shown as a post card instead of the page image
+    pub post: Option<SocialPost>,
+}
+
+/// A post on X (from its public embed data): who wrote it, when, the text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SocialPost {
+    pub name: String,
+    pub handle: String,
+    pub avatar: Option<String>,
+    /// unix seconds
+    pub created_at: u64,
+    pub text: String,
+    /// first photo, if any
+    pub photo: Option<String>,
 }
 
 const MAX_BYTES: u64 = 256 * 1024;
@@ -71,7 +86,113 @@ impl Ogp {
     }
 }
 
+/// Status id of an x.com / twitter.com post URL.
+pub fn x_status_id(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("mobile.");
+    if !["x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com"].contains(&host) {
+        return None;
+    }
+    let mut segs = u.path_segments()?;
+    let (_user, status, id) = (segs.next()?, segs.next()?, segs.next()?);
+    (status == "status" && !id.is_empty() && id.len() <= 25 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
+}
+
+/// X's page carries no post text (and an almost empty picture), so read the
+/// public embed data the X embed widget uses.
+fn fetch_x(url: &str, id: &str) -> Option<LinkPreview> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
+    // the token is any short value; the endpoint only checks that one is given
+    let token = embed_token(id);
+    let mut resp = agent.get(&format!("https://cdn.syndication.twimg.com/tweet-result?id={id}&token={token}&lang=ja")).call().ok()?;
+    use std::io::Read;
+    let mut bytes = vec![];
+    let _ = resp.body_mut().as_reader().take(MAX_BYTES).read_to_end(&mut bytes);
+    parse_x(url, &String::from_utf8_lossy(&bytes))
+}
+
+/// Token the X embed widget sends: (id / 1e15 * π) in base 36, zeros and dots removed.
+fn embed_token(id: &str) -> String {
+    let v = id.parse::<f64>().unwrap_or(0.0) / 1e15 * std::f64::consts::PI;
+    let mut int = v.trunc() as u64;
+    let mut frac = v.fract();
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut s = String::new();
+    loop {
+        s.insert(0, digits[(int % 36) as usize] as char);
+        int /= 36;
+        if int == 0 {
+            break;
+        }
+    }
+    for _ in 0..10 {
+        frac *= 36.0;
+        s.push(digits[frac.trunc() as usize % 36] as char);
+        frac = frac.fract();
+    }
+    s.replace(['0', '.'], "")
+}
+
+/// Public for tests.
+pub fn parse_x(url: &str, json: &str) -> Option<LinkPreview> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if v.get("__typename").and_then(|t| t.as_str()) == Some("TweetTombstone") {
+        return None;
+    }
+    let text = v.get("text")?.as_str()?;
+    let user = v.get("user")?;
+    let name = user.get("name").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let handle = user.get("screen_name").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    // a bigger avatar than the 48px "_normal" one
+    let avatar = user.get("profile_image_url_https").and_then(|x| x.as_str()).map(|a| a.replace("_normal.", "_bigger."));
+    // display_text_range cuts the trailing t.co link of attached media (in characters)
+    let chars: Vec<char> = text.chars().collect();
+    let end = v.get("display_text_range").and_then(|r| r.get(1)).and_then(|e| e.as_u64()).map(|e| e as usize).unwrap_or(chars.len()).min(chars.len());
+    let mut body: String = chars[..end].iter().collect();
+    // links in the text are t.co; show where they go
+    for u in v.pointer("/entities/urls").and_then(|x| x.as_array()).into_iter().flatten() {
+        if let (Some(short), Some(shown)) = (u.get("url").and_then(|x| x.as_str()), u.get("display_url").and_then(|x| x.as_str())) {
+            body = body.replace(short, shown);
+        }
+    }
+    let body = unescape(&body).trim().to_string();
+    let photo = v.get("photos").and_then(|p| p.get(0)).and_then(|p| p.get("url")).and_then(|x| x.as_str()).map(str::to_string)
+        .or_else(|| v.pointer("/video/poster").and_then(|x| x.as_str()).map(str::to_string));
+    let created_at = v.get("created_at").and_then(|x| x.as_str()).and_then(|t| chrono_like(t)).unwrap_or(0);
+    Some(LinkPreview {
+        url: url.to_string(),
+        title: format!("{name} (@{handle})"),
+        description: body.chars().take(300).collect(),
+        image: None,
+        site: "X".into(),
+        post: Some(SocialPost { name, handle, avatar, created_at, text: body.chars().take(1000).collect(), photo }),
+    })
+}
+
+/// "2026-12-11T03:42:08.000Z" -> unix seconds
+fn chrono_like(t: &str) -> Option<u64> {
+    let (date, time) = t.split_once('T')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut tm = time.trim_end_matches('Z').split(':');
+    let (h, mi) = (tm.next()?.parse::<i64>().ok()?, tm.next()?.parse::<i64>().ok()?);
+    let sec = tm.next().and_then(|s| s.split('.').next()?.parse::<i64>().ok()).unwrap_or(0);
+    // days from civil (Howard Hinnant)
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
+    let yoe = y2 - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    u64::try_from(days * 86400 + h * 3600 + mi * 60 + sec).ok()
+}
+
 fn fetch(url: &str) -> Option<LinkPreview> {
+    if let Some(id) = x_status_id(url) {
+        if let Some(p) = fetch_x(url, &id) {
+            return Some(p);
+        }
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
         .timeout_global(Some(Duration::from_secs(8)))
         // many sites (YouTube, X) only put OG tags in the page for link-preview crawlers
@@ -133,6 +254,7 @@ pub fn parse(url: &str, html: &str) -> Option<LinkPreview> {
         description: description.chars().take(300).collect(),
         image,
         site,
+        post: None,
     })
 }
 
@@ -170,6 +292,26 @@ fn absolutize(base: &str, link: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_posts() {
+        assert_eq!(x_status_id("https://x.com/fujiyoucat/status/2131233043797160085").as_deref(), Some("2131233043797160085"));
+        assert_eq!(x_status_id("https://twitter.com/a/status/20?s=20").as_deref(), Some("20"));
+        assert_eq!(x_status_id("https://mobile.twitter.com/a/status/20/photo/1").as_deref(), Some("20"));
+        assert!(x_status_id("https://x.com/fujiyoucat").is_none());
+        assert!(x_status_id("https://example.com/a/status/1").is_none());
+        let j = r#"{"__typename":"Tweet","created_at":"2026-12-11T03:42:08.000Z","display_text_range":[0,11],"entities":{"urls":[{"url":"https://t.co/abc","display_url":"example.com/x"}]},"text":"見て &amp; ね https://t.co/abc https://t.co/media","id_str":"1","user":{"name":"ふじい","screen_name":"fujiyoucat","profile_image_url_https":"https://pbs.twimg.com/p/a_normal.jpg"},"photos":[{"url":"https://pbs.twimg.com/media/x.jpg"}]}"#;
+        let p = parse_x("https://x.com/fujiyoucat/status/1", j).unwrap();
+        let post = p.post.unwrap();
+        assert_eq!(post.name, "ふじい");
+        assert_eq!(post.handle, "fujiyoucat");
+        assert_eq!(post.avatar.as_deref(), Some("https://pbs.twimg.com/p/a_bigger.jpg"));
+        assert_eq!(post.text, "見て & ね");
+        assert_eq!(post.photo.as_deref(), Some("https://pbs.twimg.com/media/x.jpg"));
+        assert_eq!(post.created_at, 1796960528);
+        assert!(parse_x("u", r#"{"__typename":"TweetTombstone"}"#).is_none());
+        assert!(parse_x("u", "not json").is_none());
+    }
 
     #[test]
     fn no_head_end_multibyte_at_limit() {

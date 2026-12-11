@@ -90,3 +90,23 @@ fn upload_file_env() {
         Err(err) => println!("ERR {err:?} after {:?}", t0.elapsed()),
     }
 }
+
+/// Real X post through the link preview (network). cargo test --test blossom x_preview -- --ignored --nocapture
+#[test]
+#[ignore]
+fn x_preview_real() {
+    let dir = std::env::temp_dir().join(format!("nosnya-xp-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let u = "https://x.com/fujiyoucat/status/2131233043797160085".to_string();
+    let mut p = None;
+    for _ in 0..40 {
+        p = e.link_preview(u.clone());
+        if p.is_some() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let p = p.expect("preview");
+    println!("{p:?}");
+    let post = p.post.expect("post card");
+    assert_eq!(post.handle, "fujiyoucat");
+    assert!(post.text.contains("厳しさの中にある"));
+}

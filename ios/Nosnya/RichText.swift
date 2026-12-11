@@ -611,8 +611,10 @@ struct LinkCard: View {
     var body: some View {
         Group {
             if let p = preview {
-                Button { if let u = URL(string: p.url) { openURL(u) } } label: { card(p) }
-                    .buttonStyle(.plain)
+                Button { if let u = URL(string: p.url) { openURL(u) } } label: {
+                    if let post = p.post { XPostCard(post: post) } else { card(p) }
+                }
+                .buttonStyle(.plain)
             }
         }
         .onAppear(perform: load)
@@ -644,6 +646,49 @@ struct LinkCard: View {
         .background(Color(.secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+    }
+}
+
+/// A post on X shown like the post itself (X's page has no text and an empty picture).
+struct XPostCard: View {
+    let post: SocialPost
+    @ObservedObject private var settings = Settings.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                RemoteImage(url: post.avatar, size: 40) { Color(.tertiarySystemFill) }.clipShape(Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(post.name).font(.subheadline.bold()).lineLimit(1)
+                    Text("@\(post.handle)" + (post.createdAt > 0 ? " · " + Self.date(post.createdAt) : ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("𝕏").font(.title3.bold()).foregroundStyle(.primary).accessibilityLabel("X")
+            }
+            if !post.text.isEmpty {
+                Text(post.text).font(.system(size: max(13, settings.bodySize - 1))).foregroundStyle(.primary)
+                    .lineLimit(12).fixedSize(horizontal: false, vertical: true)
+            }
+            if let photo = post.photo {
+                Color(.tertiarySystemFill)
+                    .frame(maxWidth: .infinity).frame(height: 160)
+                    .overlay { OGImage(url: photo) }
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            HStack { Spacer(); Text("X で開く").font(.caption.bold()).foregroundStyle(.secondary) }
+        }
+        .padding(12)
+        .frame(maxWidth: 340, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(.separator), lineWidth: 0.5))
+    }
+
+    static func date(_ ts: UInt64) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "yyyy年M月d日"
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 }
 
