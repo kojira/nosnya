@@ -5,8 +5,22 @@ import UIKit
 /// amount, so what was at the bottom stays visible instead of going behind the
 /// keyboard. SwiftUI may shrink the frame or only raise the bottom safe area,
 /// so both are watched.
+///
+/// It also keeps the list pinned to the bottom when rows grow after they were
+/// laid out (link cards, images, quotes arriving late): if the user was at the
+/// bottom, they stay at the bottom.
 final class KeepBottomContainer: UIView {
-    weak var scrollView: UIScrollView?
+    weak var scrollView: UIScrollView? {
+        didSet {
+            sizeWatch = scrollView?.observe(\.contentSize, options: [.old, .new]) { [weak self] sv, ch in
+                guard let old = ch.oldValue, let new = ch.newValue, new.height > old.height + 0.5 else { return }
+                DispatchQueue.main.async { self?.contentGrew() }
+            }
+        }
+    }
+    private var sizeWatch: NSKeyValueObservation?
+    /// the user is at the bottom (set by user scrolling, not by content changes)
+    private var pinned = true
     private var lastVisible: CGFloat = 0
     /// distance from the bottom of the content at the last layout
     private var lastGap: CGFloat = 0
@@ -50,7 +64,20 @@ final class KeepBottomContainer: UIView {
         guard let sv = scrollView else { return }
         let maxY = max(-sv.adjustedContentInset.top, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
         lastGap = maxY - sv.contentOffset.y
+        // only the user's own scrolling decides whether we stay pinned
+        if sv.isTracking || sv.isDragging || sv.isDecelerating { pinned = lastGap < 40 }
     }
+
+    /// rows got taller after layout: stay at the bottom if the user was there
+    private func contentGrew() {
+        guard pinned, let sv = scrollView, !sv.isTracking, !sv.isDragging, !sv.isDecelerating else { return }
+        let maxY = max(-sv.adjustedContentInset.top, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+        if maxY - sv.contentOffset.y > 0.5 { sv.contentOffset.y = maxY }
+        lastGap = 0
+    }
+
+    /// the app scrolled to the latest itself (jump button, new post)
+    func pinToBottom() { pinned = true }
 }
 
 extension UICollectionView {
@@ -64,6 +91,7 @@ extension UICollectionView {
 
     /// Scroll to the last item of section 0, if there is one.
     func scrollToLastItem(animated: Bool) {
+        (superview as? KeepBottomContainer)?.pinToBottom()
         guard numberOfSections > 0 else { return }
         let n = numberOfItems(inSection: 0)
         guard n > 0 else { return }
