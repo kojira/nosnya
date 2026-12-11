@@ -20,6 +20,8 @@ struct InlineVideo: View {
     @State private var revealed = false
     /// starts muted (like most apps); the button turns sound on
     @State private var muted = true
+    /// the inline player's clock: full screen continues from where it was
+    @State private var clock = PlayClock()
 
     private var isWebM: Bool { URL(string: url)?.pathExtension.lowercased() == "webm" }
 
@@ -28,9 +30,10 @@ struct InlineVideo: View {
             Color.black
             if playing {
                 if isWebM {
-                    WebMPlayer(url: url, muted: muted)
+                    // full screen plays its own copy: this one pauses meanwhile
+                    WebMPlayer(url: url, muted: muted, paused: full)
                 } else {
-                    InlinePlayer(url: url, muted: muted)
+                    InlinePlayer(url: url, muted: muted, paused: full, clock: clock)
                 }
             } else {
                 if let poster { Image(uiImage: poster).resizable().scaledToFit() }
@@ -83,8 +86,13 @@ struct InlineVideo: View {
         .task(id: url) {
             if !isWebM, poster == nil { poster = await VideoPoster.shared.poster(url) }
         }
-        .fullScreenCover(isPresented: $full) { FullVideo(url: url, webm: isWebM) }
+        .fullScreenCover(isPresented: $full) { FullVideo(url: url, webm: isWebM, start: clock.seconds) }
     }
+}
+
+/// Current time of an inline player, shared with its full-screen view.
+final class PlayClock {
+    var seconds: Double = 0
 }
 
 /// First frame of a video (from the start of the file only: AVFoundation reads
@@ -113,12 +121,19 @@ actor VideoPoster {
 struct InlinePlayer: UIViewRepresentable {
     let url: String
     var muted = true
+    /// full screen is showing the video: stop here
+    var paused = false
+    let clock: PlayClock
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
+        v.clock = clock
         if let u = URL(string: url) { v.start(u, muted: muted) }
         return v
     }
-    func updateUIView(_ v: PlayerView, context: Context) { v.setMuted(muted) }
+    func updateUIView(_ v: PlayerView, context: Context) {
+        v.setMuted(muted)
+        if paused { v.pauseForFullScreen() } else { v.resumeAfterFullScreen() }
+    }
     static func dismantleUIView(_ v: PlayerView, coordinator: ()) { v.stop() }
 }
 
@@ -156,6 +171,10 @@ final class PlayerView: UIView {
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor), spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePlay)))
+        // keep the shared clock current (read when full screen opens)
+        tick = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in
+            if t.seconds.isFinite { self?.clock?.seconds = t.seconds }
+        }
         p.play()
     }
 
@@ -166,11 +185,26 @@ final class PlayerView: UIView {
 
     func setMuted(_ m: Bool) { player?.isMuted = m }
 
+    private var heldForFullScreen = false
+    var clock: PlayClock?
+    private var tick: Any?
+    func pauseForFullScreen() {
+        guard let p = player else { return }
+        if !heldForFullScreen { heldForFullScreen = true; p.pause() }
+    }
+    func resumeAfterFullScreen() {
+        guard heldForFullScreen, let p = player else { return }
+        heldForFullScreen = false
+        p.play()
+    }
+
     func stop() {
         // stop downloading / playing when the row goes away
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         if let loop { NotificationCenter.default.removeObserver(loop) }
+        if let tick { player?.removeTimeObserver(tick) }
+        tick = nil
         statusWatch = nil
         player = nil
     }
@@ -180,6 +214,7 @@ final class PlayerView: UIView {
 struct WebMPlayer: UIViewRepresentable {
     let url: String
     var muted = true
+    var paused = false
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
@@ -200,7 +235,10 @@ struct WebMPlayer: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: WKWebView, context: Context) {
-        v.evaluateJavaScript("var e=document.getElementById('v'); if(e){e.muted=\(muted ? "true" : "false"); if(!e.muted){e.play()}}")
+        let js = paused
+            ? "var e=document.getElementById('v'); if(e){e.pause()}"
+            : "var e=document.getElementById('v'); if(e){e.muted=\(muted ? "true" : "false"); e.play()}"
+        v.evaluateJavaScript(js)
     }
     static func dismantleUIView(_ v: WKWebView, coordinator: ()) {
         v.loadHTMLString("", baseURL: nil)
@@ -211,14 +249,17 @@ struct WebMPlayer: UIViewRepresentable {
 struct FullVideo: View {
     let url: String
     let webm: Bool
+    /// continue from where the inline player was
+    var start: Double = 0
     @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
             if webm {
                 WebMPlayer(url: url, muted: false).ignoresSafeArea(edges: .bottom)
-            } else if let u = URL(string: url) {
-                VideoPlayer(player: AVPlayer(url: u)).ignoresSafeArea(edges: .bottom)
+            } else if let player {
+                VideoPlayer(player: player).ignoresSafeArea(edges: .bottom)
             }
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(.headline).padding(12)
@@ -227,6 +268,16 @@ struct FullVideo: View {
             .padding(.leading, 12).padding(.top, 8)
             .accessibilityLabel("閉じる")
         }
+        .onAppear {
+            guard !webm, player == nil, let u = URL(string: url) else { return }
+            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            let p = AVPlayer(url: u)
+            if start > 0.2 { p.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+            p.play()
+            player = p
+        }
+        // closing stops it (the inline player picks up again, muted)
+        .onDisappear { player?.pause(); player = nil }
     }
 }
 
