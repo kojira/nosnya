@@ -47,7 +47,8 @@ actor ImageLoader {
     }
     /// at most 6 downloads at a time (opening the emoji picker starts hundreds)
     private let gate = AsyncGate(limit: 8)
-    private let dir: URL = {
+    private var dir: URL { diskDir }
+    nonisolated private let diskDir: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("img")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
@@ -62,6 +63,18 @@ actor ImageLoader {
 
     nonisolated func cached(_ url: String, px: Int) -> UIImage? {
         memory.object(forKey: "\(px)|\(Self.cacheID(url))" as NSString)
+    }
+
+    /// Memory, else the small already-resized file on disk (decoded now, on the
+    /// caller's thread): for views that want a cached picture in their first frame.
+    nonisolated func cachedOrDisk(_ url: String, px: Int) -> UIImage? {
+        let key = "\(px)|\(Self.cacheID(url))"
+        if let m = memory.object(forKey: key as NSString) { return m }
+        let name = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        guard let d = try? Data(contentsOf: diskDir.appendingPathComponent(name)), d.count < 400_000,
+              let img = Self.downsample(d, maxPixel: px) else { return nil }
+        memory.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
+        return img
     }
 
     /// data: URLs can be very long: they are keyed by a hash
