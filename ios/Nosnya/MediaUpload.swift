@@ -1,3 +1,4 @@
+import AVKit
 import ImageIO
 import PhotosUI
 import SwiftUI
@@ -72,15 +73,22 @@ enum ImageCompressor {
     }
 }
 
-/// One image waiting to be posted (Discord-style tray above the text field).
+/// One image or video waiting to be posted (Discord-style tray above the text field).
 @MainActor
 final class Attachment: ObservableObject, Identifiable {
     let id = UUID()
-    let preview: UIImage
+    @Published var preview: UIImage
+    /// a video (shown with ▶ and its length)
+    var isVideo = false
+    var seconds: Double = 0
+    /// local file of a converted video (deleted after upload)
+    var videoFile: URL?
     /// larger local image for the full-screen view (released when posted)
     var large: UIImage?
     @Published var url: String?
     @Published var error: String?
+    /// what a video is doing now (読み込み中 / 軽くしています / アップロード中)
+    @Published var status: String?
     var uploading: Bool { url == nil && error == nil }
 
     init(preview: UIImage) { self.preview = preview }
@@ -104,14 +112,31 @@ final class AttachmentTray: ObservableObject {
         return ([t] + urls).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    func add(_ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
-        guard let raw = try? await item.loadTransferable(type: Data.self) else { return }
+    /// Add picked items in the order they were picked: each gets its place in
+    /// the tray at once, then loads / converts / uploads in the background.
+    func add(_ picked: [PhotosPickerItem], engine: Engine, settings: Settings) {
+        let slots = picked.map { item -> (PhotosPickerItem, Attachment) in
+            let a = Attachment(preview: UIImage(systemName: Self.isVideo(item) ? "video" : "photo")!)
+            a.isVideo = Self.isVideo(item)
+            items.append(a)
+            return (item, a)
+        }
+        for (item, a) in slots {
+            Task { await (a.isVideo ? fillVideo(a, item, engine: engine, settings: settings) : fill(a, item, engine: engine, settings: settings)) }
+        }
+    }
+
+    nonisolated static func isVideo(_ item: PhotosPickerItem) -> Bool {
+        item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+    }
+
+    private func fill(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
+        guard let raw = try? await item.loadTransferable(type: Data.self) else { a.error = "読み込めませんでした"; objectWillChange.send(); return }
         let type = item.supportedContentTypes.first
         // small preview decoded straight from the file
-        let thumb = Self.thumbnail(raw, px: 240) ?? UIImage(systemName: "photo")!
-        let a = Attachment(preview: thumb)
+        if let thumb = Self.thumbnail(raw, px: 240) { a.preview = thumb }
         a.large = Self.thumbnail(raw, px: 1600)
-        items.append(a)
+        objectWillChange.send()
         let level = Compression(rawValue: settings.imageCompression) ?? .medium
         let server = settings.blossomServer
         do {
@@ -124,6 +149,37 @@ final class AttachmentTray: ObservableObject {
             a.url = url
         } catch {
             a.error = error.message
+        }
+        objectWillChange.send()
+    }
+
+    /// Videos: copy out of the library, make them light (H.264 MP4, ≤ 720p),
+    /// upload to the server for moving pictures (share.yabu.me re-encodes videos).
+    private func fillVideo(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
+        a.status = "読み込み中"
+        objectWillChange.send()
+        do {
+            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw NSError(domain: "nosnya", code: 5, userInfo: [NSLocalizedDescriptionKey: "動画を読み込めませんでした"]) }
+            defer { try? FileManager.default.removeItem(at: movie.url) }
+            a.status = "軽くしています"
+            objectWillChange.send()
+            let r = try await VideoCompressor.compress(movie.url)
+            if let p = r.poster { a.preview = p; a.large = p }
+            a.seconds = r.seconds
+            a.videoFile = r.file
+            a.status = "アップロード中"
+            objectWillChange.send()
+            let server = settings.animServer
+            let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
+                defer { try? FileManager.default.removeItem(at: r.file) }
+                let data = try Data(contentsOf: r.file, options: .mappedIfSafe)
+                return try engine.uploadMedia(data: data, mime: "video/mp4", server: server).url
+            }.value
+            a.url = url
+            a.status = nil
+        } catch {
+            a.error = error.message
+            a.status = nil
         }
         objectWillChange.send()
     }
@@ -154,7 +210,9 @@ struct AttachButton: View {
     @State private var picked: [PhotosPickerItem] = []
 
     var body: some View {
-        PhotosPicker(selection: $picked, maxSelectionCount: 4, matching: .images, photoLibrary: .shared()) {
+        // selectionBehavior .ordered: the picker numbers the picks and keeps that order
+        PhotosPicker(selection: $picked, maxSelectionCount: max(1, 4 - tray.items.count), selectionBehavior: .ordered,
+                     matching: .any(of: [.images, .videos]), photoLibrary: .shared()) {
             Image(systemName: "photo").font(.system(size: 18))
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(Color(.tertiarySystemFill)))
@@ -163,7 +221,7 @@ struct AttachButton: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            for it in items { Task { await tray.add(it, engine: model.engine, settings: settings) } }
+            tray.add(items, engine: model.engine, settings: settings)
         }
     }
 }
@@ -202,10 +260,23 @@ private struct AttachmentThumb: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay {
                     if a.uploading {
-                        RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.45)).overlay(ProgressView().tint(.white))
+                        RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.45)).overlay {
+                            VStack(spacing: 4) {
+                                ProgressView().tint(.white)
+                                if let s = a.status { Text(s).font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
+                            }
+                        }
                     } else if a.error != nil {
                         RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.55))
                             .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow))
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if a.isVideo, !a.uploading {
+                        Label(a.seconds > 0 ? Self.time(a.seconds) : "", systemImage: "play.fill")
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Capsule().fill(.black.opacity(0.6))).padding(4)
                     }
                 }
                 .onTapGesture(perform: onTap)
@@ -216,6 +287,8 @@ private struct AttachmentThumb: View {
             .offset(x: 6, y: -6)
         }
     }
+
+    static func time(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
 }
 
 /// Full screen view of an attachment before posting (pinch / double-tap to zoom).
@@ -229,11 +302,16 @@ private struct AttachmentViewer: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            Image(uiImage: a.large ?? full ?? a.preview).resizable().scaledToFit()
-                .scaleEffect(scale)
-                .gesture(MagnificationGesture().onChanged { scale = max(1, base * $0) }.onEnded { _ in base = scale })
-                .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5; base = scale } }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if a.isVideo, let u = a.url, let url = URL(string: u) {
+                // uploaded: play it from the server (what others will see)
+                VideoPlayer(player: AVPlayer(url: url)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Image(uiImage: a.large ?? full ?? a.preview).resizable().scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(MagnificationGesture().onChanged { scale = max(1, base * $0) }.onEnded { _ in base = scale })
+                    .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5; base = scale } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.2)))
@@ -246,7 +324,7 @@ private struct AttachmentViewer: View {
             }
         }
         .task {
-            if a.large == nil, let u = a.url { full = await ImageLoader.shared.image(u, px: 2048) }
+            if !a.isVideo, a.large == nil, let u = a.url { full = await ImageLoader.shared.image(u, px: 2048) }
         }
     }
 }

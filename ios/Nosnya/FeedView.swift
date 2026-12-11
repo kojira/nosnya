@@ -532,7 +532,7 @@ extension FeedRow {
         r.content = o.segments.map { s -> String in
             switch s {
             case .text(let t): return t
-            case .link(let u), .image(let u): return u
+            case .link(let u), .image(let u), .video(let u): return u
             default: return ""
             }
         }.joined()
@@ -670,7 +670,7 @@ struct FeedRowView: View {
         segs.map { s -> String in
             switch s {
             case .text(let t): return t
-            case .link(let u), .image(let u): return u
+            case .link(let u), .image(let u), .video(let u): return u
             default: return ""
             }
         }.joined()

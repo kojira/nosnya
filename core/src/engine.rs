@@ -2310,7 +2310,7 @@ impl Engine {
             return;
         }
         // the app shows a card only when the post has no image
-        if segs.iter().any(|s| matches!(s, crate::content::Segment::Image { .. })) {
+        if segs.iter().any(|s| matches!(s, crate::content::Segment::Image { .. } | crate::content::Segment::Video { .. })) {
             return;
         }
         if let Some(url) = segs.iter().find_map(|s| if let crate::content::Segment::Link { url } = s { Some(url) } else { None }) {
@@ -3052,7 +3052,11 @@ impl Engine {
         media
             .values()
             .filter(|b| content.contains(&b.url))
-            .filter_map(|b| Tag::parse(["imeta", format!("url {}", b.url).as_str(), format!("m {}", b.mime).as_str(), format!("x {}", b.sha256).as_str(), format!("size {}", b.size).as_str()]).ok())
+            .filter_map(|b| {
+                // some servers report "video/mp4; codecs=..." : NIP-92 wants the bare type
+                let m = b.mime.split(';').next().unwrap_or(&b.mime).trim();
+                Tag::parse(["imeta", format!("url {}", b.url).as_str(), format!("m {m}").as_str(), format!("x {}", b.sha256).as_str(), format!("size {}", b.size).as_str()]).ok()
+            })
             .collect()
     }
 

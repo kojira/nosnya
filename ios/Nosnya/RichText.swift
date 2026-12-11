@@ -23,6 +23,7 @@ struct RichContent: View {
 
     var body: some View {
         let images = segments.compactMap { if case let .image(url) = $0 { return url } else { return nil } }
+        let videos = segments.compactMap { if case let .video(url) = $0 { return url } else { return nil } }
         let links = segments.compactMap { if case let .link(url) = $0 { return url } else { return nil } }
         VStack(alignment: .leading, spacing: 6) {
             if hasText {
@@ -31,8 +32,11 @@ struct RichContent: View {
             ForEach(Array(images.prefix(4).enumerated()), id: \.offset) { i, url in
                 InlineImage(url: url, all: Array(images), index: i)
             }
+            ForEach(Array(videos.prefix(2).enumerated()), id: \.offset) { _, url in
+                InlineVideo(url: url)
+            }
             // one card for the first link, like most clients
-            if settings.linkPreviews, images.isEmpty, let first = links.first {
+            if settings.linkPreviews, images.isEmpty, videos.isEmpty, let first = links.first {
                 // the id resets the card's state when a reused row shows another post
                 LinkCard(url: first).id(first)
             }
@@ -65,7 +69,7 @@ struct RichContent: View {
     private var hasText: Bool {
         segments.contains {
             switch $0 {
-            case .image: return false
+            case .image, .video: return false
             case .quote, .addr: return depth > 0
             case let .text(t): return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             default: return true
@@ -190,7 +194,7 @@ struct InlineText: View {
                     guard isEmojiChar(ch) else { return false }
                     any = true
                 }
-            case .image: continue
+            case .image, .video: continue
             default: return false
             }
         }
@@ -242,7 +246,7 @@ struct InlineText: View {
                 var a = AttributedString(shortURL(url))
                 a.link = URL(string: url)
                 t = t + Text(a).foregroundColor(linkColor)
-            case .image:
+            case .image, .video:
                 break
             case let .emoji(code, url):
                 if let img = emoji[url] {
@@ -267,7 +271,7 @@ struct InlineText: View {
 
     private func isOnlyImagesAfter(_ i: Int, in segments: [Segment]) -> Bool {
         let rest = segments.dropFirst(i + 1)
-        return !rest.isEmpty && rest.allSatisfy { if case .image = $0 { return true } else { return false } }
+        return !rest.isEmpty && rest.allSatisfy { switch $0 { case .image, .video: return true; default: return false } }
     }
 
     private func shortURL(_ url: String) -> String {

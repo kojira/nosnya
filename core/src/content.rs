@@ -10,6 +10,8 @@ pub enum Segment {
     Text { text: String },
     Link { url: String },
     Image { url: String },
+    /// a video file (mp4 / mov / m4v / webm): played inline
+    Video { url: String },
     Emoji { shortcode: String, url: String },
     /// npub / nprofile → pubkey hex; label filled in by the engine
     Mention { pubkey: String, label: String },
@@ -21,6 +23,13 @@ pub enum Segment {
 }
 
 const IMAGE_EXT: [&str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".heic"];
+
+const VIDEO_EXT: [&str; 4] = [".mp4", ".mov", ".m4v", ".webm"];
+
+fn is_video(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    VIDEO_EXT.iter().any(|e| path.ends_with(e))
+}
 
 fn is_image(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
@@ -133,7 +142,13 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
                 None => push_text(&mut out, token),
             }
         } else if token.len() > prefix.len() {
-            out.push(if is_image(token) { Segment::Image { url: token.to_string() } } else { Segment::Link { url: token.to_string() } });
+            out.push(if is_image(token) {
+                Segment::Image { url: token.to_string() }
+            } else if is_video(token) {
+                Segment::Video { url: token.to_string() }
+            } else {
+                Segment::Link { url: token.to_string() }
+            });
         } else {
             push_text(&mut out, token);
         }
@@ -144,6 +159,15 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn videos() {
+        let s = parse("見て https://v.example/a.MP4?x=1 と https://v.example/b.webm", &[]);
+        assert_eq!(s[1], Segment::Video { url: "https://v.example/a.MP4?x=1".into() });
+        assert_eq!(s[3], Segment::Video { url: "https://v.example/b.webm".into() });
+        assert!(matches!(parse("https://v.example/mp4", &[])[0], Segment::Link { .. }));
+    }
+
     use super::*;
 
     fn t(v: &[&str]) -> Vec<String> {
