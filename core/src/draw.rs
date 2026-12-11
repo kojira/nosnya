@@ -615,7 +615,7 @@ fn z85_encode(data: &[u8]) -> String {
 
 fn z85_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
-    if b.is_empty() || b.len() % 5 != 0 {
+    if b.is_empty() || !b.len().is_multiple_of(5) {
         return None;
     }
     let mut map = [255u8; 128];

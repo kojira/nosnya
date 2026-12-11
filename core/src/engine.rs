@@ -67,7 +67,15 @@ macro_rules! from_err {
         }
     )*};
 }
-from_err!(std::io::Error, crate::store::StoreError, nostr::error::Error, std::convert::Infallible);
+from_err!(std::io::Error, crate::store::StoreError, nostr::error::Error);
+
+/// Some conversions (e.g. to_bech32 of a valid key) cannot fail: `Infallible`
+/// has no values, so there is nothing to convert.
+impl From<std::convert::Infallible> for NosnyaError {
+    fn from(e: std::convert::Infallible) -> Self {
+        match e {}
+    }
+}
 
 /// Swift implements this to hear about changes (batched, at most every 100 ms).
 #[uniffi::export(with_foreign)]
@@ -896,7 +904,7 @@ impl Engine {
                 self.channel_row(e)
             })
             .collect();
-        rows.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        rows.sort_by_key(|x| std::cmp::Reverse(x.last_at));
         rows
     }
 
@@ -998,7 +1006,7 @@ impl Engine {
                 self.channel_row(e)
             })
             .collect();
-        rows.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        rows.sort_by_key(|x| std::cmp::Reverse(x.last_at));
         rows
     }
 
@@ -1399,7 +1407,7 @@ impl Engine {
                 Some(YoRow { id: n.id, pubkey: other.clone(), name: self.name_of(&other), picture: self.picture_of(&other), created_at: n.created_at })
             })
             .collect();
-        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        rows.sort_by_key(|x| std::cmp::Reverse(x.created_at));
         rows.truncate(limit as usize);
         self.fetch_profiles(rows.iter().map(|r| r.pubkey.as_str()));
         rows
@@ -1582,7 +1590,7 @@ impl Engine {
                 None => v.push(ReactionCount { content: key, url, count: 1, mine }),
             }
         }
-        v.sort_by(|a, b| b.count.cmp(&a.count));
+        v.sort_by_key(|x| std::cmp::Reverse(x.count));
         v
     }
 
@@ -1645,7 +1653,7 @@ impl Engine {
             }
         }
         let mut rows = if ids.is_empty() { vec![] } else { self.store.feed(&serde_json::json!({"ids": ids}), ids.len() as u32, None).unwrap_or_default() };
-        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        rows.sort_by_key(|x| std::cmp::Reverse(x.created_at));
         NoteSearch { items: self.feed_rows(rows), done: s.done, exhausted: s.exhausted }
     }
 
@@ -3185,7 +3193,7 @@ impl Engine {
                     Some(format!("{}: {}", self.name_of(&n.pubkey), n.content.lines().next().unwrap_or("").chars().take(80).collect::<String>()))
                 });
                 let mut reactions = by_target.remove(&m.id).unwrap_or_default();
-                reactions.sort_by(|a, b| b.count.cmp(&a.count));
+                reactions.sort_by_key(|x| std::cmp::Reverse(x.count));
                 Message42 {
                     zappable,
                     author: self.name_of(&m.pubkey),

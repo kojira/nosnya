@@ -30,7 +30,8 @@ pub fn core_version() -> String {
 pub fn note_bech32(id: String) -> Result<String, engine::NosnyaError> {
     use nostr::prelude::*;
     let e = EventId::from_hex(&id).map_err(|e| engine::NosnyaError::Msg(e.to_string()))?;
-    e.to_bech32().map_err(|e| engine::NosnyaError::Msg(e.to_string()))
+    // encoding a valid id cannot fail (Infallible)
+    Ok(e.to_bech32()?)
 }
 
 /// Encode RGBA pixels to WebP, embedding the ICC colour profile (if any).

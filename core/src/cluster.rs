@@ -231,15 +231,15 @@ pub fn reselect(ranked: &[(String, u8)], current: &[String], n: usize) -> Vec<St
     }
     kept.truncate(n);
     // swap the most loaded kept relay while a waiting one is clearly better
-    loop {
-        let Some((wi, w)) = waiting.iter().enumerate().min_by_key(|(_, (_, l))| *l).map(|(i, x)| (i, x.clone())) else { break };
-        let Some((ki, k)) = kept.iter().enumerate().max_by_key(|(_, (_, l))| *l).map(|(i, x)| (i, x.clone())) else { break };
-        if k.1 >= w.1.saturating_add(SWAP_LOAD_GAP) {
-            kept[ki] = w;
-            waiting[wi] = k;
-        } else {
+    while let (Some((wi, w)), Some((ki, k))) = (
+        waiting.iter().enumerate().min_by_key(|(_, (_, l))| *l).map(|(i, x)| (i, x.clone())),
+        kept.iter().enumerate().max_by_key(|(_, (_, l))| *l).map(|(i, x)| (i, x.clone())),
+    ) {
+        if k.1 < w.1.saturating_add(SWAP_LOAD_GAP) {
             break;
         }
+        kept[ki] = w;
+        waiting[wi] = k;
     }
     kept.sort_by_key(|(_, l)| *l);
     kept.into_iter().map(|(u, _)| u).collect()
