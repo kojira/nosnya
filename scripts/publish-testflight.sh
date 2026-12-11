@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/xcode-env.sh
-xcodebuild -version | head -1
+xcodebuild -version 2>/dev/null | sed -n 1p || true
 scripts/build-xcframework.sh release
 cd ios
 BUILD=$(git rev-list --count HEAD)
