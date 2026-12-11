@@ -10,12 +10,8 @@ import UIKit
 actor ImageLoader {
     static let shared = ImageLoader()
 
-    private let memory: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.totalCostLimit = 16 * 1024 * 1024
-        c.countLimit = 400
-        return c
-    }()
+    /// NSCache is thread-safe, so views can read it synchronously (first frame)
+    nonisolated private let memory = ImageMemory()
 
     private init() {
         // drop decoded bitmaps when iOS is short on memory or we go to the background
@@ -268,6 +264,20 @@ struct RemoteImage<Placeholder: View>: View {
 }
 
 /// Minimal async semaphore.
+/// The decoded-image memory cache. NSCache does its own locking (Apple
+/// documents it as thread-safe), so this wrapper can be shared across threads.
+final class ImageMemory: @unchecked Sendable {
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 16 * 1024 * 1024
+        c.countLimit = 400
+        return c
+    }()
+    func object(forKey k: NSString) -> UIImage? { cache.object(forKey: k) }
+    func setObject(_ v: UIImage, forKey k: NSString, cost: Int) { cache.setObject(v, forKey: k, cost: cost) }
+    func removeAllObjects() { cache.removeAllObjects() }
+}
+
 /// Resumes a continuation once (from the result or from cancellation).
 final class WaitBox: @unchecked Sendable {
     private let lock = NSLock()

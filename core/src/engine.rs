@@ -416,7 +416,7 @@ pub struct Engine {
     search_seq: std::sync::atomic::AtomicU64,
     /// bumped when labels (kind 1985) or our kind 10005 change
     cat_gen: Arc<std::sync::atomic::AtomicU64>,
-    labels_cache: Mutex<Option<(u64, std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>)>>,
+    labels_cache: Mutex<Option<(u64, LabelsByChannel)>>,
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
     /// a weak handle to ourselves, for tasks started from `&self` methods
@@ -426,7 +426,7 @@ pub struct Engine {
     local_mutes_path: String,
     /// the mute list we last published (created_at, tags, content): edits made
     /// in a row must build on it even before the store has ingested it
-    mute_sent: Mutex<Option<(u64, Vec<Vec<String>>, String)>>,
+    mute_sent: Mutex<Option<SentList>>,
 }
 
 /// Mutes kept only on this device (not sent to relays).
@@ -1711,8 +1711,6 @@ impl Engine {
         self.react_with(note_id, author, content, None)
     }
 
-    /// React with an emoji. For a custom emoji pass `content` = ":shortcode:"
-    /// and its image URL (NIP-30 `emoji` tag).
     // ---- mute (NIP-51 kind 10000) and report (NIP-56) ----
 
     /// Mute or unmute a person: edits our newest kind 10000 (public tags; any
@@ -2212,7 +2210,7 @@ impl Engine {
             asked.insert(id.clone());
         }
         let f = serde_json::json!({"ids": [id]}).to_string();
-        self.pool.request_once("quote", &[f.clone()]);
+        self.pool.request_once("quote", std::slice::from_ref(&f));
         // relays from the nevent that we are not connected to: one-shot fetch
         let ours = self.pool.urls();
         let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
@@ -2262,7 +2260,7 @@ impl Engine {
             }
         }
         let fs = f.to_string();
-        self.pool.request_once("addr", &[fs.clone()]);
+        self.pool.request_once("addr", std::slice::from_ref(&fs));
         let ours = self.pool.urls();
         let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
         // the author's own write relays are the best bet for their events
@@ -2867,7 +2865,7 @@ impl Engine {
                 for _ in 0..30 {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     if pool.statuses().iter().any(|s| s.state == ConnState::Connected) {
-                        let (_, _, eose) = pool.query_eose(&[f.clone()], Duration::from_secs(8)).await;
+                        let (_, _, eose) = pool.query_eose(std::slice::from_ref(&f), Duration::from_secs(8)).await;
                         if eose > 0 {
                             checked.store(true, std::sync::atomic::Ordering::Release);
                             if let Some(e) = weak.upgrade() {
@@ -3480,6 +3478,11 @@ mod link_tests {
 // ---- drawings (spec: docs/spec/drawing.html) ----
 
 pub const KIND_DRAWING: u16 = 31892;
+
+/// curator / user labels per channel, shared with readers
+type LabelsByChannel = std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>;
+/// a list event we published: (created_at, tags, content)
+type SentList = (u64, Vec<Vec<String>>, String);
 pub const KIND_DRAW_COLLAB: u16 = 31893;
 
 /// One drawing for the gallery.

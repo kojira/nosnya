@@ -152,7 +152,8 @@ impl RelayPool {
                 backoff_until: None,
                 last_error: None,
             }));
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), self.store.clone(), self.subs.clone(), self.on_change.clone(), self.pending.clone(), self.outbox.clone(), self.accepted.clone()));
+            let shared = Shared { store: self.store.clone(), subs: self.subs.clone(), on_change: self.on_change.clone(), pending: self.pending.clone(), outbox: self.outbox.clone(), accepted: self.accepted.clone() };
+            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared));
             relays.insert(url.clone(), Handle { tx, status });
         }
         drop(relays);
@@ -381,7 +382,9 @@ const BATCH_DELAY: Duration = Duration::from_millis(300);
 pub fn merge_filters(filters: &[String]) -> Vec<String> {
     use serde_json::{Map, Value};
     // key: the filter without its list field (as JSON) + the list field name
-    let mut groups: Vec<(String, String, Map<String, Value>, Vec<Value>)> = vec![];
+    // (filter without the list as JSON, list field name, that filter, joined list)
+    type Group = (String, String, Map<String, Value>, Vec<Value>);
+    let mut groups: Vec<Group> = vec![];
     let mut others: Vec<String> = vec![];
     for f in filters {
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(f) else { continue };
@@ -494,17 +497,18 @@ fn json_str(s: &str) -> String {
     serde_json::Value::String(s.to_string()).to_string()
 }
 
-async fn run_relay(
-    url: String,
-    mut rx: mpsc::UnboundedReceiver<Cmd>,
-    status: Arc<Mutex<RelayStatus>>,
+/// What every relay connection shares with the pool.
+struct Shared {
     store: Arc<Store>,
     subs: Arc<Mutex<BTreeMap<String, String>>>,
     on_change: Arc<dyn Fn() + Send + Sync>,
     pending: Pending,
     outbox: Outbox,
     accepted: Accepted,
-) {
+}
+
+async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Arc<Mutex<RelayStatus>>, shared: Shared) {
+    let Shared { store, subs, on_change, pending, outbox, accepted } = shared;
     let mut backoff = Duration::from_secs(1);
     let mut failures: u32 = 0;
     let set = |f: &dyn Fn(&mut RelayStatus)| {
@@ -540,7 +544,8 @@ async fn run_relay(
                         break;
                     }
                 }
-                while ok {
+                // the loop ends with `break` (connection lost) or `return` (stop)
+                if ok { loop {
                     tokio::select! {
                         cmd = rx.recv() => match cmd {
                             Some(Cmd::Send(m)) => {
@@ -563,7 +568,7 @@ async fn run_relay(
                             }
                         },
                     }
-                }
+                } }
                 // a connection that lasted a while: start over with a short wait.
                 // one that dropped right away (auth required, rejects our REQ, ...)
                 // counts as a failure, so it is not redialed every second.

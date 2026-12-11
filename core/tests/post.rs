@@ -661,7 +661,8 @@ fn wss_uses_platform_trust() {
     let _srv = Relay(Command::new("openssl").args(["s_server", "-quiet", "-accept", &port.to_string(), "-cert", "srv.pem", "-key", "srv.key"]).current_dir(&d).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_millis(800));
     let r = rt.block_on(nosnya_core::tls::connect_ws(&format!("wss://127.0.0.1:{port}/")));
-    let msg = format!("{:?}", r.err().expect("must not connect"));
+    let Err(e) = r else { panic!("must not connect") };
+    let msg = format!("{e:?}");
     println!("untrusted: {msg}");
     assert!(msg.to_lowercase().contains("certificate") || msg.contains("UnknownIssuer") || msg.contains("InvalidCertificate"), "{msg}");
     // a public relay still connects

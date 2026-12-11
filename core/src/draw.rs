@@ -11,22 +11,22 @@
 //! ```text
 //! "ND" u8 version(=1)
 //! section*            each: u8 tag, varint length, payload — unknown tags are skipped,
-//!                     so later versions can add sections without breaking readers
+//!              so later versions can add sections without breaking readers
 //! ```
 //! Sections (in this order):
 //! - `0x01` canvas: width, height, background (u8 flag + rgb), quantum (q in 1/100 units)
 //! - `0x02` styles: count, then rgb(3) + width*2 + alpha(u8) per style
 //! - `0x03` layers: count, then per layer: flags(u8: 1 visible, 2 pixel), alpha(u8),
-//!          name (len + utf-8, ≤ 64), author (4 bytes, first 8 hex of the pubkey)
+//!   name (len + utf-8, ≤ 64), author (4 bytes, first 8 hex of the pubkey)
 //! - `0x04` stroke table: per vector layer in order: stroke count; then all style
-//!          indices, then all point counts (two columns compress better than pairs)
+//!   indices, then all point counts (two columns compress better than pairs)
 //! - `0x05` stroke X stream, `0x06` stroke Y stream: per stroke, first point as a
-//!          delta from the previous stroke's last point, second as a delta, then
-//!          the error against linear prediction (p + (p − prev)); quantized to q
+//!   delta from the previous stroke's last point, second as a delta, then
+//!   the error against linear prediction (p + (p − prev)); quantized to q
 //! - `0x07` pixel layers: per pixel layer: grid size, palette (count + rgb), then the
-//!          paint log: count, per entry zigzag(cell − previous cell) << 1 | colour
-//!          changed, plus the palette index when it changed. Replaying the log gives
-//!          both the final grid and the paint order (for the animation).
+//!   paint log: count, per entry zigzag(cell − previous cell) << 1 | colour
+//!   changed, plus the palette index when it changed. Replaying the log gives
+//!   both the final grid and the paint order (for the animation).
 //!
 //! Strokes are first snapped to the q grid, then simplified (Ramer–Douglas–
 //! Peucker) on the snapped points with tolerance `eps`, so the error budget is
@@ -823,7 +823,7 @@ pub fn parse_svg(svg: &str) -> Option<Drawing> {
     let vb = numbers(&attr(&svg[head..head_end], "viewBox")?);
     let mut d = Drawing { width: *vb.get(2)? as u32, height: *vb.get(3)? as u32, background: String::new(), layers: vec![] };
     if let Some(r) = svg[head_end..].find("<rect").map(|r| r + head_end) {
-        if svg[head_end..r].find("<g").is_none() {
+        if !svg[head_end..r].contains("<g") {
             let tag = &svg[r..svg[r..].find('>')? + r];
             d.background = attr(tag, "fill").map(expand_color).unwrap_or_default();
         }
@@ -932,7 +932,7 @@ mod tests {
             s = s.wrapping_mul(1103515245).wrapping_add(12345);
             (s >> 16) as f32 / 65536.0
         };
-        let (mut x, mut y, mut a) = (rnd() * 800.0, rnd() * 800.0, rnd() * 6.28);
+        let (mut x, mut y, mut a) = (rnd() * 800.0, rnd() * 800.0, rnd() * std::f32::consts::TAU);
         (0..n)
             .map(|_| {
                 a += (rnd() - 0.5) * 0.3;

@@ -41,8 +41,11 @@ const DISK_TTL_MISS: u64 = 6 * 3600;
 #[derive(Clone)]
 enum Entry {
     Loading,
-    Done(Option<LinkPreview>),
+    // boxed: a preview is much bigger than the Loading marker
+    Done(Option<Box<LinkPreview>>),
 }
+
+type Done = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Disk {
@@ -56,7 +59,7 @@ struct Disk {
 #[derive(Clone, Default)]
 pub struct Ogp {
     cache: Arc<Mutex<HashMap<String, (Entry, u64)>>>,
-    queue: Arc<Mutex<Vec<(String, Arc<dyn Fn() + Send + Sync>)>>>,
+    queue: Arc<Mutex<Vec<(String, Done)>>>,
     running: Arc<std::sync::atomic::AtomicUsize>,
     tick: Arc<std::sync::atomic::AtomicU64>,
     dir: Option<std::path::PathBuf>,
@@ -96,7 +99,7 @@ impl Ogp {
             if let Some((e, used)) = c.get_mut(url) {
                 *used = t;
                 return match e {
-                    Entry::Done(p) => Some(p.clone()),
+                    Entry::Done(p) => Some(p.as_deref().cloned()),
                     Entry::Loading => None,
                 };
             }
@@ -108,7 +111,7 @@ impl Ogp {
         if age > if d.p.is_some() { DISK_TTL } else { DISK_TTL_MISS } {
             return None;
         }
-        self.insert(url, Entry::Done(d.p.clone()));
+        self.insert(url, Entry::Done(d.p.clone().map(Box::new)));
         Some(d.p)
     }
 
@@ -178,7 +181,7 @@ impl Ogp {
                 if let Some(dir) = &me.dir {
                     let _ = std::fs::write(key_file(dir, &url), serde_json::to_vec(&Disk { at: now(), p: r.clone() }).unwrap_or_default());
                 }
-                me.insert(&url, Entry::Done(r));
+                me.insert(&url, Entry::Done(r.map(Box::new)));
                 me.running.fetch_sub(1, Ordering::AcqRel);
                 done();
                 me.pump(&h);
@@ -259,7 +262,7 @@ pub fn parse_x(url: &str, json: &str) -> Option<LinkPreview> {
     let body = unescape(&body).trim().to_string();
     let photo = v.get("photos").and_then(|p| p.get(0)).and_then(|p| p.get("url")).and_then(|x| x.as_str()).map(str::to_string)
         .or_else(|| v.pointer("/video/poster").and_then(|x| x.as_str()).map(str::to_string));
-    let created_at = v.get("created_at").and_then(|x| x.as_str()).and_then(|t| chrono_like(t)).unwrap_or(0);
+    let created_at = v.get("created_at").and_then(|x| x.as_str()).and_then(chrono_like).unwrap_or(0);
     Some(LinkPreview {
         url: url.to_string(),
         title: format!("{name} (@{handle})"),
@@ -426,7 +429,7 @@ mod tests {
         assert_eq!(p.title, "テスト");
         // invalid bytes become U+FFFD (3 bytes each), pushing text past the limit
         let mut bytes = b"<html><head><title>x</title>".to_vec();
-        bytes.extend(std::iter::repeat(0xffu8).take(MAX_BYTES as usize));
+        bytes.extend(std::iter::repeat_n(0xffu8, MAX_BYTES as usize));
         let s = String::from_utf8_lossy(&bytes);
         let _ = parse("https://example.com/", &s);
     }

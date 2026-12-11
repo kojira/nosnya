@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/xcode-env.sh
 xcodebuild -version 2>/dev/null | sed -n 1p || true
+echo "== clippy (no warnings)"
+(cd core && cargo clippy --all-targets --quiet -- -D warnings)
 echo "== cargo test"
 (cd core && cargo test --quiet 2>&1 | tail -3)
 echo "== xcframework (debug)"
@@ -11,7 +13,15 @@ scripts/build-xcframework.sh debug >/dev/null
 echo "== iOS build (simulator)"
 cd ios
 xcodegen generate >/dev/null
+# Swift warnings fail the build too (the AppIntents metadata note is Xcode's own, not ours)
+# (a fresh build folder, so files not changed since the last build are checked too)
+LOG=$(mktemp); DD=$(mktemp -d)
 xcodebuild -project Nosnya.xcodeproj -scheme Nosnya -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' -configuration Debug build -quiet \
-  CODE_SIGNING_ALLOWED=NO
+  -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u; echo "== FAILED: iOS build"; rm -rf "$DD"; exit 1; }
+rm -rf "$DD"
+if grep -E "warning:|error:" "$LOG" | grep -v "appintentsmetadataprocessor" | grep -q .; then
+  grep -E "warning:|error:" "$LOG" | grep -v "appintentsmetadataprocessor" | sort -u
+  echo "== FAILED: Swift warnings or errors"; exit 1
+fi
 echo "== OK"
