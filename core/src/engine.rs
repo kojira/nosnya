@@ -404,6 +404,8 @@ pub struct Engine {
     contacts_checked: Arc<std::sync::atomic::AtomicBool>,
     /// bumped when notes / reactions arrive (feeds show target text from them)
     note_gen: std::sync::atomic::AtomicU64,
+    /// bumped when a deletion (kind 5) arrives or is made: lists must redraw
+    del_gen: std::sync::atomic::AtomicU64,
     ogp: crate::ogp::Ogp,
     /// set when a link preview finishes loading (picked up by the change ticker)
     dirty: Arc<std::sync::atomic::AtomicBool>,
@@ -547,6 +549,7 @@ impl Engine {
             hide_stranger_links: std::sync::atomic::AtomicBool::new(true),
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             note_gen: std::sync::atomic::AtomicU64::new(0),
+            del_gen: std::sync::atomic::AtomicU64::new(0),
             ogp: crate::ogp::Ogp::new(),
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -580,6 +583,7 @@ impl Engine {
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let del_sub = engine.store.subscribe_kinds(&[5])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -632,6 +636,9 @@ impl Engine {
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
                         e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    if e.store.poll_new(del_sub, 1024) > 0 {
+                        e.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
                     if msgs + meta + notes_n > 0 {
                         dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -1135,7 +1142,7 @@ impl Engine {
         let (t, n) = self.store.channel_head(&channel_id, limit as i32);
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
         // deletions (kind 5) and reactions arrive as notes
-        let d = self.note_gen.load(std::sync::atomic::Ordering::Acquire);
+        let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         format!("{t}:{n}:{g}:{d}")
     }
 
@@ -1235,7 +1242,8 @@ impl Engine {
         // notifications show text of the notes they point at: refresh when notes arrive
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
             + if name == "notifications" { self.note_gen.load(std::sync::atomic::Ordering::Acquire) * 1_000_003 } else { 0 };
-        format!("{}:{}:{g}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{}:{}:{g}:{d}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -4121,9 +4129,9 @@ impl Engine {
             .filter_map(|t| Tag::parse(t).ok())
             .collect();
         self.finish_plain(EventBuilder::new(Kind::EventDeletion, ""), tags, &signer)?;
-        // channels redraw from index_gen / feeds from note_gen
-        self.index_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        self.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        // lists redraw now (the kind 5 also arrives through nostrdb a moment later)
+        self.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 }

@@ -357,6 +357,8 @@ struct MessageList: UIViewRepresentable {
         }
         let layout = UICollectionViewCompositionalLayout.list(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        // late cards (link preview, quote) resize their row instead of overlapping
+        cv.selfSizingInvalidation = .enabledIncludingConstraints
         cv.keyboardDismissMode = .interactive
         container.scrollView = cv
         cv.scrollsToTop = false

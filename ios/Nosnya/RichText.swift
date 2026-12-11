@@ -33,7 +33,8 @@ struct RichContent: View {
             }
             // one card for the first link, like most clients
             if settings.linkPreviews, images.isEmpty, let first = links.first {
-                LinkCard(url: first)
+                // the id resets the card's state when a reused row shows another post
+                LinkCard(url: first).id(first)
             }
             ForEach(Array(quotes.prefix(2).enumerated()), id: \.offset) { _, q in
                 QuoteCard(id: q.0, relays: q.1, depth: depth)
@@ -619,7 +620,8 @@ struct LinkCard: View {
     }
 
     private func load() {
-        if let p = model.engine.linkPreview(url: url) { preview = p }
+        // cached previews show on the first pass, so the row is measured with the card
+        if let p = model.engine.linkPreview(url: url), p != preview { preview = p }
     }
 
     @ViewBuilder private func card(_ p: LinkPreview) -> some View {

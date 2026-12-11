@@ -303,6 +303,9 @@ struct FeedList: UIViewRepresentable {
         // the "older history" row sits where older posts are: top, or bottom when newest is first
         if top { cfg.footerMode = .supplementary } else { cfg.headerMode = .supplementary }
         let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
+        // cards that load later (link preview, quote, drawing) change a row's height:
+        // let the cell grow / shrink instead of overlapping the next row
+        cv.selfSizingInvalidation = .enabledIncludingConstraints
         cv.keyboardDismissMode = .interactive
         // newest at the bottom: keep the bottom in view when the keyboard comes up.
         // newest at the top: the top stays put by itself.
