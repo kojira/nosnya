@@ -501,7 +501,10 @@ final class CanvasView: UIView {
     private func setSwipeBack(_ on: Bool) {
         guard let nav = navForSwipe else { return }
         nav.interactivePopGestureRecognizer?.isEnabled = on
+        // iOS 26 adds a full-width swipe-back; older SDKs (CI) do not know the property
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.isEnabled = on }
+        #endif
     }
     private static func findNav(_ vc: UIViewController) -> UINavigationController? {
         if let n = vc as? UINavigationController, n.viewControllers.count > 1 { return n }
