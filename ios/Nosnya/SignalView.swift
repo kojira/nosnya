@@ -121,6 +121,7 @@ struct RelayStatusSheet: View {
                     Section { Label("送信待ち \(unsent) 件（つながったら自動で送ります）", systemImage: "tray.and.arrow.up").font(.footnote) }
                 }
                 Section {
+                    NavigationLink("リレーを編集") { RelayListEditor() }
                     NavigationLink("クラスタの設定") { ClusterView() }
                 }
             }

@@ -3970,3 +3970,107 @@ impl Engine {
         Ok(())
     }
 }
+
+// ---- relay list editing (NIP-65, kind 10002) ----
+
+/// One entry of my relay list.
+#[derive(uniffi::Record, Clone, PartialEq, Debug)]
+pub struct MyRelay {
+    pub url: String,
+    pub read: bool,
+    pub write: bool,
+}
+
+#[uniffi::export]
+impl Engine {
+    /// My NIP-65 relay list as stored (None when I have none yet).
+    pub fn my_relay_list(&self) -> Option<Vec<MyRelay>> {
+        let me = self.my_pubkey()?;
+        Some(self.store.relay_list(&me)?.into_iter().map(|(url, read, write)| MyRelay { url, read, write }).collect())
+    }
+
+    /// Ask relays for my newest relay list (before editing, so nothing is lost).
+    pub fn fetch_my_relay_list(&self) {
+        if let Some(me) = self.my_pubkey() {
+            let f = serde_json::json!({"kinds": [10002], "authors": [me], "limit": 1}).to_string();
+            self.pool.request_once("my-relays", &[f]);
+        }
+    }
+
+    /// Check and normalize a relay URL typed by the user ("relay.example" -> "wss://relay.example/").
+    pub fn normalize_relay(&self, url: String) -> Option<String> {
+        let u = url.trim();
+        if u.is_empty() || u.contains(char::is_whitespace) {
+            return None;
+        }
+        let u = if u.contains("://") { u.to_string() } else { format!("wss://{u}") };
+        cluster::normalize_relay_url(&u)
+    }
+
+    /// Publish a new relay list. Other tags of the old list and its content are
+    /// kept; the event goes to the old and the new relays, so both learn it.
+    pub fn save_my_relay_list(&self, relays: Vec<MyRelay>) -> Result<(), NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let mut seen = std::collections::HashSet::new();
+        let mut list = vec![];
+        for r in relays {
+            let url = self.normalize_relay(r.url.clone()).ok_or_else(|| NosnyaError::Msg(format!("リレーの URL が正しくありません: {}", r.url)))?;
+            if !(r.read || r.write) || !seen.insert(url.clone()) {
+                continue;
+            }
+            list.push((url, r.read, r.write));
+        }
+        if list.is_empty() {
+            return Err(NosnyaError::Msg("リレーを 1 つ以上残してください".into()));
+        }
+        if !list.iter().any(|(_, _, w)| *w) {
+            return Err(NosnyaError::Msg("書き込み（投稿を送る）リレーを 1 つ以上にしてください".into()));
+        }
+        let old = self.store.feed(&serde_json::json!({"kinds": [10002], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last());
+        let old_urls: Vec<String> = self.store.relay_list(&me).unwrap_or_default().into_iter().map(|(u, _, _)| u).collect();
+        let mut tags: Vec<Tag> = list
+            .iter()
+            .filter_map(|(u, r, w)| {
+                let t: Vec<&str> = match (r, w) {
+                    (true, true) => vec!["r", u],
+                    (true, false) => vec!["r", u, "read"],
+                    _ => vec!["r", u, "write"],
+                };
+                Tag::parse(t).ok()
+            })
+            .collect();
+        // keep anything else the old list carried (other clients' tags)
+        if let Some(o) = &old {
+            tags.extend(o.tags.iter().filter(|t| t.first().map(String::as_str) != Some("r")).filter_map(|t| Tag::parse(t.clone()).ok()));
+        }
+        let content = old.map(|o| o.content).unwrap_or_default();
+        let at = self.next_replaceable_at(10002);
+        let b = EventBuilder::new(Kind::RelayList, content).custom_created_at(at).tags(tags);
+        let ev = match &signer {
+            Signer::ReadOnly(_) => return Err(NosnyaError::Msg("閲覧専用のため変更できません".into())),
+            Signer::Local(k) => b.finalize(k)?,
+            Signer::Remote(r) => {
+                let unsigned = b.finalize_unsigned(r.user_pubkey());
+                let r = r.clone();
+                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosnyaError::Msg)?
+            }
+        };
+        let json = ev.as_json();
+        self.store.ingest_own_event(&json)?;
+        self.pool.publish(&json);
+        // also to relays we are not connected to (new ones, and dropped ones so they learn the change)
+        let connected = self.pool.urls();
+        let extra: Vec<String> = list.iter().map(|(u, _, _)| u.clone()).chain(old_urls).filter(|u| !connected.contains(u)).collect();
+        if !extra.is_empty() {
+            let msg = format!("[\"EVENT\",{json}]");
+            self.rt.spawn(async move {
+                for u in extra {
+                    let _ = crate::relay::send_once(&u, &msg).await;
+                }
+            });
+        }
+        Ok(())
+    }
+}
+

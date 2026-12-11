@@ -84,6 +84,7 @@ struct MeView: View {
                     NavigationLink("画像の投稿") { MediaSettingsView() }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }
                     NavigationLink { MuteSettingsView() } label: { Label("ミュート", systemImage: "speaker.slash") }
+                    NavigationLink { RelayListEditor() } label: { Label("リレー", systemImage: "antenna.radiowaves.left.and.right") }
                     NavigationLink("クラスタ") { ClusterView() }
                 }
                 Section {
