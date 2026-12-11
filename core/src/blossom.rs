@@ -35,7 +35,7 @@ pub fn auth_event(pubkey: PublicKey, sha256: &str, size: u64, server: &str) -> U
     if let Some(host) = url::Url::parse(server).ok().and_then(|u| u.host_str().map(str::to_string)) {
         tags.push(Tag::parse(["server", host.as_str()]).unwrap());
     }
-    EventBuilder::new(Kind::Custom(24242), "Upload image from nosnya").tags(tags).finalize_unsigned(pubkey)
+    EventBuilder::new(Kind::Custom(24242), "Upload from nosnya").tags(tags).finalize_unsigned(pubkey)
 }
 
 /// Normalize a server base URL: https, no trailing slash.

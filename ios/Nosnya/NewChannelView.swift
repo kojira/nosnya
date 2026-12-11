@@ -65,7 +65,7 @@ struct NewChannelView: View {
             .onChange(of: picked) { _, item in
                 guard let item else { return }
                 icon.clear()
-                Task { await icon.add(item, engine: model.engine, settings: settings) }
+                icon.add([item], engine: model.engine, settings: settings)
             }
         }
     }

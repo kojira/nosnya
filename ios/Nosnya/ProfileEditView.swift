@@ -114,12 +114,12 @@ struct ProfileEditView: View {
             .onChange(of: iconPick) { _, item in
                 guard let item else { return }
                 iconTray.clear()
-                Task { await iconTray.add(item, engine: model.engine, settings: settings) }
+                iconTray.add([item], engine: model.engine, settings: settings)
             }
             .onChange(of: bannerPick) { _, item in
                 guard let item else { return }
                 bannerTray.clear()
-                Task { await bannerTray.add(item, engine: model.engine, settings: settings) }
+                bannerTray.add([item], engine: model.engine, settings: settings)
             }
         }
     }

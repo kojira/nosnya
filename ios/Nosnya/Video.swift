@@ -1,0 +1,307 @@
+import AVFoundation
+import AVKit
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
+
+// MARK: - Playing videos in the timeline
+
+/// A video link in a post. Shows a still frame with ▶; tap plays it inline
+/// (muted at first, like most apps), and the corner button goes full screen.
+/// MP4 / MOV play with AVPlayer. WebM (which AVFoundation cannot read) plays
+/// in a small web view, the same engine Safari uses.
+struct InlineVideo: View {
+    let url: String
+    @State private var playing = false
+    @State private var poster: UIImage?
+    @State private var full = false
+    @Environment(\.blurImages) private var blurImages
+    @State private var revealed = false
+
+    private var isWebM: Bool { URL(string: url)?.pathExtension.lowercased() == "webm" }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if playing {
+                if isWebM {
+                    WebMPlayer(url: url)
+                } else {
+                    InlinePlayer(url: url)
+                }
+            } else {
+                if let poster { Image(uiImage: poster).resizable().scaledToFit() }
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 46)).foregroundStyle(.white.opacity(0.9))
+                    .shadow(radius: 6)
+                    .accessibilityLabel("動画を再生")
+            }
+        }
+        .frame(maxWidth: 300)
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .blur(radius: blurImages && !revealed ? 24 : 0)
+        .overlay(alignment: .topTrailing) {
+            if playing {
+                Button { full = true } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.bold())
+                        .padding(7).background(Circle().fill(.black.opacity(0.55))).foregroundStyle(.white)
+                }
+                .padding(6)
+                .accessibilityLabel("全画面で見る")
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if blurImages && !revealed { withAnimation { revealed = true }; return }
+            if !playing { playing = true }
+        }
+        .task(id: url) {
+            if !isWebM, poster == nil { poster = await VideoPoster.shared.poster(url) }
+        }
+        .fullScreenCover(isPresented: $full) { FullVideo(url: url, webm: isWebM) }
+    }
+}
+
+/// First frame of a video (from the start of the file only: AVFoundation reads
+/// a few ranges, not the whole video). Kept in memory.
+actor VideoPoster {
+    static let shared = VideoPoster()
+    private let cache = NSCache<NSString, UIImage>()
+
+    func poster(_ url: String) async -> UIImage? {
+        if let c = cache.object(forKey: url as NSString) { return c }
+        guard let u = URL(string: url) else { return nil }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: u))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 600, height: 600)
+        guard let cg = try? await gen.image(at: .zero).image else { return nil }
+        let img = UIImage(cgImage: cg)
+        cache.setObject(img, forKey: url as NSString)
+        return img
+    }
+}
+
+/// AVPlayer in the row: muted, with the standard controls.
+struct InlinePlayer: UIViewControllerRepresentable {
+    let url: String
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        if let u = URL(string: url) {
+            let p = AVPlayer(url: u)
+            p.isMuted = true
+            vc.player = p
+            p.play()
+        }
+        vc.videoGravity = .resizeAspect
+        vc.entersFullScreenWhenPlaybackBegins = false
+        return vc
+    }
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
+    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: ()) {
+        // stop downloading / playing when the row goes away
+        vc.player?.pause()
+        vc.player?.replaceCurrentItem(with: nil)
+    }
+}
+
+/// WebM through WebKit (a bare <video> page, nothing else loaded).
+struct WebMPlayer: UIViewRepresentable {
+    let url: String
+    var autoplayMuted = true
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.websiteDataStore = .nonPersistent()
+        let v = WKWebView(frame: .zero, configuration: cfg)
+        v.isOpaque = false
+        v.backgroundColor = .black
+        v.scrollView.isScrollEnabled = false
+        let src = url.replacingOccurrences(of: "\"", with: "%22").replacingOccurrences(of: "<", with: "%3C")
+        let muted = autoplayMuted ? "muted" : ""
+        let html = """
+        <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;background:#000;height:100%}video{width:100%;height:100%;object-fit:contain}</style>
+        <video src="\(src)" controls playsinline autoplay \(muted)></video>
+        """
+        v.loadHTMLString(html, baseURL: nil)
+        return v
+    }
+    func updateUIView(_ v: WKWebView, context: Context) {}
+    static func dismantleUIView(_ v: WKWebView, coordinator: ()) {
+        v.loadHTMLString("", baseURL: nil)
+    }
+}
+
+/// Full screen, with sound.
+struct FullVideo: View {
+    let url: String
+    let webm: Bool
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            if webm {
+                WebMPlayer(url: url, autoplayMuted: false).ignoresSafeArea(edges: .bottom)
+            } else if let u = URL(string: url) {
+                VideoPlayer(player: AVPlayer(url: u)).ignoresSafeArea(edges: .bottom)
+            }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.headline).padding(12)
+                    .background(Circle().fill(.black.opacity(0.5))).foregroundStyle(.white)
+            }
+            .padding(.leading, 12).padding(.top, 8)
+            .accessibilityLabel("閉じる")
+        }
+    }
+}
+
+// MARK: - Making videos light before upload
+
+/// Re-encodes a picked video to H.264 MP4 at most 720p (hardware encoder),
+/// with the moov atom at the front so players can start before the end.
+enum VideoCompressor {
+    /// keeps the size under this when possible (servers and relays dislike big files)
+    static let maxBytes = 50 * 1024 * 1024
+    static let maxSeconds: Double = 10 * 60
+
+    struct Result {
+        let file: URL
+        let poster: UIImage?
+        let seconds: Double
+        let width: Int
+        let height: Int
+    }
+
+    static func compress(_ source: URL) async throws -> Result {
+        let asset = AVURLAsset(url: source)
+        let seconds = try await asset.load(.duration).seconds
+        guard seconds.isFinite, seconds > 0 else { throw err("動画を読めませんでした") }
+        guard seconds <= maxSeconds else { throw err("動画は 10 分までです") }
+        guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else { throw err("動画が入っていません") }
+        let aTrack = try await asset.loadTracks(withMediaType: .audio).first
+        let (natural, transform, fps) = try await vTrack.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        // long side 720 (540 for long videos), even numbers for the encoder
+        let longSide: CGFloat = seconds > 180 ? 540 : 720
+        let k = min(1, longSide / max(natural.width, natural.height))
+        let w = Int((natural.width * k / 2).rounded()) * 2, h = Int((natural.height * k / 2).rounded()) * 2
+        // bitrate: ~2.5 Mbps at 720p (1.5 at 540p), lowered so long videos stay under the size limit
+        let fitBits = Double(maxBytes) * 8 * 0.9 / seconds - 128_000
+        let videoBits = Int(min(seconds > 180 ? 1_500_000 : 2_500_000, max(400_000, fitBits)))
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+
+        let reader = try AVAssetReader(asset: asset)
+        let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        vOut.alwaysCopiesSampleData = false
+        reader.add(vOut)
+        var aOut: AVAssetReaderTrackOutput?
+        if let aTrack {
+            let o = AVAssetReaderTrackOutput(track: aTrack, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+            o.alwaysCopiesSampleData = false
+            reader.add(o)
+            aOut = o
+        }
+        let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true   // moov first: plays while downloading
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: w, AVVideoHeightKey: h,
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: videoBits,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: fps > 0 ? Int(fps.rounded()) : 30,
+                AVVideoMaxKeyFrameIntervalDurationKey: 2,
+            ],
+        ])
+        vIn.transform = transform            // keep portrait videos upright
+        vIn.expectsMediaDataInRealTime = false
+        writer.add(vIn)
+        var aIn: AVAssetWriterInput?
+        if aOut != nil {
+            let i = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 44_100, AVEncoderBitRateKey: 128_000,
+            ])
+            i.expectsMediaDataInRealTime = false
+            writer.add(i)
+            aIn = i
+        }
+        guard reader.startReading() else { throw err("動画を読めませんでした") }
+        guard writer.startWriting() else { throw err("動画を書き出せませんでした") }
+        writer.startSession(atSourceTime: .zero)
+        // feed both tracks; each input pulls when it is ready
+        await withTaskGroup(of: Void.self) { g in
+            g.addTask { await pump(vOut, into: vIn) }
+            if let aOut, let aIn { g.addTask { await pump(aOut, into: aIn) } }
+        }
+        if reader.status == .failed {
+            writer.cancelWriting()
+            throw err("変換に失敗しました：\(reader.error?.localizedDescription ?? "")")
+        }
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: out)
+            throw err("変換に失敗しました：\(writer.error?.localizedDescription ?? "")")
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0
+        if size > maxBytes {
+            try? FileManager.default.removeItem(at: out)
+            throw err("変換しても \(size / 1024 / 1024) MB あり、大きすぎます（50 MB まで）。短く切ってから選んでください")
+        }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: out))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 480, height: 480)
+        let poster = (try? await gen.image(at: .zero).image).map(UIImage.init(cgImage:))
+        let shown = CGRect(x: 0, y: 0, width: w, height: h).applying(transform)
+        return Result(file: out, poster: poster, seconds: seconds, width: Int(abs(shown.width)), height: Int(abs(shown.height)))
+    }
+
+    /// Copy samples from a reader output to a writer input until the end.
+    private static func pump(_ from: AVAssetReaderTrackOutput, into to: AVAssetWriterInput) async {
+        let q = DispatchQueue(label: "nosnya.video.pump")
+        let box = SendableBox(from: from, to: to)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            box.to.requestMediaDataWhenReady(on: q) {
+                while box.to.isReadyForMoreMediaData {
+                    guard let s = box.from.copyNextSampleBuffer() else {
+                        box.to.markAsFinished()
+                        if box.finish() { c.resume() }
+                        return
+                    }
+                    if !box.to.append(s) {
+                        box.to.markAsFinished()
+                        if box.finish() { c.resume() }
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private static func err(_ m: String) -> NSError { NSError(domain: "nosnya", code: 4, userInfo: [NSLocalizedDescriptionKey: m]) }
+}
+
+/// Reader output and writer input used together on one serial queue.
+private final class SendableBox: @unchecked Sendable {
+    let from: AVAssetReaderTrackOutput
+    let to: AVAssetWriterInput
+    private var done = false
+    private let lock = NSLock()
+    init(from: AVAssetReaderTrackOutput, to: AVAssetWriterInput) { self.from = from; self.to = to }
+    /// true the first time only
+    func finish() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}
+
+/// A picked video file, copied out of the photo library (Transferable).
+struct PickedMovie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { m in SentTransferredFile(m.url) } importing: { received in
+            let dst = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + (received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension))
+            try FileManager.default.copyItem(at: received.file, to: dst)
+            return PickedMovie(url: dst)
+        }
+    }
+}

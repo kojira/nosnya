@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.16.2"
+    MARKETING_VERSION: "0.17.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Nosnya:
@@ -31,7 +31,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryUsageDescription: 投稿する画像を選ぶために使います
+        NSPhotoLibraryUsageDescription: 投稿する画像や動画を選ぶために使います
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         LSApplicationQueriesSchemes: [lightning, strike, squarecash, muun, bluewallet, walletofsatoshi, zebedee, zeusln, phoenix, breez, bitcoinbeach, alby, coinos]
