@@ -4136,6 +4136,29 @@ impl Engine {
     }
 }
 
+#[uniffi::export]
+impl Engine {
+    /// Of `ids` (rows on screen), those whose authors deleted them (NIP-09);
+    /// lists drop these at once instead of waiting for a full reload.
+    pub fn deleted_among(&self, ids: Vec<String>) -> Vec<String> {
+        let mut out = vec![];
+        for chunk in ids.chunks(300) {
+            let dels = self.store.feed(&serde_json::json!({"kinds": [5], "#e": chunk}), 2000, None).unwrap_or_default();
+            if dels.is_empty() {
+                continue;
+            }
+            let notes = self.store.feed(&serde_json::json!({"ids": chunk}), chunk.len() as u32, None).unwrap_or_default();
+            for n in notes {
+                // only the author's own deletion counts
+                if dels.iter().any(|d| d.pubkey == n.pubkey && d.tags.iter().any(|t| t.first().map(String::as_str) == Some("e") && t.get(1) == Some(&n.id))) {
+                    out.push(n.id);
+                }
+            }
+        }
+        out
+    }
+}
+
 impl Engine {
     /// Deletions (kind 5) that point into this channel's recent messages.
     fn fetch_deletions_for(&self, channel_id: &str) {
