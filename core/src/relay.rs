@@ -774,3 +774,23 @@ mod merge_d_tests {
         assert_eq!(m.len(), 2);
     }
 }
+
+/// Send one message to a relay we are not otherwise connected to, wait for its
+/// OK (or 8 s), then close. Used to tell relays dropped from / added to our
+/// relay list about the new list.
+pub async fn send_once(url: &str, msg: &str) -> Result<(), String> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(6), crate::tls::connect_ws(url)).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
+    ws.send(Message::text(msg.to_string())).await.map_err(|e| e.to_string())?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if let Message::Text(t) = m {
+            if t.starts_with("[\"OK\"") {
+                break;
+            }
+        }
+    }
+    let _ = ws.close(None).await;
+    Ok(())
+}

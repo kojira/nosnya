@@ -1416,3 +1416,59 @@ fn seed_drawing_family() {
     std::thread::sleep(Duration::from_secs(1));
     println!("ROOT {root}\nB {addr_b}");
 }
+
+#[test]
+#[ignore]
+fn relay_list_edit_read_write() {
+    use nosnya_core::engine::MyRelay;
+    let pa = 12650 + (std::process::id() % 20) as u16;
+    let pb = pa + 30;
+    let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let _rb = Relay(Command::new(nak()).args(["serve", "--port", &pb.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let (ua, ub) = (format!("ws://localhost:{pa}/"), format!("ws://localhost:{pb}/"));
+    let me = Keys::generate();
+    // an existing list from another client, with an extra tag that must survive
+    let old = EventBuilder::new(Kind::RelayList, "")
+        .tag(Tag::parse(["r", ua.as_str()]).unwrap())
+        .tag(Tag::parse(["x-client", "keep"]).unwrap())
+        .finalize(&me)
+        .unwrap();
+    let mut c = Command::new(nak()).args(["event", &ua]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(old.as_json().as_bytes()).unwrap();
+    }
+    c.wait().unwrap();
+    let dir = std::env::temp_dir().join(format!("nosnya-relays-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![ua.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    for _ in 0..40 {
+        e.fetch_my_relay_list();
+        if e.my_relay_list().is_some() { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(e.my_relay_list().unwrap(), vec![MyRelay { url: ua.clone(), read: true, write: true }]);
+    // bad input
+    assert!(e.save_my_relay_list(vec![]).is_err());
+    assert!(e.save_my_relay_list(vec![MyRelay { url: ua.clone(), read: true, write: false }]).is_err(), "needs a write relay");
+    assert!(e.save_my_relay_list(vec![MyRelay { url: "not a url".into(), read: true, write: true }]).is_err());
+    assert_eq!(e.normalize_relay("localhost:9".into()).as_deref(), Some("wss://localhost:9/"));
+    // A read-only, B write-only
+    std::thread::sleep(Duration::from_millis(1100));
+    e.save_my_relay_list(vec![MyRelay { url: ua.clone(), read: true, write: false }, MyRelay { url: ub.clone(), read: false, write: true }]).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(e.my_relay_list().unwrap(), vec![MyRelay { url: ua.clone(), read: true, write: false }, MyRelay { url: ub.clone(), read: false, write: true }]);
+    // both relays have the new list (B was not connected before)
+    std::thread::sleep(Duration::from_secs(2));
+    for u in [&ua, &ub] {
+        let q = Command::new(nak()).args(["req", "-k", "10002", "-a", &me.public_key().to_hex(), u]).output().unwrap();
+        let newest = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).expect(u);
+        let tags = newest["tags"].to_string();
+        assert!(tags.contains(&format!("[\"r\",\"{ua}\",\"read\"]")) && tags.contains(&format!("[\"r\",\"{ub}\",\"write\"]")), "{u}: {tags}");
+        assert!(tags.contains("x-client"), "other tags kept");
+    }
+}
