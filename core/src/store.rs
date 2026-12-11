@@ -308,7 +308,7 @@ impl Store {
             }
         }
         let mut v: Vec<ChannelSummary> = by_channel.into_values().collect();
-        v.sort_by(|a, b| b.last_at.cmp(&a.last_at));
+        v.sort_by_key(|x| std::cmp::Reverse(x.last_at));
         v.truncate(max);
         Ok(v)
     }

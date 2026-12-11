@@ -27,11 +27,14 @@ struct ProfileEditView: View {
                     HStack { ProgressView(); Text("いまのプロフィールを読み込み中").font(.footnote).foregroundStyle(.secondary) }
                 } else {
                     Section {
+                        // read on the main actor; the pickers' label closures are not isolated
+                        let bannerPreview = bannerTray.items.last?.preview
+                        let iconPreview = iconTray.items.last?.preview
                         ZStack(alignment: .bottomLeading) {
                             PhotosPicker(selection: $bannerPick, matching: .images, photoLibrary: .shared()) {
                                 Group {
-                                    if let a = bannerTray.items.last {
-                                        Image(uiImage: a.preview).resizable().scaledToFill()
+                                    if let preview = bannerPreview {
+                                        Image(uiImage: preview).resizable().scaledToFill()
                                     } else if !p.banner.isEmpty {
                                         RemoteImage(url: p.banner, size: 400) { Color(.tertiarySystemFill) }
                                     } else {
@@ -42,8 +45,8 @@ struct ProfileEditView: View {
                             }
                             PhotosPicker(selection: $iconPick, matching: .images, photoLibrary: .shared()) {
                                 Group {
-                                    if let a = iconTray.items.last {
-                                        Image(uiImage: a.preview).resizable().scaledToFill()
+                                    if let preview = iconPreview {
+                                        Image(uiImage: preview).resizable().scaledToFill()
                                     } else {
                                         RemoteImage(url: p.picture.isEmpty ? nil : p.picture, size: 72) {
                                             Color(.secondarySystemFill).overlay(Image(systemName: "person.crop.circle.badge.plus").foregroundStyle(Theme.accent))

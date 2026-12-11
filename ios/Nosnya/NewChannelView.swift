@@ -21,11 +21,13 @@ struct NewChannelView: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
+                        // read on the main actor; the picker's label closure is not isolated
+                        let last = icon.items.last.map { (preview: $0.preview, busy: $0.uploading) }
                         PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
                             ZStack {
-                                if let a = icon.items.last {
+                                if let a = last {
                                     Image(uiImage: a.preview).resizable().scaledToFill()
-                                    if a.url == nil && a.error == nil { ProgressView() }
+                                    if a.busy { ProgressView() }
                                 } else {
                                     Theme.accent.opacity(0.15)
                                     Image(systemName: "photo.badge.plus").foregroundStyle(Theme.accent)

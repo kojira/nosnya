@@ -88,7 +88,7 @@ pub fn fold(events: &[(String, u64, Vec<Vec<String>>)]) -> HashMap<String, Chann
                 let cat = if CATEGORIES.contains(&val) { Some(val.to_string()) } else { None };
                 for t in &targets {
                     let k = (author.clone(), t.to_string());
-                    if latest.get(&k).map_or(true, |(a, _)| *at >= *a) {
+                    if latest.get(&k).is_none_or(|(a, _)| *at >= *a) {
                         latest.insert(k, (*at, cat.clone()));
                     }
                 }
