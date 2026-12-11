@@ -40,6 +40,7 @@ struct InlineVideo: View {
         }
         .frame(maxWidth: 300)
         .aspectRatio(16 / 9, contentMode: .fit)
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .blur(radius: blurImages && !revealed ? 24 : 0)
         .overlay(alignment: .topTrailing) {
@@ -83,26 +84,89 @@ actor VideoPoster {
     }
 }
 
-/// AVPlayer in the row: muted, with the standard controls.
-struct InlinePlayer: UIViewControllerRepresentable {
+/// AVPlayer in the row: a plain view on AVPlayerLayer. (A view controller such
+/// as AVPlayerViewController cannot live inside a list cell's hosting
+/// configuration: it shows the yellow "not allowed" sign instead of playing.)
+/// Muted; tap pauses / resumes; the button turns sound on; loops.
+struct InlinePlayer: UIViewRepresentable {
     let url: String
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        if let u = URL(string: url) {
-            let p = AVPlayer(url: u)
-            p.isMuted = true
-            vc.player = p
-            p.play()
-        }
-        vc.videoGravity = .resizeAspect
-        vc.entersFullScreenWhenPlaybackBegins = false
-        return vc
+    func makeUIView(context: Context) -> PlayerView {
+        let v = PlayerView()
+        if let u = URL(string: url) { v.start(u) }
+        return v
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: ()) {
+    func updateUIView(_ v: PlayerView, context: Context) {}
+    static func dismantleUIView(_ v: PlayerView, coordinator: ()) { v.stop() }
+}
+
+final class PlayerView: UIView {
+    override static var layerClass: AnyClass { AVPlayerLayer.self }
+    private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    private var player: AVPlayer?
+    private var loop: NSObjectProtocol?
+    private let sound = UIButton(type: .system)
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private var statusWatch: NSKeyValueObservation?
+
+    func start(_ url: URL) {
+        backgroundColor = .black
+        let p = AVPlayer(url: url)
+        p.isMuted = true
+        p.actionAtItemEnd = .none
+        playerLayer.player = p
+        playerLayer.videoGravity = .resizeAspect
+        player = p
+        loop = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: p.currentItem, queue: .main) { [weak p] _ in
+            p?.seek(to: .zero)
+            p?.play()
+        }
+        spinner.color = .white
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(spinner)
+        spinner.startAnimating()
+        statusWatch = p.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] p, _ in
+            DispatchQueue.main.async {
+                if p.timeControlStatus == .waitingToPlayAtSpecifiedRate { self?.spinner.startAnimating() } else { self?.spinner.stopAnimating() }
+            }
+        }
+        sound.setImage(UIImage(systemName: "speaker.slash.fill"), for: .normal)
+        sound.tintColor = .white
+        sound.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        sound.layer.cornerRadius = 15
+        clipsToBounds = true
+        sound.accessibilityLabel = "音を出す"
+        sound.translatesAutoresizingMaskIntoConstraints = false
+        sound.addAction(UIAction { [weak self] _ in self?.toggleSound() }, for: .touchUpInside)
+        addSubview(sound)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor), spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+            sound.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), sound.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            sound.widthAnchor.constraint(equalToConstant: 30), sound.heightAnchor.constraint(equalToConstant: 30),
+        ])
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePlay)))
+        p.play()
+    }
+
+    @objc private func togglePlay() {
+        guard let p = player else { return }
+        if p.timeControlStatus == .paused { p.play() } else { p.pause() }
+    }
+
+    private func toggleSound() {
+        guard let p = player else { return }
+        p.isMuted.toggle()
+        if !p.isMuted { try? AVAudioSession.sharedInstance().setCategory(.playback) }
+        sound.setImage(UIImage(systemName: p.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"), for: .normal)
+        sound.accessibilityLabel = p.isMuted ? "音を出す" : "音を消す"
+    }
+
+    func stop() {
         // stop downloading / playing when the row goes away
-        vc.player?.pause()
-        vc.player?.replaceCurrentItem(with: nil)
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        if let loop { NotificationCenter.default.removeObserver(loop) }
+        statusWatch = nil
+        player = nil
     }
 }
 
