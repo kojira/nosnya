@@ -205,6 +205,9 @@ struct ChannelView: View {
         } else {
             messages = refreshed(messages)
         }
+        // messages deleted by their authors (NIP-09) leave the list at once
+        let gone = Set(model.engine.deletedAmong(ids: messages.map(\.id)))
+        if !gone.isEmpty { messages.removeAll { gone.contains($0.id) } }
         if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 

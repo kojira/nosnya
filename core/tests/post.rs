@@ -1506,10 +1506,16 @@ fn delete_own_note_and_message() {
     let msg = e.messages(cid.clone(), 50, None).into_iter().find(|m| m.content == "消すメッセージ").unwrap();
     let note = e.feed("global".into(), 50, None).into_iter().find(|r| r.content == "消すノート").expect("note in global");
     let v0 = e.channel_version(cid.clone(), 50);
+    let f0 = e.feed_version("global".into());
     // someone else's event cannot be deleted
     assert!(e.delete_event(ch.id.to_hex()).is_err());
     e.delete_event(msg.id.clone()).unwrap();
     e.delete_event(note.id.clone()).unwrap();
+    // right away (what the lists check on the next tick)
+    assert_ne!(e.feed_version("global".into()), f0, "timeline redraws at once");
+    std::thread::sleep(Duration::from_millis(150));
+    let gone = e.deleted_among(vec![msg.id.clone(), note.id.clone(), cid.clone()]);
+    assert!(gone.contains(&msg.id) && gone.contains(&note.id) && !gone.contains(&cid), "{gone:?}");
     std::thread::sleep(Duration::from_millis(500));
     assert!(e.messages(cid.clone(), 50, None).iter().all(|m| m.id != msg.id), "message hidden");
     assert!(e.feed("global".into(), 50, None).iter().all(|r| r.id != note.id), "note hidden");

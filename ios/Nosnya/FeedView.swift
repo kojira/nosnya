@@ -186,6 +186,13 @@ struct FeedView: View {
             }
         }
         if metaChanged { rows = refreshed(rows) }
+        // posts deleted by their authors (NIP-09) leave the list at once
+        // (reactions / zaps on a deleted note go too; reposts stay, showing "削除された")
+        let gone = Set(model.engine.deletedAmong(ids: rows.flatMap { [$0.id] + ($0.target.map { [$0] } ?? []) }))
+        if !gone.isEmpty {
+            rows.removeAll { r in gone.contains(r.id) || ((r.kind == 7 || r.kind == 9735) && r.target.map { gone.contains($0) } == true) }
+            rows = refreshed(rows)
+        }
         if let t = travelUntil, travelFetching { showTravel(t) }
         if olderState == .fetching { olderState = .idle; loadOlder() }
     }
