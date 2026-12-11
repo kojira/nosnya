@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct LinkPreview {
     pub url: String,
     pub title: String,
@@ -18,7 +18,7 @@ pub struct LinkPreview {
 }
 
 /// A post on X (from its public embed data): who wrote it, when, the text.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct SocialPost {
     pub name: String,
     pub handle: String,
@@ -31,7 +31,12 @@ pub struct SocialPost {
 }
 
 const MAX_BYTES: u64 = 256 * 1024;
-const CACHE_MAX: usize = 500;
+const CACHE_MAX: usize = 1500;
+/// fetches at the same time
+const PARALLEL: usize = 8;
+/// disk cache: keep results this long (failures for a shorter time)
+const DISK_TTL: u64 = 7 * 86400;
+const DISK_TTL_MISS: u64 = 6 * 3600;
 
 #[derive(Clone)]
 enum Entry {
@@ -39,50 +44,146 @@ enum Entry {
     Done(Option<LinkPreview>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Disk {
+    at: u64,
+    p: Option<LinkPreview>,
+}
+
+/// Link previews: memory cache (most recent kept), disk cache (survives app
+/// restarts), and a fetch queue where the newest request goes first (when you
+/// scroll fast, the rows on screen now win over rows already scrolled past).
 #[derive(Clone, Default)]
 pub struct Ogp {
-    cache: Arc<Mutex<HashMap<String, Entry>>>,
-    permits: Option<Arc<tokio::sync::Semaphore>>,
+    cache: Arc<Mutex<HashMap<String, (Entry, u64)>>>,
+    queue: Arc<Mutex<Vec<(String, Arc<dyn Fn() + Send + Sync>)>>>,
+    running: Arc<std::sync::atomic::AtomicUsize>,
+    tick: Arc<std::sync::atomic::AtomicU64>,
+    dir: Option<std::path::PathBuf>,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn key_file(dir: &std::path::Path, url: &str) -> std::path::PathBuf {
+    use sha2::Digest;
+    let h = hex::encode(&sha2::Sha256::digest(url.as_bytes())[..12]);
+    dir.join(format!("{h}.json"))
 }
 
 impl Ogp {
     pub fn new() -> Self {
-        Self { cache: Default::default(), permits: Some(Arc::new(tokio::sync::Semaphore::new(4))) }
+        Self::default()
+    }
+
+    /// With a disk cache in `dir` (created when missing).
+    pub fn with_dir(dir: &str) -> Self {
+        let d = std::path::PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&d);
+        Self { dir: Some(d), ..Self::default() }
+    }
+
+    fn touch(&self) -> u64 {
+        self.tick.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Cached result, if any. `None` = not fetched yet (or still loading).
     pub fn get(&self, url: &str) -> Option<Option<LinkPreview>> {
-        match self.cache.lock().unwrap().get(url) {
-            Some(Entry::Done(p)) => Some(p.clone()),
-            _ => None,
+        let t = self.touch();
+        {
+            let mut c = self.cache.lock().unwrap();
+            if let Some((e, used)) = c.get_mut(url) {
+                *used = t;
+                return match e {
+                    Entry::Done(p) => Some(p.clone()),
+                    Entry::Loading => None,
+                };
+            }
         }
+        // disk (fast: one small file)
+        let dir = self.dir.as_ref()?;
+        let d: Disk = serde_json::from_slice(&std::fs::read(key_file(dir, url)).ok()?).ok()?;
+        let age = now().saturating_sub(d.at);
+        if age > if d.p.is_some() { DISK_TTL } else { DISK_TTL_MISS } {
+            return None;
+        }
+        self.insert(url, Entry::Done(d.p.clone()));
+        Some(d.p)
+    }
+
+    fn insert(&self, url: &str, e: Entry) {
+        let t = self.touch();
+        let mut c = self.cache.lock().unwrap();
+        if c.len() >= CACHE_MAX {
+            // drop the least recently used half (never the ones loading)
+            let mut used: Vec<u64> = c.values().filter(|(e, _)| matches!(e, Entry::Done(_))).map(|(_, u)| *u).collect();
+            used.sort_unstable();
+            let cut = used.get(used.len() / 2).copied().unwrap_or(0);
+            c.retain(|_, (e, u)| matches!(e, Entry::Loading) || *u > cut);
+        }
+        c.insert(url.to_string(), (e, t));
     }
 
     /// Start fetching in the background; `done` is called when it finishes.
-    pub fn request(&self, rt: &tokio::runtime::Handle, url: &str, done: impl Fn() + Send + 'static) {
+    pub fn request(&self, rt: &tokio::runtime::Handle, url: &str, done: impl Fn() + Send + Sync + 'static) {
+        if self.get(url).is_some() {
+            done();
+            return;
+        }
         {
-            let mut c = self.cache.lock().unwrap();
+            let c = self.cache.lock().unwrap();
             if c.contains_key(url) {
+                // already queued: move it to the front (it is on screen again)
+                drop(c);
+                let mut q = self.queue.lock().unwrap();
+                if let Some(i) = q.iter().position(|(u, _)| u == url) {
+                    let item = q.remove(i);
+                    q.push(item);
+                }
                 return;
             }
-            if c.len() >= CACHE_MAX {
-                c.retain(|_, e| matches!(e, Entry::Loading));
-            }
-            c.insert(url.to_string(), Entry::Loading);
         }
-        let cache = self.cache.clone();
-        let permits = self.permits.clone();
-        let url = url.to_string();
-        rt.spawn(async move {
-            let _p = match &permits {
-                Some(s) => s.clone().acquire_owned().await.ok(),
-                None => None,
-            };
-            let u = url.clone();
-            let r = tokio::task::spawn_blocking(move || fetch(&u)).await.ok().flatten();
-            cache.lock().unwrap().insert(url, Entry::Done(r));
-            done();
-        });
+        self.insert(url, Entry::Loading);
+        {
+            let mut q = self.queue.lock().unwrap();
+            q.push((url.to_string(), Arc::new(done)));
+            // a long backlog of rows scrolled past: forget the oldest
+            if q.len() > 60 {
+                let n = q.len() - 60;
+                let old: Vec<String> = q.drain(..n).map(|(u, _)| u).collect();
+                let mut c = self.cache.lock().unwrap();
+                for u in old {
+                    c.remove(&u);
+                }
+            }
+        }
+        self.pump(rt);
+    }
+
+    fn pump(&self, rt: &tokio::runtime::Handle) {
+        use std::sync::atomic::Ordering;
+        loop {
+            if self.running.load(Ordering::Acquire) >= PARALLEL {
+                return;
+            }
+            // newest first
+            let Some((url, done)) = self.queue.lock().unwrap().pop() else { return };
+            self.running.fetch_add(1, Ordering::AcqRel);
+            let me = self.clone();
+            let h = rt.clone();
+            rt.spawn(async move {
+                let u = url.clone();
+                let r = tokio::task::spawn_blocking(move || fetch(&u)).await.ok().flatten();
+                if let Some(dir) = &me.dir {
+                    let _ = std::fs::write(key_file(dir, &url), serde_json::to_vec(&Disk { at: now(), p: r.clone() }).unwrap_or_default());
+                }
+                me.insert(&url, Entry::Done(r));
+                me.running.fetch_sub(1, Ordering::AcqRel);
+                done();
+                me.pump(&h);
+            });
+        }
     }
 }
 

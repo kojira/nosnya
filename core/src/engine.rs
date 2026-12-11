@@ -550,7 +550,7 @@ impl Engine {
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             note_gen: std::sync::atomic::AtomicU64::new(0),
             del_gen: std::sync::atomic::AtomicU64::new(0),
-            ogp: crate::ogp::Ogp::new(),
+            ogp: crate::ogp::Ogp::with_dir(&format!("{data_dir}/ogp")),
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
             media: Mutex::new(HashMap::new()),

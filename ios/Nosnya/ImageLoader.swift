@@ -26,8 +26,27 @@ actor ImageLoader {
 
     func purge() { memory.removeAllObjects() }
     private var inflight: [String: Task<UIImage?, Never>] = [:]
+    /// callers still waiting per key (0 = everyone went away, e.g. scrolled past)
+    private var waiting: [String: Int] = [:]
+    func unwanted(_ key: String) -> Bool { (waiting[key] ?? 0) <= 0 }
+    private func left(_ key: String) { waiting[key, default: 1] -= 1 }
+
+    /// Wait for a load; a caller that goes away (row scrolled off) stops waiting
+    /// at once and no longer counts, so a download nobody needs is skipped.
+    private func wait(_ t: Task<UIImage?, Never>, _ key: String) async -> UIImage? {
+        waiting[key, default: 0] += 1
+        let box = WaitBox()
+        let r: UIImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
+                box.set(c)
+                Task { box.resume(await t.value) }
+            }
+        } onCancel: { box.resume(nil) }
+        left(key)
+        return r
+    }
     /// at most 6 downloads at a time (opening the emoji picker starts hundreds)
-    private let gate = AsyncGate(limit: 6)
+    private let gate = AsyncGate(limit: 8)
     private let dir: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("img")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -58,7 +77,7 @@ actor ImageLoader {
         let id = Self.cacheID(url)
         let key = "\(animated ? "a" : "")\(px)|\(id)"
         if let m = memory.object(forKey: key as NSString) { return m }
-        if let t = inflight[key] { return await t.value }
+        if let t = inflight[key] { return await wait(t, key) }
         // stable across launches (String.hashValue is randomized per process)
         let name = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         let file = dir.appendingPathComponent(name)
@@ -75,6 +94,8 @@ actor ImageLoader {
             }
             await gate.wait()
             defer { Task { await gate.signal() } }
+            // the row went off screen while waiting: do not download for nobody
+            if await ImageLoader.shared.unwanted(key) { return nil }
             guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
                   let (data, resp) = try? await session.data(from: u),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
@@ -88,14 +109,17 @@ actor ImageLoader {
             return img
         }
         inflight[key] = t
-        let img = await t.value
-        inflight[key] = nil
-        if let img {
-            let frames = max(1, img.images?.count ?? 1)
-            let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4) * frames
-            memory.setObject(img, forKey: key as NSString, cost: cost)
-        }
-        return img
+        // one place finishes every load: clears it and caches the image, whether
+        // or not anyone is still waiting (a skipped load can be asked again later)
+        Task { let img = await t.value; self.finish(key, t, img) }
+        return await wait(t, key)
+    }
+
+    private func finish(_ key: String, _ t: Task<UIImage?, Never>, _ img: UIImage?) {
+        if inflight[key] == t { inflight[key] = nil }
+        guard let img else { return }
+        let frames = max(1, img.images?.count ?? 1)
+        memory.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4) * frames)
     }
 
     /// bytes of a `data:[<mime>][;base64],<data>` URL (at most 8 MB)
@@ -231,6 +255,28 @@ struct RemoteImage<Placeholder: View>: View {
 }
 
 /// Minimal async semaphore.
+/// Resumes a continuation once (from the result or from cancellation).
+final class WaitBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var c: CheckedContinuation<UIImage?, Never>?
+    private var done = false
+    private var early: UIImage??
+    func set(_ c: CheckedContinuation<UIImage?, Never>) {
+        lock.lock()
+        if let e = early { lock.unlock(); c.resume(returning: e); return }
+        self.c = c
+        lock.unlock()
+    }
+    func resume(_ v: UIImage?) {
+        lock.lock()
+        guard !done else { lock.unlock(); return }
+        done = true
+        if let c { self.c = nil; lock.unlock(); c.resume(returning: v) } else { early = .some(v); lock.unlock() }
+    }
+}
+
+/// Newest waiter goes first: while scrolling, the rows on screen now are
+/// loaded before rows already scrolled past.
 actor AsyncGate {
     private let limit: Int
     private var running = 0
@@ -244,6 +290,6 @@ actor AsyncGate {
     }
 
     func signal() {
-        if waiters.isEmpty { running -= 1 } else { waiters.removeFirst().resume() }
+        if waiters.isEmpty { running -= 1 } else { waiters.removeLast().resume() }
     }
 }
