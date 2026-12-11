@@ -604,7 +604,14 @@ extension ZoomPage: UIGestureRecognizerDelegate {
 struct LinkCard: View {
     let url: String
     @EnvironmentObject var model: AppModel
+    /// read from the cache when the row is made, so a cached card is there in
+    /// the very first frame (no blank, no jump); the core fetched it ahead of time
     @State private var preview: LinkPreview?
+
+    init(url: String) {
+        self.url = url
+        _preview = State(initialValue: AppModel.shared?.engine.linkPreview(url: url))
+    }
     @State private var asked = false
     @Environment(\.openURL) private var openURL
 
@@ -622,7 +629,6 @@ struct LinkCard: View {
     }
 
     private func load() {
-        // cached previews show on the first pass, so the row is measured with the card
         if let p = model.engine.linkPreview(url: url), p != preview { preview = p }
     }
 
@@ -696,13 +702,19 @@ private struct OGImage: View {
     let url: String
     @State private var image: UIImage?
     @Environment(\.displayScale) private var scale
+
+    init(url: String) {
+        self.url = url
+        // already decoded: show it in the first frame
+        _image = State(initialValue: ImageLoader.shared.cachedOrDisk(url, px: Int(300 * UIScreen.main.scale)))
+    }
     var body: some View {
         GeometryReader { g in
             if let image {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped()
             }
         }
-        .task(id: url) { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) }
+        .task(id: url) { if image == nil { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) } }
     }
 }
 

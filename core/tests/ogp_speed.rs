@@ -32,3 +32,21 @@ fn ogp_speed() {
     println!("after restart: {hits}/{} from disk in {:?}", urls.len(), t1.elapsed());
     assert!(hits >= urls.len() - 2);
 }
+
+/// A cached link preview (memory, then disk) must be instant: rows read it while being drawn.
+#[test]
+#[ignore]
+fn cached_preview_is_instant() {
+    let dir = std::env::temp_dir().join(format!("nosnya-ogpc-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let u = "https://zenn.dev/".to_string();
+    for _ in 0..200 { if e.link_preview(u.clone()).is_some() { break; } std::thread::sleep(std::time::Duration::from_millis(50)); }
+    let t = std::time::Instant::now();
+    for _ in 0..1000 { assert!(e.link_preview(u.clone()).is_some()); }
+    println!("memory: {:?} per call", t.elapsed() / 1000);
+    drop(e);
+    let e2 = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let t = std::time::Instant::now();
+    assert!(e2.link_preview(u.clone()).is_some(), "disk cache read synchronously on the first call");
+    println!("disk (first call after restart): {:?}", t.elapsed());
+}

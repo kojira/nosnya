@@ -2297,6 +2297,24 @@ impl Engine {
         None
     }
 
+    /// Start fetching the link card of the first link of a post (the one the
+    /// app shows) as soon as the row is made, before it reaches the screen.
+    fn prefetch_links(&self, segs: &[crate::content::Segment]) {
+        if !self.ogp_enabled.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        // the app shows a card only when the post has no image
+        if segs.iter().any(|s| matches!(s, crate::content::Segment::Image { .. })) {
+            return;
+        }
+        if let Some(url) = segs.iter().find_map(|s| if let crate::content::Segment::Link { url } = s { Some(url) } else { None }) {
+            if self.ogp.get(url).is_none() {
+                let dirty = self.dirty.clone();
+                self.ogp.request(self.rt.handle(), url, move || dirty.store(true, std::sync::atomic::Ordering::Release));
+            }
+        }
+    }
+
     pub fn set_link_previews(&self, on: bool) {
         self.ogp_enabled.store(on, std::sync::atomic::Ordering::Release);
     }
@@ -3003,6 +3021,14 @@ impl Engine {
                     target_content,
                 }
             })
+            .collect::<Vec<FeedRow>>()
+            .into_iter()
+            .inspect(|r| {
+                self.prefetch_links(&r.segments);
+                if let Some(o) = &r.reposted {
+                    self.prefetch_links(&o.segments);
+                }
+            })
             .collect()
     }
 
@@ -3178,6 +3204,9 @@ impl Engine {
                     client: client_of(&m.tags),
                 }
             })
+            .collect::<Vec<Message42>>()
+            .into_iter()
+            .inspect(|m| self.prefetch_links(&m.segments))
             .collect()
     }
 
