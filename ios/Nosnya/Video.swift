@@ -18,6 +18,8 @@ struct InlineVideo: View {
     @State private var full = false
     @Environment(\.blurImages) private var blurImages
     @State private var revealed = false
+    /// starts muted (like most apps); the button turns sound on
+    @State private var muted = true
 
     private var isWebM: Bool { URL(string: url)?.pathExtension.lowercased() == "webm" }
 
@@ -26,9 +28,9 @@ struct InlineVideo: View {
             Color.black
             if playing {
                 if isWebM {
-                    WebMPlayer(url: url)
+                    WebMPlayer(url: url, muted: muted)
                 } else {
-                    InlinePlayer(url: url)
+                    InlinePlayer(url: url, muted: muted)
                 }
             } else {
                 if let poster { Image(uiImage: poster).resizable().scaledToFit() }
@@ -53,7 +55,27 @@ struct InlineVideo: View {
                 .accessibilityLabel("全画面で見る")
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if playing {
+                Button {
+                    muted.toggle()
+                    // sound even with the silent switch on, like video apps
+                    if !muted { try? AVAudioSession.sharedInstance().setCategory(.playback) }
+                } label: {
+                    Label(muted ? "音を出す" : "音あり", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 0.5))
+                        .foregroundStyle(.white)
+                        .compositingGroup()
+                }
+                .padding(8)
+                .accessibilityLabel(muted ? "音を出す" : "音を消す")
+            }
+        }
         .contentShape(Rectangle())
+        // only the still frame starts playback; while playing, taps go to the player (pause / resume)
         .onTapGesture {
             if blurImages && !revealed { withAnimation { revealed = true }; return }
             if !playing { playing = true }
@@ -87,15 +109,16 @@ actor VideoPoster {
 /// AVPlayer in the row: a plain view on AVPlayerLayer. (A view controller such
 /// as AVPlayerViewController cannot live inside a list cell's hosting
 /// configuration: it shows the yellow "not allowed" sign instead of playing.)
-/// Muted; tap pauses / resumes; the button turns sound on; loops.
+/// Tap pauses / resumes; loops. Sound is switched by the button on top (InlineVideo).
 struct InlinePlayer: UIViewRepresentable {
     let url: String
+    var muted = true
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
-        if let u = URL(string: url) { v.start(u) }
+        if let u = URL(string: url) { v.start(u, muted: muted) }
         return v
     }
-    func updateUIView(_ v: PlayerView, context: Context) {}
+    func updateUIView(_ v: PlayerView, context: Context) { v.setMuted(muted) }
     static func dismantleUIView(_ v: PlayerView, coordinator: ()) { v.stop() }
 }
 
@@ -104,14 +127,14 @@ final class PlayerView: UIView {
     private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     private var player: AVPlayer?
     private var loop: NSObjectProtocol?
-    private let sound = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var statusWatch: NSKeyValueObservation?
 
-    func start(_ url: URL) {
+    func start(_ url: URL, muted: Bool) {
         backgroundColor = .black
+        clipsToBounds = true
         let p = AVPlayer(url: url)
-        p.isMuted = true
+        p.isMuted = muted
         p.actionAtItemEnd = .none
         playerLayer.player = p
         playerLayer.videoGravity = .resizeAspect
@@ -129,19 +152,8 @@ final class PlayerView: UIView {
                 if p.timeControlStatus == .waitingToPlayAtSpecifiedRate { self?.spinner.startAnimating() } else { self?.spinner.stopAnimating() }
             }
         }
-        sound.setImage(UIImage(systemName: "speaker.slash.fill"), for: .normal)
-        sound.tintColor = .white
-        sound.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        sound.layer.cornerRadius = 15
-        clipsToBounds = true
-        sound.accessibilityLabel = "音を出す"
-        sound.translatesAutoresizingMaskIntoConstraints = false
-        sound.addAction(UIAction { [weak self] _ in self?.toggleSound() }, for: .touchUpInside)
-        addSubview(sound)
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor), spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
-            sound.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), sound.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            sound.widthAnchor.constraint(equalToConstant: 30), sound.heightAnchor.constraint(equalToConstant: 30),
         ])
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePlay)))
         p.play()
@@ -152,13 +164,7 @@ final class PlayerView: UIView {
         if p.timeControlStatus == .paused { p.play() } else { p.pause() }
     }
 
-    private func toggleSound() {
-        guard let p = player else { return }
-        p.isMuted.toggle()
-        if !p.isMuted { try? AVAudioSession.sharedInstance().setCategory(.playback) }
-        sound.setImage(UIImage(systemName: p.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"), for: .normal)
-        sound.accessibilityLabel = p.isMuted ? "音を出す" : "音を消す"
-    }
+    func setMuted(_ m: Bool) { player?.isMuted = m }
 
     func stop() {
         // stop downloading / playing when the row goes away
@@ -173,7 +179,7 @@ final class PlayerView: UIView {
 /// WebM through WebKit (a bare <video> page, nothing else loaded).
 struct WebMPlayer: UIViewRepresentable {
     let url: String
-    var autoplayMuted = true
+    var muted = true
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
@@ -184,16 +190,18 @@ struct WebMPlayer: UIViewRepresentable {
         v.backgroundColor = .black
         v.scrollView.isScrollEnabled = false
         let src = url.replacingOccurrences(of: "\"", with: "%22").replacingOccurrences(of: "<", with: "%3C")
-        let muted = autoplayMuted ? "muted" : ""
+        let mutedAttr = muted ? "muted" : ""
         let html = """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;background:#000;height:100%}video{width:100%;height:100%;object-fit:contain}</style>
-        <video src="\(src)" controls playsinline autoplay \(muted)></video>
+        <video id="v" src="\(src)" controls playsinline autoplay loop \(mutedAttr)></video>
         """
         v.loadHTMLString(html, baseURL: nil)
         return v
     }
-    func updateUIView(_ v: WKWebView, context: Context) {}
+    func updateUIView(_ v: WKWebView, context: Context) {
+        v.evaluateJavaScript("var e=document.getElementById('v'); if(e){e.muted=\(muted ? "true" : "false"); if(!e.muted){e.play()}}")
+    }
     static func dismantleUIView(_ v: WKWebView, coordinator: ()) {
         v.loadHTMLString("", baseURL: nil)
     }
@@ -208,7 +216,7 @@ struct FullVideo: View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
             if webm {
-                WebMPlayer(url: url, autoplayMuted: false).ignoresSafeArea(edges: .bottom)
+                WebMPlayer(url: url, muted: false).ignoresSafeArea(edges: .bottom)
             } else if let u = URL(string: url) {
                 VideoPlayer(player: AVPlayer(url: u)).ignoresSafeArea(edges: .bottom)
             }
