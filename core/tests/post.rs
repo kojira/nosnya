@@ -1482,7 +1482,7 @@ fn delete_own_note_and_message() {
     let url = format!("ws://localhost:{port}/");
     let me = Keys::generate();
     let other = Keys::generate();
-    let dir = std::env::temp_dir().join(format!("nosnya-del-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nosnya-delown-{}", std::process::id()));
     let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
