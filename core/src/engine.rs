@@ -571,6 +571,7 @@ impl Engine {
         // nostrdb ingests on its own threads; its subscriptions tell us about new notes
         {
             let msg_sub = engine.store.subscribe_kinds(&[40, 42])?;
+            // deletions change what chat shows too (note_sub bumps note_gen; channels read index_gen)
             let meta_sub = engine.store.subscribe_kinds(&[0, 41, 10030, 30030])?;
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
             // our own relay list (created_at), to tell it apart from everyone else's 10002
@@ -1133,7 +1134,9 @@ impl Engine {
     pub fn channel_version(&self, channel_id: String, limit: u32) -> String {
         let (t, n) = self.store.channel_head(&channel_id, limit as i32);
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{t}:{n}:{g}")
+        // deletions (kind 5) and reactions arrive as notes
+        let d = self.note_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{t}:{n}:{g}:{d}")
     }
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
@@ -1178,6 +1181,7 @@ impl Engine {
         let f2 = serde_json::json!({"ids": [channel_id]}).to_string();
         let f3 = self.with_since(serde_json::json!({"kinds": [41], "#e": [channel_id], "limit": 5}));
         self.pool.subscribe(&format!("ch-{}", &channel_id[..12.min(channel_id.len())]), &[f1, f2, f3]);
+        self.fetch_deletions_for(&channel_id);
         self.fetch_reactions_for(&channel_id);
     }
 
@@ -3114,7 +3118,27 @@ impl Engine {
         }
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         let mutes = self.mutes();
+        // NIP-09: deletions by the authors of this page, in one query
+        let deleted: std::collections::HashSet<String> = {
+            let authors: Vec<&str> = rows.iter().map(|m| m.pubkey.as_str()).collect::<std::collections::HashSet<_>>().into_iter().collect();
+            let ids: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
+            let mut d = std::collections::HashSet::new();
+            if !ids.is_empty() {
+                for n in self.store.feed(&serde_json::json!({"kinds": [5], "authors": authors, "#e": ids}), 1000, None).unwrap_or_default() {
+                    for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
+                        if let Some(id) = t.get(1) {
+                            // only the author's own deletion counts
+                            if rows.iter().any(|m| &m.id == id && m.pubkey == n.pubkey) {
+                                d.insert(id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            d
+        };
         rows.into_iter()
+            .filter(|m| !deleted.contains(&m.id))
             .filter(|m| !mutes.hides(&m.pubkey, &m.content))
             .map(|m| {
                 let zappable = *zap_cache.entry(m.pubkey.clone()).or_insert_with(|| self.zap_address(m.pubkey.clone()).is_some());
@@ -4071,6 +4095,47 @@ impl Engine {
             });
         }
         Ok(())
+    }
+}
+
+// ---- deleting my posts (NIP-09) ----
+
+#[uniffi::export]
+impl Engine {
+    /// Ask relays to delete one of my events (note, channel message, repost, reaction).
+    /// The app hides it at once; relays and other clients that honour NIP-09 drop it.
+    pub fn delete_event(&self, id: String) -> Result<(), NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let n = self
+            .store
+            .feed(&serde_json::json!({"ids": [id]}), 1, None)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .ok_or_else(|| NosnyaError::Msg("投稿が見つかりません".into()))?;
+        if n.pubkey != me {
+            return Err(NosnyaError::Msg("自分の投稿だけ消せます".into()));
+        }
+        let tags: Vec<Tag> = [vec!["e".to_string(), id], vec!["k".to_string(), n.kind.to_string()]]
+            .into_iter()
+            .filter_map(|t| Tag::parse(t).ok())
+            .collect();
+        self.finish_plain(EventBuilder::new(Kind::EventDeletion, ""), tags, &signer)?;
+        // channels redraw from index_gen / feeds from note_gen
+        self.index_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+}
+
+impl Engine {
+    /// Deletions (kind 5) that point into this channel's recent messages.
+    fn fetch_deletions_for(&self, channel_id: &str) {
+        let rows = self.store.channel_messages(channel_id, 300, None).unwrap_or_default();
+        let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
+        for chunk in ids.chunks(200) {
+            self.pool.request_once("del", &[serde_json::json!({"kinds": [5], "#e": chunk}).to_string()]);
+        }
     }
 }
 

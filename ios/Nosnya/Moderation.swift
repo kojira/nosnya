@@ -121,14 +121,34 @@ struct ModerationMenu: View {
                     Label(noteId == nil ? "この人を通報" : "この投稿を通報", systemImage: "exclamationmark.bubble")
                 }
             }
+            if canPublish && !notMe, noteId != nil {
+                Button(role: .destructive) { confirmDelete = true } label: { Label("この投稿を消す", systemImage: "trash") }
+            }
         } label: {
             Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
         }
         .accessibilityLabel("その他")
+        .confirmationDialog("この投稿を消しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("消す", role: .destructive) { if let id = noteId { DeletePost.run(id, model: model) } }
+        } message: { Text(DeletePost.note) }
     }
+    @State private var confirmDelete = false
 
     private var notMe: Bool { pubkey != model.engine.myPubkey() }
     private var canPublish: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
+}
+
+struct DeleteTarget: Identifiable { let id: String }
+
+/// Deleting my own post (NIP-09).
+enum DeletePost {
+    static let note = "リレーに削除をお願いします（NIP-09）。対応していないリレーやアプリ、すでに見た人の端末には残ることがあります。"
+    /// from long-press menus: asks first (AppModel shows the dialog)
+    @MainActor static func confirm(_ id: String) { AppModel.shared?.deleteTarget = DeleteTarget(id: id) }
+
+    @MainActor static func run(_ id: String, model: AppModel) {
+        do { try model.engine.deleteEvent(id: id) } catch { model.toast = "消せませんでした：\(error.message)" }
+    }
 }
 
 /// Settings → ミュート

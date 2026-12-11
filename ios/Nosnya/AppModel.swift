@@ -27,6 +27,10 @@ final class AppModel: ObservableObject {
     @Published var zapTarget: ZapTarget?
     @Published var quoteTarget: QuoteTarget?
     @Published var reportTarget: ReportTarget?
+    /// one-line message shown at the top of the app for a moment
+    @Published var toast: String?
+    /// my post waiting for "消しますか？"
+    @Published var deleteTarget: DeleteTarget?
     let settings = Settings.shared
 
     init() {
