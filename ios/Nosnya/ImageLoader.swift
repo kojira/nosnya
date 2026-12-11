@@ -42,14 +42,21 @@ actor ImageLoader {
     }()
 
     nonisolated func cached(_ url: String, px: Int) -> UIImage? {
-        memory.object(forKey: "\(px)|\(url)" as NSString)
+        memory.object(forKey: "\(px)|\(Self.cacheID(url))" as NSString)
+    }
+
+    /// data: URLs can be very long: they are keyed by a hash
+    nonisolated static func cacheID(_ url: String) -> String {
+        url.hasPrefix("data:") ? "data:" + SHA256.hash(data: Data(url.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() : url
     }
 
     /// `animated`: keep every frame of a GIF / APNG / animated WebP (as an
     /// animated UIImage, shown with `AnimatedImage`). Frames are decoded small
     /// enough to stay within a memory budget per image.
     func image(_ url: String, px: Int, animated: Bool = false) async -> UIImage? {
-        let key = "\(animated ? "a" : "")\(px)|\(url)"
+        // data: URLs can be very long: key them by a hash
+        let id = Self.cacheID(url)
+        let key = "\(animated ? "a" : "")\(px)|\(id)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await t.value }
         // stable across launches (String.hashValue is randomized per process)
@@ -61,6 +68,11 @@ actor ImageLoader {
             // decode straight to bitmap at the target size (UIImage(data:) decodes lazily,
             // keeping the file data and a full-size bitmap around)
             if let d = try? Data(contentsOf: file), let img = Self.downsample(d, maxPixel: px, animated: animated) { return img }
+            // data: URLs (e.g. a base64 picture written into a profile): no download
+            if url.hasPrefix("data:") {
+                guard let data = Self.dataURL(url), let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
+                return img
+            }
             await gate.wait()
             defer { Task { await gate.signal() } }
             guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
@@ -86,8 +98,36 @@ actor ImageLoader {
         return img
     }
 
+    /// bytes of a `data:[<mime>][;base64],<data>` URL (at most 8 MB)
+    static func dataURL(_ s: String) -> Data? {
+        guard s.count < 12_000_000, let comma = s.firstIndex(of: ",") else { return nil }
+        let head = s[s.index(s.startIndex, offsetBy: 5)..<comma]
+        let body = String(s[s.index(after: comma)...])
+        if head.hasSuffix(";base64") {
+            // some writers wrap or space the base64
+            let clean = body.filter { !$0.isWhitespace }
+            return Data(base64Encoded: clean, options: .ignoreUnknownCharacters)
+        }
+        return body.removingPercentEncoding?.data(using: .utf8)
+    }
+
+    /// SVG (ImageIO cannot read it): rendered in Rust (resvg), nothing external loaded
+    private static func svg(_ data: Data, maxPixel: Int) -> UIImage? {
+        let head = String(decoding: data.prefix(1024), as: UTF8.self).lowercased()
+        guard head.contains("<svg") || head.contains("<?xml") else { return nil }
+        guard let r = renderSvg(svg: data, maxPx: UInt32(maxPixel)) else { return nil }
+        let w = Int(r.width), h = Int(r.height)
+        guard let provider = CGDataProvider(data: r.pixels as CFData),
+              let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false) -> UIImage? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(src) > 0 else { return svg(data, maxPixel: maxPixel) }
         let count = CGImageSourceGetCount(src)
         if animated && count > 1 && data.count < 30 * 1024 * 1024, let a = animation(src, count: count, maxPixel: maxPixel) { return a }
         let opts: [CFString: Any] = [
@@ -96,7 +136,7 @@ actor ImageLoader {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return svg(data, maxPixel: maxPixel) }
         return UIImage(cgImage: cg)
     }
 
