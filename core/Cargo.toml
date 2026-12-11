@@ -30,6 +30,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls-platform-verifier = "0.7"
 # drawings: brotli for the stroke format (measured best with LZMA, pure Rust)
 brotli = { version = "8", default-features = false, features = ["std"] }
+resvg = { version = "0.51.0", default-features = false }
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
