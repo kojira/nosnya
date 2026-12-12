@@ -620,7 +620,7 @@ struct FeedRowView: View {
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                     }
                     RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
-                    if settings.feedReactions { ReactionChips(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
+                    if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
                         RepostButton(noteId: o.id, author: o.author, preview: plain(o.segments))
@@ -670,7 +670,7 @@ struct FeedRowView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
                 if r.kind == 1 {
-                    if settings.feedReactions { ReactionChips(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
+                    if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
                         RepostButton(noteId: r.id, author: r.author, preview: r.content)

@@ -329,6 +329,26 @@ struct ReactionChips: View {
     }
 }
 
+/// The reactions under any post or message (timeline, chat, post screen):
+/// the shared chips, leading or trailing. Nothing when there are none.
+struct ReactionRow: View {
+    let reactions: [ReactionCount]
+    let noteId: String
+    let author: String
+    var trailing = false
+
+    var body: some View {
+        if !reactions.isEmpty {
+            HStack(spacing: 0) {
+                if trailing { Spacer(minLength: 0) }
+                ReactionChips(reactions: reactions, noteId: noteId, author: author)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !trailing { Spacer(minLength: 0) }
+            }
+        }
+    }
+}
+
 struct ReactionChip: View {
     let r: ReactionCount
     let noteId: String
