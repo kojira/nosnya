@@ -105,10 +105,23 @@ actor ImageLoader {
             defer { Task { await gate.signal() } }
             // the row went off screen while waiting: do not download for nobody
             if await ImageLoader.shared.unwanted(key) { return nil }
-            guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
-                  let (data, resp) = try? await session.data(from: u),
-                  (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
-                  let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
+            guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http" else { return nil }
+            // a just-uploaded file may not be served yet (some servers answer 200 with a
+            // "File not found" picture and an X-Reason header): wait and try again a few times,
+            // and never keep such a picture
+            var got: Data?
+            for wait in [0, 1, 2, 4, 8] {
+                if wait > 0 {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if await ImageLoader.shared.unwanted(key) { return nil }
+                }
+                guard let (data, resp) = try? await session.data(from: u), let http = resp as? HTTPURLResponse else { continue }
+                if Self.isMissing(http) { continue }
+                guard (200..<300).contains(http.statusCode) else { return nil }
+                got = data
+                break
+            }
+            guard let data = got, let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
             if img.images != nil {
                 // keep the original so the animation can be decoded again
                 try? data.write(to: file, options: .atomic)
@@ -129,6 +142,34 @@ actor ImageLoader {
         guard let img else { return }
         let frames = max(1, img.images?.count ?? 1)
         memory.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4) * frames)
+    }
+
+    /// The server says the file is not there (yet): 404, or a placeholder picture
+    /// sent with status 200 and an `X-Reason` such as "File not found" (nostrcheck).
+    nonisolated static func isMissing(_ r: HTTPURLResponse) -> Bool {
+        if r.statusCode == 404 || r.statusCode == 410 { return true }
+        let reason = (r.value(forHTTPHeaderField: "X-Reason") ?? "").lowercased()
+        return reason.contains("not found") || reason.contains("not exist") || reason.contains("missing")
+    }
+
+    /// Wait until a just-uploaded file is really served (not a "not found" placeholder).
+    /// Gives up after about `seconds`; returns whether it is there.
+    nonisolated static func waitUntilServed(_ url: String, seconds: Double = 20) async -> Bool {
+        guard let u = URL(string: url) else { return false }
+        var req = URLRequest(url: u)
+        req.httpMethod = "HEAD"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let start = Date()
+        var delay = 0.5
+        while Date().timeIntervalSince(start) < seconds {
+            if let (_, resp) = try? await URLSession.shared.data(for: req), let http = resp as? HTTPURLResponse,
+               (200..<300).contains(http.statusCode), !isMissing(http) {
+                return true
+            }
+            try? await Task.sleep(for: .seconds(delay))
+            delay = min(delay * 2, 4)
+        }
+        return false
     }
 
     /// bytes of a `data:[<mime>][;base64],<data>` URL (at most 8 MB)
