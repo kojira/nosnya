@@ -34,6 +34,7 @@ pub fn is_dns_error(e: &str) -> bool {
 
 #[derive(Debug, Clone)]
 pub struct RelayStatus {
+    connection: u64,
     pub url: String,
     pub state: ConnState,
     /// time to open the WebSocket, last successful connect
@@ -44,6 +45,7 @@ pub struct RelayStatus {
 }
 
 enum Cmd {
+    SendOnce(u64, String),
     Send(String),
     Stop,
     /// leave the GaveUp state and try again now
@@ -146,6 +148,7 @@ impl RelayPool {
             }
             let (tx, rx) = mpsc::unbounded_channel();
             let status = Arc::new(Mutex::new(RelayStatus {
+                connection: 0,
                 url: url.clone(),
                 state: ConnState::Connecting,
                 connect_ms: None,
@@ -367,6 +370,15 @@ impl RelayPool {
         sent
     }
 
+    /// Manual forwarding is tied to the current socket, never the publication outbox.
+    pub fn forward_connected(&self, json: &str) -> u32 {
+        let msg = format!(r#"["EVENT",{json}]"#);
+        self.relays.lock().unwrap().values().filter(|h| {
+            let st = h.status.lock().unwrap();
+            st.state == ConnState::Connected && h.tx.send(Cmd::SendOnce(st.connection, msg.clone())).is_ok()
+        }).count() as u32
+    }
+
     fn broadcast(&self, msg: &str) {
         for h in self.relays.lock().unwrap().values() {
             let _ = h.tx.send(Cmd::Send(msg.to_string()));
@@ -523,10 +535,12 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
             Ok(Ok((ws, _))) => {
                 let ms = started.elapsed().as_millis() as u32;
                 set(&|s| {
+                    s.connection += 1;
                     s.state = ConnState::Connected;
                     s.connect_ms = Some(ms);
                     s.last_error = None;
                 });
+                let connection = status.lock().unwrap().connection;
                 let connected_at = Instant::now();
                 let (mut w, mut r) = ws.split();
                 let mut reqs: Vec<String> = subs
@@ -548,7 +562,8 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 if ok { loop {
                     tokio::select! {
                         cmd = rx.recv() => match cmd {
-                            Some(Cmd::Send(m)) => {
+                            Some(Cmd::SendOnce(epoch, _)) if epoch != connection => {}
+                            Some(Cmd::Send(m) | Cmd::SendOnce(_, m)) => {
                                 if w.send(Message::text(m)).await.is_err() { break; }
                             }
                             Some(Cmd::Stop) | None => {
@@ -600,7 +615,7 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 match rx.recv().await {
                     Some(Cmd::Stop) | None => return,
                     Some(Cmd::Wake) => break,
-                    Some(Cmd::Send(_)) => {}
+                    Some(Cmd::Send(_) | Cmd::SendOnce(_, _)) => {}
                 }
             }
             failures = 0;
@@ -617,7 +632,7 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 cmd = rx.recv() => match cmd {
                     Some(Cmd::Stop) | None => return,
                     Some(Cmd::Wake) => break,
-                    Some(Cmd::Send(_)) => {} // dropped while offline; subs and the outbox are replayed on connect
+                    Some(Cmd::Send(_) | Cmd::SendOnce(_, _)) => {} // dropped while offline; subs and the outbox are replayed on connect
                 },
             }
         }
