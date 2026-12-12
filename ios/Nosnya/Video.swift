@@ -53,7 +53,11 @@ struct InlineVideo: View {
         .blur(radius: blurImages && !revealed ? 24 : 0)
         .overlay(alignment: .topTrailing) {
             if playing {
-                Button { full = true } label: {
+                Button {
+                    playing = false
+                    muted = true
+                    full = true
+                } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.bold())
                         .padding(7).background(Circle().fill(.black.opacity(0.55))).foregroundStyle(.white)
                 }
@@ -89,6 +93,7 @@ struct InlineVideo: View {
         .task(id: url) {
             if !isWebM, poster == nil { poster = await VideoPoster.shared.poster(url) }
         }
+        .onDisappear { playing = false; muted = true }
         .fullScreenCover(isPresented: $full) {
             ImageGallery(media: all.isEmpty ? [MediaItem(url: url, video: true)] : all, start: index, startSeconds: clock.seconds)
         }
@@ -143,6 +148,11 @@ struct InlinePlayer: UIViewRepresentable {
 }
 
 final class PlayerView: UIView {
+    // off screen (another tab, the row scrolled away, the app in the background): stop
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { player?.pause() }
+    }
     override static var layerClass: AnyClass { AVPlayerLayer.self }
     private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     private var player: AVPlayer?
@@ -161,7 +171,7 @@ final class PlayerView: UIView {
         player = p
         loop = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: p.currentItem, queue: .main) { [weak p] _ in
             p?.seek(to: .zero)
-            p?.play()
+            // actionAtItemEnd is .none: seeking continues only if still playing.
         }
         spinner.color = .white
         spinner.translatesAutoresizingMaskIntoConstraints = false
@@ -246,6 +256,7 @@ struct WebMPlayer: UIViewRepresentable {
         v.evaluateJavaScript(js)
     }
     static func dismantleUIView(_ v: WKWebView, coordinator: ()) {
+        v.pauseAllMediaPlayback(completionHandler: nil)
         v.loadHTMLString("", baseURL: nil)
     }
 }
@@ -334,6 +345,7 @@ final class VideoPage: GalleryPage {
         player = nil
         controls?.view.removeFromSuperview()
         controls = nil
+        web?.pauseAllMediaPlayback(completionHandler: nil)
         web?.loadHTMLString("", baseURL: nil)
         web?.removeFromSuperview()
         web = nil

@@ -390,11 +390,13 @@ struct ImageGallery: View {
     @State private var page = 0
     @State private var chrome = true
     @State private var fade: CGFloat = 1
+    /// stops every video before the viewer goes away
+    @State private var closing = CloseSignal()
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(fade).ignoresSafeArea()
-            GalleryPager(media: media, start: start, startSeconds: startSeconds, page: $page, fade: $fade,
+            GalleryPager(media: media, start: start, startSeconds: startSeconds, page: $page, closing: closing, fade: $fade,
                          onClose: { dismiss() }, onTap: { withAnimation(.easeOut(duration: 0.15)) { chrome.toggle() } })
                 .ignoresSafeArea()
             HStack {
@@ -403,7 +405,7 @@ struct ImageGallery: View {
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.white.opacity(0.18)))
                 }
                 Spacer()
-                Button { dismiss() } label: {
+                Button { closing.fire(); dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.18)))
                 }
@@ -415,6 +417,12 @@ struct ImageGallery: View {
         .presentationBackground(.clear)
         .onAppear { page = min(max(0, start), max(0, urls.count - 1)) }
     }
+}
+
+/// Lets the SwiftUI side (× button) stop the UIKit pages.
+final class CloseSignal {
+    var action: (() -> Void)?
+    func fire() { action?() }
 }
 
 /// Horizontal paging scroll view holding one zoomable page per image.
@@ -461,9 +469,23 @@ final class PagerView: UIScrollView, UIScrollViewDelegate {
         activate()
     }
 
+    /// the viewer is closing / closed: nothing may start playing again
+    private(set) var closed = false
+    func close() {
+        closed = true
+        pages.forEach { $0.leave() }
+    }
+
     /// the page on screen plays (a video), the others stop
     private func activate() {
+        guard !closed, window != nil else { pages.forEach { $0.leave() }; return }
         for (j, p) in pages.enumerated() { if j == current { p.enter() } else { p.leave() } }
+    }
+
+    // gone from the screen (closed, or another tab / app on top): stop everything
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { pages.forEach { $0.leave() } } else if !closed { setNeedsLayout() }
     }
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
@@ -483,6 +505,7 @@ private struct GalleryPager: UIViewRepresentable {
     let start: Int
     let startSeconds: Double
     @Binding var page: Int
+    let closing: CloseSignal
     @Binding var fade: CGFloat
     let onClose: () -> Void
     let onTap: () -> Void
@@ -493,16 +516,19 @@ private struct GalleryPager: UIViewRepresentable {
             let z: GalleryPage = m.video ? VideoPage(url: m.url, startSeconds: i == start ? startSeconds : 0) : ZoomPage(url: m.url)
             z.onTap = { onTap() }
             z.onDismissProgress = { p in fade = 1 - min(0.8, p) }
-            z.onDismiss = { onClose() }
+            // stop the videos before the viewer goes (the slide-away animation lays out
+            // again, which must not start playback anew)
+            z.onDismiss = { [weak pager] in pager?.close(); onClose() }
             return z
         }
         pager.setPages(pages, start: start)
         pager.onPage = { i in page = i }
+        closing.action = { [weak pager] in pager?.close() }
         return pager
     }
 
     func updateUIView(_ pager: PagerView, context: Context) {}
-    static func dismantleUIView(_ pager: PagerView, coordinator: ()) { pager.pages.forEach { $0.leave() } }
+    static func dismantleUIView(_ pager: PagerView, coordinator: ()) { pager.close() }
 }
 
 /// A page of the full-screen viewer: callbacks for tap / close, and the
