@@ -13,6 +13,9 @@ import WebKit
 /// in a small web view, the same engine Safari uses.
 struct InlineVideo: View {
     let url: String
+    /// all images and videos of the post (full screen swipes through them)
+    var all: [MediaItem] = []
+    var index: Int = 0
     @State private var playing = false
     @State private var poster: UIImage?
     @State private var full = false
@@ -86,7 +89,9 @@ struct InlineVideo: View {
         .task(id: url) {
             if !isWebM, poster == nil { poster = await VideoPoster.shared.poster(url) }
         }
-        .fullScreenCover(isPresented: $full) { FullVideo(url: url, webm: isWebM, start: clock.seconds) }
+        .fullScreenCover(isPresented: $full) {
+            ImageGallery(media: all.isEmpty ? [MediaItem(url: url, video: true)] : all, start: index, startSeconds: clock.seconds)
+        }
     }
 }
 
@@ -245,40 +250,97 @@ struct WebMPlayer: UIViewRepresentable {
     }
 }
 
-/// Full screen, with sound.
-struct FullVideo: View {
+/// A video page of the full-screen viewer: plays with sound while it is the
+/// page on screen, stops when you swipe to another one. Swipe up / down closes,
+/// like pictures. MP4 / MOV with AVPlayerViewController's controls, WebM in WebKit.
+final class VideoPage: GalleryPage {
     let url: String
-    let webm: Bool
-    /// continue from where the inline player was
-    var start: Double = 0
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            if webm {
-                WebMPlayer(url: url, muted: false).ignoresSafeArea(edges: .bottom)
-            } else if let player {
-                VideoPlayer(player: player).ignoresSafeArea(edges: .bottom)
-            }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.headline).padding(12)
-                    .background(Circle().fill(.black.opacity(0.5))).foregroundStyle(.white)
-            }
-            .padding(.leading, 12).padding(.top, 8)
-            .accessibilityLabel("閉じる")
-        }
-        .onAppear {
-            guard !webm, player == nil, let u = URL(string: url) else { return }
-            try? AVAudioSession.sharedInstance().setCategory(.playback)
-            let p = AVPlayer(url: u)
-            if start > 0.2 { p.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
-            p.play()
-            player = p
-        }
-        // closing stops it (the inline player picks up again, muted)
-        .onDisappear { player?.pause(); player = nil }
+    private var startSeconds: Double
+    private let holder = UIView()
+    private var player: AVPlayer?
+    private var controls: AVPlayerViewController?
+    private var web: WKWebView?
+    private var active = false
+    override var movingView: UIView { holder }
+
+    init(url: String, startSeconds: Double) {
+        self.url = url
+        self.startSeconds = startSeconds
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        holder.backgroundColor = .black
+        addSubview(holder)
+        installDismissPan()
     }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var isWebM: Bool { URL(string: url)?.pathExtension.lowercased() == "webm" }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        relayout()
+    }
+
+    override func relayout() {
+        // leave room at the top for the counter and the × button
+        holder.frame = bounds.inset(by: UIEdgeInsets(top: safeAreaInsets.top + 52, left: 0, bottom: safeAreaInsets.bottom, right: 0))
+        controls?.view.frame = holder.bounds
+        web?.frame = holder.bounds
+    }
+
+    override func enter() {
+        guard !active else { return }
+        active = true
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        if isWebM {
+            let cfg = WKWebViewConfiguration()
+            cfg.allowsInlineMediaPlayback = true
+            cfg.mediaTypesRequiringUserActionForPlayback = []
+            cfg.websiteDataStore = .nonPersistent()
+            let w = WKWebView(frame: holder.bounds, configuration: cfg)
+            w.isOpaque = false
+            w.backgroundColor = .black
+            w.scrollView.isScrollEnabled = false
+            let src = url.replacingOccurrences(of: "\"", with: "%22").replacingOccurrences(of: "<", with: "%3C")
+            let t = startSeconds > 0.2 ? "#t=\(startSeconds)" : ""
+            w.loadHTMLString("""
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>html,body{margin:0;background:#000;height:100%}video{width:100%;height:100%;object-fit:contain}</style>
+            <video src="\(src)\(t)" controls playsinline autoplay loop></video>
+            """, baseURL: nil)
+            holder.addSubview(w)
+            web = w
+        } else if let u = URL(string: url) {
+            let p = AVPlayer(url: u)
+            if startSeconds > 0.2 { p.seek(to: CMTime(seconds: startSeconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+            let vc = AVPlayerViewController()
+            vc.player = p
+            vc.view.backgroundColor = .black
+            vc.view.frame = holder.bounds
+            holder.addSubview(vc.view)
+            controls = vc
+            player = p
+            p.play()
+        }
+        // later visits start from the beginning
+        startSeconds = 0
+    }
+
+    override func leave() {
+        guard active else { return }
+        active = false
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+        controls?.view.removeFromSuperview()
+        controls = nil
+        web?.loadHTMLString("", baseURL: nil)
+        web?.removeFromSuperview()
+        web = nil
+    }
+
+    // the player has its own controls: let them have taps; only vertical drags close
+    override func canStartDismiss(velocity v: CGPoint) -> Bool { true }
 }
 
 // MARK: - Making videos light before upload
