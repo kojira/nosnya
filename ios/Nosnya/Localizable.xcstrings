@@ -5951,6 +5951,23 @@
         }
       }
     },
+    "写真・動画を添付": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach photos and videos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真・動画を添付"
+          }
+        }
+      }
+    },
     "出す画像": {
       "extractionState": "manual",
       "localizations": {
@@ -6474,6 +6491,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "大"
+          }
+        }
+      }
+    },
+    "失敗した添付を取り外してから投稿してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove failed attachments before posting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失敗した添付を取り外してから投稿してください。"
           }
         }
       }

@@ -38,15 +38,32 @@ struct QuoteSheet: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var tray = AttachmentTray()
     @State private var text = ""
     @State private var error: String?
     @FocusState private var focused: Bool
+
+    private var ready: Bool {
+        !tray.uploading && !tray.hasFailed && tray.items.allSatisfy { $0.url?.isEmpty == false }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
+                    VStack(alignment: .leading, spacing: 6) {
+                        AttachmentStrip(tray: tray)
+                        if tray.hasFailed {
+                            Text("失敗した添付を取り外してから投稿してください。")
+                                .font(.caption).foregroundStyle(.red)
+                        }
+                        HStack(alignment: .bottom) {
+                            AttachButton(tray: tray)
+                                .accessibilityLabel("写真・動画を添付")
+                            TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
+                        }
+                    }
+                    .buttonStyle(.borderless)
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
@@ -67,7 +84,7 @@ struct QuoteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("投稿", action: send) }
+                ToolbarItem(placement: .confirmationAction) { Button("投稿", action: send).disabled(!ready) }
             }
             .onAppear { focused = true }
         }
@@ -75,8 +92,9 @@ struct QuoteSheet: View {
     }
 
     private func send() {
+        guard ready else { return }
         do {
-            _ = try model.engine.quoteNote(noteId: target.noteId, content: text, notify: settings.quoteNotify)
+            _ = try model.engine.quoteNote(noteId: target.noteId, content: tray.compose(text), notify: settings.quoteNotify)
             dismiss()
         } catch {
             self.error = error.message
