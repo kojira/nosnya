@@ -164,6 +164,7 @@ final class AppModel: ObservableObject {
 /// User-facing display settings (design v0.2/v0.3).
 final class Settings: ObservableObject {
     static let shared = Settings()
+    @AppStorage("appearance") var appearance = AppAppearance.system
     @AppStorage("fontStep") var fontStep = 2            // 0...4: 小 やや小 標準 大 特大
     @AppStorage("followSystemFont") var followSystemFont = false
     @AppStorage("relativeTime") var relativeTime = false

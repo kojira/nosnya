@@ -111,6 +111,13 @@ struct DisplaySettingsView: View {
 
     var body: some View {
         List {
+            Section {
+                Picker("外観", selection: $settings.appearance) {
+                    Text("システムに合わせる").tag(AppAppearance.system)
+                    Text("ライト").tag(AppAppearance.light)
+                    Text("ダーク").tag(AppAppearance.dark)
+                }
+            }
             Section("文字サイズ") {
                 VStack(spacing: 8) {
                     Slider(value: Binding(get: { Double(settings.fontStep) }, set: { settings.fontStep = Int($0.rounded()) }), in: 0...4, step: 1)

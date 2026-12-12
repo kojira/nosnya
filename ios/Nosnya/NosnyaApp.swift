@@ -11,6 +11,7 @@ struct NosnyaApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(settings)
+                .preferredColorScheme(settings.appearance.scheme)
                 .tint(Theme.accent)
                 .modifier(ReactionPickerHost(model: model, settings: settings))
                 .modifier(TermsGate())
