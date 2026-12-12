@@ -28,7 +28,7 @@ impl App {
         ];
         let since = now().saturating_sub(120);
         for group in people.chunks(200) {
-            requests.push(json!(["REQ",format!("p{}",requests.len()),{"kinds":[1,42],"#p":group,"since":since}]).to_string());
+            requests.push(json!(["REQ",format!("p{}",requests.len()),{"kinds":[1,6,7,16,42],"#p":group,"since":since}]).to_string());
         }
         for group in channels.chunks(200) {
             requests.push(json!(["REQ",format!("e{}",requests.len()),{"kinds":[42],"#e":group,"since":since}]).to_string());
@@ -39,7 +39,8 @@ impl App {
     pub(super) fn receive(&self, event: Event) -> rusqlite::Result<usize> {
         let t = now();
         let created = event.created_at.as_secs();
-        if !matches!(event.kind.as_u16(), 1 | 42)
+        if !matches!(event.kind.as_u16(), 1 | 6 | 7 | 16 | 42)
+            || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
             || created < t.saturating_sub(120)
             || created > t + 10
             || event.verify().is_err()
@@ -48,6 +49,9 @@ impl App {
         }
         let mut targets = HashSet::new();
         let mut channel = None;
+        let kind = event.kind.as_u16();
+        let linked = matches!(kind, 6 | 7 | 16);
+        let mut original = None;
         for tag in event.tags.iter() {
             let fields = tag.as_slice();
             if fields.len() < 2 || !id(&fields[1]) {
@@ -55,8 +59,13 @@ impl App {
             }
             match fields[0].as_str() {
                 "p" => {
+                    // NIP-25: preceding tags can refer to ancestors. Only the last pair is the target.
+                    if linked {
+                        targets.clear();
+                    }
                     targets.insert(format!("p{}", fields[1]));
                 }
+                "e" if linked => original = Some(fields[1].clone()),
                 "e" if event.kind.as_u16() == 42 && fields.get(3).is_some_and(|m| m == "root") => {
                     channel = Some(fields[1].clone());
                 }
@@ -67,7 +76,7 @@ impl App {
             let Some(ref c) = channel else { return Ok(0) };
             targets.insert(format!("e{c}"));
         }
-        if targets.is_empty() {
+        if targets.is_empty() || (linked && original.is_none()) {
             return Ok(0);
         }
         let mut db = self.db.lock().unwrap();
@@ -81,9 +90,12 @@ impl App {
         {
             return Ok(0);
         }
+        let destination = original.unwrap_or(event_id);
+        let preview = delivery::Preview::new(kind, &event.content);
+        let received = millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
-            "SELECT d.key,d.revision FROM topic AS r JOIN device AS d ON d.key=r.key
+            "SELECT d.key,d.revision,b.session FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
              WHERE r.target=? AND d.owner<>? AND d.since<=?",
         )?;
         let author = event.pubkey.to_hex();
@@ -94,17 +106,28 @@ impl App {
                 if delivered.contains(&key) {
                     continue;
                 }
+                let rich = row.get::<_, Option<String>>(2)?.is_some();
+                if linked && !rich {
+                    continue;
+                }
+                let Ok(slot) = self.queue.try_reserve() else {
+                    eprintln!("push queue saturated; fan-out truncated");
+                    break 'targets;
+                };
+                if rich {
+                    tx.execute("INSERT INTO unread VALUES(?,?,1) ON CONFLICT(key,at_ms) DO UPDATE SET n=n+1",params![key,received])?;
+                    tx.execute("UPDATE badge SET total=total+1 WHERE key=?", [&key])?;
+                }
                 let job = delivery::Job {
                     key: key.clone(),
                     revision: row.get(1)?,
-                    event: event_id.clone(),
+                    event: destination.clone(),
+                    preview: preview.clone(),
+                    received,
                     channel: channel.clone(),
                     verification: None,
                 };
-                if self.queue.try_send(job).is_err() {
-                    eprintln!("push queue saturated; fan-out truncated");
-                    break 'targets;
-                }
+                slot.send(job);
                 delivered.insert(key);
             }
         }

@@ -327,7 +327,8 @@ async fn local_three_relays_ephemeral_and_apns() {
         exchange(1, request(&app, &dev, &k, &body, None), body.clone()).await,
         "ok"
     );
-    let update = settings(&ch, 2);
+    let session = hash("rich");
+    let update = json!({"nonce":hash("2"),"seq":2,"settings":{"session":session,"language":"ja","token":hash("token"),"channels":[ch]}}).to_string();
     assert_eq!(
         exchange(2, request(&app, &dev, &k, &update, None), update).await,
         "ok"
@@ -345,6 +346,8 @@ async fn local_three_relays_ephemeral_and_apns() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(payload["aps"]["badge"], 1);
+    assert_eq!(payload["aps"]["alert"], "新着があります");
     assert_eq!(payload["channel"], ch);
     assert_eq!(payload["event"], event.id.to_hex());
     assert!(!payload.to_string().contains("not on lockscreen"));
@@ -356,10 +359,64 @@ async fn local_three_relays_ephemeral_and_apns() {
             .unwrap()
             .unwrap();
         assert_eq!(p["event"], e.id.to_hex());
+        assert_eq!(p["aps"]["badge"], index + 2);
     }
     assert!(timeout(Duration::from_millis(250), outside.accept())
         .await
         .is_err());
+    let cutoff = millis();
+    let receipt =
+        json!({"nonce":hash("seen"),"seq":cutoff,"read":{"session":session,"through_ms":cutoff}})
+            .to_string();
+    let seen = seal(
+        &dev,
+        app.keys.public_key(),
+        REQUEST,
+        &Request {
+            body: receipt.clone(),
+            proof: None,
+            challenge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(exchange(0, seen.clone(), receipt.clone()).await, "ok");
+    sleep(Duration::from_millis(5)).await;
+    let original = hash("original");
+    for (i, (kind, body, alert)) in [
+        (1, "返信本文", "返信本文"),
+        (7, "🥳", "🥳"),
+        (7, ":cat:", ":cat:"),
+        (6, "embedded", "リポストされました"),
+        (16, "", "リポストされました"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = EventBuilder::new(Kind::from(kind), body)
+            .tag(Tag::parse(["e", &original]).unwrap())
+            .tag(Tag::parse(["p", &k.public_key().to_hex()]).unwrap())
+            .finalize(&sender)
+            .unwrap();
+        for (_, url) in &relays {
+            publish(url, &e).await;
+        }
+        let payload = timeout(Duration::from_secs(3), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            payload["event"],
+            if kind == 1 {
+                e.id.to_hex()
+            } else {
+                original.clone()
+            }
+        );
+        assert_eq!(payload["aps"]["alert"], alert);
+        assert_eq!(payload["aps"]["badge"], i + 1);
+        assert_eq!(payload["revision"], session);
+        assert_eq!(exchange(1, seen.clone(), receipt.clone()).await, "ok");
+    }
     let revoke = json!({"nonce":hash("3"),"seq":3}).to_string();
     let cancel = seal(
         &dev,
@@ -375,6 +432,7 @@ async fn local_three_relays_ephemeral_and_apns() {
     assert_eq!(exchange(0, cancel.clone(), revoke).await, "ok");
     assert_eq!(check(&app, &dev, &cancel).unwrap(), "ok");
     assert!(app.control(&answer).is_none());
+    assert!(app.control(&seen).is_none());
     assert!(app.control(&start).is_none());
     assert_eq!(app.subscriptions().unwrap().len(), 1);
     sleep(Duration::from_millis(500)).await;
@@ -478,4 +536,79 @@ async fn client_does_not_trust_relay_ok_or_unmatched_ack() {
     .unwrap()
     .is_none());
     server.await.unwrap();
+}
+
+#[test]
+fn private_groups_legacy_and_badge_lifetime() {
+    let (app, mut rx) = app(16);
+    let sender = Keys::generate();
+    let user = Keys::generate();
+    let dev = Keys::generate();
+    let session = hash("session");
+    let ch = hash("room");
+    let start = settings(&ch, 1);
+    let _ = app.control(&request(&app, &dev, &user, &start, None));
+    let answer = rx.try_recv().unwrap().verification.unwrap().1;
+    assert_eq!(
+        check(
+            &app,
+            &dev,
+            &request(&app, &dev, &user, &start, Some(answer))
+        )
+        .unwrap(),
+        "ok"
+    );
+    let owner = user.public_key().to_hex();
+    let reaction = |text: &str| {
+        EventBuilder::new(Kind::Reaction, text)
+            .tag(Tag::parse(["e", &ch]).unwrap())
+            .tag(Tag::parse(["p", &owner]).unwrap())
+            .finalize(&sender)
+            .unwrap()
+    };
+    assert_eq!(app.receive(reaction("old")).unwrap(), 0);
+    let edit = |seq| {
+        json!({"nonce":hash("edit"),"seq":seq,"settings":{"token":hash("token"),"session":session,"channels":[],"language":"en"}}).to_string()
+    };
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &edit(2), None)).unwrap(),
+        "ok"
+    );
+    for kind in [1, 7, 42, 6, 16, 9, 11, 14, 4, 1059] {
+        let mut builder = EventBuilder::new(Kind::from(kind), "not for APNs")
+            .tag(Tag::parse(["e", &ch, "", "root"]).unwrap())
+            .tag(Tag::parse(["p", &owner]).unwrap());
+        if matches!(kind, 1 | 6 | 7 | 16 | 42) {
+            builder = builder.tag(Tag::parse(["h", "group"]).unwrap());
+        }
+        assert_eq!(app.receive(builder.finalize(&sender).unwrap()).unwrap(), 0);
+    }
+    let ancestor = EventBuilder::new(Kind::Reaction, "+")
+        .tag(Tag::parse(["p", &owner]).unwrap())
+        .tag(Tag::parse(["p", &hash("actual")]).unwrap())
+        .tag(Tag::parse(["e", &ch]).unwrap())
+        .finalize(&sender)
+        .unwrap();
+    assert_eq!(app.receive(ancestor).unwrap(), 0);
+    assert_eq!(app.receive(reaction("+")).unwrap(), 1);
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &edit(3), None)).unwrap(),
+        "ok"
+    );
+    let wrong=json!({"nonce":hash("receipt"),"seq":4,"read":{"session":hash("wrong"),"through_ms":millis()}}).to_string();
+    assert!(app
+        .control(&request(&app, &dev, &user, &wrong, None))
+        .is_none());
+    let db = app.db.lock().unwrap();
+    assert_eq!(
+        db.query_row("SELECT total FROM badge", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        1
+    );
+    db.execute("DELETE FROM device", []).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM unread", [], |r| r.get::<_, i32>(0))
+            .unwrap(),
+        0
+    );
 }

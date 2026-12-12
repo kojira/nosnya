@@ -17,13 +17,22 @@ pub struct Settings {
     pub token: String,
     pub channels: Vec<String>,
     pub language: String,
+    /// Random account-session handle; absent on legacy installations.
+    pub session: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub nonce: String,
+    pub read: Option<Read>,
     pub seq: u64,
     pub settings: Option<Settings>, // None = revoke, authenticated by installation key even after logout
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Read {
+    pub session: String,
+    pub through_ms: u64,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

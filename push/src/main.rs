@@ -33,6 +33,12 @@ const TEST_RELAYS: [&str; 3] = [
 fn now() -> u64 {
     Timestamp::now().as_secs()
 }
+fn millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 fn hash(data: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(data))
 }
@@ -61,6 +67,8 @@ impl App {
  CREATE TABLE IF NOT EXISTS cursor(key TEXT PRIMARY KEY,seq INTEGER NOT NULL,digest TEXT NOT NULL,challenge TEXT,expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS cooldown(token_hash TEXT PRIMARY KEY,until INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS seen(id TEXT PRIMARY KEY,expires INTEGER);
+ CREATE TABLE IF NOT EXISTS badge(key TEXT PRIMARY KEY REFERENCES device ON DELETE CASCADE,session TEXT NOT NULL,through_ms INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS unread(key TEXT REFERENCES badge ON DELETE CASCADE,at_ms INTEGER,n INTEGER NOT NULL,PRIMARY KEY(key,at_ms));
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
@@ -83,7 +91,8 @@ impl App {
         let key = hash(event.pubkey.to_hex());
         let revision = digest(self.keys.public_key(), event.pubkey, &r.body);
         let owner = if let Some(ref settings) = change.settings {
-            if !(32..=512).contains(&settings.token.len())
+            if settings.session.as_ref().is_some_and(|s| !id(s))
+                || !(32..=512).contains(&settings.token.len())
                 || !settings.token.len().is_multiple_of(2)
                 || hex::decode(&settings.token).is_err()
                 || settings.channels.len() > 256
@@ -125,6 +134,24 @@ impl App {
         let t = now();
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
+        // Installation-authenticated read receipts are independent of registration sequence.
+        // A lost reply can be retried without clearing messages received since the tap.
+        if let Some(read) = change.read {
+            if change.settings.is_some()
+                || !id(&read.session)
+                || read.through_ms > millis() + 60_000
+            {
+                return Ok(None);
+            }
+            let through = read.through_ms.min(millis());
+            if tx.execute("UPDATE badge SET through_ms=max(through_ms,?1),total=total-(SELECT coalesce(sum(n),0) FROM unread WHERE key=?2 AND at_ms<=?1) WHERE key=?2 AND session=?3", params![through,key,read.session])? != 1 { return Ok(None); }
+            tx.execute(
+                "DELETE FROM unread WHERE key=? AND at_ms<=?",
+                params![key, through],
+            )?;
+            tx.commit()?;
+            return Ok(Some("ok"));
+        }
         let cursor = tx
             .query_row(
                 "SELECT seq,digest,challenge,expires FROM cursor WHERE key=?",
@@ -196,19 +223,32 @@ impl App {
                     revision: revision.into(),
                     event: change.nonce,
                     channel: None,
+                    preview: delivery::Preview::Generic,
+                    received: 0,
                     verification: Some((token, code)),
                 });
                 return Ok(Some("pending"));
             }
             // A successful challenge also permits a reinstalled app to reclaim its token.
             tx.execute(
-                "DELETE FROM device WHERE key=? OR token=?",
-                params![key, token],
+                "DELETE FROM device WHERE (key=?1 AND owner<>?3) OR (key<>?1 AND token=?2)",
+                params![key, token, owner],
             )?;
             tx.execute(
-                "INSERT INTO device VALUES(?,?,?,?,?,?)",
+                "INSERT INTO device VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET token=excluded.token,lang=excluded.lang,revision=excluded.revision",
                 params![key, token, owner, settings.language, t, revision],
             )?;
+            tx.execute("DELETE FROM topic WHERE key=?", [key])?;
+            tx.execute(
+                "DELETE FROM badge WHERE key=? AND session IS NOT ?",
+                params![key, settings.session],
+            )?;
+            if let Some(session) = settings.session {
+                tx.execute(
+                    "INSERT OR IGNORE INTO badge(key,session) VALUES(?,?)",
+                    params![key, session],
+                )?;
+            }
             for target in std::iter::once(format!("p{owner}"))
                 .chain(settings.channels.into_iter().map(|s| format!("e{s}")))
             {
