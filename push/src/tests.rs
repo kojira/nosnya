@@ -417,7 +417,83 @@ async fn local_three_relays_ephemeral_and_apns() {
         assert_eq!(payload["revision"], session);
         assert_eq!(exchange(1, seen.clone(), receipt.clone()).await, "ok");
     }
-    let revoke = json!({"nonce":hash("3"),"seq":3}).to_string();
+    // A watched author need not mention the recipient or be followed.
+    let watched = Keys::generate();
+    let author = watched.public_key().to_hex();
+    let watch = |seq, flags| {
+        json!({"seq":seq,"nonce":hash("watch"),"settings":{"token":hash("token"),"channels":[ch],"language":"ja","session":session,"authors":{(author.clone()):flags}}}).to_string()
+    };
+    let edit = watch(3, 0);
+    let encrypted = request(&app, &dev, &k, &edit, None);
+    assert!(!encrypted.as_json().contains(&author));
+    assert_eq!(exchange(0, encrypted, edit).await, "ok");
+    sleep(Duration::from_millis(650)).await;
+    let profile = EventBuilder::new(Kind::Metadata, r#"{"display_name":"Cat"}"#)
+        .finalize(&watched)
+        .unwrap();
+    publish(&relays[0].1, &profile).await;
+    sleep(Duration::from_millis(150)).await;
+    let post = EventBuilder::new(Kind::TextNote, "hello")
+        .finalize(&watched)
+        .unwrap();
+    let quote = EventBuilder::new(Kind::TextNote, "quote")
+        .tag(Tag::parse(["q", &original]).unwrap())
+        .tag(Tag::parse(["p", &k.public_key().to_hex()]).unwrap())
+        .finalize(&watched)
+        .unwrap();
+    let reply = |s| {
+        EventBuilder::new(Kind::TextNote, s)
+            .tag(Tag::parse(["e", &original, "", "reply"]).unwrap())
+            .finalize(&watched)
+            .unwrap()
+    };
+    let other_room = hash("other channel");
+    for e in [reply("skip"), message(&watched, &other_room, "skip")] {
+        publish(&relays[0].1, &e).await;
+    }
+    for (e, n) in [(&post, 6), (&quote, 7)] {
+        for (_, url) in &relays {
+            publish(url, e).await;
+        }
+        let p = timeout(Duration::from_secs(3), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(p["aps"]["alert"], format!("Cat: {}", e.content));
+        assert_eq!(p["aps"]["badge"], n);
+        assert_eq!(p["event"], e.id.to_hex());
+    }
+    for (seq, flags, event, skip) in [
+        (
+            4,
+            1,
+            reply("answer"),
+            message(&watched, &other_room, "no chat"),
+        ),
+        (
+            5,
+            2,
+            message(&watched, &other_room, "chat"),
+            reply("no reply"),
+        ),
+    ] {
+        let edit = watch(seq, flags);
+        assert_eq!(
+            exchange(0, request(&app, &dev, &k, &edit, None), edit).await,
+            "ok"
+        );
+        sleep(Duration::from_millis(650)).await;
+        publish(&relays[0].1, &skip).await;
+        publish(&relays[1].1, &event).await;
+        let p = timeout(Duration::from_secs(3), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(p["aps"]["alert"], format!("Cat: {}", event.content));
+        assert_eq!(p["event"], event.id.to_hex());
+        assert_eq!(p["aps"]["badge"], seq + 4);
+    }
+    let revoke = json!({"nonce":hash("6"),"seq":6}).to_string();
     let cancel = seal(
         &dev,
         app.keys.public_key(),

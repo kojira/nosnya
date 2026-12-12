@@ -110,6 +110,9 @@ struct ProfileView: View {
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if let p {
+                if !p.isMe && PushNotifications.service != nil {
+                    ToolbarItem(placement: .topBarTrailing) { AuthorPushBell(pubkey: p.pubkey) }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: SearchRoute(author: p.pubkey, authorName: p.name)) {
                         Image(systemName: "magnifyingglass")

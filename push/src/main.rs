@@ -47,10 +47,12 @@ fn id(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
+type Names = Arc<Mutex<std::collections::HashMap<String, (u64, String)>>>;
 #[derive(Clone)]
 struct App {
     db: Arc<Mutex<Connection>>,
     keys: Keys,
+    names: Names,
     changed: watch::Sender<u64>,
     queue: mpsc::Sender<delivery::Job>,
 }
@@ -73,6 +75,7 @@ impl App {
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             keys,
+            names: Default::default(),
             changed: watch::channel(0).0,
             queue,
         })
@@ -95,6 +98,12 @@ impl App {
                 || !(32..=512).contains(&settings.token.len())
                 || !settings.token.len().is_multiple_of(2)
                 || hex::decode(&settings.token).is_err()
+                || settings.authors.len() > 128
+                || (!settings.authors.is_empty() && settings.session.is_none())
+                || settings
+                    .authors
+                    .iter()
+                    .any(|(k, flags)| !id(k) || *flags > 3)
                 || settings.channels.len() > 256
                 || !settings.channels.iter().all(|s| id(s))
                 || !matches!(settings.language.as_str(), "ja" | "en")
@@ -248,6 +257,16 @@ impl App {
                     "INSERT OR IGNORE INTO badge(key,session) VALUES(?,?)",
                     params![key, session],
                 )?;
+            }
+            for (author, flags) in settings.authors {
+                for (prefix, required) in [("a", 0), ("r", 1), ("c", 2)] {
+                    if required == 0 || flags & required != 0 {
+                        tx.execute(
+                            "INSERT INTO topic VALUES(?,?)",
+                            params![format!("{prefix}{author}"), key],
+                        )?;
+                    }
+                }
             }
             for target in std::iter::once(format!("p{owner}"))
                 .chain(settings.channels.into_iter().map(|s| format!("e{s}")))

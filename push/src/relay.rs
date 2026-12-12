@@ -12,11 +12,14 @@ impl App {
     pub(super) fn subscriptions(&self) -> rusqlite::Result<Vec<String>> {
         let db = self.db.lock().unwrap();
         let mut stmt = db.prepare("SELECT DISTINCT target FROM topic ORDER BY target")?;
+        let mut authors = vec![];
         let mut people = vec![];
         let mut channels = vec![];
         for s in stmt.query_map([], |r| r.get::<_, String>(0))? {
             let s = s?;
-            if let Some(person) = s.strip_prefix('p') {
+            if let Some(author) = s.strip_prefix('a') {
+                authors.push(author.to_owned())
+            } else if let Some(person) = s.strip_prefix('p') {
                 people.push(person.to_owned())
             } else if let Some(channel) = s.strip_prefix('e') {
                 channels.push(channel.to_owned())
@@ -27,6 +30,13 @@ impl App {
                 .to_string(),
         ];
         let since = now().saturating_sub(120);
+        self.names
+            .lock()
+            .unwrap()
+            .retain(|a, _| authors.binary_search(a).is_ok());
+        for group in authors.chunks(200) {
+            requests.push(json!(["REQ",format!("a{}",requests.len()),{"kinds":[1,42],"authors":group,"since":since},{"kinds":[0],"authors":group}]).to_string());
+        }
         for group in people.chunks(200) {
             requests.push(json!(["REQ",format!("p{}",requests.len()),{"kinds":[1,6,7,16,42],"#p":group,"since":since}]).to_string());
         }
@@ -39,6 +49,42 @@ impl App {
     pub(super) fn receive(&self, event: Event) -> rusqlite::Result<usize> {
         let t = now();
         let created = event.created_at.as_secs();
+        // Only the public display label is cached in memory, never the metadata body.
+        if event.kind.as_u16() == 0 {
+            let author = event.pubkey.to_hex();
+            if created > t + 10
+                || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
+                || event.verify().is_err()
+                || !self
+                    .db
+                    .lock()
+                    .unwrap()
+                    .prepare("SELECT 1 FROM topic WHERE target=?")?
+                    .exists([format!("a{author}")])?
+            {
+                return Ok(0);
+            }
+            if let Ok(meta) = serde_json::from_str::<Value>(&event.content) {
+                if let Some(name) = ["display_name", "name"]
+                    .iter()
+                    .filter_map(|k| meta[*k].as_str())
+                    .map(str::trim)
+                    .find(|s| !s.is_empty())
+                {
+                    let mut names = self.names.lock().unwrap();
+                    if names.get(&author).is_none_or(|(ts, _)| *ts < created) {
+                        names.insert(
+                            author,
+                            (
+                                created,
+                                name.chars().filter(|c| !c.is_control()).take(50).collect(),
+                            ),
+                        );
+                    }
+                }
+            }
+            return Ok(0);
+        }
         if !matches!(event.kind.as_u16(), 1 | 6 | 7 | 16 | 42)
             || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
             || created < t.saturating_sub(120)
@@ -52,6 +98,7 @@ impl App {
         let kind = event.kind.as_u16();
         let linked = matches!(kind, 6 | 7 | 16);
         let mut original = None;
+        let mut reply = false;
         for tag in event.tags.iter() {
             let fields = tag.as_slice();
             if fields.len() < 2 || !id(&fields[1]) {
@@ -65,6 +112,7 @@ impl App {
                     }
                     targets.insert(format!("p{}", fields[1]));
                 }
+                "e" if kind == 1 && !fields.get(3).is_some_and(|m| m == "mention") => reply = true,
                 "e" if linked => original = Some(fields[1].clone()),
                 "e" if event.kind.as_u16() == 42 && fields.get(3).is_some_and(|m| m == "root") => {
                     channel = Some(fields[1].clone());
@@ -76,7 +124,7 @@ impl App {
             let Some(ref c) = channel else { return Ok(0) };
             targets.insert(format!("e{c}"));
         }
-        if targets.is_empty() || (linked && original.is_none()) {
+        if linked && (targets.is_empty() || original.is_none()) {
             return Ok(0);
         }
         let mut db = self.db.lock().unwrap();
@@ -99,7 +147,21 @@ impl App {
              WHERE r.target=? AND d.owner<>? AND d.since<=?",
         )?;
         let author = event.pubkey.to_hex();
-        'targets: for target in targets {
+        let watch = (!linked).then(|| {
+            format!(
+                "{}{author}",
+                if kind == 42 {
+                    'c'
+                } else if reply {
+                    'r'
+                } else {
+                    'a'
+                }
+            )
+        });
+        // Prefer the author preview when several conditions match one installation.
+        'targets: for target in watch.into_iter().chain(targets) {
+            let watched = matches!(target.as_bytes()[0], b'a' | b'c' | b'r');
             let mut rows = query.query(params![target, author, created])?;
             while let Some(row) = rows.next()? {
                 let key: String = row.get(0)?;
@@ -122,7 +184,27 @@ impl App {
                     key: key.clone(),
                     revision: row.get(1)?,
                     event: destination.clone(),
-                    preview: preview.clone(),
+                    preview: if watched {
+                        use nostr::prelude::ToBech32;
+                        let name = self
+                            .names
+                            .lock()
+                            .unwrap()
+                            .get(&author)
+                            .map(|(_, name)| name.clone())
+                            .unwrap_or_else(|| {
+                                event
+                                    .pubkey
+                                    .to_bech32()
+                                    .unwrap_or_else(|_| author.clone())
+                                    .chars()
+                                    .take(16)
+                                    .collect()
+                            });
+                        delivery::Preview::author(name, &event.content)
+                    } else {
+                        preview.clone()
+                    },
                     received,
                     channel: channel.clone(),
                     verification: None,

@@ -27,6 +27,10 @@ The integration test uses the same WebSocket exchange and envelope code as the a
 
 Deploy the service before updating clients. An optional random `settings.session` (32 bytes hex) enables richer alerts, acts as the stable navigation handle across settings refreshes and changes on logout. Legacy registrations still receive only generic kind 1/42 alerts. Additive tables track totals and timestamps per installation, cleared on removal/session change. An encrypted installation-signed change with `read: {session, through_ms}` and no settings acknowledges notifications through that Unix millisecond, without re-registering. Retries keep the same cutoff. The icon counts eligible push events, not the locally filtered feed. Clock skew, late APNs delivery, disconnected clients and undelivered pushes can affect the count. Opening notifications resets the badge locally; pending reads retry at registration refresh.
 
+### Author alerts
+
+The optional `settings.authors` map links at most 128 public keys (hex) to option bits: ordinary notes and quotes by default, plus replies (1) and public chat (2) independently. No follow event is published. The encrypted registration is private to the service; relays can see the batched author filter, not the subscriber mapping. The service subscribes to kinds 1/42 and public metadata in batches of 200 on the same three relays. Names come from signed kind 0 metadata cached only in memory, falling back to a short npub. An author match takes precedence over a mention or channel match; the same event counts once per installation.
+
 ## Real device prerequisites (not enabled here)
 
 1. Keep `registrations.sqlite` private (`umask 077`). It links account keys, device tokens and channels. Never log APNs paths, authorization data, payloads or keys. Mute lists never leave the device. A muted account can still trigger a preview. APNs receives the public text excerpt or reaction over TLS, not the full repost or any group content. Do not persist bodies.
