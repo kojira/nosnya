@@ -5,13 +5,22 @@ import UserNotifications
 @MainActor
 final class PushNotifications: ObservableObject {
     static let shared = PushNotifications()
-    static let endpoint: URL? = {
-        guard let raw = Bundle.main.object(forInfoDictionaryKey: "NosnyaPushURL") as? String,
-              let url = URL(string: raw), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
-              url.path == "/register", url.query == nil, url.fragment == nil else { return nil }
-        return url
+    static let service: String? = {
+        guard let key = Bundle.main.object(forInfoDictionaryKey: "NosnyaPushPubkey") as? String,
+              key.utf8.count == 64, key.allSatisfy(\.isHexDigit) else { return nil }
+        return key
     }()
-    private static let key = "pushRevocationSecret"
+    private static let key = "pushInstallationKey"
+    private static let sequence = "pushInstallationSequence"
+    private var expectedNonce: String?
+    private var answer: String?
+    @Published private(set) var confirmed = false
+
+    func challenge(nonce: String, code: String) {
+        guard nonce == expectedNonce, code.count == 64, code.allSatisfy(\.isHexDigit) else { return }
+        answer = code
+    }
+
     private let prefs = UserDefaults.standard
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
@@ -40,6 +49,7 @@ final class PushNotifications: ObservableObject {
             prefs.removeObject(forKey: "pushChannels")
             pending = nil
             token = nil
+            confirmed = false
             revision = nil
             lastRegistration = nil
         }
@@ -55,7 +65,7 @@ final class PushNotifications: ObservableObject {
     }
 
     func refresh() {
-        guard Self.endpoint != nil, let model = AppModel.shared else { return }
+        guard Self.service != nil, let model = AppModel.shared else { return }
         if let account {
             guard account == model.engine.myPubkey(), ["local", "remote"].contains(model.engine.signerKind()) else {
                 setAccount(nil)
@@ -87,9 +97,10 @@ final class PushNotifications: ObservableObject {
 
     func registrationFailed() { requestingToken = false; busy = false; failed = true }
 
-    /// Serialize edits and logout, including changes during remote signing or HTTP.
+    /// Serialize edits and logout, including changes during remote signing or relay delivery.
     private func sync() {
         generation &+= 1
+        confirmed = false
         guard !syncing else { return }
         syncing = true
         busy = true
@@ -105,56 +116,69 @@ final class PushNotifications: ObservableObject {
     }
 
     private func submit(_ attempt: Int) async throws {
-        guard let endpoint = Self.endpoint, let engine = AppModel.shared?.engine else { return }
-        var secret = Keychain.load(account: Self.key)
-        if secret == nil, !prefs.bool(forKey: "pushRegistered"), account != nil {
-            Keychain.save(random(), account: Self.key)
-            secret = Keychain.load(account: Self.key)
-        }
-        guard let secret else { throw URLError(.userAuthenticationRequired) }
-        var request = URLRequest(url: endpoint, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var newRevision: String?
+        guard let service = Self.service, let engine = AppModel.shared?.engine else { return }
+        let owner = account
         var fingerprint: String?
-        if let account {
-            guard let token, account == engine.myPubkey() else { throw URLError(.userAuthenticationRequired) }
+        var settings: [String: Any]?
+        if let owner {
+            guard let token, owner == engine.myPubkey() else { throw URLError(.userAuthenticationRequired) }
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
-            let state = ([account, token, language] + channels.sorted()).joined(separator: "\n")
-            guard lastRegistration != state else { return }
+            let state = ([owner, token, language] + channels.sorted()).joined(separator: "\n")
+            if lastRegistration == state { confirmed = true; return }
             fingerprint = state
-            let payload: [String: Any] = ["token": token, "secret": secret, "channels": channels.sorted(), "nonce": random(), "language": language]
-            let data = try JSONSerialization.data(withJSONObject: payload)
-            let proof = try await Task.detached {
-                try engine.pushAuthorization(account: account, endpoint: endpoint.absoluteString, payload: String(decoding: data, as: UTF8.self))
-            }.value
-            guard generation == attempt, self.account == account, engine.myPubkey() == account else { return }
-            let auth = Data(proof.utf8)
-            guard let id = (try JSONSerialization.jsonObject(with: auth) as? [String: Any])?["id"] as? String else { throw URLError(.cannotParseResponse) }
-            newRevision = id
-            request.httpBody = data
-            request.setValue("Nostr " + auth.base64EncodedString(), forHTTPHeaderField: "Authorization")
-            // A lost response must not prevent revocation on the next launch.
-            lastRegistration = nil
-            prefs.set(true, forKey: "pushRegistered")
-        } else {
-            lastRegistration = nil
-            request.url = endpoint.deletingLastPathComponent().appendingPathComponent("revoke")
-            request.httpBody = try JSONEncoder().encode(["secret": secret])
+            settings = ["token": token, "channels": channels.sorted(), "language": language]
+        } else if !prefs.bool(forKey: "pushRegistered") { return }
+        if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
+            Keychain.save(random(), account: Self.key)
         }
-        let session = URLSession(configuration: .ephemeral, delegate: NoPushRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (_, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
-        if newRevision == nil { prefs.set(false, forKey: "pushRegistered") }
-        if attempt == generation {
-            revision = newRevision
-            lastRegistration = fingerprint
+        guard let secret = Keychain.load(account: Self.key) else { throw URLError(.userAuthenticationRequired) }
+        // Reserve the sequence before any network I/O. Gaps are harmless even on crash.
+        let previous = Int64(Keychain.load(account: Self.sequence) ?? "0") ?? -1
+        guard previous >= 0, previous < Int64.max else { throw URLError(.cannotCreateFile) }
+        let seq = max(previous + 1, Int64(Date().timeIntervalSince1970 * 1000))
+        guard Keychain.storePushSequence(seq, account: Self.sequence) else { throw URLError(.cannotCreateFile) }
+        let nonce = random()
+        var change: [String: Any] = ["seq": seq, "nonce": nonce]
+        if let settings { change["settings"] = settings }
+        let body = String(decoding: try JSONSerialization.data(withJSONObject: change), as: UTF8.self)
+        expectedNonce = nonce
+        answer = nil
+        defer { expectedNonce = nil; answer = nil }
+        lastRegistration = nil
+        prefs.set(true, forKey: "pushRegistered") // Even a lost ACK must be revocable.
+        for retry in 0..<3 {
+            guard attempt == generation else { return }
+            let code = answer
+            let response: String
+            do {
+                response = try await Task.detached {
+                    try engine.pushSync(service: service, secret: secret, body: body, challenge: code, account: owner)
+                }.value
+            } catch {
+                if retry == 2 { throw error }
+                try await Task.sleep(for: .seconds(2))
+                continue
+            }
+            guard attempt == generation else { return }
+            if response.hasPrefix("ok:") {
+                revision = owner == nil ? nil : String(response.dropFirst(3))
+                lastRegistration = fingerprint
+                prefs.set(owner != nil, forKey: "pushRegistered")
+                confirmed = owner != nil
+                return
+            }
+            // The APNs callback may have arrived before the encrypted pending ACK.
+            for _ in 0..<100 {
+                if answer != nil || attempt != generation { break }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            guard answer != nil else { throw URLError(.timedOut) }
         }
+        throw URLError(.timedOut)
     }
 
     func open(event: String?, channel: String?, proof: String?) {
-        guard Self.endpoint != nil, let account, account == AppModel.shared?.engine.myPubkey(),
+        guard Self.service != nil, let account, account == AppModel.shared?.engine.myPubkey(),
               let proof, proof == revision,
               let id = event, id.count == 64, id.allSatisfy(\.isHexDigit) else { return }
         var destination = QuoteDestination.timeline
@@ -165,9 +189,16 @@ final class PushNotifications: ObservableObject {
     }
 }
 
-private final class NoPushRedirect: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+private extension Keychain {
+    static func storePushSequence(_ value: Int64, account: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                   kSecAttrService as String: "io.kojira.nosnya", kSecAttrAccount as String: account]
+        let attributes = [kSecValueData as String: Data(String(value).utf8)]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound { save(String(value), account: account) }
+        else if status != errSecSuccess { return false }
+        return load(account: account) == String(value)
+    }
 }
 
 final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -181,14 +212,25 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PushNotifications.shared.registrationFailed()
     }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let info = notification.request.content.userInfo
+        if let nonce = info["pushNonce"] as? String, let code = info["challenge"] as? String {
+            DispatchQueue.main.async { PushNotifications.shared.challenge(nonce: nonce, code: code) }
+        }
+        completionHandler([])
+    }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                              withCompletionHandler completionHandler: @escaping () -> Void) {
         // The UIKit snapshot taken after a background tap must also finish on main.
         let info = response.notification.request.content.userInfo
+        let nonce = info["pushNonce"] as? String
+        let code = info["challenge"] as? String
         let event = info["event"] as? String
         let channel = info["channel"] as? String
         let proof = info["revision"] as? String
         DispatchQueue.main.async {
+            if let nonce, let code { PushNotifications.shared.challenge(nonce: nonce, code: code) }
             PushNotifications.shared.open(event: event, channel: channel, proof: proof)
             completionHandler()
         }
@@ -204,6 +246,7 @@ struct PushSettings: View {
                 Toggle("返信とメンション", isOn: Binding(get: { push.account != nil }, set: { push.setAccount($0 ? model.engine.myPubkey() : nil) }))
                     .disabled(push.account == nil && !["local", "remote"].contains(model.engine.signerKind()))
                 if push.busy { ProgressView() }
+                if push.account != nil && !push.confirmed { Text("通知の登録を確認中です。") }
                 if push.failed {
                     Text("通知設定を同期できません。")
                     Button("通知設定を再試行") { push.refresh() }

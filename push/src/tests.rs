@@ -1,5 +1,5 @@
 use super::*;
-use axum::Json;
+use axum::{routing::post, Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
 use serde_json::{json, Value};
@@ -11,31 +11,47 @@ use tokio::{
 };
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-const ENDPOINT: &str = "https://example.invalid/register";
-fn proof(k: &Keys, body: &[u8], time: u64) -> String {
-    let event = EventBuilder::new(Kind::Custom(27235), "")
-        .tag(Tag::parse(["u", ENDPOINT]).unwrap())
-        .tag(Tag::parse(["method", "POST"]).unwrap())
-        .tag(Tag::parse(["payload", &hash(body)]).unwrap())
-        .custom_created_at(Timestamp::from(time))
-        .finalize(k)
-        .unwrap();
-    format!("Nostr {}", STANDARD.encode(event.as_json()))
-}
-fn registration(ch: &str) -> Value {
-    json!({"token":hash("test-token"),"secret":hash("test-secret"),"channels":[ch],"language":"ja","nonce":hash("test-nonce")})
-}
 fn app(cap: usize) -> (App, mpsc::Receiver<delivery::Job>) {
     let (queue, rx) = mpsc::channel(cap);
     (
         App::new(
             Connection::open_in_memory().unwrap(),
-            ENDPOINT.into(),
+            Keys::generate(),
             queue,
         )
         .unwrap(),
         rx,
     )
+}
+fn settings(ch: &str, seq: u64) -> String {
+    json!({"seq":seq,"nonce":hash(seq.to_string()),"settings":{"token":hash("token"),"language":"ja","channels":[ch]}}).to_string()
+}
+fn request(app: &App, dev: &Keys, user: &Keys, body: &str, answer: Option<String>) -> Event {
+    let service = app.keys.public_key();
+    let proof = EventBuilder::new(
+        Kind::Custom(REQUEST),
+        digest(service, dev.public_key(), body),
+    )
+    .finalize(user)
+    .unwrap();
+    seal(
+        dev,
+        service,
+        REQUEST,
+        &Request {
+            body: body.into(),
+            proof: Some(proof.as_json()),
+            challenge: answer,
+        },
+    )
+    .unwrap()
+}
+fn check(app: &App, dev: &Keys, e: &Event) -> Option<String> {
+    let reply = app.control(e)?;
+    assert_eq!(reply.pubkey, app.keys.public_key());
+    let ack = open::<Ack>(dev, &reply, RESPONSE)?;
+    assert_eq!(ack.event, e.id.to_hex());
+    Some(ack.status)
 }
 fn message(k: &Keys, ch: &str, text: &str) -> Event {
     EventBuilder::new(Kind::ChannelMessage, text)
@@ -49,14 +65,44 @@ fn signature_replay_rotation_and_filters() {
     let k = Keys::generate();
     let other = Keys::generate();
     let ch = hash("room");
-    let reg = registration(&ch);
-    let data = reg.to_string();
-    let b = data.as_bytes();
-    let auth = proof(&k, b, now());
-    assert!(a.register(&proof(&k, b, now() - 90), b).is_err());
-    assert!(a.register(&auth, &[b, b" "].concat()).is_err());
-    a.register(&auth, b).unwrap();
-    assert!(a.register(&auth, b).is_err());
+    let dev = Keys::generate();
+    let body = settings(&ch, 1);
+    let event = request(&a, &dev, &k, &body, None);
+    for value in [
+        hash("token"),
+        ch.clone(),
+        k.public_key().to_hex(),
+        hash("1"),
+    ] {
+        assert!(!event.as_json().contains(&value));
+    }
+    assert!(open::<Request>(&other, &event, REQUEST).is_none());
+    let mut bad = event.clone();
+    bad.content.push('x');
+    assert!(a.control(&bad).is_none());
+    let expired = EventBuilder::new(Kind::Custom(REQUEST), event.content.clone())
+        .tags(event.tags.clone())
+        .custom_created_at(Timestamp::from(now() - 90))
+        .finalize(&dev)
+        .unwrap();
+    assert!(a.control(&expired).is_none());
+    let mut injected = open::<Request>(&a.keys, &event, REQUEST).unwrap();
+    injected.body = settings(&ch, 2);
+    assert!(a
+        .control(&seal(&dev, a.keys.public_key(), REQUEST, &injected).unwrap())
+        .is_none());
+    assert_eq!(check(&a, &dev, &event).unwrap(), "pending");
+    let code = rx.try_recv().unwrap().verification.unwrap().1;
+    assert_eq!(
+        check(&a, &dev, &request(&a, &dev, &k, &body, Some(hash("wrong")))).unwrap(),
+        "pending"
+    );
+    assert_eq!(a.receive(message(&other, &ch, "unverified")).unwrap(), 0);
+    let answer = request(&a, &dev, &k, &body, Some(code.clone()));
+    assert!(!answer.as_json().contains(&code));
+    assert_eq!(check(&a, &dev, &answer).unwrap(), "ok");
+    assert_eq!(check(&a, &dev, &event).unwrap(), "ok");
+    assert!(rx.try_recv().is_err());
     assert_eq!(a.receive(message(&k, &ch, "own")).unwrap(), 0);
     let old = EventBuilder::new(Kind::ChannelMessage, "old")
         .tag(Tag::parse(["e", &ch, "", "root"]).unwrap())
@@ -71,12 +117,17 @@ fn signature_replay_rotation_and_filters() {
     }
     assert_eq!(a.receive(valid).unwrap(), 1);
     let job = rx.try_recv().unwrap();
-    let mut updated = reg;
-    updated["token"] = json!(hash("rotated"));
-    updated["channels"] = json!([]);
-    let bytes = updated.to_string();
-    a.register(&proof(&other, bytes.as_bytes(), now()), bytes.as_bytes())
-        .unwrap();
+    let updated=json!({"seq":2,"nonce":hash("2"),"settings":{"token":hash("rotated"),"channels":[],"language":"en"}}).to_string();
+    assert_eq!(
+        check(&a, &dev, &request(&a, &dev, &other, &updated, None)).unwrap(),
+        "pending"
+    );
+    let code = rx.try_recv().unwrap().verification.unwrap().1;
+    assert_eq!(
+        check(&a, &dev, &request(&a, &dev, &other, &updated, Some(code))).unwrap(),
+        "ok"
+    );
+    assert!(a.control(&answer).is_none());
     let rows: i64 =
         a.db.lock()
             .unwrap()
@@ -127,7 +178,7 @@ fn indexed_fanout_is_bounded() {
         tx.commit().unwrap();
     }
     let reqs = app.subscriptions().unwrap();
-    assert_eq!(reqs.len(), 51);
+    assert_eq!(reqs.len(), 52);
     assert!(reqs.iter().all(|s| s.len() < 96 * 1024));
     let sender = Keys::generate();
     let e = message(&sender, &ch, "fanout");
@@ -203,7 +254,7 @@ async fn publish(url: &str, e: &Event) {
 /// Requires nak on PATH. Never uses a remote host, real account or APNs key.
 #[tokio::test]
 #[ignore]
-async fn local_three_relays_http_and_apns() {
+async fn local_three_relays_ephemeral_and_apns() {
     let (app, rx) = app(16);
     let mut relays = Vec::new();
     for _ in 0..3 {
@@ -224,29 +275,63 @@ async fn local_three_relays_http_and_apns() {
         }),
     );
     tokio::spawn(async move { axum::serve(sink, mock).await.unwrap() });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let router = app.clone().router();
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let k = Keys::generate();
+    let dev = Keys::generate();
     let sender = Keys::generate();
     let ch = hash("channel");
-    let reg = registration(&ch);
-    let mut injected = reg.clone();
-    injected["relays"] = json!([format!("ws://{}/", outside.local_addr().unwrap())]);
-    for (body, status) in [(injected, 400), (reg.clone(), 204)] {
-        let data = body.to_string();
-        let auth = proof(&k, data.as_bytes(), now());
-        let res = client
-            .post(format!("{base}/register"))
-            .header("Authorization", auth)
-            .body(data)
-            .send()
+    let body = settings(&ch, 1);
+    let exchange = |i: usize, e: Event, body: String| {
+        let service = app.keys.public_key();
+        let dev = dev.clone();
+        let url = relays[i].1.clone();
+        async move {
+            let revision = digest(service, dev.public_key(), &body);
+            let (ws, _) = connect_async(url).await.unwrap();
+            timeout(
+                Duration::from_secs(3),
+                transport::exchange(ws, &e, &dev, service, &revision),
+            )
             .await
-            .unwrap();
-        assert_eq!(res.status(), status);
-    }
+            .unwrap()
+            .unwrap()
+        }
+    };
+    sleep(Duration::from_millis(500)).await;
+    let injected=json!({"seq":1,"nonce":hash("1"),"relays":[format!("ws://{}/",outside.local_addr().unwrap())]}).to_string();
+    assert!(app
+        .control(&request(&app, &dev, &k, &injected, None))
+        .is_none());
+    let start = request(&app, &dev, &k, &body, None);
+    let (a, b, c) = tokio::join!(
+        exchange(0, start.clone(), body.clone()),
+        exchange(1, start.clone(), body.clone()),
+        exchange(2, start.clone(), body.clone())
+    );
+    assert_eq!([a, b, c], ["pending", "pending", "pending"]);
+    let payload = timeout(Duration::from_secs(2), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload["pushNonce"], hash("1"));
+    let answer = request(
+        &app,
+        &dev,
+        &k,
+        &body,
+        Some(payload["challenge"].as_str().unwrap().into()),
+    );
+    // Drop the first ACK entirely; a new envelope with the same body must succeed.
+    publish(&relays[0].1, &answer).await;
+    sleep(Duration::from_millis(550)).await;
+    assert_eq!(
+        exchange(1, request(&app, &dev, &k, &body, None), body.clone()).await,
+        "ok"
+    );
+    let update = settings(&ch, 2);
+    assert_eq!(
+        exchange(2, request(&app, &dev, &k, &update, None), update).await,
+        "ok"
+    );
     sleep(Duration::from_millis(550)).await;
     let event = EventBuilder::new(Kind::ChannelMessage, "not on lockscreen")
         .tag(Tag::parse(["p", &k.public_key().to_hex()]).unwrap())
@@ -275,19 +360,122 @@ async fn local_three_relays_http_and_apns() {
     assert!(timeout(Duration::from_millis(250), outside.accept())
         .await
         .is_err());
-    assert_eq!(
-        client
-            .post(format!("{base}/revoke"))
-            .json(&json!({"secret":reg["secret"]}))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        204
-    );
-    assert!(app.subscriptions().unwrap().is_empty());
+    let revoke = json!({"nonce":hash("3"),"seq":3}).to_string();
+    let cancel = seal(
+        &dev,
+        app.keys.public_key(),
+        REQUEST,
+        &Request {
+            body: revoke.clone(),
+            proof: None,
+            challenge: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(exchange(0, cancel.clone(), revoke).await, "ok");
+    assert_eq!(check(&app, &dev, &cancel).unwrap(), "ok");
+    assert!(app.control(&answer).is_none());
+    assert!(app.control(&start).is_none());
+    assert_eq!(app.subscriptions().unwrap().len(), 1);
+    sleep(Duration::from_millis(500)).await;
     publish(&relays[0].1, &message(&sender, &ch, "revoked")).await;
     assert!(timeout(Duration::from_millis(650), received.recv())
         .await
         .is_err());
+}
+
+#[test]
+fn expired_challenge_and_same_sequence_conflict() {
+    let (a, mut rx) = app(4);
+    let k = Keys::generate();
+    let dev = Keys::generate();
+    let body = settings(&hash("one"), 1);
+    let pending = request(&a, &dev, &k, &body, None);
+    assert_eq!(check(&a, &dev, &pending).unwrap(), "pending");
+    let code = rx.try_recv().unwrap().verification.unwrap().1;
+    let conflict = request(&a, &dev, &k, &settings(&hash("two"), 1), None);
+    assert!(a.control(&conflict).is_none());
+    a.db.lock()
+        .unwrap()
+        .execute("UPDATE cursor SET expires=0", [])
+        .unwrap();
+    assert!(a
+        .control(&request(&a, &dev, &k, &body, Some(code)))
+        .is_none());
+    assert_eq!(a.subscriptions().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn client_does_not_trust_relay_ok_or_unmatched_ack() {
+    use tokio_tungstenite::accept_async;
+    let (a, _) = app(4);
+    let k = Keys::generate();
+    let dev = Keys::generate();
+    let body = settings(&hash("one"), 1);
+    let req = request(&a, &dev, &k, &body, None);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    let pubkey = a.keys.public_key();
+    let device = dev.public_key();
+    let rev = digest(pubkey, device, &body);
+    let revision = rev.clone();
+    let server = tokio::spawn(async move {
+        let mut ws = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
+        let sub: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(sub[0], "REQ");
+        assert_eq!(sub[2]["#p"][0], device.to_hex());
+        assert_eq!(sub[2]["authors"][0], pubkey.to_hex());
+        ws.send(Message::Text(json!(["EOSE", "ack"]).to_string().into()))
+            .await
+            .unwrap();
+        let sent = ws.next().await.unwrap().unwrap();
+        let envelope: Value = serde_json::from_str(sent.to_text().unwrap()).unwrap();
+        let event = envelope[1]["id"].as_str().unwrap().to_string();
+        ws.send(Message::Text(
+            json!(["OK", event, true, ""]).to_string().into(),
+        ))
+        .await
+        .unwrap();
+        let other = Keys::generate();
+        let mut ack = Ack {
+            event,
+            revision,
+            status: "ok".into(),
+        };
+        for i in 0..3 {
+            if i == 1 {
+                ack.revision = hash("wrong");
+            }
+            if i == 2 {
+                ack.revision = rev.clone();
+                ack.event = hash("wrong");
+            }
+            let reply = seal(
+                if i == 0 { &other } else { &a.keys },
+                device,
+                RESPONSE,
+                &ack,
+            )
+            .unwrap();
+            ws.send(Message::Text(
+                format!(r#"["EVENT","ack",{}]"#, reply.as_json()).into(),
+            ))
+            .await
+            .unwrap();
+        }
+        ws.close(None).await.unwrap();
+    });
+    let (ws, _) = connect_async(url).await.unwrap();
+    let expected = digest(pubkey, device, &body);
+    assert!(timeout(
+        Duration::from_secs(3),
+        transport::exchange(ws, &req, &dev, pubkey, &expected)
+    )
+    .await
+    .unwrap()
+    .is_none());
+    server.await.unwrap();
 }

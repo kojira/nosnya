@@ -1,0 +1,75 @@
+//! Shared wire format. Only encrypted envelopes leave the device; the account
+//! signs a domain-separated digest inside the envelope (also for NIP-46).
+use nostr::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub const REQUEST: u16 = 24781;
+pub const RESPONSE: u16 = 24782;
+pub const RELAYS: [&str; 3] = [
+    "wss://x.kojira.io/",
+    "wss://n.kojira.io/",
+    "wss://r.kojira.io/",
+];
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub token: String,
+    pub channels: Vec<String>,
+    pub language: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    pub nonce: String,
+    pub seq: u64,
+    pub settings: Option<Settings>, // None = revoke, authenticated by installation key even after logout
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub body: String,
+    pub proof: Option<String>,
+    pub challenge: Option<String>,
+}
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+pub struct Ack {
+    pub event: String,
+    pub revision: String,
+    pub status: String,
+}
+pub fn digest(service: PublicKey, device: PublicKey, body: &str) -> String {
+    hex::encode(Sha256::digest(format!(
+        "nosnya.push.v1:{}:{}:{body}",
+        service.to_hex(),
+        device.to_hex()
+    )))
+}
+pub fn fresh(event: &Event, kind: u16) -> bool {
+    event.kind.as_u16() == kind
+        && event
+            .created_at
+            .as_secs()
+            .abs_diff(Timestamp::now().as_secs())
+            <= 60
+        && event.content.len() <= 48_000
+        && event.verify().is_ok()
+}
+pub fn seal<T: Serialize>(keys: &Keys, peer: PublicKey, kind: u16, data: &T) -> Option<Event> {
+    let cipher = keys
+        .nip44_encrypt(&peer, &serde_json::to_string(data).ok()?)
+        .ok()?;
+    EventBuilder::new(Kind::Custom(kind), cipher)
+        .tag(Tag::parse(["p", &peer.to_hex()]).ok()?)
+        .finalize(keys)
+        .ok()
+}
+pub fn open<T: serde::de::DeserializeOwned>(keys: &Keys, event: &Event, kind: u16) -> Option<T> {
+    if event.tags.len() != 1
+        || event.tags.iter().next()?.as_slice() != ["p", keys.public_key().to_hex().as_str()]
+        || !fresh(event, kind)
+    {
+        return None;
+    }
+    serde_json::from_str(&keys.nip44_decrypt(&event.pubkey, &event.content).ok()?).ok()
+}

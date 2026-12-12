@@ -13,6 +13,7 @@ pub struct Job {
     pub revision: String,
     pub event: String,
     pub channel: Option<String>,
+    pub verification: Option<(String, String)>,
 }
 struct Credentials {
     key: EcdsaKeyPair,
@@ -102,19 +103,41 @@ impl Destination {
     }
     async fn send(&self, app: App, job: Job) {
         // A queued delivery becomes invalid on any registration change, including account switch.
-        let Ok((token, lang)) = app.db.lock().unwrap().query_row(
-            "SELECT token,lang FROM device WHERE key=? AND revision=?",
-            params![job.key, job.revision],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        ) else {
-            return;
-        };
-        let alert = if lang == "ja" {
-            "新着があります"
+        let (token, payload) = if let Some((token, code)) = job.verification {
+            if !app
+                .db
+                .lock()
+                .unwrap()
+                .prepare(
+                    "SELECT 1 FROM cursor WHERE key=? AND digest=? AND challenge=? AND expires>=?",
+                )
+                .and_then(|mut stmt| {
+                    stmt.exists(params![job.key, job.revision, hash(&code), now()])
+                })
+                .unwrap_or(false)
+            {
+                return;
+            }
+            (
+                token,
+                json!({"aps":{"alert":"Nosnya"},"pushNonce":job.event,"challenge":code}),
+            )
         } else {
-            "New activity"
+            let Ok((token, lang)) = app.db.lock().unwrap().query_row(
+                "SELECT token,lang FROM device WHERE key=? AND revision=?",
+                params![job.key, job.revision],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            ) else {
+                return;
+            };
+            let alert = if lang == "ja" {
+                "新着があります"
+            } else {
+                "New activity"
+            };
+            let payload = json!({"aps":{"alert":alert,"sound":"default"},"event":job.event,"channel":job.channel,"revision":job.revision});
+            (token, payload)
         };
-        let payload = json!({"aps":{"alert":alert,"sound":"default"},"event":job.event,"channel":job.channel,"revision":job.revision});
         let mut request = self
             .client
             .post(format!("{}/3/device/{token}", self.base))

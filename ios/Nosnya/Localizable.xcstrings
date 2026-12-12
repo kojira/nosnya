@@ -10983,6 +10983,13 @@
         }
       }
     },
+    "通知の登録を確認中です。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": { "stringUnit": { "state": "translated", "value": "通知の登録を確認中です。" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Notification registration pending confirmation." } }
+      }
+    },
     "通知設定を再試行": {
       "extractionState": "manual",
       "localizations": {

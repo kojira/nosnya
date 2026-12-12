@@ -80,7 +80,7 @@ struct MeView: View {
                     }
                 }
                 Section("設定") {
-                    if PushNotifications.endpoint != nil {
+                    if PushNotifications.service != nil {
                         NavigationLink("プッシュ通知") { PushSettings() }
                     }
                     NavigationLink("表示") { DisplaySettingsView() }

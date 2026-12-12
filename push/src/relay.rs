@@ -22,7 +22,10 @@ impl App {
                 channels.push(channel.to_owned())
             }
         }
-        let mut requests = Vec::new();
+        let mut requests = vec![
+            json!(["REQ","control",{"kinds":[REQUEST],"#p":[self.keys.public_key().to_hex()]}])
+                .to_string(),
+        ];
         let since = now().saturating_sub(120);
         for group in people.chunks(200) {
             requests.push(json!(["REQ",format!("p{}",requests.len()),{"kinds":[1,42],"#p":group,"since":since}]).to_string());
@@ -96,6 +99,7 @@ impl App {
                     revision: row.get(1)?,
                     event: event_id.clone(),
                     channel: channel.clone(),
+                    verification: None,
                 };
                 if self.queue.try_send(job).is_err() {
                     eprintln!("push queue saturated; fan-out truncated");
@@ -118,10 +122,6 @@ pub(super) async fn run(app: App, url: String) {
             sleep(Duration::from_secs(5)).await;
             continue;
         };
-        if requests.is_empty() {
-            let _ = changes.changed().await;
-            continue;
-        }
         let cfg = WebSocketConfig::default()
             .max_message_size(Some(192 * 1024))
             .max_frame_size(Some(192 * 1024));
@@ -143,6 +143,7 @@ pub(super) async fn run(app: App, url: String) {
             let mut waiting = false;
             loop {
                 tokio::select! {
+                    _ = changes.changed() => return Some(()),
                     _ = heartbeat.tick() => {
                         if waiting { return None::<()>; }
                         waiting = true;
@@ -157,16 +158,23 @@ pub(super) async fn run(app: App, url: String) {
                             if v[0] == "CLOSED" { return None; }
                             if v[0] != "EVENT" { continue; }
                             let Ok(event) = Event::from_json(v[2].to_string()) else { continue };
-                            if app.receive(event).is_err() { eprintln!("push routing failed"); }
+                            if v[1]=="control" {
+                                if let Some(ack)=app.control(&event){
+                                    let msg=Message::Text(format!(r#"["EVENT",{}]"#,ack.as_json()).into());
+                                    timeout(Duration::from_secs(5),ws.send(msg)).await.ok()?.ok()?;
+                                }
+                            } else if app.receive(event).is_err() { eprintln!("push routing failed"); }
                         },
                         _ => (),
                     }
                 }
             }
         };
-        tokio::select! {
-            _ = changes.changed() => sleep(Duration::from_millis(300)).await,
-            _ = session => sleep(Duration::from_secs(3)).await,
-        }
+        let wait = if session.await.is_some() {
+            Duration::from_millis(300)
+        } else {
+            Duration::from_secs(3)
+        };
+        sleep(wait).await;
     }
 }
