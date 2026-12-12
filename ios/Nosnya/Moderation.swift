@@ -92,6 +92,23 @@ struct ReportSheet: View {
 }
 
 /// ⋯ menu on posts / messages: mute, report, copy.
+@MainActor enum BroadcastPost {
+    static let title = "ブロードキャスト"
+    static let icon = "antenna.radiowaves.left.and.right"
+
+    static func actions(_ id: String) -> [UIAction] {
+        guard let model = AppModel.shared, model.engine.canBroadcast(id: id) else { return [] }
+        return [UIAction(title: title, image: UIImage(systemName: icon)) { _ in run(id, model: model) }]
+    }
+
+    static func run(_ id: String, model: AppModel) {
+        do {
+            let count = try model.engine.broadcastPost(id: id)
+            model.toast = count == 0 ? "接続中のリレーがありません" : "\(count) 件のリレーに送信を依頼しました"
+        } catch { model.toast = error.message }
+    }
+}
+
 struct ModerationMenu: View {
     let pubkey: String
     let name: String
@@ -103,6 +120,11 @@ struct ModerationMenu: View {
         Menu {
             if !text.isEmpty {
                 Button { UIPasteboard.general.string = text } label: { Label("テキストをコピー", systemImage: "doc.on.doc") }
+            }
+            if let noteId, model.engine.canBroadcast(id: noteId) {
+                Button { BroadcastPost.run(noteId, model: model) } label: {
+                    Label(BroadcastPost.title, systemImage: BroadcastPost.icon)
+                }
             }
             if notMe {
                 Menu {

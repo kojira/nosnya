@@ -1498,6 +1498,23 @@ impl Engine {
         if ps.len() == 1 { ps[0].get(1).cloned().filter(|p| p.len() == 64) } else { None }
     }
 
+    pub fn can_broadcast(&self, id: String) -> bool {
+        self.store.forwardable_post(&id).is_some()
+    }
+
+    /// Number of open sockets queued, not relay acknowledgements. No signer needed.
+    pub fn broadcast_post(&self, id: String) -> Result<u32, NosnyaError> {
+        let unavailable = || NosnyaError::Msg("この投稿はブロードキャストできません".into());
+        let author = self.store.forwardable_post(&id).ok_or_else(unavailable)?;
+        if self.is_deleted(&id, &author) {
+            return Err(unavailable());
+        }
+        let raw = self.store.event_json(&id).ok_or_else(unavailable)?;
+        let event = Event::from_json(&raw).map_err(|_| unavailable())?;
+        event.verify().map_err(|_| unavailable())?;
+        Ok(self.pool.forward_connected(&raw))
+    }
+
     /// The event as JSON, pretty-printed (for "JSON を表示"). None until it is stored.
     pub fn event_json(&self, id: String) -> Option<String> {
         let raw = self.store.event_json(&id)?;
@@ -4463,3 +4480,24 @@ impl PipeReactions for Vec<FeedRow> {
     }
 }
 
+
+#[cfg(test)]
+mod forwarding_tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_rejects_nip70_and_non_posts_without_signing() {
+        let keys = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-forward-{}", keys.public_key()));
+        let engine = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        engine.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        engine.configure_cluster(false);
+        for (kind, marker, allowed) in [(1, "-", false), (42, "-", false), (4, "t", false), (1, "t", true), (42, "t", true)] {
+            let event = EventBuilder::new(Kind::Custom(kind), "test").tag(Tag::parse([marker]).unwrap()).finalize(&keys).unwrap();
+            engine.store.ingest_own_event(&event.as_json()).unwrap();
+            assert!(engine.store.event_json(&event.id.to_hex()).is_some());
+            assert_eq!(engine.can_broadcast(event.id.to_hex()), allowed);
+            assert_eq!(engine.broadcast_post(event.id.to_hex()).is_ok(), allowed);
+        }
+    }
+}

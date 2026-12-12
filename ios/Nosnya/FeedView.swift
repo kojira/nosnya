@@ -527,7 +527,7 @@ struct FeedList: UIViewRepresentable {
                     UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
                     UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
-                ] + (r.mine ? [
+                ] + BroadcastPost.actions(r.id) + (r.mine ? [
                     UIAction(title: "この投稿を消す", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
                     UIAction(title: "\(r.author) さんをこの端末でミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },

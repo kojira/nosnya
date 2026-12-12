@@ -1633,3 +1633,34 @@ fn own_post_shows_at_once() {
     assert!(now, "own note must be in the feed when post_note returns");
     assert_ne!(v0, v1, "feed version must change when post_note returns");
 }
+
+#[test]
+#[ignore]
+fn broadcast_preserves_original_on_two_relays() {
+    let port = 13100 + (std::process::id() % 40) as u16;
+    let urls = [format!("ws://localhost:{port}/"), format!("ws://localhost:{}/", port + 50)];
+    let _relays = [port, port + 50].map(|p| Relay(Command::new(nak()).args(["serve", "--port", &p.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()));
+    std::thread::sleep(Duration::from_secs(1));
+    let n = EventBuilder::new(Kind::TextNote, "署名を変えずに転送").finalize(&Keys::generate()).unwrap();
+    let mut c = Command::new(nak()).args(["event", &urls[0]]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    use std::io::Write;
+    c.stdin.take().unwrap().write_all(n.as_json().as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    let dir = std::env::temp_dir().join(format!("nosnya-two-{}", n.id));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(urls.to_vec());
+    e.configure_cluster(false);
+    e.clone().start();
+    e.generate_key().unwrap();
+    e.open_feed("global".into());
+    for _ in 0..50 {
+        if e.can_broadcast(n.id.to_hex()) { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(e.broadcast_post(n.id.to_hex()).unwrap(), 2);
+    std::thread::sleep(Duration::from_millis(500));
+    let got = Command::new(nak()).args(["req", "-i", &n.id.to_hex(), &urls[1]]).output().unwrap();
+    let forwarded = Event::from_json(&got.stdout).unwrap();
+    forwarded.verify().unwrap();
+    assert_eq!(forwarded.as_json(), n.as_json());
+}

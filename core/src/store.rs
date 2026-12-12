@@ -264,6 +264,19 @@ impl Store {
         )
     }
 
+    /// Check the public post kind and the NIP-70 marker without serializing each list row.
+    pub fn forwardable_post(&self, id: &str) -> Option<String> {
+        let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let note = self.ndb.get_note_by_id(&txn, &id).ok()?;
+        if !matches!(note.kind(), 1 | 6 | 16 | 42) || note.tags().iter().any(|t| {
+            t.get(0).is_some_and(|v| matches!(v.variant(), nostrdb::NdbStrVariant::Str("-")))
+        }) {
+            return None;
+        }
+        Some(hex::encode(note.pubkey()))
+    }
+
     /// Raw JSON of a stored event, as nostrdb has it (signed, verified).
     pub fn event_json(&self, id: &str) -> Option<String> {
         let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
