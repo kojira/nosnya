@@ -53,7 +53,7 @@ struct FeedView: View {
                     if let t = travelUntil, !atLatest {
                         HStack(spacing: 6) {
                             Image(systemName: "clock.arrow.circlepath")
-                            Text("\(TimeFormat.absolute(t, settings: settings)) ごろ").monospacedDigit()
+                            Text(L("%@ ごろ", TimeFormat.absolute(t, settings: settings))).monospacedDigit()
                             if travelFetching { ProgressView().controlSize(.mini) }
                         }
                         .font(.footnote.bold())
@@ -123,7 +123,7 @@ struct FeedView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : (replyTo == nil ? "いまどうしてる？" : "返信を書く"), text: $text, axis: .vertical)
+                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")), text: $text, axis: .vertical)
                     .focused($composerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
@@ -166,8 +166,8 @@ struct FeedView: View {
             let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear()
             // notifications: say it went, briefly, above the box (not as a red note under it)
-            if wasReply && !composer { composerFocused = false; error = nil; withAnimation { done = "返信しました" }; return }
-            error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
+            if wasReply && !composer { composerFocused = false; error = nil; withAnimation { done = L("返信しました") }; return }
+            error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
             awaitingMine = true
@@ -347,7 +347,7 @@ struct FeedList: UIViewRepresentable {
         co.cv = cv
         let headerReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, _ in
             guard let co, let h = co.header else { return }
-            cell.contentConfiguration = UIHostingConfiguration { h }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { h.environment(\.locale, Settings.shared.language.locale) }.margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
@@ -358,13 +358,14 @@ struct FeedList: UIViewRepresentable {
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
+                    .environment(\.locale, Settings.shared.language.locale)
             }
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: top ? UICollectionView.elementKindSectionFooter : UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
             let state = co?.olderState ?? .idle
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state) }
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -373,7 +374,7 @@ struct FeedList: UIViewRepresentable {
         co.dataSource?.supplementaryViewProvider = { cv, _, ip in cv.dequeueConfiguredReusableSupplementary(using: header, for: ip) }
         let jump = UIButton(configuration: {
             var c = UIButton.Configuration.filled()
-            c.title = top ? "↑ 最新へ" : "↓ 最新へ"; c.baseBackgroundColor = .secondarySystemBackground; c.baseForegroundColor = .label; c.cornerStyle = .capsule
+            c.title = top ? L("↑ 最新へ") : L("↓ 最新へ"); c.baseBackgroundColor = .secondarySystemBackground; c.baseForegroundColor = .label; c.cornerStyle = .capsule
             return c
         }())
         jump.translatesAutoresizingMaskIntoConstraints = false
@@ -396,7 +397,11 @@ struct FeedList: UIViewRepresentable {
         co.openProfile = openProfile
         co.openNote = openNote
         co.followsLatest = followsLatest
-        if co.olderState != olderState {
+        // UIHostingConfiguration creates separate roots, outside the app locale environment.
+        let locale = settings.language.locale
+        if co.olderState != olderState || co.locale != locale {
+            co.locale = locale
+            co.jumpButton?.configuration?.title = co.newestFirst ? L("↑ 最新へ") : L("↓ 最新へ")
             co.olderState = olderState
             if let ds = co.dataSource, !co.ids.isEmpty {
                 var snap = ds.snapshot(); snap.reloadSections([0]); ds.apply(snap, animatingDifferences: false)
@@ -468,6 +473,7 @@ struct FeedList: UIViewRepresentable {
         var byId: [String: FeedRow] = [:]
         var ids: [String] = []
         var scrollToken = 0
+        var locale: Locale?
         var fontStep = -1
         var settings: Settings?
         var olderState: ChannelView.OlderState = .idle
@@ -524,14 +530,14 @@ struct FeedList: UIViewRepresentable {
             guard let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
-                    UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
-                    UIAction(title: "いいね", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
-                    UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
+                    UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
+                    UIAction(title: L("いいね"), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
+                    UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
                 ] + BroadcastPost.actions(r.id) + (r.mine ? [
-                    UIAction(title: "この投稿を消す", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
+                    UIAction(title: L("この投稿を消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
-                    UIAction(title: "\(r.author) さんをこの端末でミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
-                    UIAction(title: "通報", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: r.pubkey, name: r.author, noteId: r.id) },
+                    UIAction(title: L("%@ さんをこの端末でミュート", r.author), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
+                    UIAction(title: L("通報"), image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: r.pubkey, name: r.author, noteId: r.id) },
                 ]))
             })
         }
@@ -577,7 +583,7 @@ struct FeedRowView: View {
             // original deleted (NIP-09) or not found yet: never shown from a copy
             HStack(spacing: 5) {
                 Image(systemName: "arrow.2.squarepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
-                Text("\(r.author) がリポスト").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Text(L("%@ がリポスト", r.author)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
                 Text("・元の投稿は削除されたか、見つかりません").font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
             }
             .padding(.leading, 26).padding(.vertical, 2)
@@ -591,7 +597,7 @@ struct FeedRowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.2.squarepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
-                Text("\(r.author) がリポスト").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Text(L("%@ がリポスト", r.author)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
             }
@@ -708,11 +714,11 @@ struct FeedRowView: View {
 
     private var action: String? {
         switch r.kind {
-        case 6: return "リポスト"
-        case 7: return "リアクション"
-        case 42: return "チャンネルで"
+        case 6: return L("リポスト")
+        case 7: return L("リアクション")
+        case 42: return L("チャンネルで")
         case 9735: return "Zap"
-        default: return r.target != nil ? "返信" : nil
+        default: return r.target != nil ? L("返信") : nil
         }
     }
 }
@@ -837,13 +843,13 @@ struct GroupedNotificationView: View {
         let who: String
         switch names.count {
         case 1: who = names[0]
-        case 2: who = "\(names[0]) と \(names[1])"
-        default: who = "\(names[0])、\(names[1]) ほか \(names.count - 2) 人"
+        case 2: who = L("%@ と %@", names[0], names[1])
+        default: who = L("%@、%@ ほか %@ 人", names[0], names[1], names.count - 2)
         }
         switch last.kind {
-        case 6: return "\(who)があなたの投稿をリポストしました"
-        case 9735: return "\(who)があなたの投稿に Zap しました"
-        default: return "\(who)があなたの投稿にリアクションしました"
+        case 6: return L("%@があなたの投稿をリポストしました", who)
+        case 9735: return L("%@があなたの投稿に Zap しました", who)
+        default: return L("%@があなたの投稿にリアクションしました", who)
         }
     }
 }
@@ -885,7 +891,7 @@ struct ComposeSheet: View {
             }
         }
         .padding(16)
-        .navigationTitle(replyTo == nil ? "投稿" : "返信")
+        .navigationTitle(replyTo == nil ? L("投稿") : L("返信"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
@@ -914,11 +920,11 @@ struct YoRowView: View {
             .clipShape(Circle())
             .onTapGesture { openProfile(r.pubkey) }
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(r.author) から Yo!").font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                Text(L("%@ から Yo!", r.author)).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                 Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            YoButton(pubkey: r.pubkey, label: "Yo! を返す")
+            YoButton(pubkey: r.pubkey, label: L("Yo! を返す"))
         }
         .padding(.horizontal, 4)
     }

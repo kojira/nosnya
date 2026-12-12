@@ -12,15 +12,15 @@ struct ClusterView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(info.name).font(.title3.bold())
-                            Text(info.usingCluster ? "使用中" : "未使用").font(.caption2.bold())
+                            Text(info.usingCluster ? L("使用中") : L("未使用")).font(.caption2.bold())
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Capsule().fill(info.usingCluster ? Theme.accentBg : Color(.tertiarySystemFill)))
                                 .foregroundStyle(info.usingCluster ? Theme.accent : .secondary)
                         }
-                        Text(info.status).font(.footnote).foregroundStyle(.secondary)
+                        Text(AppLanguage.coreMessage(info.status)).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Section(info.usingCluster ? "メンバー（空いている順・上から 3 台につなぐ）" : (info.enabled ? "接続中のリレー" : "接続中のリレー（リレーリスト）")) {
+                Section(info.usingCluster ? L("メンバー（空いている順・上から 3 台につなぐ）") : (info.enabled ? L("接続中のリレー") : L("接続中のリレー（リレーリスト）"))) {
                     ForEach(info.relays, id: \.url) { r in
                         RelayRowView(r: r)
                     }
@@ -76,15 +76,15 @@ struct RelayRowView: View {
     }
     private var label: String {
         switch r.role {
-        case "active", "fallback": return r.state == "connected" ? "接続中" : (r.state == "connecting" ? "接続しています" : (r.state == "gaveup" ? "休止中" : "再接続待ち"))
-        case "standby": return "待機"
-        case "busy": return "控える"
-        default: return "対象外"
+        case "active", "fallback": return r.state == "connected" ? L("接続中") : (r.state == "connecting" ? L("接続しています") : (r.state == "gaveup" ? L("休止中") : L("再接続待ち")))
+        case "standby": return L("待機")
+        case "busy": return L("控える")
+        default: return L("対象外")
         }
     }
     private var detail: String {
         var parts: [String] = []
-        if !r.note.isEmpty { parts.append(r.note) }
+        if !r.note.isEmpty { parts.append(L(r.note)) }
         if let ms = r.connectMs { parts.append("\(ms)ms") }
         return parts.joined(separator: " · ")
     }

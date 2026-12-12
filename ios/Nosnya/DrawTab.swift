@@ -95,9 +95,9 @@ struct DrawTab: View {
 
     private var emptyTitle: String {
         switch section {
-        case 1: return "描き足しを募集している絵は、まだありません"
-        case 2: return "まだ絵がありません"
-        default: return "まだ絵がありません"
+        case 1: return L("描き足しを募集している絵は、まだありません")
+        case 2: return L("まだ絵がありません")
+        default: return L("まだ絵がありません")
         }
     }
 

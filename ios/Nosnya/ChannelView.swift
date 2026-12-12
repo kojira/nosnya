@@ -66,23 +66,23 @@ struct ChannelView: View {
                 Menu {
                     if model.npub != nil && model.engine.signerKind() != "readonly" {
                         Button { toggleJoin() } label: {
-                            Label(joined ? "チャンネルから抜ける" : "このチャンネルに参加する", systemImage: joined ? "minus.circle" : "plus.circle")
+                            Label(joined ? L("チャンネルから抜ける") : L("このチャンネルに参加する"), systemImage: joined ? "minus.circle" : "plus.circle")
                         }
                         Menu {
                             ForEach(model.engine.categoriesList(), id: \.self) { c in
                                 Button { setCategory(c) } label: {
-                                    if myCategory == c { Label(c, systemImage: "checkmark") } else { Text(c) }
+                                    if myCategory == c { Label(L(c), systemImage: "checkmark") } else { Text(L(c)) }
                                 }
                             }
                             if myCategory != nil {
                                 Divider()
                                 Button("自分のカテゴリを外す", role: .destructive) { setCategory(nil) }
                             }
-                        } label: { Label("カテゴリを付ける" + (myCategory.map { "（\($0)）" } ?? ""), systemImage: "tag") }
+                        } label: { Label(L("カテゴリを付ける") + (myCategory.map { "（\(L($0))）" } ?? ""), systemImage: "tag") }
                         Button(role: .destructive) { reportAdult() } label: { Label("成人向けとして報告", systemImage: "exclamationmark.triangle") }
                         Button(role: .destructive) { reportIllegal() } label: { Label("違法なものとして通報", systemImage: "flag") }
                     }
-                    if let c = categoryShown { Text("カテゴリ：\(c)") }
+                    if let c = categoryShown { Text(L("カテゴリ：%@", L(c))) }
                 } label: {
                     Image(systemName: joined ? "checkmark.circle.fill" : "ellipsis.circle")
                 }
@@ -119,7 +119,7 @@ struct ChannelView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                TextField(model.npub == nil ? "投稿するには「自分」で鍵を設定" : "\(name) へメッセージ", text: $text, axis: .vertical)
+                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", name), text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
                     .padding(.horizontal, 14).padding(.vertical, 9)
@@ -155,11 +155,11 @@ struct ChannelView: View {
     }
 
     private func reportAdult() {
-        do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = "成人向けとして報告しました" } catch { self.error = error.message }
+        do { _ = try model.engine.reportChannelAdult(channelId: channelId); error = L("成人向けとして報告しました") } catch { self.error = error.message }
     }
 
     private func reportIllegal() {
-        do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = "通報しました（NIP-56）。キュレーターが確認します" } catch { self.error = error.message }
+        do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = L("通報しました（NIP-56）。キュレーターが確認します") } catch { self.error = error.message }
     }
 
     private func send() {
@@ -174,7 +174,7 @@ struct ChannelView: View {
             // like the timeline: back to the latest, then follow our message in
             jumpToLatest()
             awaitingMine = true
-            error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
+            error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
         } catch {
             self.error = error.message
         }
@@ -295,12 +295,12 @@ struct ClusterChip: View {
         let active = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
         let hosts = active.map { URL(string: $0.url)?.host?.split(separator: ".").first.map(String.init) ?? $0.url }
         HStack(spacing: 6) {
-            Text(info.usingCluster ? "◎ \(info.name)" : "○ 既定のリレー")
+            Text(info.usingCluster ? "◎ \(info.name)" : L("○ 既定のリレー"))
                 .font(.system(size: 12, weight: .bold))
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(Capsule().fill(info.usingCluster ? Theme.accentBg : Color(.tertiarySystemFill)))
                 .foregroundStyle(info.usingCluster ? Theme.accent : .secondary)
-            Text("\(info.usingCluster ? "空いている " : "")\(active.count) 台に送信（\(hosts.joined(separator: "・"))）")
+            Text(L("%@%@ 台に送信（%@）", info.usingCluster ? L("空いている ") : "", active.count, hosts.joined(separator: "・")))
                 .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
         }
@@ -361,13 +361,14 @@ struct MessageList: UIViewRepresentable {
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
+                    .environment(\.locale, Settings.shared.language.locale)
             }
             .margins(.vertical, (co.settings?.chatBubbles ?? false) ? (c.showHeader ? 5 : 1) : (c.showHeader ? 8 : 2))
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
             let state = co?.olderState ?? .idle
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state) }
+            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -379,7 +380,7 @@ struct MessageList: UIViewRepresentable {
         // "↓ 最新へ" button
         let jump = UIButton(configuration: {
             var c = UIButton.Configuration.filled()
-            c.title = "↓ 最新へ"
+            c.title = L("↓ 最新へ")
             c.baseBackgroundColor = .secondarySystemBackground
             c.baseForegroundColor = .label
             c.cornerStyle = .capsule
@@ -423,7 +424,11 @@ struct MessageList: UIViewRepresentable {
         co.openNote = openNote
         co.blurImages = blurImages
         co.followsLatest = followsLatest
-        if co.olderState != olderState {
+        // UIHostingConfiguration creates separate roots, outside the app locale environment.
+        let locale = settings.language.locale
+        if co.olderState != olderState || co.locale != locale {
+            co.locale = locale
+            co.jumpButton?.configuration?.title = L("↓ 最新へ")
             co.olderState = olderState
             if let ds = co.dataSource, !co.ids.isEmpty {
                 var snap = ds.snapshot()
@@ -494,6 +499,7 @@ struct MessageList: UIViewRepresentable {
         var dataSource: UICollectionViewDiffableDataSource<Int, String>?
         var rows: [String: Row] = [:]
         var ids: [String] = []
+        var locale: Locale?
         var fontStep = -1
         var scrollToken = 0
         var settings: Settings?
@@ -540,15 +546,15 @@ struct MessageList: UIViewRepresentable {
             guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
-                    UIAction(title: "返信", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
-                    UIAction(title: "\(Settings.shared.defaultReaction.label) でリアクション", image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
-                    UIAction(title: "絵文字を選んでリアクション", image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
-                    UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
+                    UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
+                    UIAction(title: L("%@ でリアクション", Settings.shared.defaultReaction.label), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
+                    UIAction(title: L("絵文字を選んでリアクション"), image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
+                    UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
                 ] + BroadcastPost.actions(row.message.id) + (row.message.mine ? [
-                    UIAction(title: "このメッセージを消す", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(row.message.id) },
+                    UIAction(title: L("このメッセージを消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(row.message.id) },
                 ] : [
-                    UIAction(title: "\(row.message.author) さんをこの端末でミュート", image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: row.message.pubkey, mute: true) },
-                    UIAction(title: "通報", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: row.message.pubkey, name: row.message.author, noteId: row.message.id) },
+                    UIAction(title: L("%@ さんをこの端末でミュート", row.message.author), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: row.message.pubkey, mute: true) },
+                    UIAction(title: L("通報"), image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: row.message.pubkey, name: row.message.author, noteId: row.message.id) },
                 ]))
             })
         }

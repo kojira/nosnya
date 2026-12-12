@@ -65,7 +65,7 @@ struct NoteView: View {
                         }
                         Divider()
                         if !replies.isEmpty {
-                            Text("返信 \(replies.count)").font(.footnote.bold()).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10)
+                            Text(L("返信 %@", replies.count)).font(.footnote.bold()).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10)
                         }
                         ForEach(replies, id: \.id) { r in
                             Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
@@ -201,7 +201,7 @@ struct NoteView: View {
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             SeenOn(relays: seenOn)
             if n.isYo, n.pubkey != model.engine.myPubkey() {
-                YoButton(pubkey: n.pubkey, label: "Yo! を返す")
+                YoButton(pubkey: n.pubkey, label: L("Yo! を返す"))
             }
             Button { showJSON = true } label: { Label("JSON を表示", systemImage: "curlybraces") }.font(.footnote)
         }
@@ -212,13 +212,13 @@ struct NoteView: View {
     static func isEventLike(_ n: FeedRow) -> Bool { n.isYo || !(n.kind == 1 || n.kind == 42 || n.kind == 30023) }
 
     private func kindLabel(_ n: FeedRow) -> String {
-        if case .song? = n.segments.first { return "曲（sfx-song）" }
+        if case .song? = n.segments.first { return L("曲（sfx-song）") }
         if n.isYo { return "Yo（kind 7 / nostr-yo）" }
         switch n.kind {
-        case 7: return "リアクション（kind 7）"
-        case 0: return "プロフィール（kind 0）"
-        case 30078: return "アプリのデータ（kind 30078）"
-        case 30030: return "絵文字セット（kind 30030）"
+        case 7: return L("リアクション（kind 7）")
+        case 0: return L("プロフィール（kind 0）")
+        case 30078: return L("アプリのデータ（kind 30078）")
+        case 30030: return L("絵文字セット（kind 30030）")
         default: return "kind \(n.kind)"
         }
     }
@@ -258,7 +258,7 @@ struct NoteView: View {
             AttachmentStrip(tray: tray)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                TextField(model.npub == nil ? "返信するには「自分」で鍵を設定" : "\(note?.author ?? "")さんに返信", text: $text, axis: .vertical)
+                TextField(model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""), text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($focused)
                     .font(.system(size: settings.bodySize))
@@ -299,7 +299,7 @@ struct NoteView: View {
 
     private func fullDate(_ ts: UInt64) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
+        f.locale = AppLanguage.current.locale
         f.dateFormat = settings.use24h ? "yyyy/MM/dd HH:mm:ss" : "yyyy/MM/dd h:mm:ss a"
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
@@ -320,8 +320,8 @@ struct SeenOn: View {
                 Button { withAnimation { open.toggle() } } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "antenna.radiowaves.left.and.right")
-                        Text("\(relays.count) 台のリレーから受信")
-                        if !open { Text(short(relays.prefix(2).map(host).joined(separator: "、") + (relays.count > 2 ? " ほか" : ""))).foregroundStyle(.tertiary).lineLimit(1) }
+                        Text(L("%@ 台のリレーから受信", relays.count))
+                        if !open { Text(short(relays.prefix(2).map(host).joined(separator: "、") + (relays.count > 2 ? L(" ほか") : ""))).foregroundStyle(.tertiary).lineLimit(1) }
                         Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
                     }
                     .font(.footnote).foregroundStyle(.secondary)

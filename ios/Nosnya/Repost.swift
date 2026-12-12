@@ -59,7 +59,7 @@ struct QuoteSheet: View {
                         Label("元の投稿者に通知する", systemImage: settings.quoteNotify ? "bell" : "bell.slash")
                     }
                 } footer: {
-                    Text(settings.quoteNotify ? "\(target.author) さんの通知に届きます（p タグを付けます）。" : "\(target.author) さんの通知には届きません（p タグを付けません）。この選択は次も使います。")
+                    Text(settings.quoteNotify ? L("%@ さんの通知に届きます（p タグを付けます）。", target.author) : L("%@ さんの通知には届きません（p タグを付けません）。この選択は次も使います。", target.author))
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }

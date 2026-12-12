@@ -34,7 +34,7 @@ struct ChannelListView: View {
                 }
                 if searching {
                     ForEach(found.filter(visible), id: \.id) { ch in row(ch) }
-                    Text(found.isEmpty ? "「\(query)」のチャンネルを探しています…" : "\(found.filter(visible).count) 件")
+                    Text(found.isEmpty ? L("「%@」のチャンネルを探しています…", query) : L("%@ 件", found.filter(visible).count))
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else if mode == 0 {
@@ -50,7 +50,7 @@ struct ChannelListView: View {
                     }
                 } else if mode == 2 {
                     ForEach(newOnes, id: \.id) { ch in row(ch) }
-                    Text(newOnes.isEmpty ? "新しいチャンネルを探しています…" : "最近 30 日に作られたチャンネル \(newOnes.count) 件")
+                    Text(newOnes.isEmpty ? L("新しいチャンネルを探しています…") : L("最近 30 日に作られたチャンネル %@ 件", newOnes.count))
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else {
@@ -58,7 +58,7 @@ struct ChannelListView: View {
                 }
             }
             .listStyle(.plain)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "チャンネル名で探す")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("チャンネル名で探す"))
             .onChange(of: query) { _, _ in runSearch() }
             .navigationTitle("チャット")
             .navigationBarTitleDisplayMode(.inline)
@@ -102,7 +102,7 @@ struct ChannelListView: View {
                 NavigationLink(value: CategoryRoute(name: c.name)) {
                     HStack {
                         Image(systemName: CategoryRoute.icon(c.name)).foregroundStyle(Theme.accent).frame(width: 26)
-                        Text(c.name)
+                        Text(L(c.name))
                         Spacer()
                         Text("\(c.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -208,7 +208,7 @@ struct CategoryChannelsView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle(category)
+        .navigationTitle(L(category))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .navigationDestination(for: String.self) { id in
@@ -243,7 +243,7 @@ struct ChannelRowView: View {
                 HStack(spacing: 6) {
                     Text(ch.name).font(.system(size: settings.bodySize + 1, weight: .bold)).lineLimit(1)
                     if ch.nsfw { Text("成人向け").font(.caption2.bold()).foregroundStyle(.orange) }
-                    if let c = ch.category { Text(c).font(.caption2).foregroundStyle(.secondary) }
+                    if let c = ch.category { Text(L(c)).font(.caption2).foregroundStyle(.secondary) }
                     Spacer()
                     if ch.lastAt > 0 {
                         Text(TimeFormat.string(ch.lastAt, settings: settings))
@@ -254,7 +254,7 @@ struct ChannelRowView: View {
                     if Date().timeIntervalSince1970 - Double(ch.lastAt) < 600 {
                         Circle().fill(Theme.ok).frame(width: 7, height: 7)
                     }
-                    Text(ch.lastAuthor.isEmpty ? (ch.about.isEmpty ? (ch.category ?? "まだ発言がありません") : ch.about) : "\(ch.lastAuthor): \(ch.lastContent)")
+                    Text(ch.lastAuthor.isEmpty ? (ch.about.isEmpty ? (ch.category.map { L($0) } ?? L("まだ発言がありません")) : ch.about) : "\(ch.lastAuthor): \(ch.lastContent)")
                         .font(.system(size: settings.bodySize - 1)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

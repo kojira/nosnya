@@ -20,15 +20,15 @@ struct ReportSheet: View {
     @State private var error: String?
     @State private var done = false
 
-    static let types: [(String, String)] = [
-        ("spam", "スパム・宣伝"),
-        ("profanity", "嫌がらせ・差別・暴言"),
-        ("nudity", "性的な内容"),
-        ("illegal", "違法な内容"),
-        ("impersonation", "なりすまし"),
-        ("malware", "詐欺・マルウェア"),
-        ("other", "その他"),
-    ]
+    static var types: [(String, String)] { [
+        ("spam", L("スパム・宣伝")),
+        ("profanity", L("嫌がらせ・差別・暴言")),
+        ("nudity", L("性的な内容")),
+        ("illegal", L("違法な内容")),
+        ("impersonation", L("なりすまし")),
+        ("malware", L("詐欺・マルウェア")),
+        ("other", L("その他")),
+    ] }
 
     var body: some View {
         NavigationStack {
@@ -51,7 +51,7 @@ struct ReportSheet: View {
                         TextField("", text: $comment, axis: .vertical).lineLimit(2...5)
                     }
                     Section {
-                        Toggle("\(target.name) さんをミュートする", isOn: $alsoMute)
+                        Toggle(L("%@ さんをミュートする", target.name), isOn: $alsoMute)
                         if alsoMute {
                             Picker("ミュートの保存先", selection: $muteLocal) {
                                 Text("ミュートリスト（ほかのアプリと共通）").tag(false)
@@ -64,10 +64,10 @@ struct ReportSheet: View {
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle(target.noteId == nil ? "\(target.name) さんを通報" : "投稿を通報")
+            .navigationTitle(target.noteId == nil ? L("%@ さんを通報", target.name) : L("投稿を通報"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(done ? "閉じる" : "やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(done ? L("閉じる") : L("やめる")) { dismiss() } }
                 if !done { ToolbarItem(placement: .confirmationAction) { Button("送る", action: send) } }
             }
         }
@@ -93,7 +93,7 @@ struct ReportSheet: View {
 
 /// ⋯ menu on posts / messages: mute, report, copy.
 @MainActor enum BroadcastPost {
-    static let title = "ブロードキャスト"
+    static var title: String { L("ブロードキャスト") }
     static let icon = "antenna.radiowaves.left.and.right"
 
     static func actions(_ id: String) -> [UIAction] {
@@ -104,7 +104,7 @@ struct ReportSheet: View {
     static func run(_ id: String, model: AppModel) {
         do {
             let count = try model.engine.broadcastPost(id: id)
-            model.toast = count == 0 ? "接続中のリレーがありません" : "\(count) 件のリレーに送信を依頼しました"
+            model.toast = count == 0 ? L("接続中のリレーがありません") : L("%@ 件のリレーに送信を依頼しました", count)
         } catch { model.toast = error.message }
     }
 }
@@ -136,11 +136,11 @@ struct ModerationMenu: View {
                             Label("ミュートリストに入れる（ほかのアプリと共通）", systemImage: "list.bullet")
                         }
                     }
-                } label: { Label("\(name) さんをミュート", systemImage: "speaker.slash") }
+                } label: { Label(L("%@ さんをミュート", name), systemImage: "speaker.slash") }
             }
             if canPublish && notMe {
                 Button(role: .destructive) { model.reportTarget = ReportTarget(pubkey: pubkey, name: name, noteId: noteId) } label: {
-                    Label(noteId == nil ? "この人を通報" : "この投稿を通報", systemImage: "exclamationmark.bubble")
+                    Label(noteId == nil ? L("この人を通報") : L("この投稿を通報"), systemImage: "exclamationmark.bubble")
                 }
             }
             if canPublish && !notMe, noteId != nil {
@@ -164,12 +164,12 @@ struct DeleteTarget: Identifiable { let id: String }
 
 /// Deleting my own post (NIP-09).
 enum DeletePost {
-    static let note = "リレーに削除をお願いします（NIP-09）。対応していないリレーやアプリ、すでに見た人の端末には残ることがあります。"
+    static var note: String { L("リレーに削除をお願いします（NIP-09）。対応していないリレーやアプリ、すでに見た人の端末には残ることがあります。") }
     /// from long-press menus: asks first (AppModel shows the dialog)
     @MainActor static func confirm(_ id: String) { AppModel.shared?.deleteTarget = DeleteTarget(id: id) }
 
     @MainActor static func run(_ id: String, model: AppModel) {
-        do { try model.engine.deleteEvent(id: id) } catch { model.toast = "消せませんでした：\(error.message)" }
+        do { try model.engine.deleteEvent(id: id) } catch { model.toast = L("消せませんでした：%@", error.message) }
     }
 }
 
@@ -212,9 +212,9 @@ struct MuteSettingsView: View {
             } header: {
                 Text("言葉を追加")
             }
-            group(title: "この端末だけ", footer: "リレーには送りません。ほかの人やほかのアプリからは見えません。この端末のアプリを消すと消えます。", l: local, isLocal: true)
+            group(title: L("この端末だけ"), footer: L("リレーには送りません。ほかの人やほかのアプリからは見えません。この端末のアプリを消すと消えます。"), l: local, isLocal: true)
             if canPublish {
-                group(title: "ミュートリスト（NIP-51）", footer: "Nostr のミュートリストとしてリレーに保存されます。ほかの Nostr アプリと共通で、公開の項目は誰でも読めます。", l: list, isLocal: false)
+                group(title: L("ミュートリスト（NIP-51）"), footer: L("Nostr のミュートリストとしてリレーに保存されます。ほかの Nostr アプリと共通で、公開の項目は誰でも読めます。"), l: list, isLocal: false)
             }
         }
         .navigationTitle("ミュート")
@@ -267,7 +267,7 @@ struct TermsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(Terms.text).font(.callout)
-                Link("問い合わせ: GitHub Issues", destination: URL(string: "https://github.com/kojira/nosnya/issues")!)
+                Link(L("問い合わせ: GitHub Issues"), destination: URL(string: "https://github.com/kojira/nosnya/issues")!)
             }
             .padding()
         }
@@ -278,32 +278,7 @@ struct TermsView: View {
 
 enum Terms {
     static let version = 1
-    static let text = """
-    のすにゃ 利用規約
-
-    のすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。
-
-    禁止事項
-    のすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。
-    ・児童の性的な搾取にあたる内容、違法な内容の投稿や共有
-    ・他人への嫌がらせ、脅迫、差別、暴力をあおる内容
-    ・スパム、詐欺、マルウェアの配布
-    ・他人へのなりすまし
-
-    見たくないものへの対処
-    ・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。
-    ・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。
-    ・成人向けのチャンネルは、設定でオンにしない限り表示されません。
-
-    プライバシー
-    ・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。
-    ・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。
-    ・投稿、リアクション、フォロー、ミュートの一覧などは、Nostr の公開イベントとしてリレーに送られ、誰でも読めます。
-    ・画像は、あなたが選んだ Blossom サーバーにアップロードされます。
-
-    問い合わせ
-    下のリンク（GitHub Issues）からお知らせください。
-    """
+    static var text: String { L("terms.body") }
 }
 
 /// First launch: agree to the terms before using the app.
@@ -379,7 +354,7 @@ struct ReactionChip: View {
 
     private var fill: Color { r.mine ? Theme.accentBg : Color(.secondarySystemBackground) }
     private var edge: Color { r.mine ? Theme.accent : Color(.separator) }
-    private var label: String { r.content == "+" ? "いいね" : r.content }
+    private var label: String { r.content == "+" ? L("いいね") : r.content }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -394,7 +369,7 @@ struct ReactionChip: View {
         .onTapGesture(perform: toggle)
         .onLongPressGesture { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.key) }
         .accessibilityLabel(label + " " + String(r.count))
-        .accessibilityHint(r.mine ? "タップで取り消す。長押しでリアクションした人" : "タップで同じリアクション。長押しでリアクションした人")
+        .accessibilityHint(r.mine ? L("タップで取り消す。長押しでリアクションした人") : L("タップで同じリアクション。長押しでリアクションした人"))
     }
 
     private func toggle() {
@@ -464,7 +439,7 @@ struct ReactorsView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        tab(nil, label: AnyView(Text("すべて \(groups.reduce(0) { $0 + $1.people.count })").font(.footnote.bold())))
+                        tab(nil, label: AnyView(Text(L("すべて %@", groups.reduce(0) { $0 + $1.people.count })).font(.footnote.bold())))
                         ForEach(groups, id: \.key) { g in
                             tab(g.key, label: AnyView(HStack(spacing: 4) {
                                 ReactionContent(content: g.content, url: g.url, size: 16)
@@ -480,7 +455,7 @@ struct ReactorsView: View {
                             HStack(spacing: 10) {
                                 RemoteImage(url: p.picture, size: 36) { Theme.color(for: p.pubkey) }.clipShape(Circle())
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(p.mine ? "\(p.name)（自分）" : p.name).font(.subheadline.bold()).lineLimit(1)
+                                    Text(p.mine ? L("%@（自分）", p.name) : p.name).font(.subheadline.bold()).lineLimit(1)
                                     Text(TimeFormat.absolute(p.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 Spacer()

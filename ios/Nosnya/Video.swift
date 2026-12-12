@@ -72,7 +72,7 @@ struct InlineVideo: View {
                     // sound even with the silent switch on, like video apps
                     if !muted { try? AVAudioSession.sharedInstance().setCategory(.playback) }
                 } label: {
-                    Label(muted ? "音を出す" : "音あり", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    Label(muted ? L("音を出す") : L("音あり"), systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.caption.bold())
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Capsule().fill(Color.black.opacity(0.75)))
@@ -81,7 +81,7 @@ struct InlineVideo: View {
                         .compositingGroup()
                 }
                 .padding(8)
-                .accessibilityLabel(muted ? "音を出す" : "音を消す")
+                .accessibilityLabel(muted ? L("音を出す") : L("音を消す"))
             }
         }
         .contentShape(Rectangle())
@@ -375,9 +375,9 @@ enum VideoCompressor {
     static func compress(_ source: URL) async throws -> Result {
         let asset = AVURLAsset(url: source)
         let seconds = try await asset.load(.duration).seconds
-        guard seconds.isFinite, seconds > 0 else { throw err("動画を読めませんでした") }
-        guard seconds <= maxSeconds else { throw err("動画は 10 分までです") }
-        guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else { throw err("動画が入っていません") }
+        guard seconds.isFinite, seconds > 0 else { throw err(L("動画を読めませんでした")) }
+        guard seconds <= maxSeconds else { throw err(L("動画は 10 分までです")) }
+        guard let vTrack = try await asset.loadTracks(withMediaType: .video).first else { throw err(L("動画が入っていません")) }
         let aTrack = try await asset.loadTracks(withMediaType: .audio).first
         let (natural, transform, fps) = try await vTrack.load(.naturalSize, .preferredTransform, .nominalFrameRate)
         // long side 720 (540 for long videos), even numbers for the encoder
@@ -425,8 +425,8 @@ enum VideoCompressor {
             writer.add(i)
             aIn = i
         }
-        guard reader.startReading() else { throw err("動画を読めませんでした") }
-        guard writer.startWriting() else { throw err("動画を書き出せませんでした") }
+        guard reader.startReading() else { throw err(L("動画を読めませんでした")) }
+        guard writer.startWriting() else { throw err(L("動画を書き出せませんでした")) }
         writer.startSession(atSourceTime: .zero)
         // feed both tracks; each input pulls when it is ready
         await withTaskGroup(of: Void.self) { g in
@@ -435,17 +435,17 @@ enum VideoCompressor {
         }
         if reader.status == .failed {
             writer.cancelWriting()
-            throw err("変換に失敗しました：\(reader.error?.localizedDescription ?? "")")
+            throw err(L("変換に失敗しました：%@", reader.error?.localizedDescription ?? ""))
         }
         await writer.finishWriting()
         guard writer.status == .completed else {
             try? FileManager.default.removeItem(at: out)
-            throw err("変換に失敗しました：\(writer.error?.localizedDescription ?? "")")
+            throw err(L("変換に失敗しました：%@", writer.error?.localizedDescription ?? ""))
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0
         if size > maxBytes {
             try? FileManager.default.removeItem(at: out)
-            throw err("変換しても \(size / 1024 / 1024) MB あり、大きすぎます（50 MB まで）。短く切ってから選んでください")
+            throw err(L("変換しても %@ MB あり、大きすぎます（50 MB まで）。短く切ってから選んでください", size / 1024 / 1024))
         }
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: out))
         gen.appliesPreferredTrackTransform = true

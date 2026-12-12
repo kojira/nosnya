@@ -49,7 +49,7 @@ struct EmojiPicker: View {
     let onPick: (ReactionChoice) -> Void
     /// palette mode (composers): stays open so several emoji can be entered in a row
     var keepOpen = false
-    var title = "リアクション"
+    var title = L("リアクション")
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
@@ -78,19 +78,19 @@ struct EmojiPicker: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if query.isEmpty {
                             if !recent.isEmpty {
-                                section("最近使った", recent).id("recent")
+                                section(L("最近使った"), recent).id("recent")
                             }
-                            section("よく使う", Self.frequent.map { ReactionChoice(content: $0) }).id("frequent")
+                            section(L("よく使う"), Self.frequent.map { ReactionChoice(content: $0) }).id("frequent")
                             // standard emoji first, custom emoji below
                             ForEach(EmojiCatalog.groups, id: \.0) { g in
-                                section(g.0, g.1.map { ReactionChoice(content: $0.0) }).id(g.0)
+                                section(L(g.0), g.1.map { ReactionChoice(content: $0.0) }).id(g.0)
                             }
                         } else if !standardHits.isEmpty {
-                            section("絵文字", standardHits.map { ReactionChoice(content: $0) })
+                            section(L("絵文字"), standardHits.map { ReactionChoice(content: $0) })
                         }
                         if !filteredCustom.isEmpty {
                             ForEach(customGroups, id: \.0) { g in
-                                section(g.0.isEmpty ? "カスタム絵文字" : g.0, g.1.map { ReactionChoice(content: ":\($0.shortcode):", url: $0.url) })
+                                section(g.0.isEmpty ? L("カスタム絵文字") : g.0, g.1.map { ReactionChoice(content: ":\($0.shortcode):", url: $0.url) })
                             }
                             .id("custom")
                         }
@@ -109,12 +109,12 @@ struct EmojiPicker: View {
                 }
                 }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "絵文字を検索（ねこ、cat、:shortcode など）")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("絵文字を検索（ねこ、cat、:shortcode など）"))
         .onChange(of: query) { _, q in standardHits = EmojiCatalog.search(q.trimmingCharacters(in: CharacterSet(charactersIn: ": ")))
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: keepOpen ? .confirmationAction : .cancellationAction) { Button(keepOpen ? "完了" : "閉じる") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: keepOpen ? .confirmationAction : .cancellationAction) { Button(keepOpen ? L("完了") : L("閉じる")) { dismiss() } } }
         .onAppear {
             custom = model.engine.myEmojis()
             recent = settings.recentReactions
@@ -129,11 +129,11 @@ struct EmojiPicker: View {
     /// Jump to a category, like the system emoji keyboard (category icons, not emoji).
     @ViewBuilder private var categoryBar: some View {
         let items: [(id: String, icon: String, name: String)] =
-            (recent.isEmpty ? [] : [("recent", "clock", "最近使った")])
-            + [("frequent", "hand.thumbsup", "よく使う"), ("顔", "face.smiling", "顔"), ("人・手", "hand.wave", "人・手"),
-               ("動物・自然", "pawprint", "動物・自然"), ("食べ物", "fork.knife", "食べ物"), ("旅行・場所", "car", "旅行・場所"),
-               ("活動", "soccerball", "活動"), ("もの", "lightbulb", "もの"), ("記号", "number", "記号"), ("旗", "flag", "旗")]
-            + (custom.isEmpty ? [] : [("custom", "star", "カスタム絵文字")])
+            (recent.isEmpty ? [] : [("recent", "clock", L("最近使った"))])
+            + [("frequent", "hand.thumbsup", L("よく使う")), ("顔", "face.smiling", L("顔")), ("人・手", "hand.wave", L("人・手")),
+               ("動物・自然", "pawprint", L("動物・自然")), ("食べ物", "fork.knife", L("食べ物")), ("旅行・場所", "car", L("旅行・場所")),
+               ("活動", "soccerball", L("活動")), ("もの", "lightbulb", L("もの")), ("記号", "number", L("記号")), ("旗", "flag", L("旗"))]
+            + (custom.isEmpty ? [] : [("custom", "star", L("カスタム絵文字"))])
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
                 ForEach(items, id: \.id) { it in
@@ -361,7 +361,7 @@ struct EmojiPaletteButton: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Color(.secondarySystemBackground))
-                    EmojiPicker(onPick: insert, keepOpen: true, title: "絵文字")
+                    EmojiPicker(onPick: insert, keepOpen: true, title: L("絵文字"))
                 }
             }
             .environmentObject(model)

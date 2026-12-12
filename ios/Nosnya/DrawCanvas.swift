@@ -38,7 +38,7 @@ final class DrawDocument: ObservableObject {
     init(id: String = UUID().uuidString, drawing: Drawing? = nil, pixelGrid: Int? = nil) {
         self.id = id
         let d = drawing ?? Drawing(width: 800, height: 800, background: "#ffffff",
-                                   layers: [DrawDocument.newLayer("レイヤー 1", pixelGrid: pixelGrid)])
+                                   layers: [DrawDocument.newLayer(L("レイヤー 1"), pixelGrid: pixelGrid)])
         self.drawing = d
         pixelArt = d.layers.first?.pixels != nil
     }
@@ -63,7 +63,7 @@ final class DrawDocument: ObservableObject {
     convenience init(addingTo parent: String, base: Drawing) {
         let pixel = base.layers.last?.pixels.map { Int($0.size) }
         var d = base
-        d.layers.append(DrawDocument.newLayer("描き足し", pixelGrid: pixel))
+        d.layers.append(DrawDocument.newLayer(L("描き足し"), pixelGrid: pixel))
         self.init(id: UUID().uuidString, drawing: d)
         self.parent = parent
         self.baseLayers = base.layers.count
@@ -150,7 +150,7 @@ final class DrawDocument: ObservableObject {
         if g.palette.count >= DrawDocument.maxPalette {
             let used = Set(g.cells)
             guard let free = g.palette.indices.first(where: { !used.contains(UInt8($0 + 1)) }) else {
-                notice = "1 枚の絵で使える色は \(DrawDocument.maxPalette) 色までです"
+                notice = L("1 枚の絵で使える色は %@ 色までです", DrawDocument.maxPalette)
                 return nil
             }
             g.palette[free] = c
@@ -250,7 +250,7 @@ final class DrawDocument: ObservableObject {
     func addLayer(pixelGrid: Int? = nil) {
         guard drawing.layers.count - baseLayers < 8 else { return }
         snapshot()
-        drawing.layers.append(DrawDocument.newLayer("レイヤー \(drawing.layers.count + 1)", pixelGrid: pixelGrid))
+        drawing.layers.append(DrawDocument.newLayer(L("レイヤー %@", drawing.layers.count + 1), pixelGrid: pixelGrid))
         active = drawing.layers.count - 1
     }
     func deleteLayer(_ i: Int) {
@@ -332,7 +332,7 @@ enum DrawDrafts {
 enum LayerAuthor {
     @MainActor static func name(_ short: String, model: AppModel) -> String {
         guard !short.isEmpty else { return "" }
-        if let me = model.engine.myPubkey(), me.hasPrefix(short) { return "自分" }
+        if let me = model.engine.myPubkey(), me.hasPrefix(short) { return L("自分") }
         return model.engine.nameByPrefix(prefix: short) ?? short
     }
 }
@@ -674,7 +674,7 @@ struct DrawEditor: View {
                     .task { try? await Task.sleep(for: .seconds(2.5)); doc.notice = nil }
             }
         }
-        .navigationTitle(doc.parent.isEmpty ? (doc.pixelArt ? "ドット絵" : "ベクター") : "描き足し")
+        .navigationTitle(doc.parent.isEmpty ? (doc.pixelArt ? L("ドット絵") : L("ベクター")) : L("描き足し"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -731,7 +731,7 @@ struct DrawEditor: View {
                         .accessibilityLabel("左右対称")
                     Spacer(minLength: 0)
                     if let g = doc.activeLayer?.pixels {
-                        Text("\(g.palette.count)/\(DrawDocument.maxPalette) 色").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(L("%@/%@ 色", g.palette.count, DrawDocument.maxPalette)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 } else {
                     Slider(value: Binding(get: { Double(doc.width) }, set: { doc.width = Float($0) }), in: 1...40)
@@ -744,7 +744,7 @@ struct DrawEditor: View {
             HStack(spacing: 6) {
                 ProgressView(value: min(1, Double(doc.budget)))
                     .tint(doc.budget > 0.85 ? .orange : Theme.accent)
-                Text(doc.budget > 1 ? "上限を超えています" : "あと \(max(0, Int((1 - doc.budget) * 100)))%")
+                Text(doc.budget > 1 ? L("上限を超えています") : L("あと %@%%", max(0, Int((1 - doc.budget) * 100))))
                     .font(.caption2.monospacedDigit()).foregroundStyle(doc.budget > 1 ? .red : .secondary)
             }
         }
@@ -821,7 +821,7 @@ struct ColorSheet: View {
                     swatches(doc.recentColors)
                     Text("パレット").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(Self.palette)
-                    ColorPicker("ほかの色", selection: Binding(
+                    ColorPicker(L("ほかの色"), selection: Binding(
                         get: { Color(DrawRender.color(doc.color)) },
                         set: { doc.color = Self.hex(UIColor($0)) }), supportsOpacity: false)
                 }

@@ -258,7 +258,7 @@ struct ProfileView: View {
                     Button {
                         toggleFollow(p)
                     } label: {
-                        Text(p.followedByMe ? "フォロー中" : "フォロー").font(.subheadline.bold())
+                        Text(p.followedByMe ? L("フォロー中") : L("フォローする")).font(.subheadline.bold())
                             .padding(.horizontal, 14).padding(.vertical, 7)
                             .background(Capsule().fill(p.followedByMe ? Color(.tertiarySystemFill) : Theme.accent))
                             .foregroundStyle(p.followedByMe ? Color.primary : Color.white)
@@ -273,11 +273,11 @@ struct ProfileView: View {
                     .lineLimit(long && !aboutExpanded ? 10 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if long {
-                    Button(aboutExpanded ? "閉じる" : "続きを読む") { withAnimation { aboutExpanded.toggle() } }
+                    Button(aboutExpanded ? L("閉じる") : L("続きを読む")) { withAnimation { aboutExpanded.toggle() } }
                         .font(.footnote.bold())
                 }
             }
-            if let f = p.following { Text("**\(f)** フォロー").font(.footnote) }
+            if let f = p.following { Text(L("%@ フォロー", f)).font(.footnote) }
             // every kind 0 field, one per row, selectable
             VStack(alignment: .leading, spacing: 4) {
                 if !p.website.isEmpty, let u = URL(string: p.website.hasPrefix("http") ? p.website : "https://\(p.website)") {
@@ -286,9 +286,10 @@ struct ProfileView: View {
                 if !p.lud16.isEmpty {
                     fieldRow(icon: "bolt.fill", label: nil) { Text(p.lud16).textSelection(.enabled) }
                 }
-                if let b = p.birthday {
+                if let birthday = p.birthday {
+                    let b = AppLanguage.birthday(birthday)
                     fieldRow(icon: "birthday.cake", label: nil) {
-                        Text(p.birthdayToday ? "\(b)（今日が誕生日！🎉）" : b)
+                        Text(p.birthdayToday ? L("%@（今日が誕生日！🎉）", b) : b)
                     }
                     .onTapGesture { if p.birthdayToday { celebrating = false; DispatchQueue.main.async { celebrating = true; DispatchQueue.main.asyncAfter(deadline: .now() + 6) { celebrating = false } } } }
                 }

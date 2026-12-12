@@ -51,7 +51,7 @@ enum TimeFormat {
         let d = Date(timeIntervalSince1970: TimeInterval(ts))
         if settings.relativeTime { return relative(d, now: now) }
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
+        f.locale = AppLanguage.current.locale
         let time = settings.use24h ? (settings.showSeconds ? "HH:mm:ss" : "HH:mm") : (settings.showSeconds ? "h:mm:ss a" : "h:mm a")
         f.dateFormat = cal.isDate(d, inSameDayAs: now) ? time : (cal.component(.year, from: d) == cal.component(.year, from: now) ? "MM/dd " + time : "yyyy/MM/dd " + time)
         return f.string(from: d)
@@ -60,17 +60,17 @@ enum TimeFormat {
     /// Always absolute, with date (for the time-travel label).
     static func absolute(_ ts: UInt64, settings: Settings) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
+        f.locale = AppLanguage.current.locale
         f.dateFormat = settings.use24h ? "MM/dd HH:mm" : "MM/dd h:mm a"
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 
     private static func relative(_ d: Date, now: Date) -> String {
         let s = Int(now.timeIntervalSince(d))
-        if s < 60 { return "\(max(s, 0))秒前" }
-        if s < 3600 { return "\(s / 60)分前" }
-        if s < 86400 { return "\(s / 3600)時間前" }
-        return "\(s / 86400)日前"
+        if s < 60 { return L("%@秒前", max(s, 0)) }
+        if s < 3600 { return L("%@分前", s / 60) }
+        if s < 86400 { return L("%@時間前", s / 3600) }
+        return L("%@日前", s / 86400)
     }
 }
 
@@ -78,7 +78,7 @@ enum TimeFormat {
 /// "Nosnya.NosnyaError.Msg(…)" (the generated LocalizedError uses String(reflecting:)).
 extension Error {
     var message: String {
-        if let e = self as? NosnyaError, case .Msg(let m) = e { return m }
+        if let e = self as? NosnyaError, case .Msg(let m) = e { return AppLanguage.coreMessage(m) }
         return localizedDescription
     }
 }

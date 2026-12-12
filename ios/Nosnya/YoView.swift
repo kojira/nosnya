@@ -17,7 +17,7 @@ struct YoListView: View {
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
             if rows.isEmpty {
-                Text(tab == 0 ? "まだ Yo は届いていません" : "まだ Yo を送っていません")
+                Text(tab == 0 ? L("まだ Yo は届いていません") : L("まだ Yo を送っていません"))
                     .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
             }
             ForEach(rows, id: \.id) { r in
@@ -32,7 +32,7 @@ struct YoListView: View {
                         Text(TimeFormat.absolute(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    YoButton(pubkey: r.pubkey, label: tab == 0 ? "Yo! を返す" : "もう一度 Yo!")
+                    YoButton(pubkey: r.pubkey, label: tab == 0 ? L("Yo! を返す") : L("もう一度 Yo!"))
                 }
             }
         }

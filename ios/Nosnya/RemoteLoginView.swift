@@ -31,7 +31,7 @@ struct RemoteLoginView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
                             }
                             if let u = URL(string: uri) {
-                                Link("署名アプリで開く", destination: u).buttonStyle(.borderedProminent)
+                                Link(L("署名アプリで開く"), destination: u).buttonStyle(.borderedProminent)
                             }
                             Button("URI をコピー") { UIPasteboard.general.string = uri }.font(.footnote)
                             HStack(spacing: 6) { ProgressView(); Text("署名アプリの承認を待っています").font(.footnote).foregroundStyle(.secondary) }
@@ -53,7 +53,7 @@ struct RemoteLoginView: View {
                     Button {
                         Task { await loginBunker() }
                     } label: {
-                        HStack { if busy { ProgressView() }; Text(busy ? "署名アプリの承認を待っています" : "接続する") }
+                        HStack { if busy { ProgressView() }; Text(busy ? L("署名アプリの承認を待っています") : L("接続する")) }
                     }
                     .disabled(busy || !bunker.hasPrefix("bunker://"))
                     Button("貼り付け") { bunker = UIPasteboard.general.string ?? "" }
@@ -120,14 +120,14 @@ struct SigningBanner: View {
             if st.waiting > 0 {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("署名アプリで承認してください（\(st.waiting) 件）").font(.footnote)
+                    Text(L("署名アプリで承認してください（%@ 件）", st.waiting)).font(.footnote)
                     Spacer()
                     if let u = model.engine.signerAuthUrl().flatMap(URL.init(string:)) {
-                        Link("開く", destination: u).font(.footnote.bold())
+                        Link(L("開く"), destination: u).font(.footnote.bold())
                     }
                 }
             } else if let e = st.lastError {
-                Text("署名できませんでした: \(e)").font(.footnote).foregroundStyle(.red)
+                Text(L("署名できませんでした: %@", AppLanguage.coreMessage(e))).font(.footnote).foregroundStyle(.red)
             }
         }
         .padding(.horizontal, 14)

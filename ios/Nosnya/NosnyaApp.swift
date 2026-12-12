@@ -21,6 +21,7 @@ struct NosnyaApp: App {
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }
                 .onChange(of: settings.feedReactions) { _, on in model.engine.setFeedReactions(on: on) }
+                .environment(\.locale, settings.language.locale)
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
         }
     }
@@ -220,7 +221,7 @@ struct QuoteTestTab: View {
     var body: some View {
         if let id = UserDefaults.standard.string(forKey: "quoteTest") {
             ScrollView {
-                RichContent(segments: [.text(text: "許された！\n"), .quote(id: id, relays: [])], fontSize: 16, foreground: .primary, linkColor: Theme.accent)
+                RichContent(segments: [.text(text: L("許された！\n")), .quote(id: id, relays: [])], fontSize: 16, foreground: .primary, linkColor: Theme.accent)
                     .padding()
             }
         }
