@@ -199,9 +199,23 @@ impl Store {
             return vec![];
         }
         let f = serde_json::json!({"kinds": [7], "#e": ids, "limit": max}).to_string();
-        self.query_json(&f, max)
-            .unwrap_or_default()
+        let notes = self.query_json(&f, max).unwrap_or_default();
+        // reactions taken back by their authors (NIP-09)
+        let rx_ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
+        let mut deleted = std::collections::HashSet::new();
+        for chunk in rx_ids.chunks(300) {
+            let df = serde_json::json!({"kinds": [5], "#e": chunk, "limit": 2000}).to_string();
+            for d in self.query_json(&df, 2000).unwrap_or_default() {
+                for t in d.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
+                    if let Some(id) = t.get(1) {
+                        deleted.insert((id.clone(), d.pubkey.clone()));
+                    }
+                }
+            }
+        }
+        notes
             .into_iter()
+            .filter(|n| !deleted.contains(&(n.id.clone(), n.pubkey.clone())))
             .filter_map(|n| {
                 let target = n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e"))?.get(1)?.clone();
                 let url = crate::content::emoji_map(&n.tags).get(n.content.trim_matches(':')).cloned();

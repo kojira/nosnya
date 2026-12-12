@@ -326,6 +326,9 @@ pub struct FeedRow {
     /// the link card of this post (or of the reposted note) is ready: changes
     /// when it arrives, so the list measures the row again
     pub card_ready: bool,
+    /// how many of the embedded notes / addressable events (quotes, drawings…)
+    /// are here: changes when one arrives, so the row is measured again
+    pub embeds_ready: u32,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -441,6 +444,8 @@ pub struct Engine {
     rx_gen: std::sync::atomic::AtomicU64,
     /// bumped when a link card arrives (rows with it must be measured again)
     card_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// quoted notes ("<id>") / addressable events ("a:<filter>") we asked relays for
+    awaited: Mutex<std::collections::HashSet<String>>,
     /// timelines show reaction counts (setting)
     feed_reactions: std::sync::atomic::AtomicBool,
     ogp: crate::ogp::Ogp,
@@ -589,6 +594,7 @@ impl Engine {
             del_gen: std::sync::atomic::AtomicU64::new(0),
             rx_gen: std::sync::atomic::AtomicU64::new(0),
             card_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            awaited: Mutex::new(Default::default()),
             feed_reactions: std::sync::atomic::AtomicBool::new(true),
             ogp: crate::ogp::Ogp::with_dir(&format!("{data_dir}/ogp")),
             dirty: dirty.clone(),
@@ -677,6 +683,10 @@ impl Engine {
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
                         e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    // a quoted note / drawing we were waiting for arrived: rows with it grow
+                    if notes_n + meta > 0 && e.embed_arrived() {
+                        e.card_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
                     if e.store.poll_new(del_sub, 1024) > 0 {
                         e.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -1621,7 +1631,7 @@ impl Engine {
         for (_, who, content, url) in self.store.reactions(std::slice::from_ref(&id), 5000) {
             let key = if content.is_empty() { "+".to_string() } else { content };
             let mine = me.as_deref() == Some(who.as_str());
-            match v.iter_mut().find(|r| r.content == key) {
+            match v.iter_mut().find(|r| r.content == key && r.url == url) {
                 Some(r) => {
                     r.count += 1;
                     r.mine |= mine;
@@ -1998,6 +2008,35 @@ impl Engine {
         self.finish(EventBuilder::new(Kind::Reaction, content), tags, &keys)
     }
 
+    /// Take back my reaction `content` (with `emoji_url` for a custom emoji) on a
+    /// note: deletes (NIP-09) every reaction of mine that matches. Returns how many.
+    pub fn unreact(&self, note_id: String, content: String, emoji_url: Option<String>) -> Result<u32, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let mine = self.store.feed(&serde_json::json!({"kinds": [7], "authors": [me], "#e": [note_id]}), 500, None).unwrap_or_default();
+        let ids: Vec<String> = mine
+            .into_iter()
+            .filter(|n| n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1)) == Some(&note_id))
+            .filter(|n| {
+                let key = if n.content.is_empty() { "+" } else { n.content.as_str() };
+                let url = crate::content::emoji_map(&n.tags).get(key.trim_matches(':')).cloned();
+                key == content && url == emoji_url
+            })
+            .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
+            .map(|n| n.id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tags: Vec<Tag> = ids.iter().filter_map(|i| Tag::parse(["e", i.as_str()]).ok()).collect();
+        tags.push(Tag::parse(["k", "7"])?);
+        self.finish_plain(EventBuilder::new(Kind::EventDeletion, ""), tags, &signer)?;
+        // the deletion is stored a moment later: lists redraw then too
+        self.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        Ok(ids.len() as u32)
+    }
+
     /// The user's custom emoji (NIP-51 kind 10030: inline `emoji` tags plus the
     /// kind 30030 sets it references). Fetches missing sets; observer fires.
     pub fn my_emojis(&self) -> Vec<CustomEmoji> {
@@ -2257,6 +2296,7 @@ impl Engine {
             asked.insert(id.clone());
         }
         let f = serde_json::json!({"ids": [id]}).to_string();
+        self.awaited.lock().unwrap().insert(id.clone());
         self.pool.request_once("quote", std::slice::from_ref(&f));
         // relays from the nevent that we are not connected to: one-shot fetch
         let ours = self.pool.urls();
@@ -2307,6 +2347,7 @@ impl Engine {
             }
         }
         let fs = f.to_string();
+        self.awaited.lock().unwrap().insert(format!("a:{fs}"));
         self.pool.request_once("addr", std::slice::from_ref(&fs));
         let ours = self.pool.urls();
         let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
@@ -2368,6 +2409,54 @@ impl Engine {
         }
     }
 
+    /// Some awaited quote / addressable event is now stored (they are taken off the list).
+    fn embed_arrived(&self) -> bool {
+        let waiting: Vec<String> = self.awaited.lock().unwrap().iter().cloned().collect();
+        if waiting.is_empty() {
+            return false;
+        }
+        let mut got = vec![];
+        for w in &waiting {
+            let have = if let Some(f) = w.strip_prefix("a:") {
+                serde_json::from_str::<serde_json::Value>(f).ok().and_then(|f| self.store.feed(&f, 1, None).ok()).is_some_and(|v| !v.is_empty())
+            } else {
+                self.store.feed(&serde_json::json!({"ids": [w]}), 1, None).map(|v| !v.is_empty()).unwrap_or(false)
+            };
+            if have {
+                got.push(w.clone());
+            }
+        }
+        let mut a = self.awaited.lock().unwrap();
+        for g in &got {
+            a.remove(g);
+        }
+        // forget old asks that never came
+        if a.len() > 500 {
+            a.clear();
+        }
+        !got.is_empty()
+    }
+
+    /// How many quoted notes / addressable events of these segments we have.
+    fn embeds_ready(&self, segs: &[crate::content::Segment]) -> u32 {
+        let mut n = 0;
+        for s in segs {
+            let have = match s {
+                crate::content::Segment::Quote { id, .. } => self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).map(|v| !v.is_empty()).unwrap_or(false),
+                crate::content::Segment::Addr { kind, pubkey, identifier, .. } => self
+                    .store
+                    .feed(&serde_json::json!({"kinds": [kind], "authors": [pubkey], "#d": [identifier]}), 1, None)
+                    .map(|v| !v.is_empty())
+                    .unwrap_or(false),
+                _ => continue,
+            };
+            if have {
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// The link card the app would show for these segments is in the cache.
     fn card_ready(&self, segs: &[crate::content::Segment]) -> bool {
         if !self.ogp_enabled.load(std::sync::atomic::Ordering::Acquire)
@@ -2395,19 +2484,19 @@ impl Engine {
         let mut seen = std::collections::HashSet::new();
         let notes = self.store.feed(&f, 5000, None).unwrap_or_default();
         self.fetch_profiles(notes.iter().map(|n| n.pubkey.as_str()));
-        for n in notes.into_iter().rev() {
+        for n in notes.into_iter().rev().filter(|n| !self.is_deleted(&n.id, &n.pubkey)) {
             // the last e tag is the reacted note (NIP-25)
             if n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1)) != Some(&id) {
                 continue;
             }
             let key = if n.content.is_empty() { "+".to_string() } else { n.content.clone() };
-            // one person counts once per kind of reaction
-            if !seen.insert((key.clone(), n.pubkey.clone())) {
+            let url = crate::content::emoji_map(&n.tags).get(key.trim_matches(':')).cloned();
+            // one person counts once per kind of reaction (same text and same image)
+            if !seen.insert((key.clone(), url.clone(), n.pubkey.clone())) {
                 continue;
             }
-            let url = crate::content::emoji_map(&n.tags).get(key.trim_matches(':')).cloned();
             let person = Reactor { mine: me.as_deref() == Some(n.pubkey.as_str()), name: self.name_of(&n.pubkey), picture: self.picture_of(&n.pubkey), created_at: n.created_at, pubkey: n.pubkey };
-            match groups.iter_mut().find(|g| g.content == key) {
+            match groups.iter_mut().find(|g| g.content == key && g.url == url) {
                 Some(g) => g.people.push(person),
                 None => groups.push(ReactionGroup { content: key, url, people: vec![person] }),
             }
@@ -3105,6 +3194,7 @@ impl Engine {
                 };
                 FeedRow {
                     card_ready: false,
+                    embeds_ready: 0,
                     reactions: vec![],
                     reposted,
                     zappable,
@@ -3137,6 +3227,7 @@ impl Engine {
             .into_iter()
             .map(|mut r| {
                 r.card_ready = self.card_ready(&r.segments) || r.reposted.as_ref().is_some_and(|o| self.card_ready(&o.segments));
+                r.embeds_ready = self.embeds_ready(&r.segments) + r.reposted.as_ref().map(|o| self.embeds_ready(&o.segments)).unwrap_or(0);
                 r
             })
             .collect()
@@ -3255,7 +3346,7 @@ impl Engine {
                 let key = if content.is_empty() { "+".to_string() } else { content };
                 let v = by_target.entry(target).or_default();
                 let mine = me.as_deref() == Some(who.as_str());
-                match v.iter_mut().find(|r| r.content == key) {
+                match v.iter_mut().find(|r| r.content == key && r.url == url) {
                     Some(r) => {
                         r.count += 1;
                         r.mine |= mine;
@@ -4347,13 +4438,13 @@ impl PipeReactions for Vec<FeedRow> {
         for chunk in ids.chunks(200) {
             for (t, who, content, url) in e.store.reactions(chunk, 5000) {
                 let key = if content.is_empty() { "+".to_string() } else { content };
-                // one person counts once per kind of reaction
-                if !counted.insert((t.clone(), key.clone(), who.clone())) {
+                // one person counts once per kind of reaction (same text and same image)
+                if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
                     continue;
                 }
                 let mine = me.as_deref() == Some(who.as_str());
                 let v = by.entry(t).or_default();
-                match v.iter_mut().find(|r| r.content == key) {
+                match v.iter_mut().find(|r| r.content == key && r.url == url) {
                     Some(r) => {
                         r.count += 1;
                         r.mine |= mine;
