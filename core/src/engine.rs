@@ -921,6 +921,31 @@ impl Engine {
         self.keys.lock().unwrap().as_ref().map(|k| k.pubkey().to_hex())
     }
 
+    /// Sign a NIP-98 POST proof without publishing it or exposing the device token to the signer.
+    pub fn push_authorization(&self, account: String, endpoint: String, payload: String) -> Result<String, NosnyaError> {
+        use sha2::{Digest, Sha256};
+        let invalid = || NosnyaError::Msg("通知の登録に失敗しました".into());
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(invalid)?;
+        if signer.pubkey().to_hex() != account { return Err(invalid()); }
+        let digest = hex::encode(Sha256::digest(payload.as_bytes()));
+        let builder = EventBuilder::new(Kind::Custom(27235), "")
+            .tag(Tag::parse(["u", &endpoint])?)
+            .tag(Tag::parse(["method", "POST"])?)
+            .tag(Tag::parse(["payload", &digest])?);
+        let event = match signer {
+            Signer::ReadOnly(_) => return Err(invalid()),
+            Signer::Local(keys) => builder.finalize(&keys)?,
+            Signer::Remote(r) => {
+                let unsigned = builder.finalize_unsigned(r.user_pubkey());
+                let expected = unsigned.compute_id();
+                let event = self.rt.block_on(r.sign(unsigned)).map_err(|_| invalid())?;
+                if event.id != expected { return Err(invalid()); }
+                event
+            }
+        };
+        Ok(event.as_json())
+    }
+
     // ---- chat ----
 
     /// A page of all known channels, most recently active first.

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct NosnyaApp: App {
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
     @StateObject private var model = AppModel()
     @ObservedObject private var settings = Settings.shared
     @Environment(\.scenePhase) private var phase
@@ -29,6 +30,8 @@ struct NosnyaApp: App {
 
 struct RootView: View {
     @EnvironmentObject var settings: Settings
+    @ObservedObject private var push = PushNotifications.shared
+    @Environment(\.scenePhase) private var phase
     @State private var holdingTimeline = false
     private var traveling: Bool { settings.tabReselect == 1 }
     private var timelineLabel: String { traveling ? L("タイムライン（過去に遡る）") : L("タイムライン") }
@@ -64,7 +67,10 @@ struct RootView: View {
             }
         }
         .onChange(of: model.tick) { _, _ in refreshUnread() }
-        .onChange(of: model.npub) { _, _ in refreshUnread() }
+        .onChange(of: model.npub, initial: true) { _, _ in refreshUnread(); push.refresh() }
+        .onChange(of: phase) { _, p in if p == .active { push.refresh() } }
+        .onChange(of: settings.language) { _, _ in push.refresh() }
+        .onChange(of: push.pending, initial: true) { _, route in if route != nil { tab = 2 } }
     }
 
     /// notifications since the notification tab was last opened (red badge)
@@ -173,6 +179,7 @@ struct MyProfileTab: View {
 struct SettingsRoute: Hashable {}
 
 struct NotificationsTab: View {
+    @ObservedObject private var push = PushNotifications.shared
     @State private var path = NavigationPath()
     var body: some View {
         NavigationStack(path: $path) {
@@ -180,6 +187,12 @@ struct NotificationsTab: View {
                 .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
                 .profileNavigation(path: $path)
+        }
+        .onChange(of: push.pending, initial: true) { _, route in
+            if let route {
+                path = NavigationPath([route])
+                push.pending = nil
+            }
         }
     }
 }
