@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.24.0"
+    MARKETING_VERSION: "0.25.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Nosnya:
@@ -21,6 +21,8 @@ targets:
     entitlements:
       path: Nosnya/Nosnya.entitlements
       properties:
+        # Automatic signing replaces development with production at distribution export.
+        aps-environment: development
         keychain-access-groups:
           - $(AppIdentifierPrefix)io.kojira.nosnya
     info:

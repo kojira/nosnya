@@ -26,5 +26,21 @@ The integration test uses the same WebSocket exchange and envelope code as the a
 ## Real device prerequisites (not enabled here)
 
 1. Keep `registrations.sqlite` private (`umask 077`). It links account keys, device tokens and channels. Never log APNs paths, authorization data, payloads or keys. Mute lists and post bodies are not uploaded; muted users may trigger generic alerts. Notification payloads include a generic alert, event ID, optional channel and revision.
-2. Use distinct service keys and databases per APNs environment. Supply `PUSH_KEY_FILE`, `APNS_KEY_FILE` (Apple `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_MODE=sandbox` or `production`. Keep keys outside the repo. Set `NOSNYA_PUSH_PUBKEY` to the service's 64-character hex public key; without it the settings link is absent and the app requests no token. Enable Push Notifications, refresh profiles and add the matching `aps-environment` entitlement via XcodeGen. Development uses sandbox; Ad Hoc and TestFlight use production.
+2. Use distinct service keys and databases per APNs environment. Supply `PUSH_KEY_FILE`, `APNS_KEY_FILE` (Apple `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_MODE=sandbox` or `production`. Keep keys outside the repo. Set `NOSNYA_PUSH_PUBKEY` to the service's 64-character hex public key; without it the settings link is absent and the app requests no token. Enable Push Notifications for the App ID and refresh profiles. XcodeGen sets `aps-environment` to `development` for automatic signing. The development profile uses sandbox; Xcode re-signs for `production` on Ad Hoc and TestFlight export. Check the exported product, not just the archive.
 3. Before rollout verify control-kind acceptance on the three relays, real APNs challenge delivery, account switching, failed revocation, token rotation and notification taps. Plan abuse limits and database retention: per-token verification cooldown is 15 seconds, not general admission control. Subscriptions batch 200 targets, fan-out uses indexed lookups, a 4096-job queue and up to 16 APNs workers. Delivery is best effort: 120-second event window, short subscription rebuild gaps, relay limits, queue saturation and failed sends can cause missed alerts. APNs HTTP 410 removes the matching revision. There is no durable delivery queue.
+
+### Inject the service public key and verify the build
+
+Create an **external** xcconfig file per environment containing just `NOSNYA_PUSH_PUBKEY = <64 lowercase hex digits>` (the service's Nostr public key, not an APNs key). Never include private keys. Leave this unset for builds without notifications. For a development device, use the sandbox file via `xcodebuild -xcconfig /absolute/path/to/sandbox.xcconfig ...`. For distribution, set `XCODE_XCCONFIG_FILE=/absolute/path/to/production.xcconfig` on the archive command or as a one-command environment prefix to the distribution script. Do not export it globally. An archive already contains its key; changing it at export time will not repin the app.
+
+From the repository root, with `app` pointing to the built `.app` and `pubkey` obtained independently from the matching service:
+
+```sh
+scripts/verify-push.sh "$app" development "$pubkey"  # signed device build
+# For distribution, first export to disk (destination=export) before any upload.
+d=$(mktemp -d)
+ditto -x -k "$ipa" "$d"
+scripts/verify-push.sh "$d/Payload/Nosnya.app" production "$pubkey"
+```
+
+The signed check requires a local export with an embedded profile. Use `unsigned` instead of the environment only for `CODE_SIGNING_ALLOWED=NO` smoke tests of Info.plist; pass `disabled` instead of the expected public key to require the empty default. An unsigned check cannot confirm APNs capability.
