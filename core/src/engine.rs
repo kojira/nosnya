@@ -320,6 +320,26 @@ pub struct FeedRow {
     pub zappable: bool,
     /// kind 6: the reposted note itself, drawn as a normal post under "X reposted"
     pub reposted: Option<RepostedNote>,
+    /// reaction counts, one chip per kind of reaction (filled only when the
+    /// timeline shows them)
+    pub reactions: Vec<ReactionCount>,
+}
+
+/// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct ReactionGroup {
+    pub content: String,
+    pub url: Option<String>,
+    pub people: Vec<Reactor>,
+}
+
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct Reactor {
+    pub pubkey: String,
+    pub name: String,
+    pub picture: Option<String>,
+    pub created_at: u64,
+    pub mine: bool,
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -414,6 +434,10 @@ pub struct Engine {
     note_gen: std::sync::atomic::AtomicU64,
     /// bumped when a deletion (kind 5) arrives or is made: lists must redraw
     del_gen: std::sync::atomic::AtomicU64,
+    /// bumped when reactions (kind 7) arrive: timelines with counts redraw
+    rx_gen: std::sync::atomic::AtomicU64,
+    /// timelines show reaction counts (setting)
+    feed_reactions: std::sync::atomic::AtomicBool,
     ogp: crate::ogp::Ogp,
     /// set when a link preview finishes loading (picked up by the change ticker)
     dirty: Arc<std::sync::atomic::AtomicBool>,
@@ -558,6 +582,8 @@ impl Engine {
             contacts_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             note_gen: std::sync::atomic::AtomicU64::new(0),
             del_gen: std::sync::atomic::AtomicU64::new(0),
+            rx_gen: std::sync::atomic::AtomicU64::new(0),
+            feed_reactions: std::sync::atomic::AtomicBool::new(true),
             ogp: crate::ogp::Ogp::with_dir(&format!("{data_dir}/ogp")),
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -592,6 +618,7 @@ impl Engine {
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
+            let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -647,6 +674,9 @@ impl Engine {
                     }
                     if e.store.poll_new(del_sub, 1024) > 0 {
                         e.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    if e.store.poll_new(rx_sub, 1024) > 0 {
+                        e.rx_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
                     if msgs + meta + notes_n > 0 {
                         dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -1251,7 +1281,9 @@ impl Engine {
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
             + if name == "notifications" { self.note_gen.load(std::sync::atomic::Ordering::Acquire) * 1_000_003 } else { 0 };
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{}:{}:{g}:{d}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        // reaction counts on rows: redraw when reactions arrive (only when shown)
+        let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
+        format!("{}:{}:{g}:{d}:{r}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -2321,6 +2353,42 @@ impl Engine {
         }
     }
 
+    /// Show reaction counts under posts in timelines (setting).
+    pub fn set_feed_reactions(&self, on: bool) {
+        self.feed_reactions.store(on, std::sync::atomic::Ordering::Release);
+        self.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel); // lists redraw
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Who reacted to `id`, grouped by reaction, most used first; newest person first.
+    pub fn note_reactors(&self, id: String) -> Vec<ReactionGroup> {
+        let me = self.my_pubkey();
+        let f = serde_json::json!({"kinds": [7], "#e": [id], "limit": 5000});
+        let mut groups: Vec<ReactionGroup> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        let notes = self.store.feed(&f, 5000, None).unwrap_or_default();
+        self.fetch_profiles(notes.iter().map(|n| n.pubkey.as_str()));
+        for n in notes.into_iter().rev() {
+            // the last e tag is the reacted note (NIP-25)
+            if n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1)) != Some(&id) {
+                continue;
+            }
+            let key = if n.content.is_empty() { "+".to_string() } else { n.content.clone() };
+            // one person counts once per kind of reaction
+            if !seen.insert((key.clone(), n.pubkey.clone())) {
+                continue;
+            }
+            let url = crate::content::emoji_map(&n.tags).get(key.trim_matches(':')).cloned();
+            let person = Reactor { mine: me.as_deref() == Some(n.pubkey.as_str()), name: self.name_of(&n.pubkey), picture: self.picture_of(&n.pubkey), created_at: n.created_at, pubkey: n.pubkey };
+            match groups.iter_mut().find(|g| g.content == key) {
+                Some(g) => g.people.push(person),
+                None => groups.push(ReactionGroup { content: key, url, people: vec![person] }),
+            }
+        }
+        groups.sort_by_key(|g| std::cmp::Reverse(g.people.len()));
+        groups
+    }
+
     pub fn set_link_previews(&self, on: bool) {
         self.ogp_enabled.store(on, std::sync::atomic::Ordering::Release);
     }
@@ -3009,6 +3077,7 @@ impl Engine {
                     None
                 };
                 FeedRow {
+                    reactions: vec![],
                     reposted,
                     zappable,
                     is_yo,
@@ -3035,7 +3104,8 @@ impl Engine {
                     self.prefetch_links(&o.segments);
                 }
             })
-            .collect()
+            .collect::<Vec<FeedRow>>()
+            .pipe_reactions(self, feed)
     }
 
     /// Add the cluster tag (when on), sign, store locally and publish.
@@ -4211,6 +4281,70 @@ impl Engine {
         for chunk in ids.chunks(200) {
             self.pool.request_once("del", &[serde_json::json!({"kinds": [5], "#e": chunk}).to_string()]);
         }
+    }
+}
+
+/// Reaction counts for a page of timeline rows: one store query for the page,
+/// one relay request for the notes not asked about yet.
+trait PipeReactions {
+    fn pipe_reactions(self, e: &Engine, feed: bool) -> Vec<FeedRow>;
+}
+
+impl PipeReactions for Vec<FeedRow> {
+    fn pipe_reactions(mut self, e: &Engine, feed: bool) -> Vec<FeedRow> {
+        if !feed || !e.feed_reactions.load(std::sync::atomic::Ordering::Acquire) {
+            return self;
+        }
+        // the note each row is about (a repost: the reposted note)
+        let target = |r: &FeedRow| -> Option<String> {
+            match r.kind {
+                1 | 42 => Some(r.id.clone()),
+                6 | 16 => r.reposted.as_ref().map(|o| o.id.clone()),
+                _ => None,
+            }
+        };
+        let ids: Vec<String> = self.iter().filter_map(target).collect();
+        if ids.is_empty() {
+            return self;
+        }
+        let me = e.my_pubkey();
+        let mut by: HashMap<String, Vec<ReactionCount>> = HashMap::new();
+        let mut counted = std::collections::HashSet::new();
+        for chunk in ids.chunks(200) {
+            for (t, who, content, url) in e.store.reactions(chunk, 5000) {
+                let key = if content.is_empty() { "+".to_string() } else { content };
+                // one person counts once per kind of reaction
+                if !counted.insert((t.clone(), key.clone(), who.clone())) {
+                    continue;
+                }
+                let mine = me.as_deref() == Some(who.as_str());
+                let v = by.entry(t).or_default();
+                match v.iter_mut().find(|r| r.content == key) {
+                    Some(r) => {
+                        r.count += 1;
+                        r.mine |= mine;
+                    }
+                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
+                }
+            }
+        }
+        // ask relays once per note
+        let want: Vec<String> = {
+            let mut asked = e.asked_notes.lock().unwrap();
+            ids.iter().filter(|i| asked.insert(format!("rx:{i}"))).cloned().collect()
+        };
+        for chunk in want.chunks(150) {
+            e.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
+        }
+        for r in &mut self {
+            if let Some(t) = target(r) {
+                if let Some(mut v) = by.remove(&t) {
+                    v.sort_by_key(|x| std::cmp::Reverse(x.count));
+                    r.reactions = v;
+                }
+            }
+        }
+        self
     }
 }
 

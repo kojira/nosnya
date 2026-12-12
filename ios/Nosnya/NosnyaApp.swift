@@ -19,6 +19,7 @@ struct NosnyaApp: App {
                 .sheet(isPresented: $model.showRelaySheet) { NavigationStack { RelayStatusSheet() }.environmentObject(model).environmentObject(settings) }
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }
+                .onChange(of: settings.feedReactions) { _, on in model.engine.setFeedReactions(on: on) }
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
         }
     }

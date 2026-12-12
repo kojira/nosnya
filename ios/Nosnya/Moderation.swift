@@ -306,3 +306,164 @@ struct TermsGate: ViewModifier {
         }
     }
 }
+
+// MARK: - Reactions on posts (Discord-style chips) and who reacted
+
+/// One chip per kind of reaction with its count; mine is highlighted. Tap adds
+/// the same reaction (or takes nothing back: Nostr has no un-react besides delete);
+/// long-press shows who reacted.
+struct ReactionChips: View {
+    let reactions: [ReactionCount]
+    let noteId: String
+    let author: String
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if !reactions.isEmpty {
+            FlowLayout(spacing: 5) {
+                ForEach(reactions.prefix(12), id: \.content) { r in
+                    HStack(spacing: 4) {
+                        ReactionContent(content: r.content, url: r.url, size: 15)
+                        Text("\(r.count)").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(r.mine ? Theme.accent : .secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(r.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
+                    .overlay(Capsule().stroke(r.mine ? Theme.accent : Color(.separator), lineWidth: r.mine ? 1 : 0.5))
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        guard !r.mine, model.engine.signerKind() != "readonly" else { return }
+                        _ = try? model.engine.reactWith(noteId: noteId, author: author, content: r.content, emojiUrl: r.url)
+                    }
+                    .onLongPressGesture { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.content) }
+                    .accessibilityLabel("\(r.content == "+" ? "いいね" : r.content) \(r.count)")
+                    .accessibilityHint("長押しでリアクションした人")
+                }
+            }
+        }
+    }
+}
+
+/// A reaction's emoji: custom image, or the character ("+" is ♥).
+struct ReactionContent: View {
+    let content: String
+    let url: String?
+    var size: CGFloat = 15
+    var body: some View {
+        if let url {
+            RemoteImage(url: url, size: size) { Text(content).font(.system(size: size * 0.7)) }
+        } else if content == "+" || content.isEmpty {
+            Image(systemName: "heart.fill").font(.system(size: size * 0.8)).foregroundStyle(.pink)
+        } else if content == "-" {
+            Image(systemName: "hand.thumbsdown.fill").font(.system(size: size * 0.8)).foregroundStyle(.secondary)
+        } else {
+            Text(content).font(.system(size: size)).lineLimit(1)
+        }
+    }
+}
+
+struct ReactorsTarget: Identifiable {
+    let id = UUID()
+    let noteId: String
+    /// the reaction to open on (nil = all)
+    var focus: String?
+}
+
+/// Who reacted, by reaction (like Discord's reaction list).
+struct ReactorsView: View {
+    let noteId: String
+    var focus: String?
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var settings = Settings.shared
+    @Environment(\.openProfile) private var openProfile
+    @Environment(\.dismiss) private var dismiss
+    @State private var groups: [ReactionGroup] = []
+    @State private var selected: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if groups.isEmpty {
+                ContentUnavailableView("まだリアクションはありません", systemImage: "face.smiling")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        tab(nil, label: AnyView(Text("すべて \(groups.reduce(0) { $0 + $1.people.count })").font(.footnote.bold())))
+                        ForEach(groups, id: \.content) { g in
+                            tab(g.content, label: AnyView(HStack(spacing: 4) {
+                                ReactionContent(content: g.content, url: g.url, size: 16)
+                                Text("\(g.people.count)").font(.footnote.bold().monospacedDigit())
+                            }))
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                List {
+                    ForEach(shown, id: \.0) { _, content, url, p in
+                        Button { dismiss(); openProfile(p.pubkey) } label: {
+                            HStack(spacing: 10) {
+                                RemoteImage(url: p.picture, size: 36) { Theme.color(for: p.pubkey) }.clipShape(Circle())
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(p.mine ? "\(p.name)（自分）" : p.name).font(.subheadline.bold()).lineLimit(1)
+                                    Text(TimeFormat.absolute(p.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                ReactionContent(content: content, url: url, size: 20)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle("リアクションした人").navigationBarTitleDisplayMode(.inline)
+        .onAppear { selected = focus; reload() }
+        .onChange(of: model.tick) { _, _ in reload() }
+    }
+
+    /// (id, reaction, url, person), newest first
+    private var shown: [(String, String, String?, Reactor)] {
+        groups.filter { selected == nil || $0.content == selected }
+            .flatMap { g in g.people.map { ("\(g.content)|\($0.pubkey)", g.content, g.url, $0) } }
+            .sorted { $0.3.createdAt > $1.3.createdAt }
+    }
+
+    private func tab(_ key: String?, label: AnyView) -> some View {
+        Button { selected = key } label: {
+            label.padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(selected == key ? Theme.accentBg : Color(.secondarySystemBackground)))
+                .overlay(Capsule().stroke(selected == key ? Theme.accent : .clear, lineWidth: 1))
+                .foregroundStyle(selected == key ? Theme.accent : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func reload() {
+        let g = model.engine.noteReactors(id: noteId)
+        if g != groups { groups = g }
+    }
+}
+
+/// Simple wrapping row of chips.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW { y += rowH + spacing; x = 0; rowH = 0 }
+            x += s.width + spacing; rowH = max(rowH, s.height); widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, maxW), height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { y += rowH + spacing; x = bounds.minX; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; rowH = max(rowH, s.height)
+        }
+    }
+}

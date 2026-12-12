@@ -271,10 +271,22 @@ struct ReactionPickerHost: ViewModifier {
                         t.onSent(c)
                     }
                 }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink { ReactorsView(noteId: t.noteId).environment(\.openProfile, model.openProfileFromSheet) } label: {
+                            Label("リアクションした人", systemImage: "person.2")
+                        }
+                    }
+                }
             }
             .environmentObject(model)
             .environmentObject(settings)
             .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $model.reactorsTarget) { t in
+            NavigationStack { ReactorsView(noteId: t.noteId, focus: t.focus).environment(\.openProfile, model.openProfileFromSheet) }
+                .environmentObject(model).environmentObject(settings)
+                .presentationDetents([.medium, .large])
         }
         .sheet(item: $model.zapTarget) { t in
             ZapSheet(target: t).environmentObject(model).environmentObject(settings)

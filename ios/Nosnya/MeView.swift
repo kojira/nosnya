@@ -185,6 +185,7 @@ struct DisplaySettingsView: View {
             }
             Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
+                Toggle("タイムラインにリアクションを表示", isOn: $settings.feedReactions)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
                 Toggle("自分の投稿に via nosnya を付ける", isOn: $settings.sendVia)
             } header: {
