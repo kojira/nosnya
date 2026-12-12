@@ -51,6 +51,7 @@ extension View {
         return self
             .environment(\.openProfile, openP)
             .environment(\.openNote, openN)
+            .modifier(PendingProfile(open: openP))
             .navigationDestination(for: ProfileRoute.self) { r in
                 ProfileView(pubkey: r.pubkey).environment(\.openProfile, openP).environment(\.openNote, openN)
             }
@@ -62,6 +63,23 @@ extension View {
             }
             .navigationDestination(for: SearchRoute.self) { r in
                 SearchView(author: r.author, authorName: r.authorName).environment(\.openProfile, openP).environment(\.openNote, openN)
+            }
+    }
+}
+
+/// Opens a profile asked for from a sheet at the app root, in the tab on screen.
+struct PendingProfile: ViewModifier {
+    let open: OpenProfileAction
+    @EnvironmentObject var model: AppModel
+    @State private var visible = false
+    func body(content: Content) -> some View {
+        content
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+            .onChange(of: model.pendingProfile) { _, pk in
+                guard visible, let pk else { return }
+                model.pendingProfile = nil
+                open(pk)
             }
     }
 }

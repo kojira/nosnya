@@ -23,6 +23,8 @@ struct FeedView: View {
     @FocusState private var composerFocused: Bool
     @StateObject private var tray = AttachmentTray()
     @State private var error: String?
+    /// short "sent" note, gone after a moment
+    @State private var done: String?
     /// bumped to make the list scroll to its bottom (latest / end of a jump)
     @State private var scrollToken = 0
     /// time-travel: showing notes up to this time (nil = following latest)
@@ -139,6 +141,19 @@ struct FeedView: View {
         }
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
+        // a new reply starts clean (no message left from the last one)
+        .onChange(of: replyTo?.id) { _, _ in error = nil }
+        .overlay(alignment: .top) {
+            if let d = done {
+                Label(d, systemImage: "checkmark.circle.fill").font(.footnote.bold())
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    .foregroundStyle(Theme.ok)
+                    .offset(y: -40)
+                    .transition(.opacity)
+                    .task(id: d) { try? await Task.sleep(for: .seconds(2)); withAnimation { done = nil } }
+            }
+        }
     }
 
     private func send() {
@@ -150,7 +165,8 @@ struct FeedView: View {
             let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body) } ?? model.engine.postNote(content: body, replyTo: nil)
             let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear()
-            if wasReply && !composer { composerFocused = false; error = "返信しました"; return }
+            // notifications: say it went, briefly, above the box (not as a red note under it)
+            if wasReply && !composer { composerFocused = false; error = nil; withAnimation { done = "返信しました" }; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? "接続中のリレーがありません。つながったら自動で送ります" : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
@@ -167,8 +183,9 @@ struct FeedView: View {
     private func reload() {
         let v = model.engine.feedVersion(name: feed)
         guard v != version else { return }
-        // last part of the version is the meta/note generation: re-read visible rows when it changes
-        let metaChanged = version.split(separator: ":").last != v.split(separator: ":").last
+        // after the head (time:count) come generations (meta, deletions, reactions):
+        // when any changes, re-read the rows on screen
+        let metaChanged = version.split(separator: ":").dropFirst(2) != v.split(separator: ":").dropFirst(2)
         version = v
         if rows.isEmpty {
             rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
@@ -603,6 +620,7 @@ struct FeedRowView: View {
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                     }
                     RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    if settings.feedReactions { ReactionChips(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
                         RepostButton(noteId: o.id, author: o.author, preview: plain(o.segments))
@@ -652,6 +670,7 @@ struct FeedRowView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
                 if r.kind == 1 {
+                    if settings.feedReactions { ReactionChips(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
                         RepostButton(noteId: r.id, author: r.author, preview: r.content)

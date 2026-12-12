@@ -135,7 +135,7 @@ struct NoteView: View {
             RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             SeenOn(relays: seenOn)
-            if !reactions.isEmpty { ReactionBar(reactions: reactions, alignTrailing: false) }
+            if !reactions.isEmpty { ReactionChips(reactions: reactions, noteId: n.id, author: n.pubkey) }
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
                 RepostButton(noteId: n.id, author: n.author, preview: n.content)

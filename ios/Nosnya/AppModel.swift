@@ -21,6 +21,18 @@ final class AppModel: ObservableObject {
     @Published var npub: String?
     /// emoji picker request (presented from the app root, see ReactionPickerHost)
     @Published var reactionTarget: ReactionTarget?
+    /// "who reacted" sheet
+    @Published var reactorsTarget: ReactorsTarget?
+    /// a profile to open in the visible tab (asked from a sheet at the app root)
+    @Published var pendingProfile: String?
+    var openProfileFromSheet: OpenProfileAction {
+        OpenProfileAction { [weak self] pk in
+            self?.reactorsTarget = nil
+            self?.reactionTarget = nil
+            // after the sheet is gone
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.pendingProfile = pk }
+        }
+    }
     /// UI test hook only
     @Published var showRelaySheet = false
     /// zap sheet, hosted at the app root
@@ -40,6 +52,7 @@ final class AppModel: ObservableObject {
         AppModel.shared = self
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
+        engine.setFeedReactions(on: Settings.shared.feedReactions)
         engine.setHideStrangerLinks(on: Settings.shared.hideStrangerLinks)
         engine.configureCluster(enabled: Settings.shared.useCluster)
         // UI test hook: -testDefaultEmoji 🍣
@@ -163,6 +176,8 @@ final class Settings: ObservableObject {
     @AppStorage("sendVia") var sendVia = true
     /// Open Graph cards for links
     @AppStorage("linkPreviews") var linkPreviews = true
+    /// show reaction counts under posts in timelines
+    @AppStorage("feedReactions") var feedReactions = true
     /// Blossom server for image uploads
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// moving pictures of drawings go here (share.yabu.me refuses animated PNG and turns GIF into WebP)

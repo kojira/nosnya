@@ -716,6 +716,8 @@ struct MessageRow: View {
     }
 }
 
+/// Reactions under a chat message / a note: the shared chips (one per kind,
+/// counted, tap adds the same, long-press shows who), plus a ☺ to pick another.
 struct ReactionBar: View {
     let reactions: [ReactionCount]
     let alignTrailing: Bool
@@ -724,34 +726,18 @@ struct ReactionBar: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .top, spacing: 4) {
             if alignTrailing { Spacer() }
-            ForEach(reactions.prefix(8), id: \.content) { r in
-                HStack(spacing: 3) {
-                    if let url = r.url {
-                        RemoteImage(url: url, size: 16) { Text(r.content).font(.system(size: 11)) }
-                    } else {
-                        Text(r.content == "+" ? "❤️" : (r.content == "-" ? "👎" : r.content)).font(.system(size: 12)).lineLimit(1)
-                    }
-                    Text("\(r.count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(r.mine ? Theme.accent : .secondary)
-                }
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Capsule().fill(r.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
-                .overlay(Capsule().stroke(r.mine ? Theme.accent : Color(.separator), lineWidth: 0.5))
-                .contentShape(Capsule())
-                // tap a chip to add the same reaction
-                .onTapGesture {
-                    guard let noteId, let author, !r.mine else { return }
-                    _ = try? model.engine.reactWith(noteId: noteId, author: author, content: r.content, emojiUrl: r.url)
-                }
-            }
             if let noteId, let author {
+                ReactionChips(reactions: reactions, noteId: noteId, author: author)
                 Button { model.reactionTarget = ReactionTarget(noteId: noteId, author: author) } label: {
                     Image(systemName: "face.smiling").font(.system(size: 12)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .padding(.horizontal, 7).padding(.vertical, 4)
                         .background(Capsule().fill(Color(.secondarySystemBackground)))
                 }
                 .buttonStyle(.plain)
+            } else {
+                ReactionChips(reactions: reactions, noteId: "", author: "").allowsHitTesting(false)
             }
             if !alignTrailing { Spacer() }
         }
