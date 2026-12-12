@@ -1,21 +1,42 @@
 import SwiftUI
 
+enum AppAppearance: String {
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 enum Theme {
-    static let accent = Color(red: 0x8B / 255, green: 0x7C / 255, blue: 1)
-    static let accentBg = Color(red: 0x2A / 255, green: 0x25 / 255, blue: 0x50 / 255)
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let accent = adaptive(0x4935BC, 0xAC9FFF)
+    static let accentBg = adaptive(0xEBE8FF, 0x2A2550)
     static let mine = Color(red: 0x5B / 255, green: 0x4B / 255, blue: 0xE0 / 255)
-    static let ok = Color(red: 0x3D / 255, green: 0xD6 / 255, blue: 0x8C / 255)
-    static let zap = Color(red: 1, green: 0xB6 / 255, blue: 0x48 / 255)
+    static let ok = adaptive(0x07683D, 0x3DD68C)
+    static let zap = adaptive(0x884700, 0xFFB648)
     static let bubble = Color(.secondarySystemBackground)
+
+    private static let palette = [
+        adaptive(0x9C410E, 0xFF9C6E), adaptive(0x07683D, 0x3DD68C),
+        adaptive(0x254DAD, 0x80A3FF), adaptive(0x982C75, 0xDB73B8),
+        adaptive(0x795600, 0xFFCC59), adaptive(0x00626A, 0x61D1DB),
+        adaptive(0x5646AC, 0xB3A8FF),
+    ]
 
     /// Stable colour per pubkey for names and avatars.
     static func color(for key: String) -> Color {
-        let palette: [Color] = [
-            Color(red: 1, green: 0.61, blue: 0.43), Color(red: 0.24, green: 0.84, blue: 0.55),
-            Color(red: 0.50, green: 0.64, blue: 1), Color(red: 0.86, green: 0.45, blue: 0.72),
-            Color(red: 1, green: 0.80, blue: 0.35), Color(red: 0.38, green: 0.82, blue: 0.86),
-            Color(red: 0.70, green: 0.66, blue: 1),
-        ]
         var h: UInt32 = 2166136261
         for b in key.utf8.prefix(16) { h = (h ^ UInt32(b)) &* 16777619 }
         return palette[Int(h % UInt32(palette.count))]
