@@ -2,6 +2,8 @@
 
 The daemon has **no listening port**. Both control and monitoring use only `wss://x.kojira.io/`, `wss://n.kojira.io/` and `wss://r.kojira.io/` (the last requires a Japanese source IP). Replies/mentions (`p` on kind 1 or 42) or selected channel messages (`root` on kind 42) must reach one of these relays. NIP-65 routing remains independent: `read` is for replies, `write` for publishing one's own posts. Push does not edit relay lists. Opening a notification uses normal app retrieval, so the event might not be available on the user's relays.
 
+On configured builds the overall push preference defaults to on. It is stored separately from the active account and iOS authorization, so an explicit opt-out survives relaunch and login. Only a signed-in local or remote signer can start registration after iOS permission; denied users can grant access later in Settings. Channel alerts require individual selection.
+
 ## Test locally
 
 In this directory, with `nak` on PATH:

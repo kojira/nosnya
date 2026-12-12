@@ -22,6 +22,9 @@ final class PushNotifications: ObservableObject {
     }
 
     private let prefs = UserDefaults.standard
+    // User intent is independent of login, token availability and iOS permission.
+    @Published private(set) var enabled = UserDefaults.standard.object(forKey: "pushEnabled") as? Bool ?? true
+    @Published private(set) var denied = false
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
     @Published private(set) var failed = false
@@ -41,46 +44,27 @@ final class PushNotifications: ObservableObject {
         (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
-    func setAccount(_ value: String?) {
-        if account != value {
-            requestingToken = false
-            generation &+= 1
-            channels = []
-            prefs.removeObject(forKey: "pushChannels")
-            pending = nil
-            token = nil
-            confirmed = false
-            revision = nil
-            lastRegistration = nil
-        }
-        account = value
-        prefs.set(value, forKey: "pushAccount")
+    private var checkingPermission = false
+    private var refreshPending = false
+    private var authorized = false
+
+    func setEnabled(_ value: Bool) {
+        enabled = value
+        prefs.set(value, forKey: "pushEnabled")
         refresh()
     }
 
-    func setChannel(_ id: String, enabled: Bool) {
-        if enabled { channels.insert(id) } else { channels.remove(id) }
-        prefs.set(Array(channels), forKey: "pushChannels")
-        sync()
-    }
-
-    func refresh() {
-        guard Self.service != nil, let model = AppModel.shared else { return }
-        if let account {
-            guard account == model.engine.myPubkey(), ["local", "remote"].contains(model.engine.signerKind()) else {
-                setAccount(nil)
-                return
-            }
-            guard !requestingToken, !syncing else { return }
-            requestingToken = true
-            busy = true
-            Task {
-                let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
-                guard self.account == account else { return }
-                guard allowed else { setAccount(nil); failed = true; return }
-                UIApplication.shared.registerForRemoteNotifications()
-            }
-        } else if prefs.bool(forKey: "pushRegistered") {
+    private func clearRegistration() {
+        requestingToken = false
+        authorized = false
+        generation &+= 1
+        pending = nil
+        token = nil
+        confirmed = false
+        revision = nil
+        lastRegistration = nil
+        failed = false
+        if prefs.bool(forKey: "pushRegistered") {
             UIApplication.shared.unregisterForRemoteNotifications()
             sync()
         } else {
@@ -88,14 +72,86 @@ final class PushNotifications: ObservableObject {
         }
     }
 
+    func setChannel(_ id: String, enabled: Bool) {
+        guard self.enabled, authorized, token != nil else { return }
+        if enabled { channels.insert(id) } else { channels.remove(id) }
+        prefs.set(Array(channels), forKey: "pushChannels")
+        sync()
+    }
+
+    private var signedInOwner: String? {
+        guard let engine = AppModel.shared?.engine, ["local", "remote"].contains(engine.signerKind()) else { return nil }
+        return engine.myPubkey()
+    }
+
+    func refresh() {
+        guard Self.service != nil, AppModel.shared != nil else { return }
+        let owner = signedInOwner
+        let changed = account != owner
+        if changed {
+            account = owner
+            prefs.set(owner, forKey: "pushAccount")
+            channels = []
+            prefs.removeObject(forKey: "pushChannels")
+        }
+        // Changing owner revokes the previous installation before we ask for a new token.
+        if changed || !enabled || owner == nil {
+            denied = false
+            if changed || !syncing || authorized { clearRegistration() }
+        }
+        guard let owner, enabled else { return }
+        guard !checkingPermission, !syncing else { refreshPending = true; return }
+        checkingPermission = true
+        busy = true
+        let attempt = generation
+        Task {
+            defer {
+                checkingPermission = false
+                resumeRefreshIfNeeded()
+            }
+            let center = UNUserNotificationCenter.current()
+            let status = await center.notificationSettings().authorizationStatus
+            guard attempt == generation, owner == signedInOwner, enabled else { return }
+            let allowed: Bool
+            if status == .notDetermined {
+                do { allowed = try await center.requestAuthorization(options: [.alert, .sound]) }
+                catch {
+                    if attempt == generation { busy = false; failed = true }
+                    return
+                }
+            } else {
+                allowed = status == .authorized || status == .provisional || status == .ephemeral
+            }
+            guard attempt == generation, owner == signedInOwner, enabled else { return }
+            denied = !allowed
+            guard allowed else { clearRegistration(); return }
+            authorized = true
+            if !requestingToken {
+                requestingToken = true
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+    }
+
+    private func resumeRefreshIfNeeded() {
+        guard refreshPending, !checkingPermission, !syncing else { return }
+        refreshPending = false
+        refresh()
+    }
+
     func registered(_ data: Data) {
+        guard enabled, authorized, account != nil, account == signedInOwner else { return }
         requestingToken = false
-        guard account != nil else { return }
         token = data.map { String(format: "%02x", $0) }.joined()
         sync()
     }
 
-    func registrationFailed() { requestingToken = false; busy = false; failed = true }
+    func registrationFailed() {
+        guard requestingToken else { return }
+        requestingToken = false
+        busy = false
+        failed = true
+    }
 
     /// Serialize edits and logout, including changes during remote signing or relay delivery.
     private func sync() {
@@ -106,7 +162,11 @@ final class PushNotifications: ObservableObject {
         busy = true
         failed = false
         Task {
-            defer { syncing = false; busy = false }
+            defer {
+                syncing = false
+                busy = false
+                resumeRefreshIfNeeded()
+            }
             while true {
                 let attempt = generation
                 do { try await submit(attempt) } catch { if attempt == generation { failed = true } }
@@ -117,7 +177,7 @@ final class PushNotifications: ObservableObject {
 
     private func submit(_ attempt: Int) async throws {
         guard let service = Self.service, let engine = AppModel.shared?.engine else { return }
-        let owner = account
+        let owner = enabled && authorized ? account : nil
         var fingerprint: String?
         var settings: [String: Any]?
         if let owner {
@@ -178,7 +238,7 @@ final class PushNotifications: ObservableObject {
     }
 
     func open(event: String?, channel: String?, proof: String?) {
-        guard Self.service != nil, let account, account == AppModel.shared?.engine.myPubkey(),
+        guard Self.service != nil, enabled, let account, account == AppModel.shared?.engine.myPubkey(),
               let proof, proof == revision,
               let id = event, id.count == 64, id.allSatisfy(\.isHexDigit) else { return }
         var destination = QuoteDestination.timeline
@@ -243,21 +303,26 @@ struct PushSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("返信とメンション", isOn: Binding(get: { push.account != nil }, set: { push.setAccount($0 ? model.engine.myPubkey() : nil) }))
-                    .disabled(push.account == nil && !["local", "remote"].contains(model.engine.signerKind()))
+                Toggle("プッシュ通知", isOn: Binding(get: { push.enabled }, set: push.setEnabled))
+                if push.enabled && push.account == nil {
+                    Text("通知には投稿できるアカウントでログインしてください。")
+                } else if push.enabled && push.denied {
+                    Text("iOSの設定で通知を許可してください。")
+                }
                 if push.busy { ProgressView() }
-                if push.account != nil && !push.confirmed { Text("通知の登録を確認中です。") }
+                if push.enabled && !push.denied && push.account != nil && !push.confirmed && !push.failed { Text("通知の登録を確認中です。") }
                 if push.failed {
                     Text("通知設定を同期できません。")
                     Button("通知設定を再試行") { push.refresh() }
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("返信とメンションの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
                     Text("通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。")
                     Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。本文やミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
                 }
             }
-            if push.account != nil {
+            if push.enabled && push.confirmed {
                 Section("新着を通知するチャンネル") {
                     ForEach(model.engine.joinedChannels(), id: \.id) { ch in
                         Toggle(isOn: Binding(get: { push.channels.contains(ch.id) }, set: { push.setChannel(ch.id, enabled: $0) })) {

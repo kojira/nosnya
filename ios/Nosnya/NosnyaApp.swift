@@ -32,6 +32,7 @@ struct RootView: View {
     @EnvironmentObject var settings: Settings
     @ObservedObject private var push = PushNotifications.shared
     @Environment(\.scenePhase) private var phase
+    @AppStorage("termsAccepted") private var termsAccepted = 0
     @State private var holdingTimeline = false
     private var traveling: Bool { settings.tabReselect == 1 }
     private var timelineLabel: String { traveling ? L("タイムライン（過去に遡る）") : L("タイムライン") }
@@ -67,10 +68,18 @@ struct RootView: View {
             }
         }
         .onChange(of: model.tick) { _, _ in refreshUnread() }
-        .onChange(of: model.npub, initial: true) { _, _ in refreshUnread(); push.refresh() }
-        .onChange(of: phase) { _, p in if p == .active { push.refresh() } }
-        .onChange(of: settings.language) { _, _ in push.refresh() }
+        .onChange(of: model.npub, initial: true) { _, _ in refreshUnread(); refreshPush() }
+        // A read-only account can gain a signer without its public key changing.
+        .onChange(of: PushNotifications.service == nil ? nil : model.engine.signerKind()) { _, _ in refreshPush() }
+        .onChange(of: settings.language) { _, _ in refreshPush() }
+        .onChange(of: phase) { _, _ in refreshPush() }
+        .onChange(of: termsAccepted) { _, _ in refreshPush() }
         .onChange(of: push.pending, initial: true) { _, route in if route != nil { tab = 2 } }
+    }
+
+    private func refreshPush() {
+        guard phase == .active, termsAccepted >= Terms.version else { return }
+        push.refresh()
     }
 
     /// notifications since the notification tab was last opened (red badge)
