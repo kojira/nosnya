@@ -1548,23 +1548,6 @@
         }
       }
     },
-    "「過去に遡る」では、押すたびに設定した時間ずつ前の投稿を表示します。上に出る時刻か「↓ 最新へ」で最新に戻ります。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each tap steps back by the selected interval. Tap the time at the top or ↓ Latest to return."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「過去に遡る」では、押すたびに設定した時間ずつ前の投稿を表示します。上に出る時刻か「↓ 最新へ」で最新に戻ります。"
-          }
-        }
-      }
-    },
     "「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。": {
       "extractionState": "manual",
       "localizations": {
@@ -10911,6 +10894,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "＋ボタンで投稿画面を開く"
+          }
+        }
+      }
+    },
+    "タイムライン（過去に遡る）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timeline (go back in time)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイムライン（過去に遡る）"
+          }
+        }
+      }
+    },
+    "タイムラインのアイコンを長押ししても切り替えられます。時計を押すたびに設定した時間ずつ遡り、再び長押しすると最新に戻ります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold the timeline tab to switch modes. Tap the clock to go back by the selected interval. Touch and hold again to return to the latest posts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイムラインのアイコンを長押ししても切り替えられます。時計を押すたびに設定した時間ずつ遡り、再び長押しすると最新に戻ります。"
           }
         }
       }

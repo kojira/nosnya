@@ -170,7 +170,7 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("タイムラインのボタンをもう一度押したとき")
             } footer: {
-                Text("「過去に遡る」では、押すたびに設定した時間ずつ前の投稿を表示します。上に出る時刻か「↓ 最新へ」で最新に戻ります。")
+                Text("タイムラインのアイコンを長押ししても切り替えられます。時計を押すたびに設定した時間ずつ遡り、再び長押しすると最新に戻ります。")
             }
             Section {
                 Picker("", selection: $settings.chatComposer) {

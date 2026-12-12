@@ -93,11 +93,29 @@ struct FeedView: View {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
             model.engine.openFeed(name: feed)
+            if tabTag == 1 {
+                // Settings may have changed while another tab was visible.
+                if settings.tabReselect == 1 {
+                    if travelUntil == nil { freezeTimeline() }
+                } else if travelUntil != nil {
+                    travelUntil = nil
+                    travelFetching = false
+                    atLatest = true
+                }
+            }
             version = ""
             rows = []
             reload()
         }
         .onDisappear { model.engine.closeFeed(name: feed) }
+        .onChange(of: settings.tabReselect) { _, mode in
+            guard tabTag == 1 else { return }
+            if mode == 1 {
+                freezeTimeline()
+            } else {
+                jumpToLatest()
+            }
+        }
         .onReceive(model.tabReselected) { t in
             guard t == tabTag else { return }
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
@@ -191,7 +209,7 @@ struct FeedView: View {
         let mutesChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
         if rows.isEmpty || mutesChanged {
-            let before = atLatest ? nil : rows.last.map { $0.createdAt + 1 }
+            let before = atLatest ? nil : (travelUntil ?? rows.last?.createdAt).map { $0 + 1 }
             rows = model.engine.feed(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before)
             return
         }
@@ -268,6 +286,12 @@ struct FeedView: View {
         travelFetching = false
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
         scrollToken &+= 1
+    }
+
+    /// Keep the current window in place until the first explicit time step.
+    private func freezeTimeline() {
+        travelUntil = UInt64(Date().timeIntervalSince1970)
+        atLatest = false
     }
 
     /// Go back by the configured period from what is shown now.

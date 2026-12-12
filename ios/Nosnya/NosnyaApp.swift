@@ -28,6 +28,17 @@ struct NosnyaApp: App {
 }
 
 struct RootView: View {
+    @EnvironmentObject var settings: Settings
+    @State private var holdingTimeline = false
+    private var traveling: Bool { settings.tabReselect == 1 }
+    private var timelineLabel: String { traveling ? L("タイムライン（過去に遡る）") : L("タイムライン") }
+
+    private func toggleTravel() {
+        settings.tabReselect = traveling ? 0 : 1
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIAccessibility.post(notification: .announcement, argument: timelineLabel)
+    }
+
     @EnvironmentObject var model: AppModel
     // UI test hook: -startTab N
     @State private var tab = UserDefaults.standard.integer(forKey: "startTab")
@@ -81,6 +92,7 @@ struct RootView: View {
 
     private var tabsInner: some View {
         TabView(selection: Binding(get: { tab }, set: { new in
+            if new == 1 && holdingTimeline { return }
             if new == tab { model.tabReselected.send(new) }
             tab = new
             if new == 2 { markNotificationsSeen() }
@@ -88,7 +100,9 @@ struct RootView: View {
             ChannelListView()
                 .tabItem { Image(systemName: "bubble.left.and.bubble.right").accessibilityLabel("チャット") }.tag(0)
             TimelineView()
-                .tabItem { Image(systemName: "house").accessibilityLabel("タイムライン") }.tag(1)
+                .tabItem {
+                    Image(systemName: traveling ? "clock" : "house").accessibilityLabel(Text(timelineLabel))
+                }.tag(1)
             NotificationsTab()
             .tabItem { Image(systemName: "bell").accessibilityLabel("通知") }.tag(2)
             .badge(unread == 0 ? nil : (unread >= 100 ? "99+" : "\(unread)"))
@@ -108,6 +122,7 @@ struct RootView: View {
             MyProfileTab()
                 .tabItem { Image(systemName: "person.crop.circle").accessibilityLabel("自分") }.tag(3)
         }
+        .background(TimelineTabPress(holding: $holdingTimeline, toggle: toggleTravel))
     }
 }
 
