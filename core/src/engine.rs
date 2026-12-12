@@ -323,6 +323,9 @@ pub struct FeedRow {
     /// reaction counts, one chip per kind of reaction (filled only when the
     /// timeline shows them)
     pub reactions: Vec<ReactionCount>,
+    /// the link card of this post (or of the reposted note) is ready: changes
+    /// when it arrives, so the list measures the row again
+    pub card_ready: bool,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -436,6 +439,8 @@ pub struct Engine {
     del_gen: std::sync::atomic::AtomicU64,
     /// bumped when reactions (kind 7) arrive: timelines with counts redraw
     rx_gen: std::sync::atomic::AtomicU64,
+    /// bumped when a link card arrives (rows with it must be measured again)
+    card_gen: Arc<std::sync::atomic::AtomicU64>,
     /// timelines show reaction counts (setting)
     feed_reactions: std::sync::atomic::AtomicBool,
     ogp: crate::ogp::Ogp,
@@ -583,6 +588,7 @@ impl Engine {
             note_gen: std::sync::atomic::AtomicU64::new(0),
             del_gen: std::sync::atomic::AtomicU64::new(0),
             rx_gen: std::sync::atomic::AtomicU64::new(0),
+            card_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             feed_reactions: std::sync::atomic::AtomicBool::new(true),
             ogp: crate::ogp::Ogp::with_dir(&format!("{data_dir}/ogp")),
             dirty: dirty.clone(),
@@ -1283,7 +1289,8 @@ impl Engine {
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         // reaction counts on rows: redraw when reactions arrive (only when shown)
         let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
-        format!("{}:{}:{g}:{d}:{r}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{}:{}:{g}:{d}:{r}:{c}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -2331,7 +2338,11 @@ impl Engine {
             return p;
         }
         let dirty = self.dirty.clone();
-        self.ogp.request(self.rt.handle(), &url, move || dirty.store(true, std::sync::atomic::Ordering::Release));
+        let card = self.card_gen.clone();
+        self.ogp.request(self.rt.handle(), &url, move || {
+            card.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            dirty.store(true, std::sync::atomic::Ordering::Release)
+        });
         None
     }
 
@@ -2348,9 +2359,25 @@ impl Engine {
         if let Some(url) = segs.iter().find_map(|s| if let crate::content::Segment::Link { url } = s { Some(url) } else { None }) {
             if self.ogp.get(url).is_none() {
                 let dirty = self.dirty.clone();
-                self.ogp.request(self.rt.handle(), url, move || dirty.store(true, std::sync::atomic::Ordering::Release));
+                let card = self.card_gen.clone();
+                self.ogp.request(self.rt.handle(), url, move || {
+                    card.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    dirty.store(true, std::sync::atomic::Ordering::Release)
+                });
             }
         }
+    }
+
+    /// The link card the app would show for these segments is in the cache.
+    fn card_ready(&self, segs: &[crate::content::Segment]) -> bool {
+        if !self.ogp_enabled.load(std::sync::atomic::Ordering::Acquire)
+            || segs.iter().any(|s| matches!(s, crate::content::Segment::Image { .. } | crate::content::Segment::Video { .. }))
+        {
+            return false;
+        }
+        segs.iter()
+            .find_map(|s| if let crate::content::Segment::Link { url } = s { Some(url) } else { None })
+            .is_some_and(|u| matches!(self.ogp.get(u), Some(Some(_))))
     }
 
     /// Show reaction counts under posts in timelines (setting).
@@ -3077,6 +3104,7 @@ impl Engine {
                     None
                 };
                 FeedRow {
+                    card_ready: false,
                     reactions: vec![],
                     reposted,
                     zappable,
@@ -3106,6 +3134,12 @@ impl Engine {
             })
             .collect::<Vec<FeedRow>>()
             .pipe_reactions(self, feed)
+            .into_iter()
+            .map(|mut r| {
+                r.card_ready = self.card_ready(&r.segments) || r.reposted.as_ref().is_some_and(|o| self.card_ready(&o.segments));
+                r
+            })
+            .collect()
     }
 
     /// Add the cluster tag (when on), sign, store locally and publish.
