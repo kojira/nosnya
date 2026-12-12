@@ -75,6 +75,10 @@ struct RootView: View {
         .onChange(of: phase) { _, _ in refreshPush() }
         .onChange(of: termsAccepted) { _, _ in refreshPush() }
         .onChange(of: push.pending, initial: true) { _, route in if route != nil { tab = 2 } }
+        .onChange(of: phase == .active && tab == 2, initial: true) { _, visible in
+            push.notificationsVisible(visible)
+            if visible { markNotificationsSeen() }
+        }
     }
 
     private func refreshPush() {
@@ -94,7 +98,7 @@ struct RootView: View {
 
     private func refreshUnread() {
         guard model.npub != nil else { unread = 0; return }
-        if tab == 2 { markNotificationsSeen(); return }
+        if tab == 2 && phase == .active { markNotificationsSeen(); return }
         var seen = UserDefaults.standard.integer(forKey: seenKey)
         if seen == 0 {
             // first run for this account: start counting from now

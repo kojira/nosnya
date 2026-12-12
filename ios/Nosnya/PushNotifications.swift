@@ -35,6 +35,56 @@ final class PushNotifications: ObservableObject {
         get { prefs.string(forKey: "pushRevision") }
         set { prefs.set(newValue, forKey: "pushRevision") }
     }
+    // Stable across token/registration refresh, never across account changes or opt-out.
+    private var session: String? {
+        get { prefs.string(forKey: "pushSession") }
+        set { prefs.set(newValue, forKey: "pushSession") }
+    }
+    private var sendingRead = false
+    private var viewingNotifications = false
+
+    func notificationsVisible(_ visible: Bool) {
+        viewingNotifications = visible
+        if visible { markRead() }
+    }
+
+    private func markRead() {
+        guard enabled, Self.service != nil, account != nil, account == signedInOwner else { return }
+        UNUserNotificationCenter.current().setBadgeCount(0, withCompletionHandler: nil)
+        guard session != nil else { return }
+        prefs.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: "pushReadThrough")
+        flushRead()
+    }
+
+    // Uses the installation signature only. Keep the original cutoff on offline retries.
+    private func flushRead() {
+        guard !sendingRead, confirmed, let session, let service = Self.service,
+              let engine = AppModel.shared?.engine, let secret = Keychain.load(account: Self.key),
+              let through = prefs.object(forKey: "pushReadThrough") as? Int64 else { return }
+        let request: [String: Any] = ["nonce": random(), "seq": through,
+                                      "read": ["session": session, "through_ms": through] as [String: Any]]
+        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        let body = String(decoding: data, as: UTF8.self)
+        sendingRead = true
+        Task {
+            let result = await Task.detached {
+                try? engine.pushSync(service: service, secret: secret, body: body, challenge: nil, account: nil)
+            }.value
+            sendingRead = false
+            if self.session != session || prefs.object(forKey: "pushReadThrough") as? Int64 != through {
+                flushRead()
+            } else if result?.hasPrefix("ok:") == true {
+                prefs.removeObject(forKey: "pushReadThrough")
+            }
+        }
+    }
+
+    func foregroundBadge(_ count: Int, proof: String) {
+        guard enabled, account != nil, account == signedInOwner, proof == session else { return }
+        if viewingNotifications { markRead() }
+        else { UNUserNotificationCenter.current().setBadgeCount(count, withCompletionHandler: nil) }
+    }
+
     private var syncing = false
     private var generation = 0
     private var lastRegistration: String?
@@ -58,6 +108,9 @@ final class PushNotifications: ObservableObject {
         requestingToken = false
         authorized = false
         generation &+= 1
+        session = nil
+        prefs.removeObject(forKey: "pushReadThrough")
+        UNUserNotificationCenter.current().setBadgeCount(0, withCompletionHandler: nil)
         pending = nil
         token = nil
         confirmed = false
@@ -114,7 +167,7 @@ final class PushNotifications: ObservableObject {
             guard attempt == generation, owner == signedInOwner, enabled else { return }
             let allowed: Bool
             if status == .notDetermined {
-                do { allowed = try await center.requestAuthorization(options: [.alert, .sound]) }
+                do { allowed = try await center.requestAuthorization(options: [.alert, .sound, .badge]) }
                 catch {
                     if attempt == generation { busy = false; failed = true }
                     return
@@ -184,9 +237,11 @@ final class PushNotifications: ObservableObject {
             guard let token, owner == engine.myPubkey() else { throw URLError(.userAuthenticationRequired) }
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
             let state = ([owner, token, language] + channels.sorted()).joined(separator: "\n")
-            if lastRegistration == state { confirmed = true; return }
+            if lastRegistration == state { confirmed = true; flushRead(); return }
+            let handle = session ?? random()
+            session = handle
             fingerprint = state
-            settings = ["token": token, "channels": channels.sorted(), "language": language]
+            settings = ["session": handle, "token": token, "channels": channels.sorted(), "language": language]
         } else if !prefs.bool(forKey: "pushRegistered") { return }
         if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
             Keychain.save(random(), account: Self.key)
@@ -225,6 +280,7 @@ final class PushNotifications: ObservableObject {
                 lastRegistration = fingerprint
                 prefs.set(owner != nil, forKey: "pushRegistered")
                 confirmed = owner != nil
+                flushRead()
                 return
             }
             // The APNs callback may have arrived before the encrypted pending ACK.
@@ -239,7 +295,7 @@ final class PushNotifications: ObservableObject {
 
     func open(event: String?, channel: String?, proof: String?) {
         guard Self.service != nil, enabled, let account, account == AppModel.shared?.engine.myPubkey(),
-              let proof, proof == revision,
+              let proof, proof == revision || proof == session,
               let id = event, id.count == 64, id.allSatisfy(\.isHexDigit) else { return }
         var destination = QuoteDestination.timeline
         if let channel, channel.count == 64, channel.allSatisfy(\.isHexDigit) {
@@ -277,6 +333,9 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         let info = notification.request.content.userInfo
         if let nonce = info["pushNonce"] as? String, let code = info["challenge"] as? String {
             DispatchQueue.main.async { PushNotifications.shared.challenge(nonce: nonce, code: code) }
+        }
+        if let count = notification.request.content.badge?.intValue, let proof = info["revision"] as? String {
+            DispatchQueue.main.async { PushNotifications.shared.foregroundBadge(count, proof: proof) }
         }
         completionHandler([])
     }
@@ -317,9 +376,9 @@ struct PushSettings: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("返信とメンションの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
+                    Text("返信・メンション・リアクション・リポストの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
                     Text("通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。")
-                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。本文やミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
+                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
                 }
             }
             if push.enabled && push.confirmed {

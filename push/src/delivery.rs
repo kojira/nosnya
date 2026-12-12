@@ -8,7 +8,47 @@ use serde_json::json;
 use std::time::Duration;
 use tokio::task::JoinSet;
 
+#[derive(Clone)]
+pub enum Preview {
+    Generic,
+    Text(String),
+    Repost,
+}
+impl Preview {
+    pub fn new(kind: u16, content: &str) -> Self {
+        // Bound even JSON-escaped text; never include embedded repost JSON or emoji URLs.
+        let snippet = |limit| {
+            content
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(limit)
+                .collect::<String>()
+        };
+        match kind {
+            1 if !content.trim().is_empty() => Self::Text(snippet(160)),
+            7 => Self::Text(match content.trim() {
+                "" | "+" => "👍".into(),
+                "-" => "👎".into(),
+                _ => snippet(80),
+            }),
+            6 | 16 => Self::Repost,
+            _ => Self::Generic,
+        }
+    }
+    fn alert(&self, ja: bool) -> &str {
+        match self {
+            Self::Text(text) if !text.is_empty() => text,
+            Self::Repost if ja => "リポストされました",
+            Self::Repost => "Your post was reposted",
+            _ if ja => "新着があります",
+            _ => "New activity",
+        }
+    }
+}
 pub struct Job {
+    pub preview: Preview,
+    pub received: u64,
     pub key: String,
     pub revision: String,
     pub event: String,
@@ -123,19 +163,25 @@ impl Destination {
                 json!({"aps":{"alert":"Nosnya"},"pushNonce":job.event,"challenge":code}),
             )
         } else {
-            let Ok((token, lang)) = app.db.lock().unwrap().query_row(
-                "SELECT token,lang FROM device WHERE key=? AND revision=?",
+            let Ok((token, lang,session,badge,seen)) = app.db.lock().unwrap().query_row(
+                "SELECT token,lang,session,total,through_ms FROM device LEFT JOIN badge USING(key) WHERE key=? AND revision=?",
                 params![job.key, job.revision],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<u64>>(3)?,r.get::<_,Option<u64>>(4)?)),
             ) else {
                 return;
             };
-            let alert = if lang == "ja" {
-                "新着があります"
+            if seen.is_some_and(|ms| job.received <= ms) {
+                return;
+            }
+            let preview = if session.is_some() {
+                &job.preview
             } else {
-                "New activity"
+                &Preview::Generic
             };
-            let payload = json!({"aps":{"alert":alert,"sound":"default"},"event":job.event,"channel":job.channel,"revision":job.revision});
+            let mut payload = json!({"aps":{"alert":preview.alert(lang=="ja"),"sound":"default"},"event":job.event,"channel":job.channel,"revision":session.as_ref().unwrap_or(&job.revision)});
+            if let Some(count) = badge {
+                payload["aps"]["badge"] = json!(count);
+            }
             (token, payload)
         };
         let mut request = self
