@@ -1,6 +1,8 @@
 //! The object Swift talks to. Owns the tokio runtime, nostrdb and the relay
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
+mod private_mutes;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -467,9 +469,7 @@ pub struct Engine {
     /// device-only mutes (never published): JSON file in the data directory
     local_mutes: Mutex<LocalMutes>,
     local_mutes_path: String,
-    /// the mute list we last published (created_at, tags, content): edits made
-    /// in a row must build on it even before the store has ingested it
-    mute_sent: Mutex<Option<SentList>>,
+    private_mutes: private_mutes::PrivateMutes,
 }
 
 /// Mutes kept only on this device (not sent to relays).
@@ -495,7 +495,7 @@ impl LocalMutes {
     }
 }
 
-/// Our NIP-51 mute list (kind 10000), public entries.
+/// Effective mute filters (local, private and legacy public).
 #[derive(Default)]
 pub struct Mutes {
     pub pubkeys: std::collections::HashSet<String>,
@@ -609,7 +609,7 @@ impl Engine {
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
             me: Mutex::new(std::sync::Weak::new()),
-            mute_sent: Mutex::new(None),
+            private_mutes: private_mutes::PrivateMutes::default(),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
         });
@@ -820,7 +820,7 @@ impl Engine {
     pub fn login(&self, secret: String) -> Result<String, NosnyaError> {
         let k = Keys::parse(secret.trim())?;
         let npub = k.public_key().to_bech32()?;
-        *self.keys.lock().unwrap() = Some(Signer::Local(k));
+        self.set_mute_session(Some(Signer::Local(k)));
         self.subscribe_me();
         Ok(npub)
     }
@@ -861,7 +861,7 @@ impl Engine {
         let sess: crate::nip46::Session = serde_json::from_str(&session_json).map_err(|e| NosnyaError::Msg(e.to_string()))?;
         let r = crate::nip46::restore(self.rt.handle(), &sess).map_err(NosnyaError::Msg)?;
         let npub = r.user_pubkey().to_bech32()?;
-        *self.keys.lock().unwrap() = Some(Signer::Remote(Arc::new(r)));
+        self.set_mute_session(Some(Signer::Remote(Arc::new(r))));
         self.subscribe_me();
         Ok(npub)
     }
@@ -898,13 +898,13 @@ impl Engine {
     pub fn login_readonly(&self, npub: String) -> Result<String, NosnyaError> {
         let p = PublicKey::parse(npub.trim())?;
         let n = p.to_bech32()?;
-        *self.keys.lock().unwrap() = Some(Signer::ReadOnly(p));
+        self.set_mute_session(Some(Signer::ReadOnly(p)));
         self.subscribe_me();
         Ok(n)
     }
 
     pub fn logout(&self) {
-        *self.keys.lock().unwrap() = None;
+        self.set_mute_session(None);
         self.pool.unsubscribe("me");
     }
 
@@ -912,7 +912,7 @@ impl Engine {
     pub fn generate_key(&self) -> Result<String, NosnyaError> {
         let k = Keys::generate();
         let nsec = k.secret_key().to_bech32()?;
-        *self.keys.lock().unwrap() = Some(Signer::Local(k));
+        self.set_mute_session(Some(Signer::Local(k)));
         self.subscribe_me();
         Ok(nsec)
     }
@@ -1788,11 +1788,23 @@ impl Engine {
 
     // ---- mute (NIP-51 kind 10000) and report (NIP-56) ----
 
-    /// Mute or unmute a person: edits our newest kind 10000 (public tags; any
-    /// private, encrypted part in content is kept as it is) and republishes it.
-    pub fn set_muted(&self, pubkey: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
+    pub fn mute_session(&self) -> u64 {
+        self.private_mutes.session.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn public_mute_revision(&self) -> Option<String> { self.public_revision() }
+
+    pub fn private_mutes_readable(&self) -> bool {
+        self.my_pubkey().is_some_and(|me| self.current_mute_list(&me).1)
+    }
+
+    pub fn migrate_mutes(&self, session: u64, revision: String) -> Result<Vec<String>, NosnyaError> {
+        self.edit_mute_list(session, Some(revision), |_| {})
+    }
+
+    pub fn set_muted(&self, session: u64, pubkey: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
         let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        self.edit_mute_list(|tags| {
+        self.edit_mute_list(session, None, |tags| {
             tags.retain(|t| !(t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pk)));
             if mute {
                 tags.push(vec!["p".into(), pk.clone()]);
@@ -1801,12 +1813,12 @@ impl Engine {
     }
 
     /// Mute or unmute a word (case-insensitive substring of the text).
-    pub fn set_muted_word(&self, word: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
+    pub fn set_muted_word(&self, session: u64, word: String, mute: bool) -> Result<Vec<String>, NosnyaError> {
         let w = word.trim().to_lowercase();
         if w.is_empty() {
             return Err(NosnyaError::Msg("言葉を入れてください".into()));
         }
-        self.edit_mute_list(|tags| {
+        self.edit_mute_list(session, None, |tags| {
             tags.retain(|t| !(t.first().map(String::as_str) == Some("word") && t.get(1).map(|x| x.to_lowercase()) == Some(w.clone())));
             if mute {
                 tags.push(vec!["word".into(), w.clone()]);
@@ -1854,14 +1866,14 @@ impl Engine {
         MuteList { people, words: l.words }
     }
 
-    /// Where a person is muted: "" (not), "public" (NIP-51 list), "local" (this device), "both".
+    /// Where a person is muted: "" (not), "synced" (NIP-51 list), "local" (this device), "both".
     pub fn mute_state(&self, pubkey: String) -> String {
         let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
         let local = self.local_mutes.lock().unwrap().pubkeys.contains(&pk);
-        let public = self.my_pubkey().is_some_and(|me| self.current_mute_list(&me).0.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pk)));
-        match (public, local) {
+        let synced = self.my_pubkey().is_some_and(|me| self.current_mute_list(&me).0.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1) == Some(&pk)));
+        match (synced, local) {
             (true, true) => "both",
-            (true, false) => "public",
+            (true, false) => "synced",
             (false, true) => "local",
             _ => "",
         }
@@ -2871,38 +2883,6 @@ impl Engine {
         }
     }
 
-    fn edit_mute_list(&self, f: impl FnOnce(&mut Vec<Vec<String>>)) -> Result<Vec<String>, NosnyaError> {
-        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
-        let me = signer.pubkey().to_hex();
-        // newest list from relays first, so mutes made in other apps are kept
-        let q = serde_json::json!({"kinds": [10000], "authors": [me], "limit": 1}).to_string();
-        let pool = self.pool.clone();
-        self.rt.block_on(async move { pool.query(&[q], Duration::from_secs(3)).await });
-        let (mut tags, content) = self.current_mute_list(&me);
-        f(&mut tags);
-        let prev = self.mute_sent.lock().unwrap().as_ref().map(|m| m.0).unwrap_or(0);
-        let at = self.next_replaceable_at(10000).as_secs().max(prev + 1);
-        *self.mute_sent.lock().unwrap() = Some((at, tags.clone(), content.clone()));
-        let parsed: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
-        let r = self.finish_plain(EventBuilder::new(Kind::MuteList, content).custom_created_at(Timestamp::from(at)), parsed, &signer);
-        self.mutes_changed();
-        r
-    }
-
-    /// Newest of: our stored kind 10000, and the one we just sent.
-    fn current_mute_list(&self, me: &str) -> (Vec<Vec<String>>, String) {
-        let stored = self.store.feed(&serde_json::json!({"kinds": [10000], "authors": [me]}), 1, None).ok().and_then(|v| v.into_iter().last());
-        let sent = self.mute_sent.lock().unwrap().clone();
-        match (stored, sent) {
-            (Some(n), Some((at, t, c))) => {
-                if at >= n.created_at { (t, c) } else { (n.tags, n.content) }
-            }
-            (Some(n), None) => (n.tags, n.content),
-            (None, Some((_, t, c))) => (t, c),
-            (None, None) => (vec![], String::new()),
-        }
-    }
-
     // Publish the cache invalidation before waking views, even offline.
     fn mutes_changed(&self) {
         self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -3425,7 +3405,7 @@ impl Engine {
 
     fn use_remote(&self, s: crate::nip46::RemoteSigner) -> String {
         let session = serde_json::to_string(&s.session()).unwrap_or_default();
-        *self.keys.lock().unwrap() = Some(Signer::Remote(Arc::new(s)));
+        self.set_mute_session(Some(Signer::Remote(Arc::new(s))));
         self.subscribe_me();
         session
     }
@@ -3768,8 +3748,6 @@ pub const KIND_DRAWING: u16 = 31892;
 
 /// curator / user labels per channel, shared with readers
 type LabelsByChannel = std::sync::Arc<HashMap<String, crate::curation::ChannelLabels>>;
-/// a list event we published: (created_at, tags, content)
-type SentList = (u64, Vec<Vec<String>>, String);
 pub const KIND_DRAW_COLLAB: u16 = 31893;
 
 /// One drawing for the gallery.
@@ -4647,7 +4625,10 @@ mod reaction_mute_tests {
             check(if muted { 1 } else { 2 });
             assert!(e.mute_list().people.is_empty());
         }
-        store(EventBuilder::new(Kind::MuteList, "").tag(Tag::parse(["p", &pk]).unwrap()), &me);
+        let data = serde_json::json!([["p", pk]]).to_string();
+        store(EventBuilder::new(Kind::MuteList, me.nip44_encrypt(&me.public_key(), &data).unwrap()), &me);
+        e.mutes_changed();
+        check(1);
         e.set_muted_local(pk.clone(), true).unwrap();
         assert_eq!(e.mute_state(pk.clone()), "both");
         e.set_muted_local(pk, false).unwrap();

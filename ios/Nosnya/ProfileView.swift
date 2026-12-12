@@ -132,10 +132,10 @@ struct ProfileView: View {
                                 Button { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: true); reload() } label: { Label("この端末だけでミュート", systemImage: "iphone") }
                             }
                             if canPublish {
-                                if state == "public" || state == "both" {
-                                    Button { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: false); reload() } label: { Label("ミュートリストから外す", systemImage: "speaker.wave.2") }
+                                if state == "synced" || state == "both" {
+                                    Button { model.editPrivateMutes({ [pk = p.pubkey] in try $0.setMuted(session: $1, pubkey: pk, mute: false) }) { _ in reload() } } label: { Label("ミュートリストから外す", systemImage: "speaker.wave.2") }
                                 } else {
-                                    Button { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: true); reload() } label: { Label("ミュートリストに入れる", systemImage: "list.bullet") }
+                                    Button { model.editPrivateMutes({ [pk = p.pubkey] in try $0.setMuted(session: $1, pubkey: pk, mute: true) }) { _ in reload() } } label: { Label("暗号化してミュート", systemImage: "list.bullet") }
                                 }
                                 Button(role: .destructive) { model.reportTarget = ReportTarget(pubkey: p.pubkey, name: p.name, noteId: nil) } label: {
                                     Label("この人を通報", systemImage: "exclamationmark.bubble")

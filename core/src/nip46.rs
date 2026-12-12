@@ -73,6 +73,20 @@ impl RemoteSigner {
         Ok(ev)
     }
 
+    pub(crate) async fn private_list(&self, data: String, to_cipher: bool) -> Result<String, ()> {
+        let public_key = self.user;
+        let req = if to_cipher {
+            NostrConnectRequest::Nip44Encrypt { public_key, text: data }
+        } else if data.contains("?iv=") {
+            NostrConnectRequest::Nip04Decrypt { public_key, ciphertext: data }
+        } else {
+            NostrConnectRequest::Nip44Decrypt { public_key, ciphertext: data }
+        };
+        let (result, error) = self.call(req).await.map_err(|_| ())?;
+        if error.is_some_and(|e| !e.is_empty()) { return Err(()); }
+        result.ok_or(())
+    }
+
     async fn call(&self, req: NostrConnectRequest) -> Result<(Option<String>, Option<String>), String> {
         let msg = NostrConnectMessage::request(&req);
         let id = msg.id().to_string();
