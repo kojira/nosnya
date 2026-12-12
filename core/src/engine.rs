@@ -4549,6 +4549,43 @@ impl PipeReactions for Vec<FeedRow> {
 
 
 #[cfg(test)]
+mod quote_media_tests {
+    use super::*;
+
+    #[test]
+    fn media_only_quote_preserves_order_metadata_and_notification_choice() {
+        let me = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-quote-media-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let orig = EventBuilder::new(Kind::TextNote, "original").finalize(&Keys::generate()).unwrap();
+        e.store.ingest_own_event(&orig.as_json()).unwrap();
+        let video = "https://example.invalid/v.mp4";
+        let photo = "https://example.invalid/i.webp";
+        // Uploads completed in reverse order. Only the composer's order matters.
+        for (url, mime) in [(photo, "image/webp"), (video, "video/mp4; codecs=avc1")] {
+            e.media.lock().unwrap().insert(url.into(), crate::blossom::UploadedBlob {
+                url: url.into(), mime: mime.into(), sha256: crate::blossom::sha256_hex(url.as_bytes()), size: 42,
+            });
+        }
+        let filter = serde_json::json!({"kinds": [1], "authors": [me.public_key().to_hex()]});
+        for (prefix, notify) in [("", false), ("comment\n", true)] {
+            let body = format!("{prefix}{video}\n{photo}");
+            e.quote_note(orig.id.to_hex(), body.clone(), notify).unwrap();
+            let rows = e.store.feed(&filter, 2, None).unwrap();
+            let note = rows.iter().find(|n| n.content.starts_with(&format!("{body}\n\nnostr:nevent1"))).unwrap();
+            assert!(note.tags.iter().any(|t| t[0] == "q" && t[1] == orig.id.to_hex()));
+            assert_eq!(note.tags.iter().any(|t| t[0] == "p" && t[1] == orig.pubkey.to_hex()), notify);
+            for (url, mime) in [(photo, "image/webp"), (video, "video/mp4")] {
+                assert!(note.tags.iter().any(|t| t[0] == "imeta" && t[1] == format!("url {url}") && t[2] == format!("m {mime}")));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod forwarding_tests {
     use super::*;
 
