@@ -791,7 +791,7 @@ fn mute_and_report() {
     let troll = Keys::generate();
     let friend = Keys::generate();
     // an existing mute list from another app: keep its entries and private content
-    let old = EventBuilder::new(Kind::MuteList, "encrypted-private-part")
+    let old = EventBuilder::new(Kind::MuteList, me.nip04_encrypt(&me.public_key(), r#"[["other","private","extra"]]"#).unwrap())
         .tag(Tag::parse(["t", "spamtag"]).unwrap())
         .finalize(&me)
         .unwrap();
@@ -814,8 +814,14 @@ fn mute_and_report() {
     e.open_feed("global".into());
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(e.feed("global".into(), 50, None).len(), 3);
-    e.set_muted(troll.public_key().to_hex(), true).unwrap();
-    e.set_muted_word("spamword".into(), true).unwrap();
+    let session = e.mute_session();
+    assert!(e.set_muted(session, troll.public_key().to_hex(), true).is_err());
+    assert!(e.migrate_mutes(session, "wrong".into()).is_err());
+    e.migrate_mutes(session, old.id.to_hex()).unwrap();
+    assert!(e.public_mute_revision().is_none());
+    e.set_muted_word_local("local-only".into(), true).unwrap();
+    e.set_muted(session, troll.public_key().to_hex(), true).unwrap();
+    e.set_muted_word(e.mute_session(), "spamword".into(), true).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let rows = e.feed("global".into(), 50, None);
     assert_eq!(rows.len(), 1, "{:?}", rows.iter().map(|r| r.content.clone()).collect::<Vec<_>>());
@@ -828,12 +834,16 @@ fn mute_and_report() {
     std::thread::sleep(Duration::from_millis(500));
     let q = Command::new(nak()).args(["req", "-k", "10000", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
     let newest = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
-    assert_eq!(newest["content"], "encrypted-private-part");
-    let tags = newest["tags"].as_array().unwrap();
+    assert_eq!(newest["tags"], serde_json::json!([]));
+    let data = me.nip44_decrypt(&me.public_key(), newest["content"].as_str().unwrap()).unwrap();
+    assert!(!data.contains("local-only"));
+    let tags: Vec<Vec<String>> = serde_json::from_str(&data).unwrap();
+    assert!(tags.iter().any(|t| t == &["other", "private", "extra"]));
+    assert!(tags.iter().any(|t| t == &["word", "spamword"]));
     assert!(tags.iter().any(|t| t[0] == "t" && t[1] == "spamtag"));
     assert!(tags.iter().any(|t| t[0] == "p" && t[1] == troll.public_key().to_hex().as_str()));
     // unmute brings them back
-    e.set_muted(troll.public_key().to_hex(), false).unwrap();
+    e.set_muted(e.mute_session(), troll.public_key().to_hex(), false).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(e.feed("global".into(), 50, None).len(), 2);
     // reports
@@ -1663,4 +1673,51 @@ fn broadcast_preserves_original_on_two_relays() {
     let forwarded = Event::from_json(&got.stdout).unwrap();
     forwarded.verify().unwrap();
     assert_eq!(forwarded.as_json(), n.as_json());
+}
+
+/// No fallback to public tags or a blank replacement on decryption failure,
+/// no writes as the wrong account and no migration of an unconfirmed revision.
+#[test]
+#[ignore]
+fn private_mute_failure_keeps_original() {
+    let port = 13650 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let other = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-mute-failure-{}", me.public_key()));
+    let engine = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    engine.set_fallback_relays(vec![url.clone()]);
+    engine.configure_cluster(false);
+    engine.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    let session = engine.mute_session();
+    assert!(engine.set_muted_word(session, "offline".into(), true).is_err());
+    let bad = EventBuilder::new(Kind::MuteList, "broken")
+        .tag(Tag::parse(["word", "legacy"]).unwrap())
+        .tag(Tag::parse(["p", &other.public_key().to_hex()]).unwrap())
+        .finalize(&me).unwrap();
+    let mut child = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    { use std::io::Write; child.stdin.take().unwrap().write_all(bad.as_json().as_bytes()).unwrap(); }
+    assert!(child.wait().unwrap().success());
+    engine.clone().start();
+    for _ in 0..100 {
+        if engine.public_mute_revision().is_some() { break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(engine.public_mute_revision(), Some(bad.id.to_hex()));
+    assert!(!engine.private_mutes_readable());
+    assert!(engine.is_muted(other.public_key().to_hex()));
+    let error = engine.migrate_mutes(session, bad.id.to_hex()).unwrap_err();
+    assert!(error.to_string().contains("復号"), "{error}");
+    assert!(engine.set_muted_word(session, "extra".into(), true).is_err());
+    engine.login(other.secret_key().to_bech32().unwrap()).unwrap();
+    assert!(!engine.is_muted(other.public_key().to_hex()));
+    assert!(engine.set_muted_word(session, "other".into(), true).is_err());
+    engine.login_readonly(me.public_key().to_hex()).unwrap();
+    assert!(engine.set_muted_word(engine.mute_session(), "readonly".into(), true).is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    let q = Command::new(nak()).args(["req", "-k", "10000", &url]).output().unwrap();
+    let events: Vec<Event> = String::from_utf8_lossy(&q.stdout).lines().map(|l| Event::from_json(l).unwrap()).collect();
+    assert_eq!(events, vec![bad]);
 }

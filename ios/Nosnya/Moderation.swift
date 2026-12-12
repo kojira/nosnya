@@ -1,5 +1,26 @@
 import SwiftUI
 
+// Network reads and remote signing can take several seconds. Bind every edit
+// to the account session in which the user initiated it, before leaving main.
+@MainActor
+extension AppModel {
+    func editPrivateMutes(_ edit: @escaping @Sendable (Engine, UInt64) throws -> [String],
+                          completion: @escaping (String?) -> Void = { _ in }) {
+        let session = engine.muteSession()
+        let core = engine
+        Task {
+            let failure = await Task.detached {
+                do {
+                    _ = try edit(core, session)
+                    return nil as String?
+                } catch { return error.message }
+            }.value
+            if let failure { toast = failure }
+            completion(failure)
+        }
+    }
+}
+
 struct ReportTarget: Identifiable {
     let pubkey: String
     let name: String
@@ -37,6 +58,7 @@ struct ReportSheet: View {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(Theme.ok)
                         Text("通報しました").font(.headline)
+                        if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                         Text("通報は Nostr の通報イベント（NIP-56）として送られ、リレーの運営者やほかのアプリが見られます。違法な内容はキュレーターが確認します。").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -54,7 +76,7 @@ struct ReportSheet: View {
                         Toggle(L("%@ さんをミュートする", target.name), isOn: $alsoMute)
                         if alsoMute {
                             Picker("ミュートの保存先", selection: $muteLocal) {
-                                Text("ミュートリスト（ほかのアプリと共通）").tag(false)
+                                Text("暗号化して同期").tag(false)
                                 Text("この端末だけ").tag(true)
                             }
                         }
@@ -82,7 +104,12 @@ struct ReportSheet: View {
                 _ = try model.engine.reportUser(pubkey: target.pubkey, reportType: type, comment: comment)
             }
             if alsoMute {
-                if muteLocal { _ = try? model.engine.setMutedLocal(pubkey: target.pubkey, mute: true) } else { _ = try? model.engine.setMuted(pubkey: target.pubkey, mute: true) }
+                let pk = target.pubkey
+                if muteLocal {
+                    _ = try? model.engine.setMutedLocal(pubkey: pk, mute: true)
+                } else {
+                    model.editPrivateMutes({ try $0.setMuted(session: $1, pubkey: pk, mute: true) }) { self.error = $0 }
+                }
             }
             done = true
         } catch {
@@ -132,8 +159,8 @@ struct ModerationMenu: View {
                         Label("この端末だけでミュート", systemImage: "iphone")
                     }
                     if canPublish {
-                        Button { _ = try? model.engine.setMuted(pubkey: pubkey, mute: true) } label: {
-                            Label("ミュートリストに入れる（ほかのアプリと共通）", systemImage: "list.bullet")
+                        Button { model.editPrivateMutes { [pubkey] in try $0.setMuted(session: $1, pubkey: pubkey, mute: true) } } label: {
+                            Label("暗号化してミュート", systemImage: "list.bullet")
                         }
                     }
                 } label: { Label(L("%@ さんをミュート", name), systemImage: "speaker.slash") }
@@ -181,6 +208,11 @@ struct MuteSettingsView: View {
     @State private var local = MuteList(people: [], words: [])
     @State private var word = ""
     @State private var wordLocal = true
+    @State private var revision: String?
+    @State private var confirming: String?
+    @State private var failure: String?
+    @State private var readable = true
+    @State private var busy = false
 
     private var canPublish: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
 
@@ -196,16 +228,21 @@ struct MuteSettingsView: View {
                 HStack {
                     TextField("ミュートする言葉", text: $word).textInputAutocapitalization(.never)
                     Button("追加") {
-                        if wordLocal || !canPublish { _ = try? model.engine.setMutedWordLocal(word: word, mute: true) } else { _ = try? model.engine.setMutedWord(word: word, mute: true) }
-                        word = ""
-                        reload()
+                        if wordLocal || !canPublish {
+                            _ = try? model.engine.setMutedWordLocal(word: word, mute: true)
+                            word = ""
+                            reload()
+                        } else {
+                            let value = word
+                            update(clearWord: true) { try $0.setMutedWord(session: $1, word: value, mute: true) }
+                        }
                     }
                     .disabled(word.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if canPublish {
                     Picker("保存先", selection: $wordLocal) {
                         Text("この端末だけ").tag(true)
-                        Text("ミュートリスト").tag(false)
+                        Text("暗号化して同期").tag(false)
                     }
                     .pickerStyle(.segmented)
                 }
@@ -214,12 +251,42 @@ struct MuteSettingsView: View {
             }
             group(title: L("この端末だけ"), footer: L("リレーには送りません。ほかの人やほかのアプリからは見えません。この端末のアプリを消すと消えます。"), l: local, isLocal: true)
             if canPublish {
-                group(title: L("ミュートリスト（NIP-51）"), footer: L("Nostr のミュートリストとしてリレーに保存されます。ほかの Nostr アプリと共通で、公開の項目は誰でも読めます。"), l: list, isLocal: false)
+                if let failure { Text(failure).foregroundStyle(.red) }
+                if !readable { Text("非公開項目を読み込めません。署名アプリの承認を確認してください。") }
+                if let revision {
+                    Section {
+                        Button("公開項目を非公開に移す") { confirming = revision }
+                    } footer: {
+                        Text("公開項目があります。非公開に移すまで同期リストの変更は送信しません。")
+                    }
+                }
+                if busy { ProgressView() }
+                group(title: L("ミュートリスト（NIP-51）"), footer: L("新しい項目は自分宛てに暗号化して同期します。"), l: list, isLocal: false)
             }
+        }
+        .disabled(busy)
+        .confirmationDialog("公開項目を非公開に移す", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { id in
+            Button("非公開に移す") { update { try $0.migrateMutes(session: $1, revision: id) } }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text("この画面にない種類も含む公開ミュート項目をすべて暗号化します。過去に公開されたデータはリレーなどに残ることがあります。")
         }
         .navigationTitle("ミュート")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
+        .onChange(of: model.engine.curationVersion()) { _, _ in reload() }
+        .onChange(of: model.npub) { _, _ in confirming = nil; failure = nil; word = ""; reload() }
+    }
+
+    private func update(clearWord: Bool = false, _ edit: @escaping @Sendable (Engine, UInt64) throws -> [String]) {
+        busy = true
+        failure = nil
+        model.editPrivateMutes(edit) { error in
+            failure = error
+            busy = false
+            if clearWord && error == nil { word = "" }
+            reload()
+        }
     }
 
     @ViewBuilder private func group(title: String, footer: String, l: MuteList, isLocal: Bool) -> some View {
@@ -230,7 +297,7 @@ struct MuteSettingsView: View {
                     Text(p.name).lineLimit(1)
                     Spacer()
                     Button("解除") {
-                        if isLocal { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: false) } else { _ = try? model.engine.setMuted(pubkey: p.pubkey, mute: false) }
+                        if isLocal { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: false) } else { update { [pk = p.pubkey] in try $0.setMuted(session: $1, pubkey: pk, mute: false) } }
                         reload()
                     }
                     .buttonStyle(.bordered)
@@ -241,7 +308,7 @@ struct MuteSettingsView: View {
                     Label(w, systemImage: "textformat")
                     Spacer()
                     Button("解除") {
-                        if isLocal { _ = try? model.engine.setMutedWordLocal(word: w, mute: false) } else { _ = try? model.engine.setMutedWord(word: w, mute: false) }
+                        if isLocal { _ = try? model.engine.setMutedWordLocal(word: w, mute: false) } else { update { try $0.setMutedWord(session: $1, word: w, mute: false) } }
                         reload()
                     }
                     .buttonStyle(.bordered)
@@ -256,6 +323,8 @@ struct MuteSettingsView: View {
     }
 
     private func reload() {
+        revision = model.engine.publicMuteRevision()
+        readable = model.engine.privateMutesReadable()
         list = model.engine.muteList()
         local = model.engine.localMuteList()
     }

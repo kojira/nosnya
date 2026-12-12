@@ -1384,13 +1384,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• Your private key is stored only in this device’s Keychain and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions, follows and mute lists are sent to relays as public Nostr events and may be read by anyone.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below."
+            "value": "Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• Your private key is stored only in this device’s Keychain and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions and follows are public. Synced mute entries are encrypted to your own key. Previously public copies may remain on relays.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "のすにゃ 利用規約\n\nのすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。\n・児童の性的な搾取にあたる内容、違法な内容の投稿や共有\n・他人への嫌がらせ、脅迫、差別、暴力をあおる内容\n・スパム、詐欺、マルウェアの配布\n・他人へのなりすまし\n\n見たくないものへの対処\n・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。\n・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。\n・成人向けのチャンネルは、設定でオンにしない限り表示されません。\n\nプライバシー\n・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。\n・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。\n・投稿、リアクション、フォロー、ミュートの一覧などは、Nostr の公開イベントとしてリレーに送られ、誰でも読めます。\n・画像は、あなたが選んだ Blossom サーバーにアップロードされます。\n\n問い合わせ\n下のリンク（GitHub Issues）からお知らせください。"
+            "value": "のすにゃ 利用規約\n\nのすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。\n・児童の性的な搾取にあたる内容、違法な内容の投稿や共有\n・他人への嫌がらせ、脅迫、差別、暴力をあおる内容\n・スパム、詐欺、マルウェアの配布\n・他人へのなりすまし\n\n見たくないものへの対処\n・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。\n・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。\n・成人向けのチャンネルは、設定でオンにしない限り表示されません。\n\nプライバシー\n・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。\n・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。\n・投稿、リアクション、フォローなどは公開されます。同期するミュートは自分宛てに暗号化します。過去の公開データはリレーに残る場合があります。\n・画像は、あなたが選んだ Blossom サーバーにアップロードされます。\n\n問い合わせ\n下のリンク（GitHub Issues）からお知らせください。"
           }
         }
       }
@@ -2020,6 +2020,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "この投稿を通報"
+          }
+        }
+      }
+    },
+    "この画面にない種類も含む公開ミュート項目をすべて暗号化します。過去に公開されたデータはリレーなどに残ることがあります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All public mute entries, including types not shown here, will be encrypted. Previously published copies may remain on relays or elsewhere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この画面にない種類も含む公開ミュート項目をすべて暗号化します。過去に公開されたデータはリレーなどに残ることがあります。"
           }
         }
       }
@@ -2717,6 +2734,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "アカウント"
+          }
+        }
+      }
+    },
+    "アカウントまたはミュートリストが変わりました。再確認してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account or mute list changed. Please check again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウントまたはミュートリストが変わりました。再確認してください。"
           }
         }
       }
@@ -4625,6 +4659,57 @@
         }
       }
     },
+    "ミュートリストに署名できません。変更は送信していません。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot sign the mute list. No changes were sent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ミュートリストに署名できません。変更は送信していません。"
+          }
+        }
+      }
+    },
+    "ミュートリストの同期を確認できません。リレーへの接続を確認してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not sync the mute list. Check your relay connections."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ミュートリストの同期を確認できません。リレーへの接続を確認してください。"
+          }
+        }
+      }
+    },
+    "ミュートリストを復号または暗号化できません。変更は送信していません。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot decrypt or encrypt the mute list. No changes were sent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ミュートリストを復号または暗号化できません。変更は送信していません。"
+          }
+        }
+      }
+    },
     "ミュートリスト（NIP-51）": {
       "extractionState": "manual",
       "localizations": {
@@ -5760,6 +5845,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "公開鍵（hex）をコピー"
+          }
+        }
+      }
+    },
+    "公開項目があります。非公開に移すまで同期リストの変更は送信しません。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This list has public entries. Changes will not be sent until you move them to private."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開項目があります。非公開に移すまで同期リストの変更は送信しません。"
+          }
+        }
+      }
+    },
+    "公開項目を非公開に移す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move public entries to private"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開項目を非公開に移す"
           }
         }
       }
@@ -7651,6 +7770,23 @@
         }
       }
     },
+    "新しい項目は自分宛てに暗号化して同期します。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New entries are encrypted to your own key before syncing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい項目は自分宛てに暗号化して同期します。"
+          }
+        }
+      }
+    },
     "新着": {
       "extractionState": "manual",
       "localizations": {
@@ -7766,6 +7902,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "時間内に署名アプリから接続がありませんでした"
+          }
+        }
+      }
+    },
+    "暗号化してミュート": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute privately (synced)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暗号化してミュート"
+          }
+        }
+      }
+    },
+    "暗号化して同期": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted sync"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暗号化して同期"
           }
         }
       }
@@ -9572,6 +9742,23 @@
         }
       }
     },
+    "設定のミュート画面で公開項目を非公開に移してから変更してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move public entries to private in Settings → Mutes before editing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定のミュート画面で公開項目を非公開に移してから変更してください。"
+          }
+        }
+      }
+    },
     "許された！\n": {
       "extractionState": "manual",
       "localizations": {
@@ -10537,6 +10724,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "電波ねこ"
+          }
+        }
+      }
+    },
+    "非公開に移す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to private"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開に移す"
+          }
+        }
+      }
+    },
+    "非公開項目を読み込めません。署名アプリの承認を確認してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read private entries. Check your signer permissions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開項目を読み込めません。署名アプリの承認を確認してください。"
           }
         }
       }

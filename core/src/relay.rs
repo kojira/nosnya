@@ -57,6 +57,7 @@ enum Cmd {
 pub enum QueryReply {
     /// created_at of an event (the event itself goes into nostrdb)
     Event(u64),
+    Mute(String),
     /// end of stored events from this relay
     Eose,
 }
@@ -248,6 +249,48 @@ impl RelayPool {
             subs.remove(k);
         }
         ids
+    }
+
+    /// A replacement must not be based on a partial read. Use a distinct
+    /// subscription per relay and keep the raw events until EOSE: nostrdb's
+    /// asynchronous writer may not have committed those events yet.
+    pub async fn mute_snapshot(&self, author: &str) -> Option<Vec<String>> {
+        let targets = {
+            let relays = self.relays.lock().unwrap();
+            let mut targets = Vec::new();
+            for h in relays.values() {
+                let status = h.status.lock().unwrap();
+                if status.state != ConnState::Connected { return None; }
+                targets.push((h.tx.clone(), status.connection));
+            }
+            targets
+        };
+        if targets.is_empty() { return None; }
+        let filter = serde_json::json!({"kinds":[10000], "authors":[author], "limit":1});
+        let requests = targets.into_iter().map(|(tx, epoch)| {
+            let filter = &filter;
+            async move {
+                let id = format!("mute{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                let (reply, mut rx) = mpsc::unbounded_channel();
+                self.pending.lock().unwrap().insert(id.clone(), reply);
+                let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["REQ","{id}",{filter}]"#)));
+                let result = tokio::time::timeout(Duration::from_secs(5), async {
+                    let mut events = Vec::new();
+                    loop {
+                        match rx.recv().await? {
+                            QueryReply::Mute(event) if events.len() < 4 => events.push(event),
+                            QueryReply::Eose => return Some(events),
+                            _ => return None,
+                        }
+                    }
+                }).await;
+                self.pending.lock().unwrap().remove(&id);
+                let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["CLOSE","{id}"]"#)));
+                result.ok().flatten()
+            }
+        });
+        let lists = futures_util::future::join_all(requests).await.into_iter().collect::<Option<Vec<_>>>()?;
+        Some(lists.into_iter().flatten().collect())
     }
 
     /// One-shot query to every connected relay; waits for EOSE from all of them
@@ -657,7 +700,9 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
         let _ = store.ingest_from(text, url);
         if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
             if let Some(tx) = pending.lock().unwrap().get(&id) {
-                if let Some(t) = created_at_of(text) {
+                if id.starts_with("mute") {
+                    let _ = tx.send(QueryReply::Mute(text.to_owned()));
+                } else if let Some(t) = created_at_of(text) {
                     let _ = tx.send(QueryReply::Event(t));
                 }
             }
