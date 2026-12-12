@@ -1598,3 +1598,38 @@ fn reaction_chips_custom_emoji_and_unreact() {
     let g = e.note_reactors(note.id.to_hex());
     assert!(g.iter().all(|g| g.people.iter().all(|p| p.pubkey != me.public_key().to_hex())));
 }
+
+/// Our own note must show up in the home feed right after posting, and the feed
+/// version must change so the app redraws (nostrdb ingests asynchronously).
+#[test]
+#[ignore]
+fn own_post_shows_at_once() {
+    let port = 12860 + (std::process::id() % 20) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let dir = std::env::temp_dir().join(format!("nosnya-own-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let v0 = e.feed_version("home".into());
+    e.post_note("いま投稿した".into(), None).unwrap();
+    // right after the call returns
+    let now = e.feed("home".into(), 50, None).iter().any(|r| r.content == "いま投稿した");
+    let v1 = e.feed_version("home".into());
+    println!("visible at once: {now}, version changed at once: {}", v0 != v1);
+    let mut later = false;
+    let mut ms = 0;
+    while ms < 3000 {
+        if e.feed("home".into(), 50, None).iter().any(|r| r.content == "いま投稿した") { later = true; break; }
+        std::thread::sleep(Duration::from_millis(10));
+        ms += 10;
+    }
+    println!("visible after {ms} ms: {later}");
+    assert!(now, "own note must be in the feed when post_note returns");
+    assert_ne!(v0, v1, "feed version must change when post_note returns");
+}

@@ -96,7 +96,20 @@ impl Store {
 
     /// Ingest an event we created ourselves (`["EVENT", {...}]`).
     pub fn ingest_own_event(&self, event_json: &str) -> Result<(), StoreError> {
-        Ok(self.ndb.process_client_event(&format!("[\"EVENT\",{event_json}]"))?)
+        self.ndb.process_client_event(&format!("[\"EVENT\",{event_json}]"))?;
+        // nostrdb stores on its own threads: wait (briefly) until our event can be
+        // read, so lists drawn right after posting already have it
+        if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
+            let f = format!("{{\"ids\":[\"{id}\"]}}");
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(500) {
+                if self.query_json(&f, 1).map(|v| !v.is_empty()).unwrap_or(false) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        Ok(())
     }
 
     fn query_json(&self, filter_json: &str, max: i32) -> Result<Vec<OwnedNote>, StoreError> {
