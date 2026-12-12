@@ -19,6 +19,8 @@ pub enum Segment {
     Quote { id: String, relays: Vec<String> },
     /// naddr → addressable event (kind, author, d identifier), plus relay hints
     Addr { kind: u32, pubkey: String, identifier: String, relays: Vec<String> },
+    /// An exact (note/nevent) song reference, unlike an updatable naddr.
+    Song { id: String },
     Hashtag { tag: String },
 }
 

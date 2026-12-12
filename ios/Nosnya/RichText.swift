@@ -34,6 +34,7 @@ struct RichContent: View {
         }
         let links = segments.compactMap { if case let .link(url) = $0 { return url } else { return nil } }
         VStack(alignment: .leading, spacing: 6) {
+            if case let .song(id)? = segments.first { SongCard(fixedID: id).id(id) }
             if hasText {
                 InlineText(segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
             }
@@ -53,7 +54,9 @@ struct RichContent: View {
                 QuoteCard(id: q.0, relays: q.1, depth: depth)
             }
             ForEach(Array(addrs.prefix(2).enumerated()), id: \.offset) { _, a in
-                if a.0 == 31892 {
+                if a.0 == 30078 && a.2.hasPrefix("sfx-song/") {
+                    SongCard(pubkey: a.1, identifier: a.2, relays: a.3).id(a.1 + ":" + a.2)
+                } else if a.0 == 31892 {
                     DrawingCard(pubkey: a.1, identifier: a.2)
                 } else {
                     AddrCard(kind: a.0, pubkey: a.1, identifier: a.2, relays: a.3)
@@ -78,7 +81,7 @@ struct RichContent: View {
     private var hasText: Bool {
         segments.contains {
             switch $0 {
-            case .image, .video: return false
+            case .image, .video, .song: return false
             case .quote, .addr: return depth > 0
             case let .text(t): return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             default: return true
@@ -255,7 +258,7 @@ struct InlineText: View {
                 var a = AttributedString(shortURL(url))
                 a.link = URL(string: url)
                 t = t + Text(a).foregroundColor(linkColor)
-            case .image, .video:
+            case .image, .video, .song:
                 break
             case let .emoji(code, url):
                 if let img = emoji[url] {

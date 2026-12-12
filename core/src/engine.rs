@@ -628,7 +628,7 @@ impl Engine {
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let weak = Arc::downgrade(&engine);
@@ -2359,24 +2359,34 @@ impl Engine {
         let fs = f.to_string();
         self.awaited.lock().unwrap().insert(format!("a:{fs}"));
         self.pool.request_once("addr", std::slice::from_ref(&fs));
-        let ours = self.pool.urls();
-        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
-        // the author's own write relays are the best bet for their events
-        let extra: Vec<String> = extra
-            .into_iter()
-            .chain(self.store.relay_list(&pubkey).unwrap_or_default().into_iter().filter(|(_, _, w)| *w).map(|(u, _, _)| u).filter(|u| !ours.contains(u)).take(3))
-            .collect();
-        if !extra.is_empty() {
-            let store = self.store.clone();
-            let dirty = self.dirty.clone();
-            self.rt.spawn(async move {
-                for url in extra {
-                    let _ = fetch_once(&url, &fs, &store).await;
-                }
-                dirty.store(true, std::sync::atomic::Ordering::Release);
-            });
-        }
+        self.fetch_address_hints(&pubkey, relays, fs);
         None
+    }
+
+    /// Watch the coordinate even when a cached version exists: empty tracks withdraw a song.
+    pub fn open_song(&self, token: String, pubkey: String, identifier: String, relays: Vec<String>) {
+        if !identifier.starts_with("sfx-song/") || PublicKey::parse(&pubkey).is_err() { return; }
+        let filter = serde_json::json!({"kinds":[30078], "authors":[pubkey], "#d":[identifier]}).to_string();
+        self.awaited.lock().unwrap().insert(format!("a:{filter}"));
+        self.pool.subscribe(&format!("song:{token}"), std::slice::from_ref(&filter));
+        self.fetch_address_hints(&pubkey, relays, filter);
+        self.fetch_profiles([pubkey.as_str()]);
+    }
+
+    pub fn close_song(&self, token: String) {
+        self.pool.unsubscribe(&format!("song:{token}"));
+    }
+
+    pub fn latest_song(&self, pubkey: String, identifier: String) -> Option<String> {
+        let f = serde_json::json!({"kinds":[30078], "authors":[pubkey], "#d":[identifier]});
+        let n = self.store.feed(&f, 1, None).ok()?.pop()?;
+        (n.pubkey == pubkey && song_identifier(&n).as_ref() == Some(&identifier)).then_some(n.id)
+    }
+
+    pub fn song_info(&self, id: String) -> Option<crate::song::SongInfo> {
+        let n = self.store.feed(&serde_json::json!({"ids":[id]}), 1, None).ok()?.pop()?;
+        let d = song_identifier(&n)?;
+        Some(crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), self.is_deleted(&id, &n.pubkey)))
     }
 
     /// Open Graph preview of a link. Returns the cached preview, or None while
@@ -2633,6 +2643,38 @@ fn tag_value(tags: &[Vec<String>], name: &str) -> Option<String> {
     tags.iter().find(|t| t.first().map(String::as_str) == Some(name)).and_then(|t| t.get(1).cloned()).filter(|v| !v.trim().is_empty())
 }
 
+fn song_identifier(n: &crate::store::FeedNote) -> Option<String> {
+    if n.kind != 30078 { return None; }
+    tag_value(&n.tags, "d").filter(|d| d.starts_with("sfx-song/"))
+}
+
+#[test]
+fn song_coordinate_uses_latest_withdrawal_but_nevent_is_pinned() {
+    let keys = Keys::generate();
+    let author = keys.public_key().to_hex();
+    let dir = std::env::temp_dir().join(format!("nosnya-song-{author}"));
+    let engine = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    engine.configure_cluster(false);
+    engine.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+    let d = "sfx-song/sample";
+    let publish = |time, body: &str| {
+        let event = EventBuilder::new(Kind::Custom(30078), body.to_string())
+            .tag(Tag::parse(["d", d]).unwrap())
+            .custom_created_at(Timestamp::from(time))
+            .finalize(&keys).unwrap();
+        engine.store.ingest_own_event(&event.as_json()).unwrap();
+        event.id.to_hex()
+    };
+    let first = publish(100_u64, r#"{"tracks":[{"steps":[[440,1]]}]}"#);
+    assert_eq!(engine.latest_song(author.clone(), d.into()), Some(first.clone()));
+    assert!(engine.latest_song(author.clone(), "sfx-song/other".into()).is_none());
+    let last = publish(110_u64, r#"{"tracks":[]}"#);
+    assert_eq!(engine.latest_song(author, d.into()), Some(last.clone()));
+    assert!(engine.song_info(last).unwrap().withdrawn);
+    assert!(engine.song_info(first.clone()).unwrap().audio.is_some());
+    assert_eq!(engine.note(first.clone()).unwrap().segments, vec![crate::content::Segment::Song { id: first }]);
+}
+
 /// Best human title for an addressable event.
 fn addr_title(n: &crate::store::FeedNote) -> String {
     let json = serde_json::from_str::<serde_json::Value>(&n.content).ok();
@@ -2735,6 +2777,26 @@ fn state_str(s: ConnState) -> &'static str {
 }
 
 impl Engine {
+    fn fetch_address_hints(&self, pubkey: &str, relays: Vec<String>, fs: String) {
+        let ours = self.pool.urls();
+        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
+        // the author's own write relays are the best bet for their events
+        let extra: Vec<String> = extra
+            .into_iter()
+            .chain(self.store.relay_list(pubkey).unwrap_or_default().into_iter().filter(|(_, _, w)| *w).map(|(u, _, _)| u).filter(|u| !ours.contains(u)).take(3))
+            .collect();
+        if !extra.is_empty() {
+            let store = self.store.clone();
+            let dirty = self.dirty.clone();
+            self.rt.spawn(async move {
+                for url in extra {
+                    let _ = fetch_once(&url, &fs, &store).await;
+                }
+                dirty.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
+    }
+
     /// NIP-30 `emoji` tags for `:shortcode:` in content that are in our custom emoji list.
     fn custom_emoji_tags(&self, content: &str) -> Vec<Tag> {
         if !content.contains(':') {
@@ -3164,9 +3226,15 @@ impl Engine {
                     _ => None,
                 };
                 let target_content = target.as_ref().and_then(|t| {
-                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| x.content.chars().take(200).collect())
+                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { x.content.chars().take(200).collect() })
                 });
-                let mut segments = if n.kind == 6 || n.kind == 7 || n.kind == 16 { vec![] } else { crate::content::parse(&n.content, &n.tags) };
+                let mut segments = if song_identifier(&n).is_some() {
+                    vec![crate::content::Segment::Song { id: n.id.clone() }]
+                } else if matches!(n.kind, 6 | 7 | 16) {
+                    vec![]
+                } else {
+                    crate::content::parse(&n.content, &n.tags)
+                };
                 for s in segments.iter_mut() {
                     if let crate::content::Segment::Mention { pubkey, label } = s {
                         *label = self.name_of(pubkey);

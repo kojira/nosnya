@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod engine;
 pub mod relay;
 pub mod store;
+pub mod song;
 pub mod svgimg;
 pub mod tls;
 pub mod webp;
