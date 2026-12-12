@@ -27,6 +27,7 @@ final class PushNotifications: ObservableObject {
     @Published private(set) var denied = false
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
+    @Published private(set) var authors = UserDefaults.standard.dictionary(forKey: "pushAuthors") as? [String: Int] ?? [:]
     @Published private(set) var failed = false
     @Published private(set) var busy = false
     @Published var pending: NoteRoute?
@@ -132,6 +133,14 @@ final class PushNotifications: ObservableObject {
         sync()
     }
 
+    func setAuthor(_ pubkey: String, flags: Int?) {
+        guard enabled, authorized, account == signedInOwner, account != nil, token != nil, pubkey != account,
+              authors[pubkey] != nil || authors.count < 128 else { return }
+        authors[pubkey] = flags
+        prefs.set(authors, forKey: "pushAuthors")
+        sync()
+    }
+
     private var signedInOwner: String? {
         guard let engine = AppModel.shared?.engine, ["local", "remote"].contains(engine.signerKind()) else { return nil }
         return engine.myPubkey()
@@ -144,6 +153,8 @@ final class PushNotifications: ObservableObject {
         if changed {
             account = owner
             prefs.set(owner, forKey: "pushAccount")
+            authors = [:]
+            prefs.removeObject(forKey: "pushAuthors")
             channels = []
             prefs.removeObject(forKey: "pushChannels")
         }
@@ -236,12 +247,13 @@ final class PushNotifications: ObservableObject {
         if let owner {
             guard let token, owner == engine.myPubkey() else { throw URLError(.userAuthenticationRequired) }
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
-            let state = ([owner, token, language] + channels.sorted()).joined(separator: "\n")
+            let watches = authors.keys.sorted().map { "\($0):\(authors[$0] ?? 0)" }
+            let state = ([owner, token, language] + channels.sorted() + watches).joined(separator: "\n")
             if lastRegistration == state { confirmed = true; flushRead(); return }
             let handle = session ?? random()
             session = handle
             fingerprint = state
-            settings = ["session": handle, "token": token, "channels": channels.sorted(), "language": language]
+            settings = ["authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
         } else if !prefs.bool(forKey: "pushRegistered") { return }
         if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
             Keychain.save(random(), account: Self.key)
@@ -378,8 +390,11 @@ struct PushSettings: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("返信・メンション・リアクション・リポストの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
                     Text("通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。")
-                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
+                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
                 }
+            }
+            if push.enabled && push.account != nil && !push.denied {
+                AuthorPushList()
             }
             if push.enabled && push.confirmed {
                 Section("新着を通知するチャンネル") {
@@ -391,5 +406,70 @@ struct PushSettings: View {
                 }
             }
         }.navigationTitle("プッシュ通知").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct AuthorPushBell: View {
+    let pubkey: String
+    @ObservedObject private var push = PushNotifications.shared
+    @State private var showSettings = false
+    private var watching: Bool { push.authors[pubkey] != nil }
+
+    var body: some View {
+        Button {
+            if push.confirmed && !push.busy && (watching || push.authors.count < 128) {
+                push.setAuthor(pubkey, flags: watching ? nil : 0)
+            } else { showSettings = true }
+        } label: {
+            Image(systemName: watching ? "bell.fill" : "bell")
+                .accessibilityLabel(watching ? Text("この人の投稿通知を解除") : Text("この人の投稿を通知"))
+        }
+        .navigationDestination(isPresented: $showSettings) { PushSettings() }
+    }
+}
+
+private struct AuthorPushList: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var push = PushNotifications.shared
+    @State private var npub = ""
+    @State private var invalid = false
+
+    private func add() {
+        let input = npub.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard input.hasPrefix("npub1"), input.count == 63 else { invalid = true; return }
+        let profile = model.engine.profile(pubkey: input)
+        guard profile.npub == input, !profile.isMe else { invalid = true; return }
+        if push.authors[profile.pubkey] == nil { push.setAuthor(profile.pubkey, flags: 0) }
+        invalid = false
+        npub = ""
+    }
+
+    var body: some View {
+        Section {
+            HStack {
+                TextField("npub", text: $npub).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("追加", action: add).disabled(npub.isEmpty || push.authors.count >= 128)
+            }
+            if invalid { Text("自分以外の有効なnpubを入力してください。").foregroundStyle(.red) }
+            ForEach(push.authors.keys.sorted(), id: \.self) { key in
+                let profile = model.engine.profile(pubkey: key)
+                DisclosureGroup {
+                    Text(verbatim: profile.npub).font(.caption).textSelection(.enabled)
+                    Toggle("返信も通知", isOn: option(key, 1))
+                    Toggle("公開チャットも通知", isOn: option(key, 2))
+                    Button("この人の投稿通知を解除", role: .destructive) { push.setAuthor(key, flags: nil) }
+                } label: { Text(verbatim: profile.name) }
+            }
+        } header: { Text("新着を通知する人") } footer: {
+            Text("フォローせずに通常投稿と引用の通知を受け取れます。登録は非公開です（最大128人）。")
+        }
+        .disabled(push.busy || !push.confirmed)
+    }
+
+    private func option(_ key: String, _ bit: Int) -> Binding<Bool> {
+        Binding(get: { (push.authors[key] ?? 0) & bit != 0 }, set: { on in
+            guard let old = push.authors[key] else { return }
+            push.setAuthor(key, flags: on ? old | bit : old & ~bit)
+        })
     }
 }

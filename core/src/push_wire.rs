@@ -19,6 +19,9 @@ pub struct Settings {
     pub language: String,
     /// Random account-session handle; absent on legacy installations.
     pub session: Option<String>,
+    /// Author hex -> opt-in bits: 1 replies, 2 public chat. Ordinary posts always included.
+    #[serde(default)]
+    pub authors: std::collections::BTreeMap<String, u8>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

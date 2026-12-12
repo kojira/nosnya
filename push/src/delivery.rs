@@ -15,6 +15,15 @@ pub enum Preview {
     Repost,
 }
 impl Preview {
+    pub fn author(name: String, content: &str) -> Self {
+        let text: String = content
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(160)
+            .collect();
+        Self::Text(format!("{name}: {text}"))
+    }
     pub fn new(kind: u16, content: &str) -> Self {
         // Bound even JSON-escaped text; never include embedded repost JSON or emoji URLs.
         let snippet = |limit| {
