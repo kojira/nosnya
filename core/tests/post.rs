@@ -1531,3 +1531,70 @@ fn delete_own_note_and_message() {
     }
     assert!(gone, "relay deleted both");
 }
+
+#[test]
+#[ignore]
+fn reaction_chips_custom_emoji_and_unreact() {
+    let port = 12820 + (std::process::id() % 20) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let other = Keys::generate();
+    let other2 = Keys::generate();
+    let author = Keys::generate();
+    let note = EventBuilder::new(Kind::TextNote, "たべもの").finalize(&author).unwrap();
+    // two different custom emoji with the same shortcode, and a ❤
+    let rx = |k: &Keys, content: &str, emoji: Option<&str>| {
+        let mut b = EventBuilder::new(Kind::Reaction, content).tag(Tag::parse(["e", note.id.to_hex().as_str()]).unwrap()).tag(Tag::parse(["p", author.public_key().to_hex().as_str()]).unwrap());
+        if let Some(u) = emoji {
+            b = b.tag(Tag::parse(["emoji", content.trim_matches(':'), u]).unwrap());
+        }
+        b.finalize(k).unwrap()
+    };
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        { use std::io::Write; c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap(); }
+        c.wait().unwrap();
+    };
+    send(&note);
+    send(&rx(&other, ":sushi:", Some("https://a.example/sushi.png")));
+    send(&rx(&other2, ":sushi:", Some("https://b.example/other-sushi.png")));
+    send(&rx(&other, "+", None));
+    let dir = std::env::temp_dir().join(format!("nosnya-rxchip-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.open_feed("global".into());
+    let chips = |e: &Engine| e.feed("global".into(), 50, None).into_iter().find(|r| r.id == note.id.to_hex()).map(|r| r.reactions).unwrap_or_default();
+    for _ in 0..40 {
+        if chips(&e).len() == 3 { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let c = chips(&e);
+    // same shortcode, different image: two chips
+    assert_eq!(c.len(), 3, "{:?}", c.iter().map(|r| (r.content.clone(), r.url.clone(), r.count)).collect::<Vec<_>>());
+    let sushi_a = c.iter().find(|r| r.url.as_deref() == Some("https://a.example/sushi.png")).unwrap().clone();
+    // tapping someone's custom emoji chip sends the same emoji (same image)
+    e.react_with(note.id.to_hex(), author.public_key().to_hex(), sushi_a.content.clone(), sushi_a.url.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let c = chips(&e);
+    let a = c.iter().find(|r| r.url.as_deref() == Some("https://a.example/sushi.png")).unwrap();
+    assert_eq!((a.count, a.mine), (2, true));
+    let b = c.iter().find(|r| r.url.as_deref() == Some("https://b.example/other-sushi.png")).unwrap();
+    assert_eq!((b.count, b.mine), (1, false), "the other image is not mine");
+    // the relay got the emoji tag with that image
+    let q = Command::new(nak()).args(["req", "-k", "7", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
+    assert!(String::from_utf8_lossy(&q.stdout).contains("[\"emoji\",\"sushi\",\"https://a.example/sushi.png\"]"));
+    // tapping my chip again takes it back
+    assert_eq!(e.unreact(note.id.to_hex(), sushi_a.content.clone(), sushi_a.url.clone()).unwrap(), 1);
+    std::thread::sleep(Duration::from_millis(400));
+    let c = chips(&e);
+    let a = c.iter().find(|r| r.url.as_deref() == Some("https://a.example/sushi.png")).unwrap();
+    assert_eq!((a.count, a.mine), (1, false));
+    // who reacted: the taken-back one is gone too
+    let g = e.note_reactors(note.id.to_hex());
+    assert!(g.iter().all(|g| g.people.iter().all(|p| p.pubkey != me.public_key().to_hex())));
+}

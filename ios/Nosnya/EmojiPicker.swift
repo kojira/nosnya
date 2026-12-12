@@ -58,6 +58,9 @@ struct EmojiPicker: View {
     @State private var recent: [ReactionChoice] = []
     @State private var standardHits: [String] = []
     @State private var query = ""
+    @State private var jumped: String?
+    /// bumped on each tap (tapping the same category again jumps again)
+    @State private var jumpSeq = 0
 
     /// a short "よく使う" row on top, then every standard emoji by category
     static let frequent = ["❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶"]
@@ -65,11 +68,14 @@ struct EmojiPicker: View {
     private let cols = [GridItem(.adaptive(minimum: 40), spacing: 4)]
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                if query.isEmpty { categoryBar(proxy) }
+        VStack(spacing: 0) {
+                if query.isEmpty { categoryBar }
+                // the reader holds only this list (with the category bar inside it too,
+                // scrollTo picked the bar's horizontal scroll view and nothing moved)
+                ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    // sections are plain (so a jump can reach any of them); each grid stays lazy
+                    VStack(alignment: .leading, spacing: 14) {
                         if query.isEmpty {
                             if !recent.isEmpty {
                                 section("最近使った", recent).id("recent")
@@ -98,7 +104,10 @@ struct EmojiPicker: View {
                     }
                     .padding()
                 }
-            }
+                .onChange(of: jumpSeq) { _, _ in
+                    if let j = jumped { withAnimation { proxy.scrollTo(j, anchor: .top) } }
+                }
+                }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "絵文字を検索（ねこ、cat、:shortcode など）")
         .onChange(of: query) { _, q in standardHits = EmojiCatalog.search(q.trimmingCharacters(in: CharacterSet(charactersIn: ": ")))
@@ -117,18 +126,28 @@ struct EmojiPicker: View {
         }
     }
 
-    /// Jump to a category, like the system emoji keyboard.
-    @ViewBuilder private func categoryBar(_ proxy: ScrollViewProxy) -> some View {
-        let items: [(String, String)] = (recent.isEmpty ? [] : [("recent", "🕘")]) + [("frequent", "👍"), ("顔", "😀"), ("人・手", "👋"), ("動物・自然", "🐈"), ("食べ物", "🍙"),
-                                         ("旅行・場所", "🚃"), ("活動", "⚽"), ("もの", "💡"), ("記号", "❤️"), ("旗", "🏳️")]
-            + (custom.isEmpty ? [] : [("custom", "⭐")])
+    /// Jump to a category, like the system emoji keyboard (category icons, not emoji).
+    @ViewBuilder private var categoryBar: some View {
+        let items: [(id: String, icon: String, name: String)] =
+            (recent.isEmpty ? [] : [("recent", "clock", "最近使った")])
+            + [("frequent", "hand.thumbsup", "よく使う"), ("顔", "face.smiling", "顔"), ("人・手", "hand.wave", "人・手"),
+               ("動物・自然", "pawprint", "動物・自然"), ("食べ物", "fork.knife", "食べ物"), ("旅行・場所", "car", "旅行・場所"),
+               ("活動", "soccerball", "活動"), ("もの", "lightbulb", "もの"), ("記号", "number", "記号"), ("旗", "flag", "旗")]
+            + (custom.isEmpty ? [] : [("custom", "star", "カスタム絵文字")])
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(items, id: \.0) { it in
-                    Button { withAnimation { proxy.scrollTo(it.0, anchor: .top) } } label: {
-                        Text(it.1).font(.system(size: 20)).frame(width: 36, height: 32)
+            HStack(spacing: 2) {
+                ForEach(items, id: \.id) { it in
+                    Button {
+                        jumped = it.id
+                        jumpSeq += 1
+                    } label: {
+                        Image(systemName: it.icon).font(.system(size: 17))
+                            .foregroundStyle(jumped == it.id ? Theme.accent : .secondary)
+                            .frame(width: 38, height: 34)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(jumped == it.id ? Theme.accentBg : .clear))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(it.name)
                 }
             }
             .padding(.horizontal, 10)

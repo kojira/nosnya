@@ -309,39 +309,74 @@ struct TermsGate: ViewModifier {
 
 // MARK: - Reactions on posts (Discord-style chips) and who reacted
 
-/// One chip per kind of reaction with its count; mine is highlighted. Tap adds
-/// the same reaction (or takes nothing back: Nostr has no un-react besides delete);
-/// long-press shows who reacted.
+/// One chip per kind of reaction with its count (a custom emoji is the same
+/// reaction only with the same image); mine is highlighted. Tap someone's to
+/// send the same one (custom emoji included), tap mine to take it back
+/// (deletion, NIP-09); long-press shows who reacted.
 struct ReactionChips: View {
     let reactions: [ReactionCount]
     let noteId: String
     let author: String
-    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         if !reactions.isEmpty {
             FlowLayout(spacing: 5) {
-                ForEach(reactions.prefix(12), id: \.content) { r in
-                    HStack(spacing: 4) {
-                        ReactionContent(content: r.content, url: r.url, size: 15)
-                        Text("\(r.count)").font(.system(size: 12, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(r.mine ? Theme.accent : .secondary)
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(r.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
-                    .overlay(Capsule().stroke(r.mine ? Theme.accent : Color(.separator), lineWidth: r.mine ? 1 : 0.5))
-                    .contentShape(Capsule())
-                    .onTapGesture {
-                        guard !r.mine, model.engine.signerKind() != "readonly" else { return }
-                        _ = try? model.engine.reactWith(noteId: noteId, author: author, content: r.content, emojiUrl: r.url)
-                    }
-                    .onLongPressGesture { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.content) }
-                    .accessibilityLabel("\(r.content == "+" ? "いいね" : r.content) \(r.count)")
-                    .accessibilityHint("長押しでリアクションした人")
+                ForEach(reactions.prefix(12), id: \.key) { r in
+                    ReactionChip(r: r, noteId: noteId, author: author)
                 }
             }
         }
     }
+}
+
+struct ReactionChip: View {
+    let r: ReactionCount
+    let noteId: String
+    let author: String
+    @EnvironmentObject private var model: AppModel
+
+    private var fill: Color { r.mine ? Theme.accentBg : Color(.secondarySystemBackground) }
+    private var edge: Color { r.mine ? Theme.accent : Color(.separator) }
+    private var label: String { r.content == "+" ? "いいね" : r.content }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ReactionContent(content: r.content, url: r.url, size: 15)
+            Text(String(r.count)).font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(r.mine ? Theme.accent : Color.secondary)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Capsule().fill(fill))
+        .overlay(Capsule().stroke(edge, lineWidth: r.mine ? 1 : 0.5))
+        .contentShape(Capsule())
+        .onTapGesture(perform: toggle)
+        .onLongPressGesture { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.key) }
+        .accessibilityLabel(label + " " + String(r.count))
+        .accessibilityHint(r.mine ? "タップで取り消す。長押しでリアクションした人" : "タップで同じリアクション。長押しでリアクションした人")
+    }
+
+    private func toggle() {
+        guard !noteId.isEmpty, model.engine.myPubkey() != nil, model.engine.signerKind() != "readonly" else { return }
+        do {
+            if r.mine {
+                _ = try model.engine.unreact(noteId: noteId, content: r.content, emojiUrl: r.url)
+            } else {
+                _ = try model.engine.reactWith(noteId: noteId, author: author, content: r.content, emojiUrl: r.url)
+            }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } catch {
+            model.toast = error.message
+        }
+    }
+}
+
+extension ReactionCount {
+    /// same text and same image (two custom emoji may share a shortcode)
+    var key: String { content + "|" + (url ?? "") }
+}
+
+extension ReactionGroup {
+    var key: String { content + "|" + (url ?? "") }
 }
 
 /// A reaction's emoji: custom image, or the character ("+" is ♥).
@@ -388,8 +423,8 @@ struct ReactorsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         tab(nil, label: AnyView(Text("すべて \(groups.reduce(0) { $0 + $1.people.count })").font(.footnote.bold())))
-                        ForEach(groups, id: \.content) { g in
-                            tab(g.content, label: AnyView(HStack(spacing: 4) {
+                        ForEach(groups, id: \.key) { g in
+                            tab(g.key, label: AnyView(HStack(spacing: 4) {
                                 ReactionContent(content: g.content, url: g.url, size: 16)
                                 Text("\(g.people.count)").font(.footnote.bold().monospacedDigit())
                             }))
@@ -423,7 +458,7 @@ struct ReactorsView: View {
 
     /// (id, reaction, url, person), newest first
     private var shown: [(String, String, String?, Reactor)] {
-        groups.filter { selected == nil || $0.content == selected }
+        groups.filter { selected == nil || $0.key == selected }
             .flatMap { g in g.people.map { ("\(g.content)|\($0.pubkey)", g.content, g.url, $0) } }
             .sorted { $0.3.createdAt > $1.3.createdAt }
     }
