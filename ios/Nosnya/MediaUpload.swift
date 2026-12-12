@@ -146,6 +146,11 @@ final class AttachmentTray: ObservableObject {
                 }
                 return try engine.uploadMedia(data: data, mime: mime, server: server).url
             }.value
+            // post only once the server really serves it (some answer "not found" for a moment)
+            a.status = "確認中"
+            objectWillChange.send()
+            _ = await ImageLoader.waitUntilServed(url)
+            a.status = nil
             a.url = url
         } catch {
             a.error = error.message
@@ -175,6 +180,9 @@ final class AttachmentTray: ObservableObject {
                 let data = try Data(contentsOf: r.file, options: .mappedIfSafe)
                 return try engine.uploadMedia(data: data, mime: "video/mp4", server: server).url
             }.value
+            a.status = "確認中"
+            objectWillChange.send()
+            _ = await ImageLoader.waitUntilServed(url)
             a.url = url
             a.status = nil
         } catch {

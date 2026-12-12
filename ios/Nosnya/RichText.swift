@@ -314,6 +314,7 @@ struct InlineImage: View {
     var index: Int = 0
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var attempt = 0
     @State private var showFull = false
     @Environment(\.displayScale) private var scale
 
@@ -340,15 +341,17 @@ struct InlineImage: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .onTapGesture { if blurImages && !revealed { withAnimation { revealed = true } } else { showFull = true } }
             } else if failed {
-                Link(destination: URL(string: url) ?? URL(string: "about:blank")!) {
-                    Label("画像を開けませんでした", systemImage: "photo").font(.caption)
+                // tap to try again (the file may have been uploaded a moment after the post)
+                Button { failed = false; attempt += 1 } label: {
+                    Label("画像を読み込めませんでした（タップでもう一度）", systemImage: "arrow.clockwise").font(.caption)
                 }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
             } else {
                 RoundedRectangle(cornerRadius: 10).fill(Color(.tertiarySystemFill)).frame(width: 200, height: 140)
                     .overlay(ProgressView())
             }
         }
-        .task(id: url) {
+        .task(id: "\(url)#\(attempt)") {
             image = await ImageLoader.shared.image(url, px: Int(240 * scale), animated: true)
             failed = image == nil
         }
