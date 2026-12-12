@@ -1197,7 +1197,8 @@ impl Engine {
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
         // deletions (kind 5) and reactions arrive as notes
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{t}:{n}:{g}:{d}")
+        let r = self.rx_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{t}:{n}:{g}:{d}:{r}")
     }
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
@@ -1530,7 +1531,13 @@ impl Engine {
         let rows = self.store.feed(&serde_json::json!({"kinds": [1], "#e": [id]}), limit, None).unwrap_or_default();
         // direct replies only: the reply marker (or, for root-only tags, the root) is `id`
         let rows: Vec<_> = rows.into_iter().filter(|n| parent_of(&n.tags).as_deref() == Some(id.as_str())).collect();
-        self.feed_rows(rows)
+        let mut out = self.feed_rows(rows);
+        // the post screen always shows reactions on replies (whatever the timeline setting)
+        let mut by = self.reaction_counts(&out.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        for r in &mut out {
+            r.reactions = by.remove(&r.id).unwrap_or_default();
+        }
+        out
     }
 
     // ---- zaps (NIP-57) / wallet connect (NIP-47) ----
@@ -1626,21 +1633,7 @@ impl Engine {
 
     /// Reaction counts for one note.
     pub fn note_reactions(&self, id: String) -> Vec<ReactionCount> {
-        let me = self.my_pubkey();
-        let mut v: Vec<ReactionCount> = vec![];
-        for (_, who, content, url) in self.store.reactions(std::slice::from_ref(&id), 5000) {
-            let key = if content.is_empty() { "+".to_string() } else { content };
-            let mine = me.as_deref() == Some(who.as_str());
-            match v.iter_mut().find(|r| r.content == key && r.url == url) {
-                Some(r) => {
-                    r.count += 1;
-                    r.mine |= mine;
-                }
-                None => v.push(ReactionCount { content: key, url, count: 1, mine }),
-            }
-        }
-        v.sort_by_key(|x| std::cmp::Reverse(x.count));
-        v
+        self.reaction_counts(std::slice::from_ref(&id)).remove(&id).unwrap_or_default()
     }
 
     // ---- search (NIP-50) ----
@@ -3339,22 +3332,8 @@ impl Engine {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let me = self.my_pubkey();
         let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
-        // reactions for the whole page in one query
-        let mut by_target: HashMap<String, Vec<ReactionCount>> = HashMap::new();
-        for chunk in ids.chunks(200) {
-            for (target, who, content, url) in self.store.reactions(chunk, 5000) {
-                let key = if content.is_empty() { "+".to_string() } else { content };
-                let v = by_target.entry(target).or_default();
-                let mine = me.as_deref() == Some(who.as_str());
-                match v.iter_mut().find(|r| r.content == key && r.url == url) {
-                    Some(r) => {
-                        r.count += 1;
-                        r.mine |= mine;
-                    }
-                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
-                }
-            }
-        }
+        // reactions for the whole page in one query (shared counting)
+        let mut by_target = self.reaction_counts(&ids);
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         let mutes = self.mutes();
         // NIP-09: deletions by the authors of this page, in one query
@@ -3391,8 +3370,7 @@ impl Engine {
                     let n = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok()?.into_iter().next()?;
                     Some(format!("{}: {}", self.name_of(&n.pubkey), n.content.lines().next().unwrap_or("").chars().take(80).collect::<String>()))
                 });
-                let mut reactions = by_target.remove(&m.id).unwrap_or_default();
-                reactions.sort_by_key(|x| std::cmp::Reverse(x.count));
+                let reactions = by_target.remove(&m.id).unwrap_or_default();
                 Message42 {
                     zappable,
                     author: self.name_of(&m.pubkey),
@@ -4409,6 +4387,39 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Reaction chips for notes, by note id: one chip per kind of reaction
+    /// (same text and same image), one person counted once per chip, taken-back
+    /// reactions left out (the store drops those), most used first. The one place
+    /// that counts reactions: timeline, chat and the note screen all use it.
+    pub(crate) fn reaction_counts(&self, ids: &[String]) -> HashMap<String, Vec<ReactionCount>> {
+        let me = self.my_pubkey();
+        let mut by: HashMap<String, Vec<ReactionCount>> = HashMap::new();
+        let mut counted = std::collections::HashSet::new();
+        for chunk in ids.chunks(200) {
+            for (t, who, content, url) in self.store.reactions(chunk, 5000) {
+                let key = if content.is_empty() { "+".to_string() } else { content };
+                if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
+                    continue;
+                }
+                let mine = me.as_deref() == Some(who.as_str());
+                let v = by.entry(t).or_default();
+                match v.iter_mut().find(|r| r.content == key && r.url == url) {
+                    Some(r) => {
+                        r.count += 1;
+                        r.mine |= mine;
+                    }
+                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
+                }
+            }
+        }
+        for v in by.values_mut() {
+            v.sort_by_key(|x| std::cmp::Reverse(x.count));
+        }
+        by
+    }
+}
+
 /// Reaction counts for a page of timeline rows: one store query for the page,
 /// one relay request for the notes not asked about yet.
 trait PipeReactions {
@@ -4432,27 +4443,7 @@ impl PipeReactions for Vec<FeedRow> {
         if ids.is_empty() {
             return self;
         }
-        let me = e.my_pubkey();
-        let mut by: HashMap<String, Vec<ReactionCount>> = HashMap::new();
-        let mut counted = std::collections::HashSet::new();
-        for chunk in ids.chunks(200) {
-            for (t, who, content, url) in e.store.reactions(chunk, 5000) {
-                let key = if content.is_empty() { "+".to_string() } else { content };
-                // one person counts once per kind of reaction (same text and same image)
-                if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
-                    continue;
-                }
-                let mine = me.as_deref() == Some(who.as_str());
-                let v = by.entry(t).or_default();
-                match v.iter_mut().find(|r| r.content == key && r.url == url) {
-                    Some(r) => {
-                        r.count += 1;
-                        r.mine |= mine;
-                    }
-                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
-                }
-            }
-        }
+        let mut by = e.reaction_counts(&ids);
         // ask relays once per note
         let want: Vec<String> = {
             let mut asked = e.asked_notes.lock().unwrap();
@@ -4463,8 +4454,7 @@ impl PipeReactions for Vec<FeedRow> {
         }
         for r in &mut self {
             if let Some(t) = target(r) {
-                if let Some(mut v) = by.remove(&t) {
-                    v.sort_by_key(|x| std::cmp::Reverse(x.count));
+                if let Some(v) = by.remove(&t) {
                     r.reactions = v;
                 }
             }
