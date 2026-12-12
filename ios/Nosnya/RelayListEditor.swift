@@ -23,14 +23,14 @@ struct RelayListEditor: View {
         List {
             Section {
                 if relays.isEmpty && loaded {
-                    Text(hadList ? "リレーがありません" : "まだリレーリストがありません。足すと、ここに並びます。").font(.footnote).foregroundStyle(.secondary)
+                    Text(hadList ? L("リレーがありません") : L("まだリレーリストがありません。足すと、ここに並びます。")).font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach($relays, id: \.url) { $r in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(display(r.url)).font(.body).lineLimit(1).truncationMode(.middle)
                         HStack(spacing: 8) {
-                            chip("読む", systemImage: "arrow.down.circle", on: $r.read)
-                            chip("書く", systemImage: "arrow.up.circle", on: $r.write)
+                            chip(L("読む"), systemImage: "arrow.down.circle", on: $r.read)
+                            chip(L("書く"), systemImage: "arrow.up.circle", on: $r.write)
                             Spacer()
                             if !r.read && !r.write {
                                 Text("使わない").font(.caption2).foregroundStyle(.orange)
@@ -82,7 +82,7 @@ struct RelayListEditor: View {
         .toolbar {
             if !readOnly {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode == .active ? "完了" : "並べ替え") { withAnimation { editMode = editMode == .active ? .inactive : .active } }
+                    Button(editMode == .active ? L("完了") : L("並べ替え")) { withAnimation { editMode = editMode == .active ? .inactive : .active } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving { ProgressView() } else { Button("保存", action: save).bold().disabled(!changed) }
@@ -108,7 +108,7 @@ struct RelayListEditor: View {
                 .foregroundStyle(on.wrappedValue ? Theme.accent : .secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityValue(on.wrappedValue ? "オン" : "オフ")
+        .accessibilityValue(on.wrappedValue ? L("オン") : L("オフ"))
     }
 
     private func display(_ u: String) -> String {
@@ -125,8 +125,8 @@ struct RelayListEditor: View {
 
     private func add() {
         error = nil
-        guard let u = model.engine.normalizeRelay(url: newURL) else { error = "リレーの URL が正しくありません"; return }
-        if relays.contains(where: { $0.url == u }) { error = "もう入っています"; return }
+        guard let u = model.engine.normalizeRelay(url: newURL) else { error = L("リレーの URL が正しくありません"); return }
+        if relays.contains(where: { $0.url == u }) { error = L("もう入っています"); return }
         relays.append(MyRelay(url: u, read: true, write: true))
         newURL = ""
     }

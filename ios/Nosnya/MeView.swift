@@ -25,7 +25,7 @@ struct MeView: View {
                 if let npub = model.npub {
                     Section("アカウント") {
                         Text(npub).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                        LabeledContent("署名", value: ["remote": "署名アプリ（NIP-46）", "readonly": "見るだけ（npub）"][model.engine.signerKind()] ?? "この端末の鍵")
+                        LabeledContent("署名", value: ["remote": L("署名アプリ（NIP-46）"), "readonly": L("見るだけ（npub）")][model.engine.signerKind()] ?? L("この端末の鍵"))
                         if let n = newNsec {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("秘密鍵（必ず控えてください）").font(.caption.bold()).foregroundStyle(.red)
@@ -53,7 +53,7 @@ struct MeView: View {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .font(.system(.footnote, design: .monospaced))
                         Button("見るだけで始める") {
-                            do { try model.loginReadonly(readonly); readonly = "" } catch { self.error = "npub を読めませんでした" }
+                            do { try model.loginReadonly(readonly); readonly = "" } catch { self.error = L("npub を読めませんでした") }
                         }
                         .disabled(readonly.isEmpty)
                     } header: { Text("npub で見るだけ") } footer: { Text("投稿やリアクションはできません。") }
@@ -61,7 +61,7 @@ struct MeView: View {
                         SecureField("nsec1…", text: $secret)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button("ログイン") {
-                            do { try model.login(secret); secret = "" } catch { self.error = "鍵を読めませんでした" }
+                            do { try model.login(secret); secret = "" } catch { self.error = L("鍵を読めませんでした") }
                         }
                         .disabled(secret.isEmpty)
                         if let e = error { Text(e).foregroundStyle(.red).font(.footnote) }
@@ -107,7 +107,7 @@ struct MeView: View {
 /// Design v0.2/v0.3 screen 9.
 struct DisplaySettingsView: View {
     @EnvironmentObject var settings: Settings
-    private let labels = ["小", "やや小", "標準", "大", "特大"]
+    private var labels: [String] { [L("小"), L("やや小"), L("標準"), L("大"), L("特大")] }
 
     var body: some View {
         List {
@@ -118,8 +118,15 @@ struct DisplaySettingsView: View {
                 }
                 Toggle("iOS の文字サイズに合わせる", isOn: $settings.followSystemFont)
             }
+            Section {
+                Picker("言語", selection: $settings.language) {
+                    Text("システムに合わせる").tag(AppLanguage.system)
+                    Text(verbatim: "日本語").tag(AppLanguage.ja)
+                    Text(verbatim: "English").tag(AppLanguage.en)
+                }
+            }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: "文字の大きさはここで確かめられます", segments: [.text(text: "文字の大きさはここで確かめられます")], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
+                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: L("文字の大きさはここで確かめられます"), segments: [.text(text: L("文字の大きさはここで確かめられます"))], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
             }
             Section {
                 Picker("", selection: $settings.feedNewestFirst) {
@@ -229,9 +236,9 @@ struct MemoryRow: View {
 
 struct AppIconPicker: View {
     @State private var current = UIApplication.shared.alternateIconName
-    private let icons: [(String?, String, String)] = [
-        (nil, "AppIcon-f2-preview", "ふきだしねこ"), ("AppIcon-f1", "AppIcon-f1-preview", "ひげねこ"), ("AppIcon-f3", "AppIcon-f3-preview", "電波ねこ"),
-    ]
+    private var icons: [(String?, String, String)] { [
+        (nil, "AppIcon-f2-preview", L("ふきだしねこ")), ("AppIcon-f1", "AppIcon-f1-preview", L("ひげねこ")), ("AppIcon-f3", "AppIcon-f3-preview", L("電波ねこ")),
+    ] }
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 14) {

@@ -44,7 +44,7 @@ struct NewChannelView: View {
                 Section {
                     Picker("カテゴリ", selection: $category) {
                         Text("選ばない").tag("")
-                        ForEach(model.engine.categoriesList(), id: \.self) { Text($0).tag($0) }
+                        ForEach(model.engine.categoriesList(), id: \.self) { Text(L($0)).tag($0) }
                     }
                 } footer: {
                     Text("カテゴリを選ぶと「見つける」に並びます。どのチャンネルも「新着」と検索には出ます。")

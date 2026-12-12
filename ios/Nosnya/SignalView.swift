@@ -13,7 +13,7 @@ struct SignalButton: View {
             SignalBars(level: level, connecting: connecting, ok: (info?.relays.isEmpty == false))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("リレー接続 \(connected)/\(total)")
+        .accessibilityLabel(L("リレー接続 %@/%@", connected, total))
         .onAppear { info = model.engine.clusterInfo() }
         .onChange(of: model.tick) { _, _ in
             let n = model.engine.clusterInfo()
@@ -88,13 +88,13 @@ struct RelayStatusSheet: View {
             if let info {
                 Section {
                     HStack {
-                        Text(info.usingCluster ? "◎ \(info.name)" : (info.status.contains("NIP-65") ? "あなたのリレー（NIP-65）" : "既定のリレー")).font(.headline)
+                        Text(info.usingCluster ? "◎ \(info.name)" : (info.status.contains("NIP-65") ? L("あなたのリレー（NIP-65）") : L("既定のリレー"))).font(.headline)
                         Spacer()
                         let t = info.relays.filter { $0.role == "active" || $0.role == "fallback" }
                         let lt = t.filter { $0.state != "gaveup" }
-                        Text("\(lt.filter { $0.state == "connected" }.count)/\(lt.count) 接続").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(L("%@/%@ 接続", lt.filter { $0.state == "connected" }.count, lt.count)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    Text(info.status).font(.footnote).foregroundStyle(.secondary)
+                    Text(AppLanguage.coreMessage(info.status)).font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("送受信に使うリレー") {
                     ForEach(info.relays.filter { ($0.role == "active" || $0.role == "fallback") && $0.state != "gaveup" }, id: \.url) { RelayRowView(r: $0) }
@@ -118,7 +118,7 @@ struct RelayStatusSheet: View {
                 }
                 let unsent = model.engine.unsentCount()
                 if unsent > 0 {
-                    Section { Label("送信待ち \(unsent) 件（つながったら自動で送ります）", systemImage: "tray.and.arrow.up").font(.footnote) }
+                    Section { Label(L("送信待ち %@ 件（つながったら自動で送ります）", unsent), systemImage: "tray.and.arrow.up").font(.footnote) }
                 }
                 Section {
                     NavigationLink("リレーを編集") { RelayListEditor() }

@@ -784,8 +784,8 @@ struct XPostCard: View {
 
     static func date(_ ts: UInt64) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = "yyyy年M月d日"
+        f.locale = AppLanguage.current.locale
+        f.dateFormat = L("yyyy年M月d日")
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 }
@@ -836,7 +836,7 @@ struct QuoteCard: View {
                     Text(TimeFormat.string(n.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if let t = n.targetContent, n.target != nil, n.kind == 1 {
-                    Text("返信: \(t)").font(.system(size: settings.bodySize - 3)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(L("返信: %@", t)).font(.system(size: settings.bodySize - 3)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 RichContent(segments: n.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: depth + 1)
                     .lineLimit(12)
@@ -900,7 +900,7 @@ struct AddrCard: View {
                 }
                 .onTapGesture { openProfile(e.pubkey) }
             } else if waited {
-                Text("\(identifier)（見つかりません）").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                Text(L("%@（見つかりません）", identifier)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             } else {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text(identifier).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
             }
@@ -922,13 +922,13 @@ struct AddrCard: View {
 
     private var kindName: String {
         switch kind {
-        case 30023: return "記事（kind 30023）"
-        case 30024: return "下書き（kind 30024）"
-        case 30030: return "絵文字セット（kind 30030）"
-        case 30311: return "ライブ配信（kind 30311）"
-        case 31922, 31923: return "カレンダー（kind \(kind)）"
-        case 30402: return "出品（kind 30402）"
-        case 30078: return "アプリのデータ（kind 30078）"
+        case 30023: return L("記事（kind 30023）")
+        case 30024: return L("下書き（kind 30024）")
+        case 30030: return L("絵文字セット（kind 30030）")
+        case 30311: return L("ライブ配信（kind 30311）")
+        case 31922, 31923: return L("カレンダー（kind %@）", kind)
+        case 30402: return L("出品（kind 30402）")
+        case 30078: return L("アプリのデータ（kind 30078）")
         default: return "kind \(kind)"
         }
     }

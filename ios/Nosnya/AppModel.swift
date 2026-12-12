@@ -168,6 +168,7 @@ final class Settings: ObservableObject {
     @AppStorage("followSystemFont") var followSystemFont = false
     @AppStorage("relativeTime") var relativeTime = false
     @AppStorage("showSeconds") var showSeconds = true
+    @AppStorage("appLanguage") var language = AppLanguage.system
     @AppStorage("use24h") var use24h = true
     @AppStorage("chatComposer") var chatComposer = true
     /// show "via <client>" on posts (NIP-89 client tag)

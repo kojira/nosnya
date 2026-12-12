@@ -12,10 +12,10 @@ enum Compression: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .low: return "低画質（長辺 1024px・軽い）"
-        case .medium: return "標準（長辺 1600px）"
-        case .high: return "高画質（長辺 2560px）"
-        case .original: return "元の大きさ（WebP 再圧縮のみ）"
+        case .low: return L("低画質（長辺 1024px・軽い）")
+        case .medium: return L("標準（長辺 1600px）")
+        case .high: return L("高画質（長辺 2560px）")
+        case .original: return L("元の大きさ（WebP 再圧縮のみ）")
         }
     }
     var maxPixel: Int? { [1024, 1600, 2560, nil][rawValue] }
@@ -131,7 +131,7 @@ final class AttachmentTray: ObservableObject {
     }
 
     private func fill(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
-        guard let raw = try? await item.loadTransferable(type: Data.self) else { a.error = "読み込めませんでした"; objectWillChange.send(); return }
+        guard let raw = try? await item.loadTransferable(type: Data.self) else { a.error = L("読み込めませんでした"); objectWillChange.send(); return }
         let type = item.supportedContentTypes.first
         // small preview decoded straight from the file
         if let thumb = Self.thumbnail(raw, px: 240) { a.preview = thumb }
@@ -142,12 +142,12 @@ final class AttachmentTray: ObservableObject {
         do {
             let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 guard let (data, mime) = ImageCompressor.compress(raw, type: type, level: level) else {
-                    throw NSError(domain: "nosnya", code: 1, userInfo: [NSLocalizedDescriptionKey: "画像を変換できませんでした"])
+                    throw NSError(domain: "nosnya", code: 1, userInfo: [NSLocalizedDescriptionKey: L("画像を変換できませんでした")])
                 }
                 return try engine.uploadMedia(data: data, mime: mime, server: server).url
             }.value
             // post only once the server really serves it (some answer "not found" for a moment)
-            a.status = "確認中"
+            a.status = L("確認中")
             objectWillChange.send()
             _ = await ImageLoader.waitUntilServed(url)
             a.status = nil
@@ -161,18 +161,18 @@ final class AttachmentTray: ObservableObject {
     /// Videos: copy out of the library, make them light (H.264 MP4, ≤ 720p),
     /// upload to the server for moving pictures (share.yabu.me re-encodes videos).
     private func fillVideo(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
-        a.status = "読み込み中"
+        a.status = L("読み込み中")
         objectWillChange.send()
         do {
-            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw NSError(domain: "nosnya", code: 5, userInfo: [NSLocalizedDescriptionKey: "動画を読み込めませんでした"]) }
+            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw NSError(domain: "nosnya", code: 5, userInfo: [NSLocalizedDescriptionKey: L("動画を読み込めませんでした")]) }
             defer { try? FileManager.default.removeItem(at: movie.url) }
-            a.status = "軽くしています"
+            a.status = L("軽くしています")
             objectWillChange.send()
             let r = try await VideoCompressor.compress(movie.url)
             if let p = r.poster { a.preview = p; a.large = p }
             a.seconds = r.seconds
             a.videoFile = r.file
-            a.status = "アップロード中"
+            a.status = L("アップロード中")
             objectWillChange.send()
             let server = settings.animServer
             let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
@@ -180,7 +180,7 @@ final class AttachmentTray: ObservableObject {
                 let data = try Data(contentsOf: r.file, options: .mappedIfSafe)
                 return try engine.uploadMedia(data: data, mime: "video/mp4", server: server).url
             }.value
-            a.status = "確認中"
+            a.status = L("確認中")
             objectWillChange.send()
             _ = await ImageLoader.waitUntilServed(url)
             a.url = url

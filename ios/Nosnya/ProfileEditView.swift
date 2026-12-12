@@ -77,12 +77,12 @@ struct ProfileEditView: View {
                     Section {
                         Picker("月", selection: $p.birthMonth) {
                             Text("なし").tag(UInt32(0))
-                            ForEach(1...12, id: \.self) { Text("\($0)月").tag(UInt32($0)) }
+                            ForEach(1...12, id: \.self) { Text(L("%@月", $0)).tag(UInt32($0)) }
                         }
                         if p.birthMonth > 0 {
                             Picker("日", selection: $p.birthDay) {
                                 Text("なし").tag(UInt32(0))
-                                ForEach(1...31, id: \.self) { Text("\($0)日").tag(UInt32($0)) }
+                                ForEach(1...31, id: \.self) { Text(L("%@日", $0)).tag(UInt32($0)) }
                             }
                             TextField("年（なくてもよい）", value: $p.birthYear, format: .number.grouping(.never)).keyboardType(.numberPad)
                         }

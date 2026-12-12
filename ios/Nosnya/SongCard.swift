@@ -81,14 +81,14 @@ struct SongCard: View {
                     if playing { player.stop() }
                     else {
                         do { try player.play(audio, token: token) }
-                        catch { model.toast = "曲を再生できません：\(error.localizedDescription)" }
+                        catch { model.toast = L("曲を再生できません：%@", error.localizedDescription) }
                     }
                 } label: {
                     Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
                         .font(.system(size: 36)).foregroundStyle(Theme.accent).frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(playing ? "曲を停止" : "曲を再生")
+                .accessibilityLabel(playing ? L("曲を停止") : L("曲を再生"))
             } else {
                 Image(systemName: "music.note").frame(width: 44).foregroundStyle(.secondary)
             }
@@ -99,14 +99,14 @@ struct SongCard: View {
                     Text(info.author).font(.caption).lineLimit(1)
                     if info.audio != nil {
                         HStack(spacing: 5) {
-                            Text("\(info.bpm.formatted()) BPM · \(duration(info.seconds)) · \(info.tracks) トラック")
+                            Text(L("%@ BPM · %@ · %@ トラック", info.bpm.formatted(), duration(info.seconds), info.tracks))
                             if info.looping { Image(systemName: "repeat").accessibilityLabel("ループ") }
                         }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     } else {
-                        Text(info.withdrawn ? "取り下げられています" : "再生できません").font(.caption)
+                        Text(info.withdrawn ? L("取り下げられています") : L("再生できません")).font(.caption)
                     }
                 } else {
-                    Text(waited ? "曲が見つかりません" : "曲を読み込み中").font(.caption)
+                    Text(waited ? L("曲が見つかりません") : L("曲を読み込み中")).font(.caption)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

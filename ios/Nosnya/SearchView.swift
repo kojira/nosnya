@@ -46,7 +46,7 @@ struct SearchView: View {
                     } else if count == 0 {
                         Text("見つかりませんでした").font(.footnote).foregroundStyle(.secondary)
                     } else if exhausted {
-                        Text("\(count) 件（これ以上ありません）").font(.footnote).foregroundStyle(.secondary)
+                        Text(L("%@ 件（これ以上ありません）", count)).font(.footnote).foregroundStyle(.secondary)
                     } else {
                         ProgressView()
                     }
@@ -56,16 +56,16 @@ struct SearchView: View {
                 // infinite scroll: reaching the bottom asks the relays for older matches
                 .onAppear { if done, !exhausted, count > 0 { loadMore() } }
             } else {
-                Text(author == nil ? "投稿の本文や、名前・NIP-05・npub で探せます" : "\(authorName ?? "このユーザー")さんの過去の投稿を探します")
+                Text(author == nil ? L("投稿の本文や、名前・NIP-05・npub で探せます") : L("%@さんの過去の投稿を探します", authorName ?? L("このユーザー")))
                     .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: author == nil ? "検索" : "\(authorName ?? "")さんの投稿を検索")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: author == nil ? L("検索") : L("%@さんの投稿を検索", authorName ?? ""))
         .onSubmit(of: .search, run)
         .onChange(of: mode) { _, _ in if !query.isEmpty { run() } }
         .onChange(of: model.tick) { _, _ in refresh() }
-        .navigationTitle(author == nil ? "検索" : "投稿を検索")
+        .navigationTitle(author == nil ? L("検索") : L("投稿を検索"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .onAppear {

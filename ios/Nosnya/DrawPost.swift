@@ -81,8 +81,8 @@ struct DrawPostSheet: View {
                     }
                 } footer: {
                     Text(timeline
-                         ? (animated ? "描いた順に線が引かれていく動く画像（\((AnimFormat(rawValue: format) ?? .gif).label)）と、お絵描きへのリンクを投稿します。\((AnimFormat(rawValue: format) ?? .gif).note)" : "完成した絵の画像と、お絵描きへのリンクを投稿します。")
-                         : "お絵描きのギャラリーにだけ出します。")
+                         ? (animated ? L("描いた順に線が引かれていく動く画像（%@）と、お絵描きへのリンクを投稿します。%@", (AnimFormat(rawValue: format) ?? .gif).label, (AnimFormat(rawValue: format) ?? .gif).note) : L("完成した絵の画像と、お絵描きへのリンクを投稿します。"))
+                         : L("お絵描きのギャラリーにだけ出します。"))
                 }
                 if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
                 if let error {
@@ -140,7 +140,7 @@ struct DrawPostSheet: View {
             // the image for the timeline and the gallery thumbnail
             // the picture shown is the whole drawing (with what it adds onto)
             let anim = timeline && animated && DrawRender.steps(full) > 1
-            progress = anim ? "動く画像を作っています" : "画像を用意しています"
+            progress = anim ? L("動く画像を作っています") : L("画像を用意しています")
             let fmt = AnimFormat(rawValue: format) ?? .gif
             let sent = anim ? fmt : nil
             let server = anim ? animServer : stillServer
@@ -160,9 +160,9 @@ struct DrawPostSheet: View {
             }.value
             let imageURL = blob.url
             if let sent, sent != .webp, !blob.sameFile {
-                converted = "画像サーバーが \(sent.label) を別の形式に変えて保存しました（\(URL(string: imageURL)?.pathExtension ?? "")）。ほかのアプリで動かないことがあります。"
+                converted = L("画像サーバーが %@ を別の形式に変えて保存しました（%@）。ほかのアプリで動かないことがあります。", sent.label, URL(string: imageURL)?.pathExtension ?? "")
             }
-            progress = "投稿しています"
+            progress = L("投稿しています")
             let hashtags = tags.split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
             let post = DrawPost(identifier: id, title: title, summary: summary, hashtags: hashtags, collab: collab,
                                 content: enc.content, width: d.width, height: d.height,
@@ -184,7 +184,7 @@ struct DrawPostSheet: View {
             let fmt = AnimFormat(rawValue: format) ?? .gif
             if timeline && animated && fmt != .webp && (msg.contains("not allowed") || msg.contains("type") || msg.contains("（4")) {
                 // e.g. share.yabu.me accepts PNG only as a still picture
-                self.error = "画像サーバー（\(settings.animServer.replacingOccurrences(of: "https://", with: ""))）が \(fmt.label) の動く画像を受け付けませんでした。\n\(msg)"
+                self.error = L("画像サーバー（%@）が %@ の動く画像を受け付けませんでした。\n%@", settings.animServer.replacingOccurrences(of: "https://", with: ""), fmt.label, msg)
                 refusedFormat = true
             } else {
                 self.error = msg
@@ -203,9 +203,9 @@ enum AnimFormat: String, CaseIterable, Identifiable {
     var mime: String { ["webp": "image/webp", "apng": "image/png", "gif": "image/gif"][rawValue]! }
     var note: String {
         switch self {
-        case .webp: return "いちばん小さく、色もきれいです。"
-        case .apng: return "色はきれいですが、大きくなります。"
-        case .gif: return "多くのアプリで動きます。色は 256 色に減ります。"
+        case .webp: return L("いちばん小さく、色もきれいです。")
+        case .apng: return L("色はきれいですが、大きくなります。")
+        case .gif: return L("多くのアプリで動きます。色は 256 色に減ります。")
         }
     }
 }
@@ -256,7 +256,7 @@ enum DrawAnimation {
                 DrawRender.draw(d, in: ctx, upTo: Int(pos), partial: CGFloat(pos - floor(pos)))
                 return true
             }
-            guard ok else { throw NSError(domain: "nosnya", code: 2, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"]) }
+            guard ok else { throw NSError(domain: "nosnya", code: 2, userInfo: [NSLocalizedDescriptionKey: L("画像を作れませんでした")]) }
             try enc.addFrame(rgba: Data(rgba), timestampMs: Int32(f * 1000 / fps))
         }
         return try enc.finish(endMs: Int32(frames * 1000 / fps + 2000))
@@ -287,7 +287,7 @@ enum DrawAnimation {
         let loopKey = format == .gif ? kCGImagePropertyGIFLoopCount : kCGImagePropertyAPNGLoopCount
         let delayKey = format == .gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime
         guard let dst = CGImageDestinationCreateWithData(out, type, frames + 1, nil) else {
-            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"])
+            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: L("画像を作れませんでした")])
         }
         CGImageDestinationSetProperties(dst, [key: [loopKey: 0]] as CFDictionary)
         for f in 0...frames {
@@ -297,7 +297,7 @@ enum DrawAnimation {
             CGImageDestinationAddImage(dst, img, [key: [delayKey: delay]] as CFDictionary)
         }
         guard CGImageDestinationFinalize(dst) else {
-            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: "画像を作れませんでした"])
+            throw NSError(domain: "nosnya", code: 3, userInfo: [NSLocalizedDescriptionKey: L("画像を作れませんでした")])
         }
         return out as Data
     }
@@ -436,7 +436,7 @@ struct DrawingView: View {
                 .onTapGesture { replay() }
                 if total > 0 {
                     HStack {
-                        Button { replay() } label: { Label(playing ? "再生中" : "描いた順に見る", systemImage: playing ? "pause.fill" : "play.fill") }
+                        Button { replay() } label: { Label(playing ? L("再生中") : L("描いた順に見る"), systemImage: playing ? "pause.fill" : "play.fill") }
                             .font(.footnote).disabled(playing)
                         Spacer()
                         if canAdd, let d = drawing {
@@ -471,7 +471,7 @@ struct DrawingView: View {
                     if let r = row {
                         Button { UIPasteboard.general.string = "nostr:" + r.naddr } label: { Label("リンクをコピー", systemImage: "link") }
                         if let d = drawing {
-                            ShareLink(item: Image(uiImage: DrawRender.image(d, maxSide: 1080, pixelSharp: true)), preview: SharePreview(r.title.isEmpty ? "お絵描き" : r.title)) {
+                            ShareLink(item: Image(uiImage: DrawRender.image(d, maxSide: 1080, pixelSharp: true)), preview: SharePreview(r.title.isEmpty ? L("お絵描き") : r.title)) {
                                 Label("画像を共有", systemImage: "square.and.arrow.up")
                             }
                         }
@@ -490,11 +490,11 @@ struct DrawingView: View {
             }
         } message: { Text("リレーに削除をお願いします（NIP-09）。すでに見た人の端末には残ることがあります。") }
         .sheet(item: $branchesOf) { b in
-            BranchList(title: "ここからの描き足し", nodes: family.filter { $0.row.parent == b.address && !$0.hidden }, open: open)
+            BranchList(title: L("ここからの描き足し"), nodes: family.filter { $0.row.parent == b.address && !$0.hidden }, open: open)
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showTree) {
-            BranchList(title: "系図", nodes: family, open: open, tree: true, current: address).presentationDetents([.large])
+            BranchList(title: L("系図"), nodes: family, open: open, tree: true, current: address).presentationDetents([.large])
         }
         .navigationDestination(item: $addRoute) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)) }
         .onAppear { model.engine.openDrawingFamily(address: address); load() }
@@ -509,7 +509,7 @@ struct DrawingView: View {
             Spacer()
             if mine {
                 Menu("変える") {
-                    ForEach([("follows", "フォローしている人だけ"), ("anyone", "誰でも"), ("none", "許可しない")], id: \.0) { v, label in
+                    ForEach([("follows", L("フォローしている人だけ")), ("anyone", L("誰でも")), ("none", L("許可しない"))], id: \.0) { v, label in
                         Button { setCollab(v) } label: { if r.collab == v { Label(label, systemImage: "checkmark") } else { Text(label) } }
                     }
                 }
@@ -540,7 +540,7 @@ struct DrawingView: View {
                 }
             }
             if !children.isEmpty {
-                Text("この絵への描き足し（\(children.count)）").font(.caption.bold()).foregroundStyle(.secondary)
+                Text(L("この絵への描き足し（%@）", children.count)).font(.caption.bold()).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(children, id: \.row.address) { c in
                         Button { open(c.row) } label: { DrawingCell(row: c.row) }.buttonStyle(.plain)
@@ -548,7 +548,7 @@ struct DrawingView: View {
                 }
             }
             if family.count > 1 {
-                Button { showTree = true } label: { Label("系図をすべて見る（\(family.filter { !$0.hidden }.count) 枚）", systemImage: "list.bullet.indent") }.font(.footnote)
+                Button { showTree = true } label: { Label(L("系図をすべて見る（%@ 枚）", family.filter { !$0.hidden }.count), systemImage: "list.bullet.indent") }.font(.footnote)
             }
         }
     }
@@ -565,9 +565,9 @@ struct DrawingView: View {
 
     private func collabText(_ c: String) -> String {
         switch c {
-        case "anyone": return "誰でも描き足せます"
-        case "follows": return "作者がフォローしている人が描き足せます"
-        default: return "描き足しは許可されていません"
+        case "anyone": return L("誰でも描き足せます")
+        case "follows": return L("作者がフォローしている人が描き足せます")
+        default: return L("描き足しは許可されていません")
         }
     }
 
@@ -678,7 +678,7 @@ struct StrokePlayer: View {
                 .onTapGesture { toggle() }
                 HStack(spacing: 12) {
                     Button { toggle() } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.title2).frame(width: 44, height: 44) }
-                        .accessibilityLabel(playing ? "止める" : "再生")
+                        .accessibilityLabel(playing ? L("止める") : L("再生"))
                     Slider(value: Binding(get: { pos }, set: { playing = false; run += 1; pos = $0 }), in: 0...Double(max(1, total)))
                     Text("\(step)/\(total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 64, alignment: .trailing)
                 }

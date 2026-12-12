@@ -118,7 +118,7 @@ struct WalletSettingsView: View {
     private func connect() {
         let uri = input.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
-        message = "ウォレットに問い合わせています…"
+        message = L("ウォレットに問い合わせています…")
         let engine = model.engine
         Task.detached {
             let r = Result { try engine.nwcBalance(nwcUri: uri) }
@@ -132,7 +132,7 @@ struct WalletSettingsView: View {
                     input = ""
                     message = nil
                 case .failure(let e):
-                    message = "つなげませんでした: \(e)"
+                    message = L("つなげませんでした: %@", e)
                 }
             }
         }
@@ -205,12 +205,12 @@ struct ZapSheet: View {
                     }
                     Section {
                         Button { start() } label: {
-                            Label("\(amount) sats を Zap", systemImage: "bolt.fill").frame(maxWidth: .infinity).font(.headline)
+                            Label(L("%@ sats を Zap", amount), systemImage: "bolt.fill").frame(maxWidth: .infinity).font(.headline)
                         }
                         .buttonStyle(.borderedProminent).tint(Theme.zap).disabled(amount <= 0)
                         .listRowBackground(Color.clear)
                     } footer: {
-                        Text(NWC.connected ? "つないだウォレット（NWC）で払います。送る前に確かめます。" : "請求書をウォレットのアプリで開きます。")
+                        Text(NWC.connected ? L("つないだウォレット（NWC）で払います。送る前に確かめます。") : L("請求書をウォレットのアプリで開きます。"))
                     }
                 case .working(let s):
                     HStack { ProgressView(); Text(s).foregroundStyle(.secondary) }
@@ -249,7 +249,7 @@ struct ZapSheet: View {
                     Button("やり直す") { stage = .input }
                 }
             }
-            .navigationTitle("\(target.name) に Zap")
+            .navigationTitle(L("%@ に Zap", target.name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .onAppear { if sats == 0 { sats = settings.zapDefaultSats } }
@@ -258,7 +258,7 @@ struct ZapSheet: View {
     }
 
     private func start() {
-        stage = .working("請求書をもらっています…")
+        stage = .working(L("請求書をもらっています…"))
         let (engine, t, a, c) = (model.engine, target, UInt64(amount), comment)
         Task.detached {
             let r = Result { try engine.zapInvoice(pubkey: t.pubkey, eventId: t.noteId, sats: a, comment: c) }
@@ -282,14 +282,14 @@ struct ZapSheet: View {
 
     private func payNWC() {
         guard let inv = invoice, let uri = NWC.uri else { return }
-        stage = .working("ウォレットで払っています…")
+        stage = .working(L("ウォレットで払っています…"))
         let engine = model.engine
         Task.detached {
             let r = Result { try engine.nwcPay(nwcUri: uri, invoice: inv) }
             await MainActor.run {
                 switch r {
                 case .success:
-                    stage = .done("\(amount) sats を Zap しました")
+                    stage = .done(L("%@ sats を Zap しました", amount))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { dismiss() }
                 case .failure(let e): stage = .failed(e.message)
                 }
@@ -300,7 +300,7 @@ struct ZapSheet: View {
     private func open(_ walletId: String) {
         guard let inv = invoice, let url = WalletApp.url(for: walletId, invoice: inv) else { return }
         openURL(url) { ok in
-            if ok { dismiss() } else { stage = .failed("ウォレットのアプリを開けませんでした。請求書をコピーして払ってください。"); }
+            if ok { dismiss() } else { stage = .failed(L("ウォレットのアプリを開けませんでした。請求書をコピーして払ってください。")); }
         }
     }
 }

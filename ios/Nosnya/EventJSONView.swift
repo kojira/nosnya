@@ -31,7 +31,7 @@ struct EventJSONView: View {
                     withAnimation { copied = true }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withAnimation { copied = false } }
                 } label: {
-                    Label(copied ? "コピーしました" : "全文をコピー", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L("コピーしました") : L("全文をコピー"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .labelStyle(.titleAndIcon)
                 }
                 .disabled(json == nil)
