@@ -8,3 +8,5 @@ DerivedData/
 *.xcuserstate
 ios/Nosnya/Nosnya.entitlements
 ios/build/
+push/target/
+registrations.sqlite*

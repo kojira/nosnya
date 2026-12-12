@@ -1,0 +1,46 @@
+# Nosnya push — local integration
+
+The daemon has **no listening port**. Both control and monitoring use only `wss://x.kojira.io/`, `wss://n.kojira.io/` and `wss://r.kojira.io/` (the last requires a Japanese source IP). Replies/mentions (`p` on kind 1 or 42) or selected channel messages (`root` on kind 42) must reach one of these relays. NIP-65 routing remains independent: `read` is for replies, `write` for publishing one's own posts. Push does not edit relay lists. Opening a notification uses normal app retrieval, so the event might not be available on the user's relays.
+
+On configured builds the overall push preference defaults to on. It is stored separately from the active account and iOS authorization, so an explicit opt-out survives relaunch and login. Only a signed-in local or remote signer can start registration after iOS permission; denied users can grant access later in Settings. Channel alerts require individual selection.
+
+## Test locally
+
+In this directory, with `nak` on PATH:
+
+```sh
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked -- --include-ignored
+```
+
+The integration test uses the same WebSocket exchange and envelope code as the app. It starts three loopback `nak serve` processes, ephemeral keys and a local mock APNs sink, all on disposable ports. Only tests use an HTTP listener. `APNS_MODE=mock` in the standalone daemon fixes the relay ports to 17881–17883 on loopback and uses an existing mock APNs sink on loopback port 8788. Supply `PUSH_KEY_FILE` pointing to a disposable Nostr secret key file outside the repository. Use a private working directory with a fresh database, **not** the previous HTTP prototype's database. No HTTP registration endpoint or fallback exists.
+
+## Relay protocol (local draft)
+
+- Application-specific ephemeral kinds **24781** (request) and **24782** (response). Never use the timeline outbox. The only outer tag is `p` naming the recipient. Both directions use NIP-44 v2 and verify signature, kind, recipient and timestamp (within 60 seconds). Ephemeral is a relay retention policy, not a confidentiality guarantee. Relay observers can correlate the installation and service public keys, timing and ciphertext sizes.
+- The client uses a dedicated per-installation key in Keychain and a service public key pinned in the build. Before sending, it subscribes to replies filtered on that author, kind and its own `#p`, then waits for EOSE. Relay `OK` is **not** a service ACK. The app checks the service signature, exact request event ID and revision. There is no regular-event fallback.
+- The encrypted request contains `body` (exact JSON string), `proof` (signed event JSON string for registration/update) and optional `challenge`. The body contains a fresh random 32-byte hex `nonce`, an increasing installation `seq` and optional `settings` (`token` hex, `language` ja/en, `channels` up to 256 IDs). No settings means revoke. `revision` is the lowercase hex SHA-256 of `nosnya.push.v1:<service hex>:<installation hex>:<exact body>`. The account signs an inner kind 24781 event with no tags and this digest as content; this event is never published separately. The installation signature suffices for revocation after logout.
+- First registration, account change and token rotation require an APNs challenge. The daemon sends a random code with `pushNonce` and returns encrypted `pending`; the client echoes the code only for the current nonce in a new encrypted request with the same body. The code is valid for 60 seconds. No new subscription becomes active before verification. If delivery fails, the user may need to retry with the app in the foreground.
+- SQLite records the highest sequence and digest per installation, including a tombstone after revocation. Older or conflicting operations are rejected. On ACK loss the app retries with fresh envelopes, keeping the logical request unchanged. Duplicate accepted changes get a fresh `ok` ACK without repeating the mutation. Unconfirmed changes remain pending and can be retried on foreground; a new sync reserves a new sequence. Already dispatched notifications cannot be recalled.
+
+## Real device prerequisites (not enabled here)
+
+1. Keep `registrations.sqlite` private (`umask 077`). It links account keys, device tokens and channels. Never log APNs paths, authorization data, payloads or keys. Mute lists and post bodies are not uploaded; muted users may trigger generic alerts. Notification payloads include a generic alert, event ID, optional channel and revision.
+2. Use distinct service keys and databases per APNs environment. Supply `PUSH_KEY_FILE`, `APNS_KEY_FILE` (Apple `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_MODE=sandbox` or `production`. Keep keys outside the repo. Set `NOSNYA_PUSH_PUBKEY` to the service's 64-character hex public key; without it the settings link is absent and the app requests no token. Enable Push Notifications for the App ID and refresh profiles. XcodeGen sets `aps-environment` to `development` for automatic signing. The development profile uses sandbox; Xcode re-signs for `production` on Ad Hoc and TestFlight export. Check the exported product, not just the archive.
+3. Before rollout verify control-kind acceptance on the three relays, real APNs challenge delivery, account switching, failed revocation, token rotation and notification taps. Plan abuse limits and database retention: per-token verification cooldown is 15 seconds, not general admission control. Subscriptions batch 200 targets, fan-out uses indexed lookups, a 4096-job queue and up to 16 APNs workers. Delivery is best effort: 120-second event window, short subscription rebuild gaps, relay limits, queue saturation and failed sends can cause missed alerts. APNs HTTP 410 removes the matching revision. There is no durable delivery queue.
+
+### Inject the service public key and verify the build
+
+Create an **external** xcconfig file per environment containing just `NOSNYA_PUSH_PUBKEY = <64 lowercase hex digits>` (the service's Nostr public key, not an APNs key). Never include private keys. Leave this unset for builds without notifications. For a development device, use the sandbox file via `xcodebuild -xcconfig /absolute/path/to/sandbox.xcconfig ...`. For distribution, set `XCODE_XCCONFIG_FILE=/absolute/path/to/production.xcconfig` on the archive command or as a one-command environment prefix to the distribution script. Do not export it globally. An archive already contains its key; changing it at export time will not repin the app.
+
+From the repository root, with `app` pointing to the built `.app` and `pubkey` obtained independently from the matching service:
+
+```sh
+scripts/verify-push.sh "$app" development "$pubkey"  # signed device build
+# For distribution, first export to disk (destination=export) before any upload.
+d=$(mktemp -d)
+ditto -x -k "$ipa" "$d"
+scripts/verify-push.sh "$d/Payload/Nosnya.app" production "$pubkey"
+```
+
+The signed check requires a local export with an embedded profile. Use `unsigned` instead of the environment only for `CODE_SIGNING_ALLOWED=NO` smoke tests of Info.plist; pass `disabled` instead of the expected public key to require the empty default. An unsigned check cannot confirm APNs capability.

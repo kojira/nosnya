@@ -81,7 +81,7 @@ struct ReportSheet: View {
                             }
                         }
                     } footer: {
-                        Text("ミュートすると、この人の投稿・メッセージ・通知が見えなくなります。⚙️ →「ミュート」で戻せます。")
+                        Text("ミュートすると、この人の投稿・メッセージ・アプリ内通知が見えなくなります。⚙️ →「ミュート」で戻せます。")
                     }
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }

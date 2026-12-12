@@ -11,6 +11,7 @@ pub mod ogp;
 pub mod discovery;
 pub mod engine;
 pub mod relay;
+mod push_wire;
 pub mod store;
 pub mod song;
 pub mod svgimg;

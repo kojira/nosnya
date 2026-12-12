@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct NosnyaApp: App {
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
     @StateObject private var model = AppModel()
     @ObservedObject private var settings = Settings.shared
     @Environment(\.scenePhase) private var phase
@@ -29,6 +30,9 @@ struct NosnyaApp: App {
 
 struct RootView: View {
     @EnvironmentObject var settings: Settings
+    @ObservedObject private var push = PushNotifications.shared
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("termsAccepted") private var termsAccepted = 0
     @State private var holdingTimeline = false
     private var traveling: Bool { settings.tabReselect == 1 }
     private var timelineLabel: String { traveling ? L("タイムライン（過去に遡る）") : L("タイムライン") }
@@ -64,7 +68,18 @@ struct RootView: View {
             }
         }
         .onChange(of: model.tick) { _, _ in refreshUnread() }
-        .onChange(of: model.npub) { _, _ in refreshUnread() }
+        .onChange(of: model.npub, initial: true) { _, _ in refreshUnread(); refreshPush() }
+        // A read-only account can gain a signer without its public key changing.
+        .onChange(of: PushNotifications.service == nil ? nil : model.engine.signerKind()) { _, _ in refreshPush() }
+        .onChange(of: settings.language) { _, _ in refreshPush() }
+        .onChange(of: phase) { _, _ in refreshPush() }
+        .onChange(of: termsAccepted) { _, _ in refreshPush() }
+        .onChange(of: push.pending, initial: true) { _, route in if route != nil { tab = 2 } }
+    }
+
+    private func refreshPush() {
+        guard phase == .active, termsAccepted >= Terms.version else { return }
+        push.refresh()
     }
 
     /// notifications since the notification tab was last opened (red badge)
@@ -173,6 +188,7 @@ struct MyProfileTab: View {
 struct SettingsRoute: Hashable {}
 
 struct NotificationsTab: View {
+    @ObservedObject private var push = PushNotifications.shared
     @State private var path = NavigationPath()
     var body: some View {
         NavigationStack(path: $path) {
@@ -180,6 +196,12 @@ struct NotificationsTab: View {
                 .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
                 .profileNavigation(path: $path)
+        }
+        .onChange(of: push.pending, initial: true) { _, route in
+            if let route {
+                path = NavigationPath([route])
+                push.pending = nil
+            }
         }
     }
 }

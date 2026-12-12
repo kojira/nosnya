@@ -1384,13 +1384,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• Your private key is stored only in this device’s Keychain and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions and follows are public. Synced mute entries are encrypted to your own key. Previously public copies may remain on relays.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below."
+            "value": "Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and in-app notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• On supported builds, push notifications for replies and mentions are on by default. Once you sign in with an account that can post and allow notifications in iOS, your public key, device token, language and individually selected channels are sent encrypted to the notification service. Your mute list is not shared, so muted users may still trigger push alerts. Turning off push in Settings requests deregistration.\n• Your private key is stored only in this device’s Keychain and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions and follows are public. Synced mute entries are encrypted to your own key. Previously public copies may remain on relays.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "のすにゃ 利用規約\n\nのすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。\n・児童の性的な搾取にあたる内容、違法な内容の投稿や共有\n・他人への嫌がらせ、脅迫、差別、暴力をあおる内容\n・スパム、詐欺、マルウェアの配布\n・他人へのなりすまし\n\n見たくないものへの対処\n・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。\n・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。\n・成人向けのチャンネルは、設定でオンにしない限り表示されません。\n\nプライバシー\n・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。\n・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。\n・投稿、リアクション、フォローなどは公開されます。同期するミュートは自分宛てに暗号化します。過去の公開データはリレーに残る場合があります。\n・画像は、あなたが選んだ Blossom サーバーにアップロードされます。\n\n問い合わせ\n下のリンク（GitHub Issues）からお知らせください。"
+            "value": "のすにゃ 利用規約\n\nのすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。\n・児童の性的な搾取にあたる内容、違法な内容の投稿や共有\n・他人への嫌がらせ、脅迫、差別、暴力をあおる内容\n・スパム、詐欺、マルウェアの配布\n・他人へのなりすまし\n\n見たくないものへの対処\n・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、アプリ内通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。\n・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。\n・成人向けのチャンネルは、設定でオンにしない限り表示されません。\n\nプライバシー\n・プッシュ通知に対応した版では、返信・メンションの通知は初期設定でオンです。投稿できるアカウントでログインし、iOSで通知を許可すると、公開鍵、端末の通知先、言語、個別に選んだチャンネルを暗号化して通知サーバーに登録します。ミュートリストは送信しないため、ミュート中の相手からもプッシュ通知が届く場合があります。設定でオフにすると登録を解除します。\n・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。\n・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。\n・投稿、リアクション、フォローなどは公開されます。同期するミュートは自分宛てに暗号化します。過去の公開データはリレーに残る場合があります。\n・画像は、あなたが選んだ Blossom サーバーにアップロードされます。\n\n問い合わせ\n下のリンク（GitHub Issues）からお知らせください。"
           }
         }
       }
@@ -4523,19 +4523,19 @@
         }
       }
     },
-    "ミュートすると、この人の投稿・メッセージ・通知が見えなくなります。⚙️ →「ミュート」で戻せます。": {
+    "ミュートすると、この人の投稿・メッセージ・アプリ内通知が見えなくなります。⚙️ →「ミュート」で戻せます。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide posts, messages and notifications from this person. Unmute in Settings → Mute."
+            "value": "Hide posts, messages and in-app notifications from this person. Unmute in Settings → Mute."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ミュートすると、この人の投稿・メッセージ・通知が見えなくなります。⚙️ →「ミュート」で戻せます。"
+            "value": "ミュートすると、この人の投稿・メッセージ・アプリ内通知が見えなくなります。⚙️ →「ミュート」で戻せます。"
           }
         }
       }
@@ -10962,6 +10962,200 @@
           "stringUnit": {
             "state": "translated",
             "value": "タイムラインのアイコンを長押ししても切り替えられます。時計を押すたびに設定した時間ずつ遡り、再び長押しすると最新に戻ります。"
+          }
+        }
+      }
+    },
+    "返信とメンション": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信とメンション"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies and mentions"
+          }
+        }
+      }
+    },
+    "通知の登録を確認中です。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": { "stringUnit": { "state": "translated", "value": "通知の登録を確認中です。" } },
+        "en": { "stringUnit": { "state": "translated", "value": "Notification registration pending confirmation." } }
+      }
+    },
+    "返信とメンションの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信とメンションの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies and mentions are on by default. You can opt in to new messages for individual channels."
+          }
+        }
+      }
+    },
+    "iOSの設定で通知を許可してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOSの設定で通知を許可してください。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow notifications in iOS Settings."
+          }
+        }
+      }
+    },
+    "通知には投稿できるアカウントでログインしてください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知には投稿できるアカウントでログインしてください。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For notifications, sign in with an account that can post."
+          }
+        }
+      }
+    },
+    "通知設定を再試行": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知設定を再試行"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry notification settings"
+          }
+        }
+      }
+    },
+    "通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。本文やミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知サーバーに公開鍵・端末の通知先・選んだチャンネルを登録します。本文やミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The notification service receives your public key, device token and selected channels. The app does not send post text or mute lists. You may receive alerts about muted accounts."
+          }
+        }
+      }
+    },
+    "新着を通知するチャンネル": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新着を通知するチャンネル"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Channels with new message alerts"
+          }
+        }
+      }
+    },
+    "プッシュ通知": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プッシュ通知"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push notifications"
+          }
+        }
+      }
+    },
+    "通知設定を同期できません。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知設定を同期できません。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not sync notification settings."
+          }
+        }
+      }
+    },
+    "通知の登録に失敗しました": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の登録に失敗しました"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notification registration failed."
+          }
+        }
+      }
+    },
+    "通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only posts reaching x.kojira.io, n.kojira.io or r.kojira.io (Japanese IPs only) can trigger notifications. Your normal read and write settings do not change."
           }
         }
       }

@@ -2,6 +2,7 @@
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
 mod private_mutes;
+mod push;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -919,6 +920,11 @@ impl Engine {
 
     pub fn my_pubkey(&self) -> Option<String> {
         self.keys.lock().unwrap().as_ref().map(|k| k.pubkey().to_hex())
+    }
+
+    /// Synchronize one installation using only the three push relays.
+    pub fn push_sync(&self, service: String, secret: String, body: String, challenge: Option<String>, account: Option<String>) -> Result<String, NosnyaError> {
+        self.sync_installation(&service, &secret, body, challenge, account)
     }
 
     // ---- chat ----

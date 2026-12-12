@@ -80,6 +80,9 @@ struct MeView: View {
                     }
                 }
                 Section("設定") {
+                    if PushNotifications.service != nil {
+                        NavigationLink("プッシュ通知") { PushSettings() }
+                    }
                     NavigationLink("表示") { DisplaySettingsView() }
                     NavigationLink("画像の投稿") { MediaSettingsView() }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }
