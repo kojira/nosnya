@@ -173,6 +173,8 @@ struct NoteView: View {
                     else { Text(n.content == "+" || n.content.isEmpty ? "❤️" : n.content).font(.system(size: 44)) }
                 } else if n.kind == 0 {
                     Text("プロフィールの更新").font(.headline)
+                } else if case let .song(id)? = n.segments.first {
+                    SongCard(fixedID: id).id(id)
                 } else if let a = model.engine.eventSummary(id: n.id) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(a.title).font(.headline)
@@ -210,6 +212,7 @@ struct NoteView: View {
     static func isEventLike(_ n: FeedRow) -> Bool { n.isYo || !(n.kind == 1 || n.kind == 42 || n.kind == 30023) }
 
     private func kindLabel(_ n: FeedRow) -> String {
+        if case .song? = n.segments.first { return "曲（sfx-song）" }
         if n.isYo { return "Yo（kind 7 / nostr-yo）" }
         switch n.kind {
         case 7: return "リアクション（kind 7）"
