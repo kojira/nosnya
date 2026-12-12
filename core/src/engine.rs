@@ -460,6 +460,7 @@ pub struct Engine {
     cat_gen: Arc<std::sync::atomic::AtomicU64>,
     labels_cache: Mutex<Option<(u64, LabelsByChannel)>>,
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
+    mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
@@ -605,6 +606,7 @@ impl Engine {
             cat_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             labels_cache: Mutex::new(None),
             illegal_cache: Mutex::new(None),
+            mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
             me: Mutex::new(std::sync::Weak::new()),
             mute_sent: Mutex::new(None),
@@ -625,7 +627,8 @@ impl Engine {
             let relay_sub = engine.store.subscribe_kinds(&[10002])?;
             // our own relay list (created_at), to tell it apart from everyone else's 10002
             let mut last_list_at: u64 = 0;
-            let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10000, 10005])?;
+            let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10005])?;
+            let mute_sub = engine.store.subscribe_kinds(&[10000])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
@@ -675,6 +678,9 @@ impl Engine {
                     }
                     if (mine_changed || switched) && !e.cluster.lock().unwrap().enabled {
                         e.clone().refresh_cluster();
+                    }
+                    if e.store.poll_new(mute_sub, 1024) > 0 || switched {
+                        e.mutes_changed();
                     }
                     if e.store.poll_new(cat_sub, 1024) > 0 {
                         e.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -1198,7 +1204,8 @@ impl Engine {
         // deletions (kind 5) and reactions arrive as notes
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         let r = self.rx_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{t}:{n}:{g}:{d}:{r}")
+        let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{t}:{n}:{g}:{d}:{r}:{m}")
     }
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
@@ -1301,7 +1308,8 @@ impl Engine {
         // reaction counts on rows: redraw when reactions arrive (only when shown)
         let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{}:{}:{g}:{d}:{r}:{c}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
+        format!("{}:{}:{g}:{d}:{r}:{c}:{m}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -1817,7 +1825,7 @@ impl Engine {
         }
         l.save(&self.local_mutes_path);
         drop(l);
-        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.mutes_changed();
         Ok(())
     }
 
@@ -1834,7 +1842,7 @@ impl Engine {
         }
         l.save(&self.local_mutes_path);
         drop(l);
-        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.mutes_changed();
         Ok(())
     }
 
@@ -2502,7 +2510,9 @@ impl Engine {
         let f = serde_json::json!({"kinds": [7], "#e": [id], "limit": 5000});
         let mut groups: Vec<ReactionGroup> = vec![];
         let mut seen = std::collections::HashSet::new();
-        let notes = self.store.feed(&f, 5000, None).unwrap_or_default();
+        let mut notes = self.store.feed(&f, 5000, None).unwrap_or_default();
+        let mutes = self.mutes();
+        notes.retain(|n| !mutes.pubkeys.contains(&n.pubkey));
         self.fetch_profiles(notes.iter().map(|n| n.pubkey.as_str()));
         for n in notes.into_iter().rev().filter(|n| !self.is_deleted(&n.id, &n.pubkey)) {
             // the last e tag is the reacted note (NIP-25)
@@ -2875,7 +2885,7 @@ impl Engine {
         *self.mute_sent.lock().unwrap() = Some((at, tags.clone(), content.clone()));
         let parsed: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
         let r = self.finish_plain(EventBuilder::new(Kind::MuteList, content).custom_created_at(Timestamp::from(at)), parsed, &signer);
-        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.mutes_changed();
         r
     }
 
@@ -2891,6 +2901,13 @@ impl Engine {
             (None, Some((_, t, c))) => (t, c),
             (None, None) => (vec![], String::new()),
         }
+    }
+
+    // Publish the cache invalidation before waking views, even offline.
+    fn mutes_changed(&self) {
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.mute_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Our mute list, cached per curation generation (kind 10000 bumps it).
@@ -4481,8 +4498,12 @@ impl Engine {
         let me = self.my_pubkey();
         let mut by: HashMap<String, Vec<ReactionCount>> = HashMap::new();
         let mut counted = std::collections::HashSet::new();
+        let mutes = self.mutes();
         for chunk in ids.chunks(200) {
             for (t, who, content, url) in self.store.reactions(chunk, 5000) {
+                if mutes.pubkeys.contains(&who) {
+                    continue;
+                }
                 let key = if content.is_empty() { "+".to_string() } else { content };
                 if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
                     continue;
@@ -4567,5 +4588,69 @@ mod forwarding_tests {
             assert_eq!(engine.can_broadcast(event.id.to_hex()), allowed);
             assert_eq!(engine.broadcast_post(event.id.to_hex()).is_ok(), allowed);
         }
+    }
+}
+
+#[cfg(test)]
+mod reaction_mute_tests {
+    use super::*;
+
+    #[test]
+    fn muted_reactors_leave_counts_lists_and_notifications_until_unmuted() {
+        let me = Keys::generate();
+        let hidden = Keys::generate();
+        let visible = Keys::generate();
+        let pk = hidden.public_key().to_hex();
+        let dir = std::env::temp_dir().join(format!("nosnya-reaction-mute-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let store = |b: EventBuilder, author: &Keys| {
+            let ev = b.finalize(author).unwrap();
+            e.store.ingest_own_event(&ev.as_json()).unwrap();
+            ev.id.to_hex()
+        };
+        let root = store(EventBuilder::new(Kind::TextNote, "root"), &me);
+        let tag = Tag::parse(["e", &root, "", "root"]).unwrap();
+        let reply = store(EventBuilder::new(Kind::TextNote, "reply").tag(tag.clone()), &me);
+        let msg = store(EventBuilder::new(Kind::Custom(42), "chat").tag(tag), &me);
+        for who in [&hidden, &visible] {
+            for id in [&reply, &msg] {
+                let rx = EventBuilder::new(Kind::Reaction, "+")
+                    .tag(Tag::parse(["e", id]).unwrap())
+                    .tag(Tag::parse(["p", &me.public_key().to_hex()]).unwrap());
+                store(rx, who);
+            }
+        }
+        let check = |count: u32| {
+            let feed = e.feed("global".into(), 10, None);
+            assert_eq!(feed.iter().find(|r| r.id == reply).unwrap().reactions[0].count, count);
+            assert_eq!(e.replies(root.clone(), 10)[0].reactions[0].count, count);
+            assert_eq!(e.messages(root.clone(), 10, None)[0].reactions[0].count, count);
+            assert_eq!(e.note_reactions(reply.clone())[0].count, count);
+            let groups = e.note_reactors(reply.clone());
+            assert_eq!(groups[0].people.len(), count as usize);
+            assert!(groups[0].people.iter().any(|p| p.pubkey == visible.public_key().to_hex()));
+            assert_eq!(e.feed("notifications".into(), 10, None).len(), 2 * count as usize);
+            assert_eq!(e.unread_notifications(0), 2 * count);
+        };
+        check(2);
+        for muted in [true, false] {
+            let versions = || (e.feed_version("global".into()), e.feed_version("notifications".into()), e.channel_version(root.clone(), 10));
+            let before = versions();
+            e.set_muted_local(pk.clone(), muted).unwrap();
+            let after = versions();
+            assert_ne!(before.0, after.0);
+            assert_ne!(before.1, after.1);
+            assert_ne!(before.2, after.2);
+            check(if muted { 1 } else { 2 });
+            assert!(e.mute_list().people.is_empty());
+        }
+        store(EventBuilder::new(Kind::MuteList, "").tag(Tag::parse(["p", &pk]).unwrap()), &me);
+        e.set_muted_local(pk.clone(), true).unwrap();
+        assert_eq!(e.mute_state(pk.clone()), "both");
+        e.set_muted_local(pk, false).unwrap();
+        check(1);
     }
 }

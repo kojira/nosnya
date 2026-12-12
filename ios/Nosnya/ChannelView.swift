@@ -184,9 +184,13 @@ struct ChannelView: View {
         // cheap check first; only copy messages across the FFI when something changed
         let v = model.engine.channelVersion(channelId: channelId, limit: Self.pageSize)
         guard v != version else { return }
+        // The last field is the mute generation. Rebuild this window on mute changes:
+        // merging by ID would keep hidden notifications and miss newly unmuted rows.
+        let mutesChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
-        if messages.isEmpty {
-            messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: nil)
+        if messages.isEmpty || mutesChanged {
+            let before = atLatest ? nil : messages.last.map { $0.createdAt + 1 }
+            messages = model.engine.messages(channelId: channelId, limit: max(Self.pageSize, UInt32(messages.count)), before: before)
             return
         }
         if atLatest {

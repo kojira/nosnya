@@ -186,9 +186,13 @@ struct FeedView: View {
         // after the head (time:count) come generations (meta, deletions, reactions):
         // when any changes, re-read the rows on screen
         let metaChanged = version.split(separator: ":").dropFirst(2) != v.split(separator: ":").dropFirst(2)
+        // The last field is the mute generation. Rebuild this window on mute changes:
+        // merging by ID would keep hidden notifications and miss newly unmuted rows.
+        let mutesChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
-        if rows.isEmpty {
-            rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
+        if rows.isEmpty || mutesChanged {
+            let before = atLatest ? nil : rows.last.map { $0.createdAt + 1 }
+            rows = model.engine.feed(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before)
             return
         }
         if atLatest, let last = rows.last {

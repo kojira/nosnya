@@ -493,6 +493,7 @@ struct ReactorsView: View {
     private func reload() {
         let g = model.engine.noteReactors(id: noteId)
         if g != groups { groups = g }
+        if let selected, !g.contains(where: { $0.key == selected }) { self.selected = nil }
     }
 }
 
