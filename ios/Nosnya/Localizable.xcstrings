@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "%@さんが投稿しました": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@さんが投稿しました"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ posted"
+          }
+        }
+      }
+    },
     " ほか": {
       "extractionState": "manual",
       "localizations": {
@@ -11306,19 +11323,19 @@
         }
       }
     },
-    "フォローせずに通常投稿と引用の通知を受け取れます。登録は非公開です（最大128人）。": {
+    "フォローせずに通常投稿と引用の通知を受け取れます（最大128人）。登録は非公開ですが、通知タブの取得先（x.kojira.io、n.kojira.io、r.kojira.io）には検索対象の公開鍵が見えます。": {
       "extractionState": "manual",
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "フォローせずに通常投稿と引用の通知を受け取れます。登録は非公開です（最大128人）。"
+            "value": "フォローせずに通常投稿と引用の通知を受け取れます（最大128人）。登録は非公開ですが、通知タブの取得先（x.kojira.io、n.kojira.io、r.kojira.io）には検索対象の公開鍵が見えます。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Receive posts and quotes without following. Subscriptions are private (up to 128 people)."
+            "value": "Receive posts and quotes without following (up to 128 people). Subscriptions are private, but the three relays queried for the Notifications tab (x.kojira.io, n.kojira.io, r.kojira.io) can see the public keys in your search."
           }
         }
       }

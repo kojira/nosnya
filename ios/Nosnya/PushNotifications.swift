@@ -110,6 +110,7 @@ final class PushNotifications: ObservableObject {
     private func clearRegistration() {
         requestingToken = false
         authorized = false
+        updateNotificationFeed()
         badgeDisabled = false
         generation &+= 1
         session = nil
@@ -139,9 +140,35 @@ final class PushNotifications: ObservableObject {
     func setAuthor(_ pubkey: String, flags: Int?) {
         guard enabled, authorized, account == signedInOwner, account != nil, token != nil, pubkey != account,
               authors[pubkey] != nil || authors.count < 128 else { return }
+        var starts = authorStarts
+        if flags == nil { starts[pubkey] = nil }
+        else if authors[pubkey] == nil { starts[pubkey] = Int(Date().timeIntervalSince1970) }
+        prefs.set(starts, forKey: "pushAuthorStarts")
         authors[pubkey] = flags
         prefs.set(authors, forKey: "pushAuthors")
+        updateNotificationFeed()
         sync()
+    }
+
+    private var authorStarts: [String: Int] {
+        prefs.dictionary(forKey: "pushAuthorStarts") as? [String: Int] ?? [:]
+    }
+
+    private func updateNotificationFeed() {
+        guard let model = AppModel.shared else { return }
+        guard enabled, authorized, let account, account == signedInOwner, let npub = model.npub else {
+            model.engine.setNotificationAuthors(owner: "", authors: [:], starts: [:])
+            return
+        }
+        // Migrate existing watches once. Reading the tab must not discard history.
+        var starts = authorStarts
+        let seen = prefs.integer(forKey: "notifSeenAt:" + npub)
+        for key in authors.keys where starts[key] == nil {
+            starts[key] = seen > 0 ? seen + 1 : Int(Date().timeIntervalSince1970)
+        }
+        prefs.set(starts, forKey: "pushAuthorStarts")
+        model.engine.setNotificationAuthors(owner: account, authors: authors.mapValues { UInt8(clamping: $0) },
+                                            starts: starts.mapValues { UInt64(clamping: $0) })
     }
 
     private var signedInOwner: String? {
@@ -158,6 +185,7 @@ final class PushNotifications: ObservableObject {
             prefs.set(owner, forKey: "pushAccount")
             authors = [:]
             prefs.removeObject(forKey: "pushAuthors")
+            prefs.removeObject(forKey: "pushAuthorStarts")
             channels = []
             prefs.removeObject(forKey: "pushChannels")
         }
@@ -203,6 +231,7 @@ final class PushNotifications: ObservableObject {
             denied = !allowed
             guard allowed else { clearRegistration(); return }
             authorized = true
+            updateNotificationFeed()
             if !requestingToken {
                 requestingToken = true
                 UIApplication.shared.registerForRemoteNotifications()
@@ -439,15 +468,25 @@ struct AuthorPushBell: View {
     private var watching: Bool { push.authors[pubkey] != nil }
 
     var body: some View {
-        Button {
+        Menu {
             if push.confirmed && !push.busy && (watching || push.authors.count < 128) {
-                push.setAuthor(pubkey, flags: watching ? nil : 0)
-            } else { showSettings = true }
+                if watching {
+                    AuthorOptions(pubkey: pubkey)
+                } else {
+                    Button("この人の投稿を通知") { push.setAuthor(pubkey, flags: 0) }
+                }
+            }
+            Button("プッシュ通知") { showSettings = true }
         } label: {
             Image(systemName: watching ? "bell.fill" : "bell")
-                .accessibilityLabel(watching ? Text("この人の投稿通知を解除") : Text("この人の投稿を通知"))
+                .foregroundStyle(watching ? Theme.accent : Color.primary)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color(.tertiarySystemFill)))
         }
-        .navigationDestination(isPresented: $showSettings) { PushSettings() }
+        .accessibilityLabel("この人の投稿を通知")
+        .accessibilityValue(watching ? Text("オン") : Text("オフ"))
+        .sheet(isPresented: $showSettings) { NavigationStack { PushSettings() } }
+
     }
 }
 
@@ -478,15 +517,25 @@ private struct AuthorPushList: View {
                 let profile = model.engine.profile(pubkey: key)
                 DisclosureGroup {
                     Text(verbatim: profile.npub).font(.caption).textSelection(.enabled)
-                    Toggle("返信も通知", isOn: option(key, 1))
-                    Toggle("公開チャットも通知", isOn: option(key, 2))
-                    Button("この人の投稿通知を解除", role: .destructive) { push.setAuthor(key, flags: nil) }
+                    AuthorOptions(pubkey: key)
                 } label: { Text(verbatim: profile.name) }
             }
         } header: { Text("新着を通知する人") } footer: {
-            Text("フォローせずに通常投稿と引用の通知を受け取れます。登録は非公開です（最大128人）。")
+            Text("フォローせずに通常投稿と引用の通知を受け取れます（最大128人）。登録は非公開ですが、通知タブの取得先（x.kojira.io、n.kojira.io、r.kojira.io）には検索対象の公開鍵が見えます。")
         }
         .disabled(push.busy || !push.confirmed)
+    }
+
+}
+
+private struct AuthorOptions: View {
+    let pubkey: String
+    @ObservedObject private var push = PushNotifications.shared
+
+    var body: some View {
+        Toggle("返信も通知", isOn: option(pubkey, 1))
+        Toggle("公開チャットも通知", isOn: option(pubkey, 2))
+        Button("この人の投稿通知を解除", role: .destructive) { push.setAuthor(pubkey, flags: nil) }
     }
 
     private func option(_ key: String, _ bit: Int) -> Binding<Bool> {

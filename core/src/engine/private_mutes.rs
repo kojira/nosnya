@@ -44,6 +44,9 @@ fn has_entries(n: &FeedNote) -> bool {
 impl Engine {
     pub(super) fn set_mute_session(&self, signer: Option<Signer>) {
         let mut keys = self.keys.lock().unwrap();
+        if keys.as_ref().map(Signer::pubkey) != signer.as_ref().map(Signer::pubkey) {
+            self.install_watches(Default::default(), &[]);
+        }
         *keys = signer;
         self.private_mutes.session.fetch_add(1, Ordering::AcqRel);
         *self.private_mutes.decoded.lock().unwrap() = None;

@@ -3,6 +3,7 @@
 
 mod private_mutes;
 mod push;
+mod watched;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -300,6 +301,7 @@ pub struct ReactionCount {
 /// One row of a generic feed (timeline / notifications).
 #[derive(uniffi::Record, Clone, PartialEq)]
 pub struct FeedRow {
+    pub watched: bool,
     pub id: String,
     pub pubkey: String,
     pub author: String,
@@ -409,6 +411,9 @@ pub struct Engine {
     rt: tokio::runtime::Runtime,
     store: Arc<Store>,
     pool: Arc<RelayPool>,
+    watch_pool: RelayPool,
+    watches: Mutex<watched::Watches>,
+    watch_gen: std::sync::atomic::AtomicU64,
     keys: Mutex<Option<Signer>>,
     cluster: Arc<Mutex<ClusterState>>,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
@@ -557,7 +562,11 @@ impl Engine {
         }
         let d2 = dirty.clone();
         let pool = Arc::new(RelayPool::new(rt.handle().clone(), store.clone(), Arc::new(move || d2.store(true, std::sync::atomic::Ordering::Release))));
+        let changed = dirty.clone();
         let engine = Arc::new(Self {
+            watch_pool: RelayPool::new(rt.handle().clone(), store.clone(), Arc::new(move || changed.store(true, std::sync::atomic::Ordering::Release))),
+            watches: Mutex::default(),
+            watch_gen: Default::default(),
             rt,
             store,
             pool,
@@ -632,7 +641,7 @@ impl Engine {
             let mute_sub = engine.store.subscribe_kinds(&[10000])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let weak = Arc::downgrade(&engine);
@@ -1287,20 +1296,25 @@ impl Engine {
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
     }
 
+    /// The client cannot specify relay URLs for notification watches.
+    pub fn set_notification_authors(&self, owner: String, authors: HashMap<String, u8>, starts: HashMap<String, u64>) {
+        self.replace_watches(owner, authors, starts, &crate::push_wire::RELAYS.map(str::to_owned));
+    }
+
     // ---- feeds: "home" (follows), "global", "notifications" ----
 
     /// Newest `limit` rows of a feed, oldest first. `before`: page back (exclusive).
     pub fn feed(&self, name: String, limit: u32, before: Option<u64>) -> Vec<FeedRow> {
         let Some(base) = self.feed_filter(&name) else { return vec![] };
-        let rows = self.store.feed(&base, limit, before).unwrap_or_default();
-        self.feed_rows(rows)
+        let rows = if name == "notifications" { self.notification_notes(&base, limit, before, None) } else { self.store.feed(&base, limit, before).unwrap_or_default() };
+        self.render_feed(&name, rows)
     }
 
     /// Rows after `after` (exclusive), oldest first.
     pub fn feed_after(&self, name: String, after: u64, limit: u32) -> Vec<FeedRow> {
         let Some(base) = self.feed_filter(&name) else { return vec![] };
-        let rows = self.store.feed_after(&base, after, limit, Timestamp::now().as_secs()).unwrap_or_default();
-        self.feed_rows(rows)
+        let rows = if name == "notifications" { self.notification_notes(&base, limit, None, Some(after)) } else { self.store.feed_after(&base, after, limit, Timestamp::now().as_secs()).unwrap_or_default() };
+        self.render_feed(&name, rows)
     }
 
     /// Change token: newest created_at + count of the head of the feed + meta generation.
@@ -1315,20 +1329,18 @@ impl Engine {
         let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
         let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{}:{}:{g}:{d}:{r}:{c}:{m}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        let w = if name == "notifications" { self.watch_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
+        format!("{}:{}:{g}:{d}:{r}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
     pub fn unread_notifications(&self, since: u64) -> u32 {
         let (Some(base), Some(me)) = (self.feed_filter("notifications"), self.my_pubkey()) else { return 0 };
-        let now = Timestamp::now().as_secs();
         let stranger_link = self.stranger_link_filter();
         let mutes = self.mutes();
-        self.store
-            .feed_after(&base, since, 100, now + 60)
-            .unwrap_or_default()
+        self.notification_notes(&base, 100, None, Some(since))
             .into_iter()
-            .filter(|n| n.pubkey != me)
+            .filter(|n| n.pubkey != me && !self.is_deleted(&n.id, &n.pubkey))
             .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
             .filter(|n| !mutes.hides(&n.pubkey, &n.content))
             .count() as u32
@@ -2115,6 +2127,7 @@ impl Engine {
     /// Wake relays that stopped retrying (app came to the foreground, network back).
     pub fn retry_relays(&self) {
         self.pool.retry_given_up();
+        self.watch_pool.retry_given_up();
     }
 
     /// Number of relays currently connected.
@@ -3291,6 +3304,7 @@ impl Engine {
                     None
                 };
                 FeedRow {
+                    watched: false,
                     card_ready: false,
                     embeds_ready: 0,
                     reactions: vec![],
