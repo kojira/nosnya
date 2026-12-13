@@ -8,12 +8,18 @@ use std::sync::atomic::Ordering;
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Watches {
     owner: String,
+    ids: HashSet<String>,
     // (option bits, inclusive registration time)
     authors: HashMap<String, (u8, u64)>,
 }
 
 impl Watches {
     fn matches(&self, n: &FeedNote) -> bool {
+        if self.ids.contains(&n.id) {
+            return n.pubkey != self.owner
+                && matches!(n.kind, 1 | 42)
+                && !n.tags.iter().any(|t| t.first().is_some_and(|k| k == "h"));
+        }
         let Some(&(flags, since)) = self.authors.get(&n.pubkey) else {
             return false;
         };
@@ -44,6 +50,9 @@ impl Watches {
                 filters.push(serde_json::json!({"authors":keys,"kinds":[kind],"since":since}));
             }
         }
+        if !self.ids.is_empty() {
+            filters.push(serde_json::json!({"ids":self.ids,"kinds":[1,42],"since":Timestamp::now().as_secs().saturating_sub(7*86400)}));
+        }
         filters
     }
 }
@@ -54,6 +63,7 @@ impl Engine {
         owner: String,
         authors: HashMap<String, u8>,
         starts: HashMap<String, u64>,
+        matches: Vec<String>,
         urls: &[String],
     ) {
         let mut next = Watches::default();
@@ -66,7 +76,12 @@ impl Engine {
                     }
                 }
             }
-            if !next.authors.is_empty() {
+            next.ids = matches
+                .into_iter()
+                .take(100)
+                .filter(|i| EventId::from_hex(i).is_ok())
+                .collect();
+            if !next.authors.is_empty() || !next.ids.is_empty() {
                 next.owner = owner;
             }
         }
@@ -79,13 +94,18 @@ impl Engine {
             return;
         }
         self.watch_pool.unsubscribe("watched");
-        if next.authors.is_empty() {
+        if next.authors.is_empty() && next.ids.is_empty() {
             self.watch_pool.set_relays(&[]);
         } else {
             let mut filters = next.filters();
-            let mut deletions = filters[0].clone();
-            deletions["kinds"] = serde_json::json!([5]);
-            filters.push(deletions);
+            if !next.authors.is_empty() {
+                let mut deletions = filters[0].clone();
+                deletions["kinds"] = serde_json::json!([5]);
+                filters.push(deletions);
+            }
+            if !next.ids.is_empty() {
+                filters.push(serde_json::json!({"kinds":[5],"#e":next.ids,"since":Timestamp::now().as_secs().saturating_sub(7*86400)}));
+            }
             let requests: Vec<_> = filters
                 .into_iter()
                 .map(|mut f| {
@@ -136,7 +156,9 @@ impl Engine {
         } else {
             self.store.feed(base, limit, before).unwrap_or_default()
         };
-        if watches.authors.is_empty() || base["#p"][0].as_str() != Some(&watches.owner) {
+        if (watches.authors.is_empty() && watches.ids.is_empty())
+            || base["#p"][0].as_str() != Some(&watches.owner)
+        {
             return direct;
         }
         let mut seen: HashSet<_> = direct.iter().map(|n| n.id.clone()).collect();
@@ -198,6 +220,7 @@ mod tests {
                 me.clone(),
                 HashMap::from([(pk.clone(), flags)]),
                 HashMap::from([(pk.clone(), start)]),
+                vec![],
                 &[],
             )
         };
@@ -213,7 +236,7 @@ mod tests {
         store(1, "before", vec![], start - 1);
         let id = store(1, "post", vec![], start);
         let root = Tag::parse(["e", &id, "", "root"]).unwrap();
-        store(1, "reply", vec![root.clone()], start + 1);
+        let reply = store(1, "reply", vec![root.clone()], start + 1);
         store(42, "chat", vec![root], start + 2);
         store(1, "both", vec![Tag::parse(["p", &me]).unwrap()], start + 3);
         let check = |expected: Vec<&str>| {
@@ -231,6 +254,22 @@ mod tests {
                 rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
             );
         };
+        e.replace_watches(
+            me.clone(),
+            HashMap::new(),
+            HashMap::new(),
+            vec![reply.clone()],
+            &[],
+        );
+        check(vec!["reply", "both"]);
+        e.replace_watches(
+            me.clone(),
+            HashMap::from([(pk.clone(), 1)]),
+            HashMap::from([(pk.clone(), start)]),
+            vec![reply],
+            &[],
+        );
+        check(vec!["post", "reply", "both"]);
         watch(0);
         check(vec!["post", "both"]);
         watch(1);
@@ -306,6 +345,7 @@ mod tests {
             owner,
             HashMap::from([(pk.clone(), 0)]),
             HashMap::from([(pk, ev.created_at.as_secs())]),
+            vec![],
             std::slice::from_ref(&url),
         );
         std::thread::sleep(Duration::from_millis(600));

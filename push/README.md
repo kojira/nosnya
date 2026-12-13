@@ -52,3 +52,9 @@ scripts/verify-push.sh "$d/Payload/Nosnya.app" production "$pubkey"
 ```
 
 The signed check requires a local export with an embedded profile. Use `unsigned` instead of the environment only for `CODE_SIGNING_ALLOWED=NO` smoke tests of Info.plist; pass `disabled` instead of the expected public key to require the empty default. An unsigned check cannot confirm APNs capability.
+
+### Keyword alerts
+
+Encrypted settings may include `keywords`, a map of up to three distinct terms per account across installations to `true` (following only) or `false` (everyone). Filters never contain search terms. With active rules the service subscribes to public 1/42 events on the same three relays. The subscriber's latest observed signed public kind 3 controls restricted rules (no fallback when absent); changes may take time to arrive. Matching uses ASCII case-insensitive substrings. Account settings are per installation; the fourth distinct term is rejected.
+
+The service stores no post bodies. `inbox` retains only the most recent 100 matching event IDs and creation times per installation up to seven days, cleared on keyword edits, account change and removal. Installation-signed encrypted inbox requests include owner, session and current registration revision. The client requests the matching IDs and deletions in batches on the three relays. Missing or deleted events may not be shown; relays see IDs but not keywords.

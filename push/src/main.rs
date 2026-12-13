@@ -1,5 +1,6 @@
 //! Outbound relay subscriptions and APNs only. No inbound server.
 mod delivery;
+mod keywords;
 #[path = "../../core/src/push_wire.rs"]
 mod push_wire;
 mod relay;
@@ -53,6 +54,7 @@ struct App {
     db: Arc<Mutex<Connection>>,
     keys: Keys,
     names: Names,
+    follows: keywords::Contacts,
     changed: watch::Sender<u64>,
     queue: mpsc::Sender<delivery::Job>,
 }
@@ -71,10 +73,13 @@ impl App {
  CREATE TABLE IF NOT EXISTS seen(id TEXT PRIMARY KEY,expires INTEGER);
  CREATE TABLE IF NOT EXISTS badge(key TEXT PRIMARY KEY REFERENCES device ON DELETE CASCADE,session TEXT NOT NULL,through_ms INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS unread(key TEXT REFERENCES badge ON DELETE CASCADE,at_ms INTEGER,n INTEGER NOT NULL,PRIMARY KEY(key,at_ms));
+ CREATE TABLE IF NOT EXISTS keyword(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,limited INTEGER,started INTEGER,PRIMARY KEY(key,word));
+ CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             keys,
+            follows: Default::default(),
             names: Default::default(),
             changed: watch::channel(0).0,
             queue,
@@ -93,11 +98,36 @@ impl App {
         }
         let key = hash(event.pubkey.to_hex());
         let revision = digest(self.keys.public_key(), event.pubkey, &r.body);
+        if let Some(inbox) = change.inbox {
+            if change.settings.is_some() || change.read.is_some() {
+                return None;
+            }
+            let ids = self.inbox(&key, inbox).ok()??;
+            return seal(
+                &self.keys,
+                event.pubkey,
+                RESPONSE,
+                &Ack {
+                    event: event.id.to_hex(),
+                    revision,
+                    status: "ok".into(),
+                    ids: Some(ids),
+                },
+            );
+        }
         let owner = if let Some(ref settings) = change.settings {
             if settings.session.as_ref().is_some_and(|s| !id(s))
                 || !(32..=512).contains(&settings.token.len())
                 || !settings.token.len().is_multiple_of(2)
                 || hex::decode(&settings.token).is_err()
+                || settings.keywords.len() > 3
+                || (!settings.keywords.is_empty() && settings.session.is_none())
+                || settings.keywords.keys().any(|s| {
+                    s.is_empty()
+                        || s.len() > 192
+                        || s.trim() != s
+                        || s.chars().any(char::is_control)
+                })
                 || settings.authors.len() > 128
                 || (!settings.authors.is_empty() && settings.session.is_none())
                 || settings
@@ -129,6 +159,7 @@ impl App {
                 event: event.id.to_hex(),
                 revision,
                 status: status.to_owned(),
+                ids: None,
             },
         )
     }
@@ -258,6 +289,9 @@ impl App {
                     params![key, session],
                 )?;
             }
+            if !keywords::replace(&tx, key, &owner, settings.keywords, t)? {
+                return Ok(None);
+            }
             for (author, flags) in settings.authors {
                 for (prefix, required) in [("a", 0), ("r", 1), ("c", 2)] {
                     if required == 0 || flags & required != 0 {
@@ -309,5 +343,16 @@ async fn main() {
     for relay in relays {
         tokio::spawn(relay::run(app.clone(), relay.to_owned()));
     }
+    let cleanup = app.clone();
+    tokio::spawn(async move {
+        loop {
+            let _ = cleanup
+                .db
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM inbox WHERE created<=?", [keywords::cutoff()]);
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
     delivery::dispatch(app, rx, delivery).await;
 }

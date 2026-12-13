@@ -28,6 +28,9 @@ final class PushNotifications: ObservableObject {
     @Published private(set) var badgeDisabled = false
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
+    @Published private(set) var keywords = UserDefaults.standard.dictionary(forKey: "pushKeywords") as? [String: Bool] ?? [:]
+    private var matchedIDs: [String] = []
+    private var inboxAttempt = 0
     @Published private(set) var authors = UserDefaults.standard.dictionary(forKey: "pushAuthors") as? [String: Int] ?? [:]
     @Published private(set) var failed = false
     @Published private(set) var busy = false
@@ -47,7 +50,7 @@ final class PushNotifications: ObservableObject {
 
     func notificationsVisible(_ visible: Bool) {
         viewingNotifications = visible
-        if visible { markRead() }
+        if visible { refreshInbox(); markRead() }
     }
 
     private func markRead() {
@@ -83,6 +86,7 @@ final class PushNotifications: ObservableObject {
 
     func foregroundPresentation(proof: String) -> UNNotificationPresentationOptions {
         guard enabled, account != nil, account == signedInOwner, proof == session else { return [] }
+        refreshInbox()
         if viewingNotifications { markRead(); return [] }
         // Apply the server's absolute aps.badge without presenting a banner or sound.
         return [.badge]
@@ -110,6 +114,7 @@ final class PushNotifications: ObservableObject {
     private func clearRegistration() {
         requestingToken = false
         authorized = false
+        matchedIDs = []
         updateNotificationFeed()
         badgeDisabled = false
         generation &+= 1
@@ -150,6 +155,39 @@ final class PushNotifications: ObservableObject {
         sync()
     }
 
+    func setKeywords(_ next: [String: Bool]) {
+        guard enabled, authorized, account == signedInOwner, account != nil, next.count <= 3 else { return }
+        keywords = next
+        prefs.set(next, forKey: "pushKeywords")
+        matchedIDs = []
+        updateNotificationFeed()
+        sync()
+    }
+
+    // Request only matching IDs over the encrypted installation channel. Never
+    // subscribe to the global firehose or disclose a search term to a relay.
+    private func refreshInbox() {
+        guard confirmed, !keywords.isEmpty, let revision, let session, let account,
+              account == signedInOwner, let service = Self.service, let engine = AppModel.shared?.engine,
+              let secret = Keychain.load(account: Self.key) else { return }
+        let request: [String: Any] = ["nonce": random(), "seq": 1,
+            "inbox": ["session": session, "owner": account, "revision": revision]]
+        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        let body = String(decoding: data, as: UTF8.self)
+        inboxAttempt &+= 1
+        let attempt = inboxAttempt
+        Task {
+            let response = await Task.detached {
+                try? engine.pushSync(service: service, secret: secret, body: body, challenge: nil, account: nil)
+            }.value
+            guard let parts = response?.split(separator: ":", omittingEmptySubsequences: false),
+                  parts.count == 3, parts[0] == "inbox", attempt == inboxAttempt, confirmed,
+                  self.session == session, self.revision == revision, account == signedInOwner else { return }
+            matchedIDs = parts[1].split(separator: ",").map(String.init)
+            updateNotificationFeed()
+        }
+    }
+
     private var authorStarts: [String: Int] {
         prefs.dictionary(forKey: "pushAuthorStarts") as? [String: Int] ?? [:]
     }
@@ -157,7 +195,7 @@ final class PushNotifications: ObservableObject {
     private func updateNotificationFeed() {
         guard let model = AppModel.shared else { return }
         guard enabled, authorized, let account, account == signedInOwner, let npub = model.npub else {
-            model.engine.setNotificationAuthors(owner: "", authors: [:], starts: [:])
+            model.engine.setNotificationAuthors(owner: "", authors: [:], starts: [:], matches: [])
             return
         }
         // Migrate existing watches once. Reading the tab must not discard history.
@@ -168,7 +206,7 @@ final class PushNotifications: ObservableObject {
         }
         prefs.set(starts, forKey: "pushAuthorStarts")
         model.engine.setNotificationAuthors(owner: account, authors: authors.mapValues { UInt8(clamping: $0) },
-                                            starts: starts.mapValues { UInt64(clamping: $0) })
+                                            starts: starts.mapValues { UInt64(clamping: $0) }, matches: matchedIDs)
     }
 
     private var signedInOwner: String? {
@@ -183,6 +221,9 @@ final class PushNotifications: ObservableObject {
         if changed {
             account = owner
             prefs.set(owner, forKey: "pushAccount")
+            keywords = [:]
+            matchedIDs = []
+            prefs.removeObject(forKey: "pushKeywords")
             authors = [:]
             prefs.removeObject(forKey: "pushAuthors")
             prefs.removeObject(forKey: "pushAuthorStarts")
@@ -290,12 +331,13 @@ final class PushNotifications: ObservableObject {
             guard let token, owner == engine.myPubkey() else { throw URLError(.userAuthenticationRequired) }
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
             let watches = authors.keys.sorted().map { "\($0):\(authors[$0] ?? 0)" }
-            let state = ([owner, token, language] + channels.sorted() + watches).joined(separator: "\n")
-            if lastRegistration == state { confirmed = true; flushRead(); return }
+            let rules = keywords.keys.sorted().map { "keyword:\($0):\(keywords[$0] == true)" }
+            let state = ([owner, token, language] + channels.sorted() + watches + rules).joined(separator: "\n")
+            if lastRegistration == state { confirmed = true; refreshInbox(); flushRead(); return }
             let handle = session ?? random()
             session = handle
             fingerprint = state
-            settings = ["authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
+            settings = ["keywords": keywords, "authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
         } else if !prefs.bool(forKey: "pushRegistered") { return }
         if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
             Keychain.save(random(), account: Self.key)
@@ -334,6 +376,7 @@ final class PushNotifications: ObservableObject {
                 lastRegistration = fingerprint
                 prefs.set(owner != nil, forKey: "pushRegistered")
                 confirmed = owner != nil
+                refreshInbox()
                 flushRead()
                 return
             }
@@ -447,6 +490,7 @@ struct PushSettings: View {
             }
             if push.enabled && push.account != nil && !push.denied {
                 AuthorPushList()
+                KeywordPushList()
             }
             if push.enabled && push.confirmed {
                 Section("新着を通知するチャンネル") {
@@ -543,5 +587,59 @@ private struct AuthorOptions: View {
             guard let old = push.authors[key] else { return }
             push.setAuthor(key, flags: on ? old | bit : old & ~bit)
         })
+    }
+}
+
+private struct KeywordPushList: View {
+    @ObservedObject private var push = PushNotifications.shared
+    @State private var selected: String?
+    @State private var draft = ""
+    @State private var limited = false
+    private var term: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool {
+        !term.isEmpty && term.utf8.count <= 192 && term.rangeOfCharacter(from: .controlCharacters) == nil &&
+        !push.keywords.keys.contains { $0 != selected && $0.caseInsensitiveCompare(term) == .orderedSame }
+    }
+    private func reset() { selected = nil; draft = ""; limited = false }
+    var body: some View {
+        Section {
+            ForEach(push.keywords.keys.sorted(), id: \.self) { word in
+                Button {
+                    selected = word; draft = word; limited = push.keywords[word] == true
+                } label: {
+                    HStack {
+                        Text(verbatim: word)
+                        Spacer()
+                        Text(push.keywords[word] == true ? "フォロー中の人のみ" : "全員" as LocalizedStringKey)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        push.setKeywords(push.keywords.filter { $0.key != word })
+                        reset()
+                    } label: { Label("削除", systemImage: "trash") }
+                }
+            }
+            if selected != nil || push.keywords.count < 3 {
+                TextField("通知キーワード", text: $draft).autocorrectionDisabled().textInputAutocapitalization(.never)
+                Picker("投稿者の範囲", selection: $limited) {
+                    Text("全員").tag(false)
+                    Text("フォロー中の人のみ").tag(true)
+                }
+                Button(selected == nil ? "追加" : "保存" as LocalizedStringKey) {
+                    var rules = push.keywords
+                    if let selected { rules[selected] = nil }
+                    rules[term] = limited
+                    push.setKeywords(rules)
+                    reset()
+                }.disabled(!valid)
+                if selected != nil { Button("キャンセル", action: reset) }
+            }
+        } header: {
+            Text("キーワード通知（アカウントごとに3つまで）")
+        } footer: {
+            Text("公開投稿とチャットの本文に部分一致（英字の大小区別なし）。タップで編集、左スワイプで削除。変更するとキーワード通知履歴がリセットされます。通知サービスは登録語を復号して照合し、該当する投稿のIDと時刻を端末ごとに直近100件・最長7日保持します。")
+        }.disabled(!push.confirmed || push.busy)
     }
 }
