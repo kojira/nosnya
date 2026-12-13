@@ -46,6 +46,9 @@ final class PaletteBook: ObservableObject {
     }
     init(owner: String) {
         self.owner = owner
+        refresh()
+    }
+    func refresh() {
         if let value = UserDefaults.standard.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode(Library.self, from: value) { data = decoded }
     }
@@ -90,12 +93,37 @@ private struct PaletteStrip: View {
     }
 }
 
+struct PublicPaletteGallery: View {
+    @StateObject private var book: PaletteBook
+    let startDrawing: () -> Void
+
+    init(owner: String, startDrawing: @escaping () -> Void) {
+        _book = StateObject(wrappedValue: PaletteBook(owner: owner))
+        self.startDrawing = startDrawing
+    }
+
+    var body: some View {
+        PaletteLibrary(book: book, startDrawing: startDrawing)
+            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80).allowsHitTesting(false) }
+            .onAppear { book.refresh() }
+    }
+}
+
 struct PaletteLibrary: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var book: PaletteBook
-    @ObservedObject var doc: DrawDocument
-    @State private var page = 0
+    let currentColor: String?
+    let startDrawing: (() -> Void)?
+    @State private var libraryPage = 0
+    private var page: Int { startDrawing == nil ? libraryPage : 1 }
+
+    init(book: PaletteBook, currentColor: String? = nil, startDrawing: (() -> Void)? = nil) {
+        self.book = book
+        self.currentColor = currentColor
+        self.startDrawing = startDrawing
+    }
+
     @State private var editing: SavedPalette?
     @State private var publicRows: [PublicPalette] = []
     @State private var message: String?
@@ -115,13 +143,15 @@ struct PaletteLibrary: View {
     }
     var body: some View {
         List {
-            Picker("パレット", selection: $page) {
-                Text("マイパレット").tag(0)
-                Text("みんなのパレット").tag(1)
-                Text("お気に入り").tag(2)
-            }.pickerStyle(.segmented).listRowInsets(EdgeInsets())
-            if page == 0 {
-                Button { editing = SavedPalette(colors: [doc.color]) } label: {
+            if startDrawing == nil {
+                Picker("パレット", selection: $libraryPage) {
+                    Text("マイパレット").tag(0)
+                    Text("みんなのパレット").tag(1)
+                    Text("お気に入り").tag(2)
+                }.pickerStyle(.segmented).listRowInsets(EdgeInsets())
+            }
+            if page == 0, let currentColor {
+                Button { editing = SavedPalette(colors: [currentColor]) } label: {
                     Label("今の色から新規作成", systemImage: "plus")
                 }
                 Text("保存先はこの端末です。公開するまで共有されません。").font(.footnote).foregroundStyle(.secondary)
@@ -131,8 +161,7 @@ struct PaletteLibrary: View {
             if rows.isEmpty { Text("パレットがありません").foregroundStyle(.secondary) }
             ForEach(rows, id: \.key) { row in paletteRow(row) }
         }
-        .navigationTitle("パレット").navigationBarTitleDisplayMode(.inline)
-        .onChange(of: model.npub) { _, _ in dismiss() }
+        .onChange(of: model.npub) { _, _ in if startDrawing == nil { dismiss() } }
         .onChange(of: page, initial: true) { _, _ in
             if page == 1 { model.engine.requestPalettes() }
             reload()
@@ -140,9 +169,9 @@ struct PaletteLibrary: View {
         .onChange(of: model.engine.paletteVersion()) { _, _ in reload() }
         .refreshable { model.engine.requestPalettes(); reload() }
         .sheet(item: $editing) { p in
-            PaletteEditor(value: p, current: doc.color) { value in
+            PaletteEditor(value: p, current: currentColor ?? p.colors.first ?? "#000000") { value in
                 book.save(value)
-                page = 0
+                libraryPage = 0
             }
         }
         .sheet(item: $sharing) { p in PaletteShare(palette: p, owner: book.owner) }
@@ -192,7 +221,10 @@ struct PaletteLibrary: View {
             }
             if let author = p.author { Text(author).font(.caption).foregroundStyle(.secondary) }
             PaletteStrip(colors: p.colors)
-            Button("このパレットを使う") { book.select(p); dismiss() }
+            Button("このパレットを使う") {
+                book.select(p)
+                if let startDrawing { startDrawing() } else { dismiss() }
+            }
         }.buttonStyle(.borderless)
     }
 

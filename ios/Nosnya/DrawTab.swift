@@ -1,70 +1,38 @@
 import SwiftUI
 
-/// 🖌 tab: the drawing gallery (新着 / コラボ募集 / 自分) and the ＋ button
-/// that starts a new drawing. The canvas comes in the next steps (spec:
-/// docs/spec/drawing.html).
+private enum DrawingSection: String {
+    case new, collab, palettes, mine
+}
+
 struct DrawTab: View {
     @EnvironmentObject var model: AppModel
     @State private var path = NavigationPath()
-    @State private var section = 0
+    @State private var section = DrawingSection.new
     @State private var starting = false
     @State private var drafts: [(id: String, date: Date)] = []
     @State private var rows: [DrawingRow] = []
     @State private var version = ""
 
-    private var sectionKey: String { ["new", "collab", "mine"][section] }
     private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 Picker("", selection: $section) {
-                    Text("新着").tag(0)
-                    Text("コラボ募集").tag(1)
-                    Text("自分").tag(2)
+                    Text("新着").tag(DrawingSection.new)
+                    Text("コラボ").tag(DrawingSection.collab)
+                    Text("パレット").tag(DrawingSection.palettes)
+                    Text("自分").tag(DrawingSection.mine)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if section == 2 && !drafts.isEmpty {
-                            Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary)
-                            LazyVGrid(columns: grid, spacing: 10) {
-                                ForEach(drafts, id: \.id) { d in
-                                    NavigationLink(value: DraftRoute(id: d.id)) {
-                                        DraftThumb(id: d.id)
-                                            .overlay(alignment: .topTrailing) {
-                                                if DrawPosted.contains(d.id) {
-                                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Theme.accent).padding(6)
-                                                }
-                                            }
-                                    }
-                                    .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
-                                }
-                            }
-                        }
-                        if !rows.isEmpty {
-                            if section == 2 { Text("投稿した絵").font(.caption.bold()).foregroundStyle(.secondary) }
-                            LazyVGrid(columns: grid, spacing: 14) {
-                                ForEach(rows, id: \.id) { r in
-                                    NavigationLink(value: DrawingRoute(pubkey: r.pubkey, identifier: r.identifier)) { DrawingCell(row: r) }
-                                        .buttonStyle(.plain)
-                                }
-                            }
-                        } else if !(section == 2 && !drafts.isEmpty) {
-                            VStack(spacing: 12) {
-                                Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
-                                Text(emptyTitle).font(.headline).multilineTextAlignment(.center)
-                                Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
-                                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 80).padding(.horizontal, 16)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.bottom, 90)
+                if section == .palettes {
+                    let owner = model.engine.myPubkey() ?? ""
+                    PublicPaletteGallery(owner: owner) { starting = true }
+                        .id(owner)
+                } else {
+                    drawingGallery
                 }
-                .refreshable { model.engine.openDrawings(); reload() }
             }
             .overlay(alignment: .bottomTrailing) {
                 Button { starting = true } label: {
@@ -93,15 +61,59 @@ struct DrawTab: View {
         }
     }
 
+    private var drawingGallery: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if section == .mine && !drafts.isEmpty {
+                    Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary)
+                    LazyVGrid(columns: grid, spacing: 10) {
+                        ForEach(drafts, id: \.id) { d in
+                            NavigationLink(value: DraftRoute(id: d.id)) {
+                                DraftThumb(id: d.id)
+                                    .overlay(alignment: .topTrailing) {
+                                        if DrawPosted.contains(d.id) {
+                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Theme.accent).padding(6)
+                                        }
+                                    }
+                            }
+                            .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
+                        }
+                    }
+                }
+                if !rows.isEmpty {
+                    if section == .mine { Text("投稿した絵").font(.caption.bold()).foregroundStyle(.secondary) }
+                    LazyVGrid(columns: grid, spacing: 14) {
+                        ForEach(rows, id: \.id) { r in
+                            NavigationLink(value: DrawingRoute(pubkey: r.pubkey, identifier: r.identifier)) { DrawingCell(row: r) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                } else if !(section == .mine && !drafts.isEmpty) {
+                    VStack(spacing: 12) {
+                        Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
+                        Text(emptyTitle).font(.headline).multilineTextAlignment(.center)
+                        Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80).padding(.horizontal, 16)
+                }
+            }
+            .padding(.horizontal, 14).padding(.bottom, 90)
+        }
+        .refreshable { model.engine.openDrawings(); reload() }
+    }
+
     private var emptyTitle: String {
         switch section {
-        case 1: return L("描き足しを募集している絵は、まだありません")
-        case 2: return L("まだ絵がありません")
+        case .collab: return L("描き足しを募集している絵は、まだありません")
         default: return L("まだ絵がありません")
         }
     }
 
     private func reload() {
+        guard section != .palettes else { return }
+        let sectionKey = section.rawValue
         let v = model.engine.drawingsVersion() + sectionKey
         guard v != version else { return }
         version = v

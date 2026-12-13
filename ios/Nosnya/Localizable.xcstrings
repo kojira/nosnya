@@ -4166,6 +4166,23 @@
         }
       }
     },
+    "コラボ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コラボ"
+          }
+        }
+      }
+    },
     "コラボ募集": {
       "extractionState": "manual",
       "localizations": {

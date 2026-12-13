@@ -828,7 +828,8 @@ struct ColorSheet: View {
                     Text("最近使った色").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(doc.recentColors)
                     NavigationLink {
-                        PaletteLibrary(book: book, doc: doc)
+                        PaletteLibrary(book: book, currentColor: doc.color)
+                            .navigationTitle("パレット").navigationBarTitleDisplayMode(.inline)
                     } label: {
                         HStack {
                             Label("パレット", systemImage: "paintpalette").font(.headline)
