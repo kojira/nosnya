@@ -11017,6 +11017,40 @@
         }
       }
     },
+    "iOSの通知設定で「バッジ」がオフです。": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOSの通知設定で「バッジ」がオフです。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Badges are off in iOS notification settings."
+          }
+        }
+      }
+    },
+    "iOSの通知設定を開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOSの通知設定を開く"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open iOS notification settings"
+          }
+        }
+      }
+    },
     "iOSの設定で通知を許可してください。": {
       "extractionState": "manual",
       "localizations": {
