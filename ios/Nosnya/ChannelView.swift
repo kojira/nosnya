@@ -550,6 +550,12 @@ struct MessageList: UIViewRepresentable {
             }
         }
 
+        func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
+            cv.deselectItem(at: ip, animated: true)
+            guard let id = dataSource?.itemIdentifier(for: ip), rows[id] != nil else { return }
+            openNote(id)
+        }
+
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
             guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
             let quote = QuoteTarget(destination: .channel(channelId), noteId: row.message.id, author: row.message.author, preview: row.message.content)

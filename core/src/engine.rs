@@ -1569,12 +1569,15 @@ impl Engine {
         Some(out)
     }
 
-    /// Notes that reply to `id` (kind 1 with an `e` tag to it), oldest first.
+    /// Direct replies only. A NIP-28 channel root is never a message parent.
     pub fn replies(&self, id: String, limit: u32) -> Vec<FeedRow> {
-        let rows = self.store.feed(&serde_json::json!({"kinds": [1], "#e": [id]}), limit, None).unwrap_or_default();
-        // direct replies only: the reply marker (or, for root-only tags, the root) is `id`
-        let rows: Vec<_> = rows.into_iter().filter(|n| parent_of(&n.tags).as_deref() == Some(id.as_str())).collect();
-        let mut out = self.feed_rows(rows);
+        let channel = self.channel_of(id.clone());
+        let kind = if channel.is_some() { 42 } else { 1 };
+        let rows = self.store.feed(&serde_json::json!({"kinds": [kind], "#e": [id]}), limit, None).unwrap_or_default();
+        let rows: Vec<_> = rows.into_iter().filter(|n| {
+            post_parent(n).as_deref() == Some(id.as_str()) && (n.kind != 42 || thread_root(&n.tags) == channel)
+        }).collect();
+        let mut out = self.feed_rows_any(rows);
         // the post screen always shows reactions on replies (whatever the timeline setting)
         let mut by = self.reaction_counts(&out.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         for r in &mut out {
@@ -1779,7 +1782,7 @@ impl Engine {
     /// The note this one replies to, if any.
     pub fn parent_id(&self, id: String) -> Option<String> {
         let n = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok()?.into_iter().next()?;
-        parent_of(&n.tags)
+        post_parent(&n)
     }
 
     /// Subscribe to replies and reactions of a note (and fetch it / its parent).
@@ -1787,7 +1790,7 @@ impl Engine {
         let key = format!("th-{}", &id[..12.min(id.len())]);
         let mut fs = vec![
             serde_json::json!({"ids": [id]}).to_string(),
-            serde_json::json!({"kinds": [1, 7], "#e": [id], "limit": 300}).to_string(),
+            serde_json::json!({"kinds": [1, 7, 42], "#e": [id], "limit": 300}).to_string(),
         ];
         if let Some(p) = self.parent_id(id.clone()) {
             fs.push(serde_json::json!({"ids": [p]}).to_string());
@@ -2763,6 +2766,14 @@ fn local_month_day() -> (u32, u32) {
 fn thread_root(tags: &[Vec<String>]) -> Option<String> {
     let es: Vec<&Vec<String>> = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e") && t.get(1).is_some_and(|x| x.len() == 64)).collect();
     es.iter().find(|t| t.get(3).map(String::as_str) == Some("root")).or(es.first()).and_then(|t| t.get(1).cloned())
+}
+
+fn post_parent(n: &crate::store::FeedNote) -> Option<String> {
+    if n.kind != 42 {
+        return parent_of(&n.tags);
+    }
+    let channel = thread_root(&n.tags)?;
+    parent_of(&n.tags).filter(|id| id != &channel && id != &n.id)
 }
 
 /// NIP-10: the note this one directly replies to (reply marker, else root marker
