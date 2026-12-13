@@ -191,6 +191,7 @@ final class Settings: ObservableObject {
     /// quote: tag the original author (p) so it reaches them; remembered
     @AppStorage("quoteNotify") var quoteNotify = true
     /// timelines (FeedList): newest posts at the top instead of the bottom
+    @AppStorage("timelineBubbles") var timelineBubbles = false
     @AppStorage("feedNewestFirst") var feedNewestFirst = false
     /// chat: speech bubbles (LINE-like) instead of the timeline look
     @AppStorage("chatBubbles") var chatBubbles = false

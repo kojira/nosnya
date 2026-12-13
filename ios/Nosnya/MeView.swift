@@ -148,15 +148,21 @@ struct DisplaySettingsView: View {
             } footer: {
                 Text("タイムラインと通知の並び順です。プロフィールの投稿は、いつも上が新しい順です。")
             }
+            Section("タイムラインの表示") {
+                Picker("", selection: $settings.timelineBubbles) {
+                    Text("投稿型").tag(false)
+                    Text("吹き出し").tag(true)
+                }.pickerStyle(.inline).labelsHidden()
+            }
             Section {
                 Picker("", selection: $settings.chatBubbles) {
-                    Text("タイムラインと同じ").tag(false)
+                    Text("投稿型").tag(false)
                     Text("吹き出し").tag(true)
                 }.pickerStyle(.inline).labelsHidden()
             } header: {
                 Text("チャンネルの表示")
             } footer: {
-                Text("「タイムラインと同じ」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しかスワイプで操作します。")
+                Text("「投稿型」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しで操作します。")
             }
             Section {
                 Picker("", selection: $settings.tabReselect) {
