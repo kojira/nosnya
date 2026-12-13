@@ -266,6 +266,7 @@ impl App {
                     revision: revision.into(),
                     event: change.nonce,
                     channel: None,
+                    reactor: None,
                     media: None,
                     preview: delivery::Preview::Generic,
                     received: 0,
@@ -353,6 +354,7 @@ async fn main() {
     let cleanup = app.clone();
     tokio::spawn(async move {
         loop {
+            cleanup.profiles.lock().unwrap().expire(now());
             let _ = cleanup
                 .db
                 .lock()

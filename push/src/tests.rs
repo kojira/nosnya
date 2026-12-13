@@ -411,7 +411,14 @@ async fn local_three_relays_ephemeral_and_apns() {
                 original.clone()
             }
         );
-        assert_eq!(payload["aps"]["alert"], alert);
+        if kind == 7 {
+            use nostr::prelude::ToBech32;
+            let short = sender.public_key().to_bech32().unwrap();
+            assert_eq!(payload["aps"]["alert"]["title"], &short[..16]);
+            assert_eq!(payload["aps"]["alert"]["body"], alert);
+        } else {
+            assert_eq!(payload["aps"]["alert"], alert);
+        }
         assert_eq!(payload["aps"]["badge"], i + 1);
         assert_eq!(payload["revision"], session);
         assert_eq!(exchange(1, seen.clone(), receipt.clone()).await, "ok");
@@ -594,12 +601,46 @@ async fn local_three_relays_ephemeral_and_apns() {
                 .unwrap();
             let alert = &p["aps"]["alert"];
             assert_eq!(alert.get("body").unwrap_or(alert), expected);
+            if kind == 7 {
+                assert_eq!(alert["title"], "Friend");
+                if images {
+                    assert_eq!(p["media"]["name"], alert["title"]);
+                }
+            }
             if !images {
                 assert!(p.get("media").is_none());
             }
         }
     }
-    let revoke = json!({"nonce":hash("9"),"seq":9}).to_string();
+    // Image opt-out must not disable on-demand metadata for a new reactor.
+    let plain=json!({"nonce":hash("9"),"seq":9,"settings":{"token":hash("token"),"channels":[],"language":"ja","session":session,"images":false}}).to_string();
+    assert_eq!(
+        exchange(0, request(&app, &dev, &k, &plain, None), plain).await,
+        "ok"
+    );
+    sleep(Duration::from_millis(650)).await;
+    let new_actor = Keys::generate();
+    let metadata = EventBuilder::new(
+        Kind::Metadata,
+        r#"{"display_name":"新しい人","name":"alias"}"#,
+    )
+    .finalize(&new_actor)
+    .unwrap();
+    publish(&relays[0].1, &metadata).await;
+    let reaction = EventBuilder::new(Kind::Reaction, "+")
+        .tag(Tag::public_key(k.public_key()))
+        .tag(Tag::parse(["e", &original]).unwrap())
+        .finalize(&new_actor)
+        .unwrap();
+    publish(&relays[1].1, &reaction).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p["aps"]["alert"], json!({"title":"新しい人","body":"👍"}));
+    assert!(p.get("media").is_none());
+    assert_eq!(p["event"], original);
+    let revoke = json!({"nonce":hash("10"),"seq":10}).to_string();
     let cancel = seal(
         &dev,
         app.keys.public_key(),

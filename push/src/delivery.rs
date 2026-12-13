@@ -75,6 +75,7 @@ impl Preview {
     }
 }
 pub struct Job {
+    pub reactor: Option<nostr::prelude::PublicKey>,
     pub media: Option<media::Media>,
     pub preview: Preview,
     pub received: u64,
@@ -171,8 +172,12 @@ impl Destination {
         }
     }
     async fn send(&self, app: App, job: Job) {
-        if let Some(media) = &job.media {
-            if !app.profiles.lock().unwrap().cached(&media.author) {
+        let reactor = job.reactor.map(|pk| pk.to_hex());
+        if let Some(pk) = reactor
+            .as_ref()
+            .or_else(|| job.media.as_ref().map(|m| &m.author))
+        {
+            if !app.profiles.lock().unwrap().cached(pk) {
                 tokio::time::sleep(Duration::from_millis(450)).await;
             }
         }
@@ -216,8 +221,16 @@ impl Destination {
             if let Some(count) = badge {
                 payload["aps"]["badge"] = json!(count);
             }
+            let profiles = app.profiles.lock().unwrap();
+            if let (Some(pk), Some(hex), Some(_)) = (job.reactor, reactor, session) {
+                use nostr::prelude::ToBech32;
+                let title = profiles
+                    .name(&hex)
+                    .unwrap_or_else(|| pk.to_bech32().unwrap_or(hex).chars().take(16).collect());
+                payload["aps"]["alert"] = json!({"title":title,"body":payload["aps"]["alert"]});
+            }
             if let Some(media) = job.media {
-                media.attach(&app.profiles.lock().unwrap(), &mut payload);
+                media.attach(&profiles, &mut payload);
             }
             (token, payload)
         };

@@ -124,6 +124,7 @@ impl App {
         let destination = original.unwrap_or(event_id);
         let media = media::Media::new(&event);
         let preview = delivery::Preview::new(&event, media.is_none());
+        let reactor = (kind == 7 && media.is_some()).then_some(event.pubkey);
         let received = millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
@@ -169,10 +170,13 @@ impl App {
                 } else {
                     None
                 };
-                if media.is_some() && self.profiles.lock().unwrap().request(&author) {
+                if (reactor.is_some() || media.is_some())
+                    && self.profiles.lock().unwrap().request(&author)
+                {
                     let _ = self.lookups.send(author.clone());
                 }
                 let job = delivery::Job {
+                    reactor,
                     media,
                     key: key.clone(),
                     revision: row.get(1)?,
