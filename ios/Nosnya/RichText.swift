@@ -56,6 +56,8 @@ struct RichContent: View {
             ForEach(Array(addrs.prefix(2).enumerated()), id: \.offset) { _, a in
                 if a.0 == 30078 && a.2.hasPrefix("sfx-song/") {
                     SongCard(pubkey: a.1, identifier: a.2, relays: a.3).id(a.1 + ":" + a.2)
+                } else if a.0 == 31899 && a.2.hasPrefix("palette-") {
+                    PaletteCard(pubkey: a.1, identifier: a.2, relays: a.3).id(a.1 + ":" + a.2)
                 } else if a.0 == 31892 {
                     DrawingCard(pubkey: a.1, identifier: a.2)
                 } else {

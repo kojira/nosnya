@@ -683,7 +683,7 @@ struct DrawEditor: View {
                     .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.ownDrawing) == 0 || doc.budget > 1)
             }
         }
-        .sheet(isPresented: $showColors) { ColorSheet(doc: doc).presentationDetents([.medium]) }
+        .sheet(isPresented: $showColors) { ColorSheet(doc: doc, owner: model.engine.myPubkey() ?? "").presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showPlayer) { StrokePlayer(drawing: doc.drawing).presentationDetents([.large]) }
         .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
         .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh()
@@ -808,8 +808,16 @@ struct DrawEditor: View {
 }
 
 struct ColorSheet: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var doc: DrawDocument
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var book: PaletteBook
+
+    init(doc: DrawDocument, owner: String) {
+        self.doc = doc
+        _book = StateObject(wrappedValue: PaletteBook(owner: owner))
+    }
+
     static let palette = ["#000000", "#222222", "#666666", "#aaaaaa", "#ffffff", "#e94560", "#ff6b6b", "#ff9f43", "#ffb648", "#ffe066",
                           "#3dd6a3", "#2ecc71", "#4d96ff", "#0abde3", "#8b7cff", "#a55eea", "#f78fb3", "#c8a27c", "#8d5524", "#3c2a21"]
 
@@ -819,7 +827,20 @@ struct ColorSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("最近使った色").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(doc.recentColors)
-                    Text("パレット").font(.caption.bold()).foregroundStyle(.secondary)
+                    NavigationLink {
+                        PaletteLibrary(book: book, doc: doc)
+                    } label: {
+                        HStack {
+                            Label("パレット", systemImage: "paintpalette").font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                    }
+                    if let active = book.active, active.visible(to: model.engine) {
+                        Text(active.name).font(.caption.bold())
+                        swatches(active.colors)
+                    }
+                    Text("基本色").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(Self.palette)
                     ColorPicker(L("ほかの色"), selection: Binding(
                         get: { Color(DrawRender.color(doc.color)) },
@@ -834,7 +855,7 @@ struct ColorSheet: View {
 
     private func swatches(_ cs: [String]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 8)], spacing: 8) {
-            ForEach(cs, id: \.self) { c in
+            ForEach(Array(cs.enumerated()), id: \.offset) { _, c in
                 Button { doc.color = c; dismiss() } label: {
                     Circle().fill(Color(DrawRender.color(c))).frame(width: 34, height: 34)
                         .overlay(Circle().stroke(c == doc.color ? Theme.accent : Color(.separator), lineWidth: c == doc.color ? 3 : 1))

@@ -4,6 +4,7 @@
 mod private_mutes;
 mod push;
 mod watched;
+pub mod palettes;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -422,6 +423,7 @@ pub struct Engine {
     /// channel id -> metadata (cleared when kind 40/41 arrive)
     chan_meta: Mutex<HashMap<String, Option<crate::store::ChannelInfo>>>,
     /// bumped whenever profiles / channel metadata arrive
+    palette_gen: std::sync::atomic::AtomicU64,
     meta_gen: std::sync::atomic::AtomicU64,
     index: Mutex<crate::chanindex::ChannelIndex>,
     /// bumped whenever the channel index changes
@@ -586,6 +588,7 @@ impl Engine {
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
             chan_meta: Mutex::new(HashMap::new()),
+            palette_gen: std::sync::atomic::AtomicU64::new(0),
             meta_gen: std::sync::atomic::AtomicU64::new(0),
             index: Mutex::new(Default::default()),
             index_gen: std::sync::atomic::AtomicU64::new(0),
@@ -642,6 +645,7 @@ impl Engine {
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let weak = Arc::downgrade(&engine);
@@ -694,6 +698,11 @@ impl Engine {
                     }
                     if e.store.poll_new(cat_sub, 1024) > 0 {
                         e.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    if e.store.poll_new(palette_sub, 256) > 0 {
+                        e.palette_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        e.card_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                     let notes_n = e.store.poll_new(note_sub, 1024);
