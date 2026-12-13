@@ -421,7 +421,7 @@ async fn local_three_relays_ephemeral_and_apns() {
     let watched = Keys::generate();
     let author = watched.public_key().to_hex();
     let watch = |seq, flags| {
-        json!({"seq":seq,"nonce":hash("watch"),"settings":{"token":hash("token"),"channels":[ch],"language":"ja","session":session,"authors":{(author.clone()):flags}}}).to_string()
+        json!({"seq":seq,"nonce":hash("watch"),"settings":{"token":hash("token"),"channels":[ch],"language":"ja","session":session,"keywords":{"HELLO":false},"authors":{(author.clone()):flags}}}).to_string()
     };
     let edit = watch(3, 0);
     let encrypted = request(&app, &dev, &k, &edit, None);
@@ -463,6 +463,11 @@ async fn local_three_relays_ephemeral_and_apns() {
         assert_eq!(p["aps"]["badge"], n);
         assert_eq!(p["event"], e.id.to_hex());
     }
+    let query=json!({"nonce":hash("fetch"),"seq":1,"inbox":{"session":session,"owner":k.public_key().to_hex(),"revision":digest(app.keys.public_key(),dev.public_key(),&watch(3,0))}}).to_string();
+    assert_eq!(
+        exchange(0, request(&app, &dev, &k, &query, None), query).await,
+        format!("inbox:{}", post.id.to_hex())
+    );
     for (seq, flags, event, skip) in [
         (
             4,
@@ -575,6 +580,7 @@ async fn client_does_not_trust_relay_ok_or_unmatched_ack() {
         .unwrap();
         let other = Keys::generate();
         let mut ack = Ack {
+            ids: None,
             event,
             revision,
             status: "ok".into(),
@@ -687,4 +693,67 @@ fn private_groups_legacy_and_badge_lifetime() {
             .unwrap(),
         0
     );
+}
+#[test]
+fn encrypted_keywords_contacts_and_inbox() {
+    let (app, mut rx) = app(32);
+    let user = Keys::generate();
+    let dev = Keys::generate();
+    let author = Keys::generate();
+    let stranger = Keys::generate();
+    let s = hash("session");
+    let register = |seq: u64, words: Value| {
+        json!({"seq":seq,"nonce":hash(seq.to_string()),"settings":{"token":hash("tok"),"session":s,"language":"ja","channels":[],"keywords":words}}).to_string()
+    };
+    let body = register(1, json!({"privateword":true,"openword":false}));
+    let req = request(&app, &dev, &user, &body, None);
+    assert!(!req.as_json().contains("privateword"));
+    assert_eq!(check(&app, &dev, &req).unwrap(), "pending");
+    let code = rx.try_recv().unwrap().verification.unwrap().1;
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &body, Some(code))).unwrap(),
+        "ok"
+    );
+    assert!(!app.subscriptions().unwrap().join("").contains("openword"));
+    let post = |k: &Keys, t: &str| EventBuilder::new(Kind::TextNote, t).finalize(k).unwrap();
+    assert_eq!(
+        app.receive(post(&author, "privateword unknown")).unwrap(),
+        0
+    );
+    let list = EventBuilder::new(Kind::ContactList, "")
+        .tag(Tag::public_key(author.public_key()))
+        .finalize(&user)
+        .unwrap();
+    app.receive(list).unwrap();
+    assert_eq!(app.receive(post(&author, "privateWORD")).unwrap(), 1);
+    assert_eq!(app.receive(post(&stranger, "privateword")).unwrap(), 0);
+    assert_eq!(app.receive(post(&stranger, "openWORD")).unwrap(), 1);
+    let both = EventBuilder::new(Kind::TextNote, "privateword openword")
+        .tag(Tag::public_key(user.public_key()))
+        .finalize(&author)
+        .unwrap();
+    assert_eq!(app.receive(both.clone()).unwrap(), 1);
+    assert_eq!(app.receive(both).unwrap(), 0);
+    let inbox = |data: &str| {
+        let query=json!({"nonce":hash("inbox"),"seq":1,"inbox":{"owner":user.public_key().to_hex(),"session":s,"revision":digest(app.keys.public_key(),dev.public_key(),data)}}).to_string();
+        let reply = app.control(&request(&app, &dev, &user, &query, None))?;
+        open::<Ack>(&dev, &reply, RESPONSE)?.ids
+    };
+    assert_eq!(inbox(&body).unwrap().len(), 3);
+    assert!(app
+        .control(&request(
+            &app,
+            &dev,
+            &user,
+            &register(2, json!({"a":false,"b":false,"c":false,"d":false})),
+            None
+        ))
+        .is_none());
+    let edit = register(3, json!({}));
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &edit, None)).unwrap(),
+        "ok"
+    );
+    assert!(inbox(&body).is_none());
+    assert!(inbox(&edit).unwrap().is_empty());
 }

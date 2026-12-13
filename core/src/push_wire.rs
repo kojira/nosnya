@@ -14,6 +14,8 @@ pub const RELAYS: [&str; 3] = [
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default)]
+    pub keywords: std::collections::BTreeMap<String, bool>,
     pub token: String,
     pub channels: Vec<String>,
     pub language: String,
@@ -26,10 +28,18 @@ pub struct Settings {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
+    pub inbox: Option<Inbox>,
     pub nonce: String,
     pub read: Option<Read>,
     pub seq: u64,
     pub settings: Option<Settings>, // None = revoke, authenticated by installation key even after logout
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Inbox {
+    pub session: String,
+    pub owner: String,
+    pub revision: String,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,6 +59,8 @@ pub struct Ack {
     pub event: String,
     pub revision: String,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
 }
 pub fn digest(service: PublicKey, device: PublicKey, body: &str) -> String {
     hex::encode(Sha256::digest(format!(

@@ -30,6 +30,7 @@ impl App {
                 .to_string(),
         ];
         let since = now().saturating_sub(120);
+        self.keyword_filters(&db, &mut requests, since)?;
         self.names
             .lock()
             .unwrap()
@@ -49,6 +50,10 @@ impl App {
     pub(super) fn receive(&self, event: Event) -> rusqlite::Result<usize> {
         let t = now();
         let created = event.created_at.as_secs();
+        if event.kind.as_u16() == 3 {
+            self.contacts(&event)?;
+            return Ok(0);
+        }
         // Only the public display label is cached in memory, never the metadata body.
         if event.kind.as_u16() == 0 {
             let author = event.pubkey.to_hex();
@@ -138,6 +143,9 @@ impl App {
         {
             return Ok(0);
         }
+        if !linked {
+            self.keyword_hits(&tx, &event, &mut targets)?;
+        }
         let destination = original.unwrap_or(event_id);
         let preview = delivery::Preview::new(kind, &event.content);
         let received = millis();
@@ -161,7 +169,7 @@ impl App {
         });
         // Prefer the author preview when several conditions match one installation.
         'targets: for target in watch.into_iter().chain(targets) {
-            let watched = matches!(target.as_bytes()[0], b'a' | b'c' | b'r');
+            let watched = matches!(target.as_bytes()[0], b'a' | b'c' | b'r' | b'k');
             let mut rows = query.query(params![target, author, created])?;
             while let Some(row) = rows.next()? {
                 let key: String = row.get(0)?;

@@ -1297,8 +1297,8 @@ impl Engine {
     }
 
     /// The client cannot specify relay URLs for notification watches.
-    pub fn set_notification_authors(&self, owner: String, authors: HashMap<String, u8>, starts: HashMap<String, u64>) {
-        self.replace_watches(owner, authors, starts, &crate::push_wire::RELAYS.map(str::to_owned));
+    pub fn set_notification_authors(&self, owner: String, authors: HashMap<String, u8>, starts: HashMap<String, u64>, matches: Vec<String>) {
+        self.replace_watches(owner, authors, starts, matches, &crate::push_wire::RELAYS.map(str::to_owned));
     }
 
     // ---- feeds: "home" (follows), "global", "notifications" ----

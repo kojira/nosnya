@@ -37,7 +37,7 @@ pub async fn exchange(
             .ok()?;
             sent = true;
         } else if sent && v[0] == "EVENT" {
-            if s.len() > 8192 {
+            if s.len() > 16384 {
                 continue;
             }
             let Ok(e) = Event::from_json(v[2].to_string()) else {
@@ -53,6 +53,16 @@ pub async fn exchange(
                 && ack.revision == revision
                 && matches!(ack.status.as_str(), "ok" | "pending")
             {
+                if let Some(ids) = ack.ids {
+                    if ids.len() > 100
+                        || ids
+                            .iter()
+                            .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        continue;
+                    }
+                    return Some(format!("inbox:{}", ids.join(",")));
+                }
                 return Some(ack.status);
             }
         }
