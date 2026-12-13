@@ -11391,19 +11391,70 @@
         }
       }
     },
-    "この人の投稿を通知": {
+    "アカウント通知": {
       "extractionState": "manual",
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この人の投稿を通知"
+            "value": "アカウント通知"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notify me about this person’s posts"
+            "value": "Account notifications"
+          }
+        }
+      }
+    },
+    "すべてのポスト": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのポスト"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All posts"
+          }
+        }
+      }
+    },
+    "すべてのポストと返信": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのポストと返信"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All posts and replies"
+          }
+        }
+      }
+    },
+    "公開チャットも含める": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開チャットも含める"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include public chat"
           }
         }
       }
