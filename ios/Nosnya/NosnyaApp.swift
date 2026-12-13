@@ -34,6 +34,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("termsAccepted") private var termsAccepted = 0
     @State private var holdingTimeline = false
+    @State private var notificationPath = NavigationPath()
+
+    private var notificationListVisible: Bool {
+        phase == .active && tab == 2 && notificationPath.isEmpty && push.pending == nil && termsAccepted >= Terms.version
+    }
     private var traveling: Bool { settings.tabReselect == 1 }
     private var timelineLabel: String { traveling ? L("タイムライン（過去に遡る）") : L("タイムライン") }
 
@@ -74,8 +79,13 @@ struct RootView: View {
         .onChange(of: settings.language) { _, _ in refreshPush() }
         .onChange(of: phase) { _, _ in refreshPush() }
         .onChange(of: termsAccepted) { _, _ in refreshPush() }
-        .onChange(of: push.pending, initial: true) { _, route in if route != nil { tab = 2 } }
-        .onChange(of: phase == .active && tab == 2, initial: true) { _, visible in
+        .onChange(of: push.pending, initial: true) { _, route in
+            guard let route else { return }
+            notificationPath = NavigationPath([route])
+            tab = 2
+            push.pending = nil
+        }
+        .onChange(of: notificationListVisible, initial: true) { _, visible in
             push.notificationsVisible(visible)
             if visible { markNotificationsSeen() }
         }
@@ -98,7 +108,7 @@ struct RootView: View {
 
     private func refreshUnread() {
         guard model.npub != nil else { unread = 0; return }
-        if tab == 2 && phase == .active { markNotificationsSeen(); return }
+        if notificationListVisible { markNotificationsSeen(); return }
         var seen = UserDefaults.standard.integer(forKey: seenKey)
         if seen == 0 {
             // first run for this account: start counting from now
@@ -114,7 +124,6 @@ struct RootView: View {
             if new == 1 && holdingTimeline { return }
             if new == tab { model.tabReselected.send(new) }
             tab = new
-            if new == 2 { markNotificationsSeen() }
         })) {
             ChannelListView()
                 .tabItem { Image(systemName: "bubble.left.and.bubble.right").accessibilityLabel("チャット") }.tag(0)
@@ -122,7 +131,7 @@ struct RootView: View {
                 .tabItem {
                     Image(systemName: traveling ? "clock" : "house").accessibilityLabel(Text(timelineLabel))
                 }.tag(1)
-            NotificationsTab()
+            NotificationsTab(path: $notificationPath)
             .tabItem { Image(systemName: "bell").accessibilityLabel("通知") }.tag(2)
             .badge(unread == 0 ? nil : (unread >= 100 ? "99+" : "\(unread)"))
             if UserDefaults.standard.bool(forKey: "galleryTest") {
@@ -192,20 +201,13 @@ struct MyProfileTab: View {
 struct SettingsRoute: Hashable {}
 
 struct NotificationsTab: View {
-    @ObservedObject private var push = PushNotifications.shared
-    @State private var path = NavigationPath()
+    @Binding var path: NavigationPath
     var body: some View {
         NavigationStack(path: $path) {
             FeedView(feed: "notifications", composer: false, tabTag: 2)
                 .navigationTitle("通知").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
                 .profileNavigation(path: $path)
-        }
-        .onChange(of: push.pending, initial: true) { _, route in
-            if let route {
-                path = NavigationPath([route])
-                push.pending = nil
-            }
         }
     }
 }

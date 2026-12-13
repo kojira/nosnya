@@ -25,6 +25,7 @@ final class PushNotifications: ObservableObject {
     // User intent is independent of login, token availability and iOS permission.
     @Published private(set) var enabled = UserDefaults.standard.object(forKey: "pushEnabled") as? Bool ?? true
     @Published private(set) var denied = false
+    @Published private(set) var badgeDisabled = false
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
     @Published private(set) var authors = UserDefaults.standard.dictionary(forKey: "pushAuthors") as? [String: Int] ?? [:]
@@ -80,10 +81,11 @@ final class PushNotifications: ObservableObject {
         }
     }
 
-    func foregroundBadge(_ count: Int, proof: String) {
-        guard enabled, account != nil, account == signedInOwner, proof == session else { return }
-        if viewingNotifications { markRead() }
-        else { UNUserNotificationCenter.current().setBadgeCount(count, withCompletionHandler: nil) }
+    func foregroundPresentation(proof: String) -> UNNotificationPresentationOptions {
+        guard enabled, account != nil, account == signedInOwner, proof == session else { return [] }
+        if viewingNotifications { markRead(); return [] }
+        // Apply the server's absolute aps.badge without presenting a banner or sound.
+        return [.badge]
     }
 
     private var syncing = false
@@ -108,6 +110,7 @@ final class PushNotifications: ObservableObject {
     private func clearRegistration() {
         requestingToken = false
         authorized = false
+        badgeDisabled = false
         generation &+= 1
         session = nil
         prefs.removeObject(forKey: "pushReadThrough")
@@ -174,19 +177,29 @@ final class PushNotifications: ObservableObject {
                 resumeRefreshIfNeeded()
             }
             let center = UNUserNotificationCenter.current()
-            let status = await center.notificationSettings().authorizationStatus
+            var settings = await center.notificationSettings()
             guard attempt == generation, owner == signedInOwner, enabled else { return }
-            let allowed: Bool
-            if status == .notDetermined {
-                do { allowed = try await center.requestAuthorization(options: [.alert, .sound, .badge]) }
-                catch {
-                    if attempt == generation { busy = false; failed = true }
-                    return
+            // 0.25 requested alerts and sounds only. An authorized installation may
+            // never have requested badges. iOS preserves explicit system opt-outs.
+            let requested = "pushBadgeAuthorizationRequested"
+            let upgrade = settings.authorizationStatus == .authorized && !prefs.bool(forKey: requested)
+            if settings.authorizationStatus == .notDetermined || upgrade {
+                do {
+                    _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                    prefs.set(true, forKey: requested)
+                } catch {
+                    if !upgrade {
+                        if attempt == generation { busy = false; failed = true }
+                        return
+                    }
+                    // A failed upgrade must not disable already authorized notifications.
                 }
-            } else {
-                allowed = status == .authorized || status == .provisional || status == .ephemeral
+                settings = await center.notificationSettings()
             }
             guard attempt == generation, owner == signedInOwner, enabled else { return }
+            let status = settings.authorizationStatus
+            let allowed = status == .authorized || status == .provisional || status == .ephemeral
+            badgeDisabled = allowed && settings.badgeSetting == .disabled
             denied = !allowed
             guard allowed else { clearRegistration(); return }
             authorized = true
@@ -346,8 +359,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         if let nonce = info["pushNonce"] as? String, let code = info["challenge"] as? String {
             DispatchQueue.main.async { PushNotifications.shared.challenge(nonce: nonce, code: code) }
         }
-        if let count = notification.request.content.badge?.intValue, let proof = info["revision"] as? String {
-            DispatchQueue.main.async { PushNotifications.shared.foregroundBadge(count, proof: proof) }
+        if notification.request.content.badge != nil, let proof = info["revision"] as? String {
+            DispatchQueue.main.async {
+                completionHandler(PushNotifications.shared.foregroundPresentation(proof: proof))
+            }
+            return
         }
         completionHandler([])
     }
@@ -379,6 +395,13 @@ struct PushSettings: View {
                     Text("通知には投稿できるアカウントでログインしてください。")
                 } else if push.enabled && push.denied {
                     Text("iOSの設定で通知を許可してください。")
+                } else if push.enabled && push.badgeDisabled {
+                    Text("iOSの通知設定で「バッジ」がオフです。")
+                    Button("iOSの通知設定を開く") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
                 }
                 if push.busy { ProgressView() }
                 if push.enabled && !push.denied && push.account != nil && !push.confirmed && !push.failed { Text("通知の登録を確認中です。") }
