@@ -1616,19 +1616,19 @@
         }
       }
     },
-    "「タイムラインと同じ」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しかスワイプで操作します。": {
+    "「投稿型」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しで操作します。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Timeline style shows reply, reaction and Zap buttons on each message. In bubbles, press and hold for actions."
+            "value": "Post style shows reply, reaction and Zap buttons on each message. In bubbles, press and hold for actions."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「タイムラインと同じ」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しかスワイプで操作します。"
+            "value": "「投稿型」では、返信・リアクション・Zap のボタンが各メッセージに出ます。「吹き出し」では、長押しで操作します。"
           }
         }
       }
@@ -3792,19 +3792,36 @@
         }
       }
     },
-    "タイムラインと同じ": {
+    "タイムラインの表示": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Like timeline"
+            "value": "Timeline layout"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "タイムラインと同じ"
+            "value": "タイムラインの表示"
+          }
+        }
+      }
+    },
+    "投稿型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投稿型"
           }
         }
       }

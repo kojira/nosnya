@@ -46,7 +46,7 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
                          onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
@@ -328,6 +328,7 @@ struct FeedList: UIViewRepresentable {
     @Environment(\.openNote) private var openNote
     let rows: [FeedRow]
     let settings: Settings
+    let bubbles: Bool
     let newestFirst: Bool
     var header: AnyView? = nil
     let olderState: ChannelView.OlderState
@@ -381,7 +382,7 @@ struct FeedList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
             guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                FeedRowView(r: r, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
+                FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
@@ -451,18 +452,19 @@ struct FeedList: UIViewRepresentable {
         let changed = ids.filter { co.byId[$0].map { $0 != byId[$0.id] } ?? false }
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
-        if forceBottom && ids == co.ids && co.fontStep == settings.fontStep && changed.isEmpty {
+        let relayout = co.fontStep != settings.fontStep || co.bubbles != bubbles
+        if forceBottom && ids == co.ids && !relayout && changed.isEmpty {
             if !ids.isEmpty { if top { cv.safeScrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: true) } else { cv.scrollToLastItem(animated: true) } }
             co.updateJump()
             return
         }
-        guard ids != co.ids || co.fontStep != settings.fontStep || !changed.isEmpty else { return }
+        guard ids != co.ids || relayout || !changed.isEmpty else { return }
         // "at the latest edge": the bottom, or the top when newest is first
         let atBottom = top
             ? cv.contentOffset.y + cv.adjustedContentInset.top <= 80
             : cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
         let first = co.ids.isEmpty || forceBottom
-        let relayout = co.fontStep != settings.fontStep
+        co.bubbles = bubbles
         let anchor: (id: String, offset: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
             return (co.ids[ip.item], a.frame.minY - cv.contentOffset.y)
@@ -503,6 +505,7 @@ struct FeedList: UIViewRepresentable {
         var scrollToken = 0
         var locale: Locale?
         var fontStep = -1
+        var bubbles = false
         var settings: Settings?
         var olderState: ChannelView.OlderState = .idle
         var followsLatest = true
@@ -595,13 +598,16 @@ extension FeedRow {
 
 struct FeedRowView: View {
     let r: FeedRow
+    let bubbles: Bool
     let settings: Settings
     let onReply: () -> Void
     let onReact: () -> Void
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
-        if r.isYo {
+        if bubbles, r.kind == 1 || r.reposted != nil {
+            bubble
+        } else if r.isYo {
             YoRowView(r: r, settings: settings)
         } else if let g = NotificationGroup.members[r.id] {
             GroupedNotificationView(rows: g, settings: settings)
@@ -617,6 +623,70 @@ struct FeedRowView: View {
             .padding(.leading, 26).padding(.vertical, 2)
         } else {
             single
+        }
+    }
+
+    private var bubble: some View {
+        let original = r.reposted
+        let target = r.asReplyTarget
+        let outgoing = original == nil ? r.mine : target.pubkey == AppModel.shared?.engine.myPubkey()
+        let segments = original?.segments ?? r.segments
+        let author = target.author
+        let pk = target.pubkey
+        let id = target.id
+        let client = original == nil ? r.client : original?.client
+        let picture = original == nil ? r.picture : original?.picture
+        let preview = original == nil ? r.targetContent : original?.replyToContent
+        return VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+            if original != nil {
+                Label(L("%@ がリポスト", r.author), systemImage: "arrow.2.squarepath")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .onTapGesture { openProfile(r.pubkey) }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                if outgoing {
+                    Spacer(minLength: 50)
+                } else {
+                    RemoteImage(url: picture, size: 30) {
+                        Theme.color(for: pk).overlay(Text(String(author.prefix(1))).foregroundStyle(.white))
+                    }
+                    .clipShape(Circle()).contentShape(Circle()).onTapGesture { openProfile(pk) }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    if !outgoing {
+                        Text(author).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.color(for: pk))
+                            .lineLimit(1).onTapGesture { openProfile(pk) }
+                    }
+                    if let preview, !preview.isEmpty {
+                        Text(preview).font(.system(size: settings.bodySize - 3)).lineLimit(3)
+                            .foregroundStyle(outgoing ? Color.white.opacity(0.8) : .secondary)
+                            .padding(.leading, 9)
+                            .overlay(alignment: .leading) { Rectangle().fill(outgoing ? Color.white : Theme.accent).frame(width: 3) }
+                    }
+                    RichContent(segments: segments, fontSize: settings.bodySize,
+                                foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 18).fill(outgoing ? Theme.mine : Theme.bubble))
+                if !outgoing { Spacer(minLength: 40) }
+            }
+            HStack(spacing: 5) {
+                Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit()
+                if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
+            }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
+            if settings.feedReactions {
+                ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
+                    .padding(.leading, outgoing ? 0 : 38)
+            }
+            HStack(spacing: 24) {
+                Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                RepostButton(destination: .timeline, noteId: id, author: author, preview: target.content)
+                ReactionButtons(noteId: id, author: pk)
+                if !outgoing && (original?.zappable ?? r.zappable) { ZapButton(pubkey: pk, noteId: id, name: author) }
+                ModerationMenu(pubkey: pk, name: author, noteId: id, text: target.content)
+            }
+            .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
         }
     }
 
