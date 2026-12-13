@@ -273,17 +273,25 @@ struct NoteView: View {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
                 }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading || model.npub == nil)
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
+        .disabled(tray.sending)
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
     }
 
     private func send() {
-        guard !tray.uploading else { return }
+        let submitted = text
+        tray.submit(engine: model.engine, settings: settings) {
+            guard text == submitted else { return }
+            publish()
+        }
+    }
+
+    private func publish() {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {

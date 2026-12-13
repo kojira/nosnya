@@ -51,7 +51,7 @@ struct QuoteSheet: View {
     @FocusState private var focused: Bool
 
     private var ready: Bool {
-        !tray.uploading && !tray.hasFailed && tray.items.allSatisfy { $0.url?.isEmpty == false }
+        !tray.uploading && !tray.hasFailed
     }
 
     var body: some View {
@@ -87,19 +87,28 @@ struct QuoteSheet: View {
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
+            .disabled(tray.sending)
             .navigationTitle("引用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() }.disabled(tray.sending) }
                 ToolbarItem(placement: .confirmationAction) { Button("投稿", action: send).disabled(!ready) }
             }
             .onAppear { focused = true }
         }
+        .interactiveDismissDisabled(tray.sending)
         .presentationDetents([.medium, .large])
     }
 
     private func send() {
-        guard ready else { return }
+        let submitted = text
+        tray.submit(engine: model.engine, settings: settings) {
+            guard text == submitted else { return }
+            publish()
+        }
+    }
+
+    private func publish() {
         do {
             let content = tray.compose(text)
             switch target.destination {

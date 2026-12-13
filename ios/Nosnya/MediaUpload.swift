@@ -27,8 +27,8 @@ enum ImageCompressor {
     /// Resize with ImageIO and encode WebP in Rust (libwebp), embedding the
     /// photo's ICC profile so wide-gamut (Display P3) colours survive.
     /// GIFs are passed through to keep animation. EXIF / GPS are not copied.
-    static func compress(_ data: Data, type: UTType?, level: Compression) -> (Data, String)? {
-        if type?.conforms(to: .gif) == true { return (data, "image/gif") }
+    static func compress(_ data: Data, type: UTType?, level: Compression, markup: PhotoMarkup? = nil) -> (Data, String)? {
+        if markup == nil && type?.conforms(to: .gif) == true { return (data, "image/gif") }
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = props?[kCGImagePropertyPixelWidth] as? Int ?? 4096
@@ -49,6 +49,11 @@ enum ImageCompressor {
         let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
             guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            if let markup {
+                ctx.translateBy(x: 0, y: CGFloat(height))
+                ctx.scaleBy(x: CGFloat(width) / CGFloat(markup.drawing.width), y: -CGFloat(height) / CGFloat(markup.drawing.height))
+                return markup.paint(cg, in: ctx)
+            }
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
@@ -81,30 +86,37 @@ final class Attachment: ObservableObject, Identifiable {
     /// a video (shown with ▶ and its length)
     var isVideo = false
     var seconds: Double = 0
-    /// local file of a converted video (deleted after upload)
+    /// Local converted video, retained until upload or removal.
     var videoFile: URL?
+    deinit { if let videoFile { try? FileManager.default.removeItem(at: videoFile) } }
     /// larger local image for the full-screen view (released when posted)
     var large: UIImage?
     @Published var url: String?
     @Published var error: String?
     /// what a video is doing now (読み込み中 / 軽くしています / アップロード中)
     @Published var status: String?
-    var uploading: Bool { url == nil && error == nil }
+    var source: Data?
+    var sourceType: UTType?
+    var edits: DrawDocument?
+    var editable = false
+    var uploading: Bool { url == nil && error == nil && ((source == nil && videoFile == nil) || status != nil) }
 
     init(preview: UIImage) { self.preview = preview }
 }
 
-/// Attachments for one composer. Uploads start as soon as a photo is picked.
+/// Attachments for one composer. Post photos stay local until submission.
 @MainActor
 final class AttachmentTray: ObservableObject {
     @Published var items: [Attachment] = []
 
-    var uploading: Bool { items.contains { $0.uploading } }
+    @Published private(set) var sending = false
+    @Published var uploadError: String?
+    var uploading: Bool { sending || items.contains { $0.uploading } }
     var urls: [String] { items.compactMap(\.url) }
     var hasFailed: Bool { items.contains { $0.error != nil } }
 
-    func remove(_ a: Attachment) { items.removeAll { $0.id == a.id } }
-    func clear() { items = [] }
+    func remove(_ a: Attachment) { guard !sending else { return }; uploadError = nil; items.removeAll { $0.id == a.id } }
+    func clear() { items = []; uploadError = nil }
 
     /// Text to post: the typed text followed by the image URLs.
     func compose(_ text: String) -> String {
@@ -113,8 +125,9 @@ final class AttachmentTray: ObservableObject {
     }
 
     /// Add picked items in the order they were picked: each gets its place in
-    /// the tray at once, then loads / converts / uploads in the background.
-    func add(_ picked: [PhotosPickerItem], engine: Engine, settings: Settings) {
+    /// the tray at once. Convert locally; submit in that same order.
+    func add(_ picked: [PhotosPickerItem], engine: Engine, settings: Settings, forPost: Bool = false) {
+        guard !sending else { return }
         let slots = picked.map { item -> (PhotosPickerItem, Attachment) in
             let a = Attachment(preview: UIImage(systemName: Self.isVideo(item) ? "video" : "photo")!)
             a.isVideo = Self.isVideo(item)
@@ -122,7 +135,7 @@ final class AttachmentTray: ObservableObject {
             return (item, a)
         }
         for (item, a) in slots {
-            Task { await (a.isVideo ? fillVideo(a, item, engine: engine, settings: settings) : fill(a, item, engine: engine, settings: settings)) }
+            Task { await (a.isVideo ? fillVideo(a, item) : fill(a, item, engine: engine, settings: settings, forPost: forPost)) }
         }
     }
 
@@ -130,37 +143,83 @@ final class AttachmentTray: ObservableObject {
         item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
     }
 
-    private func fill(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
+    private func fill(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings, forPost: Bool) async {
         guard let raw = try? await item.loadTransferable(type: Data.self) else { a.error = L("読み込めませんでした"); objectWillChange.send(); return }
-        let type = item.supportedContentTypes.first
-        // small preview decoded straight from the file
-        if let thumb = Self.thumbnail(raw, px: 240) { a.preview = thumb }
-        a.large = Self.thumbnail(raw, px: 1600)
-        objectWillChange.send()
-        let level = Compression(rawValue: settings.imageCompression) ?? .medium
-        let server = settings.blossomServer
-        do {
-            let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
-                guard let (data, mime) = ImageCompressor.compress(raw, type: type, level: level) else {
-                    throw NSError(domain: "nosnya", code: 1, userInfo: [NSLocalizedDescriptionKey: L("画像を変換できませんでした")])
-                }
-                return try engine.uploadMedia(data: data, mime: mime, server: server).url
-            }.value
-            // post only once the server really serves it (some answer "not found" for a moment)
-            a.status = L("確認中")
-            objectWillChange.send()
-            _ = await ImageLoader.waitUntilServed(url)
-            a.status = nil
-            a.url = url
-        } catch {
-            a.error = error.message
+        await prepare(a, raw: raw, type: item.supportedContentTypes.first, engine: engine, settings: settings, forPost: forPost)
+    }
+
+    func prepare(_ a: Attachment, raw: Data, type: UTType?, engine: Engine, settings: Settings, forPost: Bool) async {
+        guard let thumb = Self.thumbnail(raw, px: 240), let image = Self.thumbnail(raw, px: 1600) else {
+            a.error = L("読み込めませんでした"); objectWillChange.send(); return
+        }
+        a.source = raw
+        a.sourceType = type
+        a.editable = forPost && a.sourceType?.conforms(to: .gif) != true
+        a.preview = thumb
+        a.large = image
+        if !forPost {
+            do { try await upload(a, engine: engine, settings: settings) }
+            catch { a.error = error.message }
+            a.source = nil
         }
         objectWillChange.send()
     }
 
+    func apply(_ doc: DrawDocument, image: UIImage, to a: Attachment) {
+        guard !sending else { return }
+        a.edits = doc
+        a.url = nil
+        a.large = image
+        a.preview = image.preparingThumbnail(of: CGSize(width: 240, height: 240)) ?? image
+        uploadError = nil
+        objectWillChange.send()
+    }
+
+    private func upload(_ a: Attachment, engine: Engine, settings: Settings) async throws {
+        let raw = a.source, file = a.videoFile
+        let type = a.sourceType, markup = a.edits?.markup
+        let level = Compression(rawValue: settings.imageCompression) ?? .medium
+        let server = a.isVideo ? settings.animServer : settings.blossomServer
+        a.status = L("アップロード中")
+        defer { a.status = nil }
+        let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
+            if let file {
+                let data = try Data(contentsOf: file, options: .mappedIfSafe)
+                return try engine.uploadMedia(data: data, mime: "video/mp4", server: server).url
+            }
+            guard let raw, let (data, mime) = ImageCompressor.compress(raw, type: type, level: level, markup: markup) else {
+                throw NSError(domain: "nosnya", code: 1, userInfo: [NSLocalizedDescriptionKey: L("画像を変換できませんでした")])
+            }
+            return try engine.uploadMedia(data: data, mime: mime, server: server).url
+        }.value
+        a.status = L("確認中")
+        _ = await ImageLoader.waitUntilServed(url)
+        a.url = url
+        if let file { try? FileManager.default.removeItem(at: file); a.videoFile = nil }
+    }
+
+    /// Freeze the tray until all photos are ready. Never publish a partial URL list.
+    func submit(engine: Engine, settings: Settings, post: @escaping () -> Void) {
+        guard !uploading, !hasFailed else { return }
+        let owner = engine.myPubkey()
+        sending = true
+        uploadError = nil
+        Task {
+            defer { sending = false }
+            do {
+                for item in items where item.url == nil {
+                    guard owner == engine.myPubkey() else { throw CancellationError() }
+                    try await upload(item, engine: engine, settings: settings)
+                }
+                guard owner == engine.myPubkey(), items.allSatisfy({ $0.url?.isEmpty == false }) else { throw CancellationError() }
+                post()
+            } catch { uploadError = error.message }
+        }
+    }
+
     /// Videos: copy out of the library, make them light (H.264 MP4, ≤ 720p),
-    /// upload to the server for moving pictures (share.yabu.me re-encodes videos).
-    private func fillVideo(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) async {
+    /// then wait for explicit submission, just like stills.
+    private func fillVideo(_ a: Attachment, _ item: PhotosPickerItem) async {
         a.status = L("読み込み中")
         objectWillChange.send()
         do {
@@ -172,18 +231,6 @@ final class AttachmentTray: ObservableObject {
             if let p = r.poster { a.preview = p; a.large = p }
             a.seconds = r.seconds
             a.videoFile = r.file
-            a.status = L("アップロード中")
-            objectWillChange.send()
-            let server = settings.animServer
-            let url = try await Task.detached(priority: .userInitiated) { () throws -> String in
-                defer { try? FileManager.default.removeItem(at: r.file) }
-                let data = try Data(contentsOf: r.file, options: .mappedIfSafe)
-                return try engine.uploadMedia(data: data, mime: "video/mp4", server: server).url
-            }.value
-            a.status = L("確認中")
-            objectWillChange.send()
-            _ = await ImageLoader.waitUntilServed(url)
-            a.url = url
             a.status = nil
         } catch {
             a.error = error.message
@@ -225,11 +272,11 @@ struct AttachButton: View {
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(Color(.tertiarySystemFill)))
         }
-        .disabled(model.npub == nil || model.engine.signerKind() == "readonly" || tray.items.count >= 4)
+        .disabled(model.npub == nil || model.engine.signerKind() == "readonly" || tray.items.count >= 4 || tray.sending)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            tray.add(items, engine: model.engine, settings: settings)
+            tray.add(items, engine: model.engine, settings: settings, forPost: true)
         }
     }
 }
@@ -238,26 +285,35 @@ struct AttachButton: View {
 struct AttachmentStrip: View {
     @ObservedObject var tray: AttachmentTray
     @State private var viewing: Attachment?
+    @State private var editing: Attachment?
 
     var body: some View {
         if !tray.items.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(tray.items) { a in AttachmentThumb(a: a, onTap: { viewing = a }, onRemove: { tray.remove(a) }) }
+                    ForEach(tray.items) { a in AttachmentThumb(a: a, onEdit: { editing = a }, onTap: { viewing = a }, onRemove: { tray.remove(a) }) }
                 }
                 .padding(.horizontal, 14).padding(.top, 8)
+            }
+            .disabled(tray.sending)
+            .fullScreenCover(item: $editing) { a in
+                if let photo = a.edits?.photo ?? a.large?.cgImage {
+                    PhotoEditor(photo: photo, previous: a.edits) { tray.apply($0, image: $1, to: a) }
+                }
             }
             .fullScreenCover(item: $viewing) { a in AttachmentViewer(a: a) }
             .onAppear {
                 // UI test hook
                 if UserDefaults.standard.bool(forKey: "testAttachOpen"), viewing == nil { viewing = tray.items.first }
             }
+            if let error = tray.uploadError { Text(error).font(.caption).foregroundStyle(.red) }
         }
     }
 }
 
 private struct AttachmentThumb: View {
     @ObservedObject var a: Attachment
+    let onEdit: () -> Void
     let onTap: () -> Void
     let onRemove: () -> Void
 
@@ -288,6 +344,14 @@ private struct AttachmentThumb: View {
                     }
                 }
                 .onTapGesture(perform: onTap)
+                .overlay(alignment: .bottomLeading) {
+                    if a.editable {
+                        Button(action: onEdit) {
+                            Image(systemName: "pencil").foregroundStyle(.white).frame(width: 34, height: 34)
+                                .background(.black.opacity(0.65), in: Circle()).padding(4)
+                        }.accessibilityLabel("描き足す")
+                    }
+                }
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 20))
                     .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.7))
@@ -310,8 +374,8 @@ private struct AttachmentViewer: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            if a.isVideo, let u = a.url, let url = URL(string: u) {
-                // uploaded: play it from the server (what others will see)
+            if a.isVideo, let url = a.videoFile ?? a.url.flatMap({ URL(string: $0) }) {
+                // Play the local conversion before submission.
                 VideoPlayer(player: AVPlayer(url: url)).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Image(uiImage: a.large ?? full ?? a.preview).resizable().scaledToFit()

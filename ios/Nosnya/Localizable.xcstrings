@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "太さ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "太さ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Width"
+        }
+      }
+    }
+  },
+  "粗さ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "粗さ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Block size"
+        }
+      }
+    }
+  },
+  "モザイク": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "モザイク"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Mosaic"
+        }
+      }
+    }
+  },
   "丸ペン": {
     "extractionState": "manual",
     "localizations": {
