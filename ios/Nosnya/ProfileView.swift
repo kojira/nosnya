@@ -110,9 +110,6 @@ struct ProfileView: View {
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if let p {
-                if !p.isMe && PushNotifications.service != nil {
-                    ToolbarItem(placement: .topBarTrailing) { AuthorPushBell(pubkey: p.pubkey) }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: SearchRoute(author: p.pubkey, authorName: p.name)) {
                         Image(systemName: "magnifyingglass")
@@ -235,7 +232,10 @@ struct ProfileView: View {
                     .buttonStyle(.plain)
                     .padding(.top, 2)
                 }
-                Spacer()
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
                     YoButton(pubkey: p.pubkey)
                 }
@@ -258,6 +258,9 @@ struct ProfileView: View {
                     .accessibilityLabel("プロフィールを編集")
                 }
                 if !p.isMe && model.npub != nil {
+                    if PushNotifications.service != nil {
+                        AuthorPushBell(pubkey: p.pubkey)
+                    }
                     Button {
                         toggleFollow(p)
                     } label: {

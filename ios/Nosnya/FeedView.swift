@@ -208,7 +208,7 @@ struct FeedView: View {
         // merging by ID would keep hidden notifications and miss newly unmuted rows.
         let mutesChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
-        if rows.isEmpty || mutesChanged {
+        if rows.isEmpty || mutesChanged || (feed == "notifications" && atLatest && metaChanged) {
             let before = atLatest ? nil : (travelUntil ?? rows.last?.createdAt).map { $0 + 1 }
             rows = model.engine.feed(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before)
             return
@@ -731,6 +731,7 @@ struct FeedRowView: View {
 
     /// Line icons in the same style as the reply / like buttons.
     private var badgeSymbol: (String, Color)? {
+        if r.watched { return ("bell.fill", Theme.accent) }
         switch r.kind {
         case 6: return ("arrow.2.squarepath", Theme.ok)
         case 7: return ("heart.fill", .pink)
@@ -741,6 +742,7 @@ struct FeedRowView: View {
     }
 
     private var action: String? {
+        if r.watched { return L("%@さんが投稿しました", r.author) }
         switch r.kind {
         case 6: return L("リポスト")
         case 7: return L("リアクション")
