@@ -521,28 +521,31 @@ struct AuthorPushBell: View {
     let pubkey: String
     @ObservedObject private var push = PushNotifications.shared
     @State private var showSettings = false
+    @State private var showOptions = false
     private var watching: Bool { push.authors[pubkey] != nil }
 
     var body: some View {
-        Menu {
+        Button {
             if push.confirmed && !push.busy && (watching || push.authors.count < 128) {
-                if watching {
-                    AuthorOptions(pubkey: pubkey)
-                } else {
-                    Button("この人の投稿を通知") { push.setAuthor(pubkey, flags: 0) }
-                }
+                showOptions = true
+            } else {
+                showSettings = true
             }
-            Button("プッシュ通知") { showSettings = true }
         } label: {
             Image(systemName: watching ? "bell.fill" : "bell")
                 .foregroundStyle(watching ? Theme.accent : Color.primary)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color(.tertiarySystemFill)))
         }
-        .accessibilityLabel("この人の投稿を通知")
+        .accessibilityLabel("アカウント通知")
         .accessibilityValue(watching ? Text("オン") : Text("オフ"))
         .sheet(isPresented: $showSettings) { NavigationStack { PushSettings() } }
-
+        .sheet(isPresented: $showOptions) {
+            AccountNotificationSheet(flags: Binding(
+                get: { push.authors[pubkey] },
+                set: { push.setAuthor(pubkey, flags: $0) }
+            ))
+        }
     }
 }
 
