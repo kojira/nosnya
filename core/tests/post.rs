@@ -1237,7 +1237,7 @@ fn drawing_post_gallery_and_delete() {
         width: 800,
         height: 800,
         background: "#ffffff".into(),
-        layers: vec![Layer { name: "a".into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { color: "#e94560".into(), width: 4.0, opacity: 1.0, points: (0..50).map(|i| Point { x: i as f32 * 10.0, y: 400.0 + (i as f32 / 4.0).sin() * 40.0 }).collect() }], pixels: None }],
+        layers: vec![Layer { name: "a".into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { paint: 0, color: "#e94560".into(), width: 4.0, opacity: 1.0, points: (0..50).map(|i| Point { x: i as f32 * 10.0, y: 400.0 + (i as f32 / 4.0).sin() * 40.0 }).collect() }], pixels: None }],
     };
     let enc = encode(&d).unwrap();
     let naddr = e
@@ -1327,7 +1327,7 @@ fn drawing_collab_family() {
         width: 800,
         height: 800,
         background: "#ffffff".into(),
-        layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { color: color.into(), width: 6.0, opacity: 1.0, points: (0..20).map(|i| Point { x: 100.0 + i as f32 * 30.0, y }).collect() }], pixels: None }],
+        layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { paint: 0, color: color.into(), width: 6.0, opacity: 1.0, points: (0..20).map(|i| Point { x: 100.0 + i as f32 * 30.0, y }).collect() }], pixels: None }],
     };
     let post = |e: &Engine, id: &str, d: &Drawing, parent: &str, collab: &str| {
         e.post_drawing(DrawPost { identifier: id.into(), title: id.into(), summary: String::new(), hashtags: vec![], collab: collab.into(), content: encode(d).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false })
@@ -1420,7 +1420,7 @@ fn seed_drawing_family() {
         let _ = e.update_profile(nosnya_core::engine::EditableProfile { name: n.to_string(), display_name: n.to_string(), about: String::new(), picture: String::new(), banner: String::new(), website: String::new(), nip05: String::new(), lud16: String::new(), birth_year: 0, birth_month: 0, birth_day: 0 });
         (k, e)
     };
-    let wave = |y: f32, color: &str, n: usize| (0..n).map(|i| Stroke { color: color.into(), width: 8.0, opacity: 1.0, points: (0..30).map(|j| Point { x: 80.0 + j as f32 * 22.0, y: y + i as f32 * 30.0 + (j as f32 / 3.0 + i as f32).sin() * 12.0 }).collect() }).collect::<Vec<_>>();
+    let wave = |y: f32, color: &str, n: usize| (0..n).map(|i| Stroke { paint: 0, color: color.into(), width: 8.0, opacity: 1.0, points: (0..30).map(|j| Point { x: 80.0 + j as f32 * 22.0, y: y + i as f32 * 30.0 + (j as f32 / 3.0 + i as f32).sin() * 12.0 }).collect() }).collect::<Vec<_>>();
     let d = |name: &str, s: Vec<Stroke>| Drawing { width: 800, height: 800, background: "#ffffff".into(), layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: s, pixels: None }] };
     let post = |e: &Engine, id: &str, dr: Drawing, parent: &str, title: &str| {
         let mut r = Err(nosnya_core::engine::NosnyaError::Msg("x".into()));

@@ -27,6 +27,7 @@
 //!   paint log: count, per entry zigzag(cell − previous cell) << 1 | colour
 //!   changed, plus the palette index when it changed. Replaying the log gives
 //!   both the final grid and the paint order (for the animation).
+//! - `0x08` optional gesture flags, one byte per vector path in table order.
 //!
 //! Strokes are first snapped to the q grid, then simplified (Ramer–Douglas–
 //! Peucker) on the snapped points with tolerance `eps`, so the error budget is
@@ -49,6 +50,8 @@ pub struct Point {
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct Stroke {
+    /// Optional ND section 08: bit 0 continues a gesture, bit 1 is a bucket scanline.
+    pub paint: u8,
     /// "#rrggbb"
     pub color: String,
     pub width: f32,
@@ -268,7 +271,12 @@ fn style_key(s: &Stroke) -> ([u8; 3], u32, u8) {
     (rgb(&s.color), (s.width * 2.0).round().clamp(1.0, 400.0) as u32, (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-fn encode_bin(d: &Drawing, o: Opts) -> Vec<u8> {
+fn encode_bin(d: &Drawing, mut o: Opts) -> Vec<u8> {
+    // A bucket uses one-unit rows at half-unit pixel centres. Coarser grids
+    // would introduce holes. Keep the fallback geometry readable by ND v1.
+    if d.layers.iter().flat_map(|l| &l.strokes).any(|s| s.paint & 2 != 0) {
+        o.q = if o.q < 0.5 { 0.25 } else { 0.5 };
+    }
     let mut out = b"ND".to_vec();
     out.push(VERSION);
     let layers: Vec<&Layer> = d.layers.iter().filter(|l| l.visible).take(MAX_LAYERS).collect();
@@ -330,6 +338,7 @@ fn encode_bin(d: &Drawing, o: Opts) -> Vec<u8> {
 
     // strokes: table + x/y streams
     let mut table = vec![];
+    let mut paint = vec![];
     let mut xs = vec![];
     let mut ys = vec![];
     let mut prev = (0i32, 0i32);
@@ -337,8 +346,18 @@ fn encode_bin(d: &Drawing, o: Opts) -> Vec<u8> {
         let strokes: Vec<(usize, Vec<(i32, i32)>)> = l
             .strokes
             .iter()
-            .map(|s| (styles.iter().position(|k| *k == style_key(s)).unwrap_or(0), prepare(&s.points, o)))
-            .filter(|(_, p)| !p.is_empty())
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let mut opts = o;
+                // Never drop a gesture's first path and attach its continuation to another gesture.
+                if s.paint & 2 != 0 || l.strokes.get(i + 1).is_some_and(|next| next.paint & 1 != 0) {
+                    opts.drop_tiny = false;
+                }
+                let points = prepare(&s.points, opts);
+                if points.is_empty() { return None; }
+                paint.push(s.paint);
+                Some((styles.iter().position(|k| *k == style_key(s)).unwrap_or(0), points))
+            })
             .collect();
         put(strokes.len() as u32, &mut table);
         for (si, _) in &strokes {
@@ -411,6 +430,9 @@ fn encode_bin(d: &Drawing, o: Opts) -> Vec<u8> {
         }
     }
     section(0x07, &b, &mut out);
+    if paint.iter().any(|&v| v != 0) {
+        section(0x08, &paint, &mut out);
+    }
     out
 }
 
@@ -434,6 +456,7 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
     let mut xs: &[u8] = &[];
     let mut ys: &[u8] = &[];
     let mut pixels: &[u8] = &[];
+    let mut paint = None;
     while !r.done() {
         let tag = r.u8()?;
         let len = r.var()? as usize;
@@ -481,6 +504,7 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
             0x05 => xs = body,
             0x06 => ys = body,
             0x07 => pixels = body,
+            0x08 => paint = Some(body.iter()),
             _ => {} // unknown section: skip (forward compatible)
         }
     }
@@ -524,7 +548,13 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
             if let Some(&l) = pts.last() {
                 prev = l;
             }
+            let mut flags = match &mut paint {
+                Some(stream) => *stream.next()? & 3,
+                None => 0,
+            };
+            if d.layers[li].strokes.is_empty() { flags &= !1; }
             d.layers[li].strokes.push(Stroke {
+                paint: flags,
                 color,
                 width,
                 opacity,
@@ -782,6 +812,10 @@ pub fn write_svg(d: &Drawing) -> String {
             let _ = write!(s, r#"<path stroke="{}" stroke-width=""#, color_short(&st.color));
             num(st.width, &mut s);
             s.push('"');
+            if st.paint != 0 {
+                let _ = write!(s, r#" data-paint="{}""#, st.paint);
+                if st.paint & 2 != 0 { s.push_str(r#" stroke-linecap="square""#); }
+            }
             if st.opacity < 0.9995 {
                 let _ = write!(s, r#" stroke-opacity="{}""#, unit(st.opacity));
             }
@@ -882,6 +916,7 @@ pub fn parse_svg(svg: &str) -> Option<Drawing> {
                     pts.pop();
                 }
                 layer.strokes.push(Stroke {
+                    paint: attr(tag, "data-paint").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) & 3,
                     color: attr(tag, "stroke").map(expand_color).unwrap_or_else(|| "#000000".into()),
                     width: attr(tag, "stroke-width").and_then(|v| v.parse().ok()).unwrap_or(2.0),
                     opacity: attr(tag, "stroke-opacity").and_then(|v| v.parse().ok()).unwrap_or(1.0),
@@ -955,7 +990,7 @@ mod tests {
                     visible: true,
                     opacity: 0.6,
                     author: "b3e43e8c".into(),
-                    strokes: (0..strokes / 2).map(|i| Stroke { color: colors[i % 4].into(), width: 2.0 + (i % 5) as f32, opacity: 1.0, points: wobbly(points, i as u32) }).collect(),
+                    strokes: (0..strokes / 2).map(|i| Stroke { paint: 0, color: colors[i % 4].into(), width: 2.0 + (i % 5) as f32, opacity: 1.0, points: wobbly(points, i as u32) }).collect(),
                     pixels: None,
                 },
                 Layer {
@@ -963,7 +998,7 @@ mod tests {
                     visible: true,
                     opacity: 1.0,
                     author: String::new(),
-                    strokes: (strokes / 2..strokes).map(|i| Stroke { color: colors[i % 4].into(), width: 2.5, opacity: 0.5, points: wobbly(points, i as u32) }).collect(),
+                    strokes: (strokes / 2..strokes).map(|i| Stroke { paint: 0, color: colors[i % 4].into(), width: 2.5, opacity: 0.5, points: wobbly(points, i as u32) }).collect(),
                     pixels: None,
                 },
             ],
@@ -1089,6 +1124,23 @@ mod tests {
         assert!(decode_content("nd:!!!!!").is_none());
         assert!(decode_content("nd:00000").is_none());
         assert!(decode_content("hello").is_none());
+    }
+
+    #[test]
+    fn grouped_brush_and_bucket_survive_squeezing_and_svg() {
+        let mut d = vector(2, 4);
+        let layer = &mut d.layers[0];
+        layer.strokes = [0, 1, 2, 3].into_iter().map(|paint| Stroke {
+            paint, color: "#123456".into(), width: 1.0, opacity: 1.0,
+            points: vec![Point { x: 2.5, y: 3.5 }, Point { x: 4.5, y: 3.5 }],
+        }).collect();
+        for opts in LEVELS {
+            let decoded = decode_bin(&encode_bin(&d, opts)).unwrap();
+            assert_eq!(decoded.layers[0].strokes, d.layers[0].strokes);
+        }
+        assert_eq!(parse_svg(&write_svg(&d)).unwrap().layers[0].strokes, d.layers[0].strokes);
+        let content = encode(&d).unwrap().content;
+        assert_eq!(decode_content(&content).unwrap().layers[0].strokes, d.layers[0].strokes);
     }
 
     #[test]
