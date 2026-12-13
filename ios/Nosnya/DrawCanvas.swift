@@ -23,8 +23,14 @@ final class DrawDocument: ObservableObject {
     /// short message shown over the canvas (e.g. palette full)
     @Published var notice: String?
 
-    private var undoStack: [Drawing] = []
-    private var redoStack: [Drawing] = []
+    // Photo masks never enter the drawing wire format or draft store.
+    var photo: CGImage?
+    @Published var masks: [MosaicMask] = []
+    @Published var mosaicWidth: Float = 70
+    @Published var blockSize: Float = 18
+    private typealias Snapshot = (Drawing, [MosaicMask])
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
     /// state before the current touch; pushed to undo only when something changed
     private var pending: Drawing?
     let id: String
@@ -42,6 +48,22 @@ final class DrawDocument: ObservableObject {
                                    layers: [DrawDocument.newLayer(L("レイヤー 1"), pixelGrid: pixelGrid)])
         self.drawing = d
         pixelArt = d.layers.first?.pixels != nil
+    }
+
+    var markup: PhotoMarkup { PhotoMarkup(drawing: drawing, masks: masks) }
+
+    convenience init(photo: CGImage, previous: DrawDocument?) {
+        self.init(drawing: previous?.drawing ?? Drawing(width: UInt32(photo.width), height: UInt32(photo.height), background: "",
+                                                        layers: [DrawDocument.newLayer("", pixelGrid: nil)]))
+        self.photo = photo
+        if let previous {
+            masks = previous.masks
+            undoStack = previous.undoStack
+            redoStack = previous.redoStack
+            ink = previous.ink
+            width = previous.width
+            color = previous.color
+        }
     }
 
     static func newLayer(_ name: String, pixelGrid: Int?) -> Layer {
@@ -74,13 +96,19 @@ final class DrawDocument: ObservableObject {
     var activeIsPixel: Bool { activeLayer?.pixels != nil }
 
     private func snapshot() {
-        undoStack.append(drawing)
+        undoStack.append((drawing, masks))
         if undoStack.count > 50 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
 
-    func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append(drawing); drawing = d; refresh() }
-    func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append(drawing); drawing = d; refresh() }
+    func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append((drawing, masks)); (drawing, masks) = d; refresh() }
+    func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append((drawing, masks)); (drawing, masks) = d; refresh() }
+
+    func addMask(_ points: [Point]) {
+        guard photo != nil, !points.isEmpty else { return }
+        snapshot()
+        masks.append(MosaicMask(points: points, width: mosaicWidth, block: blockSize))
+    }
 
     func add(strokes: [Stroke]) {
         guard let stroke = strokes.first, !activeIsPixel else { return }
@@ -140,7 +168,7 @@ final class DrawDocument: ObservableObject {
     func beginEdit() { pending = drawing }
     func endEdit() {
         if let p = pending, p != drawing {
-            undoStack.append(p)
+            undoStack.append((p, masks))
             if undoStack.count > 50 { undoStack.removeFirst() }
             redoStack.removeAll()
             refresh()
@@ -277,6 +305,7 @@ final class DrawDocument: ObservableObject {
     func setOpacity(_ i: Int, _ v: Float) { guard !isBase(i) else { return }; drawing.layers[i].opacity = v }
 
     func refresh() {
+        guard photo == nil else { return }
         let d = ownDrawing
         Task.detached(priority: .utility) {
             let b = drawBudget(drawing: d)
@@ -286,7 +315,7 @@ final class DrawDocument: ObservableObject {
     }
 }
 
-enum DrawTool { case pen, eraser, fill, picker }
+enum DrawTool { case pen, eraser, fill, picker, mosaic }
 
 // MARK: - Drafts (device only, never sent to relays)
 
@@ -621,6 +650,12 @@ final class CanvasView: UIView {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if pixelLast != nil { pixelLast = nil; doc?.endEdit(); return }
+        if let doc, doc.tool == .mosaic {
+            doc.addMask(current)
+            current = []
+            invalidate()
+            return
+        }
         guard !current.isEmpty, let doc, doc.tool == .pen else { current = []; return }
         let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
         current = []
@@ -643,9 +678,17 @@ final class CanvasView: UIView {
         ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
         ctx.setShadow(offset: .zero, blur: 0)
         ctx.clip(to: CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
-        DrawRender.draw(d, in: ctx)
+        if let photo = doc.photo {
+            var masks = doc.masks
+            if doc.tool == .mosaic && !current.isEmpty {
+                masks.append(MosaicMask(points: current, width: doc.mosaicWidth, block: doc.blockSize))
+            }
+            PhotoMarkup(drawing: d, masks: masks).paint(photo, in: ctx)
+        } else {
+            DrawRender.draw(d, in: ctx)
+        }
         if let g = doc.activeLayer?.pixels, doc.activeLayer?.visible == true { drawGrid(g, d, ctx) }
-        if current.count > 0 {
+        if !current.isEmpty && doc.tool == .pen {
             let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
             DrawRender.paint(strokes[...], in: ctx)
         }

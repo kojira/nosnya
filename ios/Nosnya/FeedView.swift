@@ -85,7 +85,7 @@ struct FeedView: View {
         // closing the sheet without posting drops the reply target, so the next + is a fresh post
         .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
             NavigationStack {
-                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(); showCompose = false })
+                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send() })
             }
             .presentationDetents([.medium, .large])
         }
@@ -152,11 +152,12 @@ struct FeedView: View {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
                 }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading || model.npub == nil)
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
+        .disabled(tray.sending)
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
         // a new reply starts clean (no message left from the last one)
@@ -175,14 +176,22 @@ struct FeedView: View {
     }
 
     private func send() {
-        guard !tray.uploading else { return }
+        let submitted = text
+        let recipient = replyTo?.id
+        tray.submit(engine: model.engine, settings: settings) {
+            guard text == submitted, replyTo?.id == recipient else { return }
+            publish()
+        }
+    }
+
+    private func publish() {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a reply from the notifications may answer a channel message: the core decides
             let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body) } ?? model.engine.postNote(content: body, replyTo: nil)
             let wasReply = replyTo != nil
-            text = ""; replyTo = nil; tray.clear()
+            text = ""; replyTo = nil; tray.clear(); showCompose = false
             // notifications: say it went, briefly, above the box (not as a red note under it)
             if wasReply && !composer { composerFocused = false; error = nil; withAnimation { done = L("返信しました") }; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
@@ -991,13 +1000,15 @@ struct ComposeSheet: View {
             }
         }
         .padding(16)
+        .disabled(tray.sending)
+        .interactiveDismissDisabled(tray.sending)
         .navigationTitle(replyTo == nil ? L("投稿") : L("返信"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(tray.sending) }
             ToolbarItem(placement: .confirmationAction) {
                 Button("投稿", action: onSend).bold()
-                    .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.urls.isEmpty) || tray.uploading)
+                    .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
             }
         }
         .onAppear { focused = true }
