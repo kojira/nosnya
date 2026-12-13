@@ -30,6 +30,7 @@ fn real_drawings() {
         let (w, h) = (d["w"].as_f64().unwrap() as f32, d["h"].as_f64().unwrap() as f32);
         let k = 800.0 / w.max(h);
         let strokes: Vec<Stroke> = d["s"].as_array().unwrap().iter().map(|s| Stroke {
+            paint: 0,
             color: s["c"].as_str().unwrap().to_string(),
             width: s["w"].as_f64().unwrap() as f32 * k,
             opacity: 1.0,

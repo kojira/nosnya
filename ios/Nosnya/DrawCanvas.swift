@@ -9,6 +9,7 @@ import UIKit
 final class DrawDocument: ObservableObject {
     @Published var drawing: Drawing
     @Published var active = 0
+    @Published var ink: InkBrush = .round
     @Published var tool: DrawTool = .pen
     @Published var color = "#222222"
     @Published var width: Float = 4
@@ -81,10 +82,11 @@ final class DrawDocument: ObservableObject {
     func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append(drawing); drawing = d; refresh() }
     func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append(drawing); drawing = d; refresh() }
 
-    func add(stroke: Stroke) {
+    func add(strokes: [Stroke]) {
+        guard let stroke = strokes.first, !activeIsPixel else { return }
         guard drawing.layers.indices.contains(active), drawing.layers[active].visible, !isBase(active) else { return }
         snapshot()
-        drawing.layers[active].strokes.append(stroke)
+        drawing.layers[active].strokes.append(contentsOf: strokes)
         if !recentColors.contains(stroke.color) { recentColors.insert(stroke.color, at: 0); recentColors = Array(recentColors.prefix(8)) }
         refresh()
     }
@@ -93,7 +95,10 @@ final class DrawDocument: ObservableObject {
     func erase(at p: CGPoint, radius r: CGFloat) {
         guard drawing.layers.indices.contains(active), !isBase(active) else { return }
         let strokes = drawing.layers[active].strokes
-        let keep = strokes.filter { !DrawDocument.hits($0, p, r) }
+        var keep = [Stroke]()
+        for gesture in DrawRender.gestures(strokes) where !gesture.contains(where: { DrawDocument.hits($0, p, r) }) {
+            keep.append(contentsOf: gesture)
+        }
         guard keep.count != strokes.count else { return }
         snapshot()
         drawing.layers[active].strokes = keep
@@ -103,6 +108,7 @@ final class DrawDocument: ObservableObject {
     static func hits(_ s: Stroke, _ p: CGPoint, _ r: CGFloat) -> Bool {
         let rr = r + CGFloat(s.width) / 2
         let pts = s.points
+        guard !pts.isEmpty else { return false }
         if pts.count == 1 { return hypot(CGFloat(pts[0].x) - p.x, CGFloat(pts[0].y) - p.y) <= rr }
         for i in 1..<pts.count {
             let a = CGPoint(x: CGFloat(pts[i - 1].x), y: CGFloat(pts[i - 1].y))
@@ -386,29 +392,58 @@ enum DrawRender {
                 drawPixels(g, d, in: ctx, upTo: &left)
             } else {
                 ctx.setLineCap(.round); ctx.setLineJoin(.round)
-                for s in l.strokes {
-                    if left <= 0 {
-                        // the stroke being drawn: the first part of its points
-                        guard part > 0, !s.points.isEmpty else { break }
-                        let k = max(1, Int((CGFloat(s.points.count) * part).rounded(.up)))
-                        var cut = s
-                        cut.points = Array(s.points.prefix(k))
-                        ctx.setStrokeColor(color(s.color).withAlphaComponent(CGFloat(s.opacity)).cgColor)
-                        ctx.setLineWidth(CGFloat(s.width))
-                        ctx.addPath(path(cut))
-                        ctx.strokePath()
-                        part = 0
-                        break
+                if upTo == nil {
+                    paint(l.strokes[...], in: ctx)
+                } else {
+                    for gesture in gestures(l.strokes) {
+                        if left <= 0 {
+                            guard part > 0 else { break }
+                            paint(gesture, in: ctx, fraction: part)
+                            part = 0
+                            break
+                        }
+                        paint(gesture, in: ctx)
+                        left -= 1
                     }
-                    ctx.setStrokeColor(color(s.color).withAlphaComponent(CGFloat(s.opacity)).cgColor)
-                    ctx.setLineWidth(CGFloat(s.width))
-                    ctx.addPath(path(s))
-                    ctx.strokePath()
-                    left -= 1
                 }
             }
             ctx.endTransparencyLayer()
             ctx.restoreGState()
+        }
+    }
+
+    static func gestures(_ strokes: [Stroke]) -> [ArraySlice<Stroke>] {
+        var result = [ArraySlice<Stroke>]()
+        var start = 0
+        for i in strokes.indices.dropFirst() where strokes[i].paint & 1 == 0 {
+            result.append(strokes[start..<i])
+            start = i
+        }
+        if start < strokes.count { result.append(strokes[start...]) }
+        return result
+    }
+
+    static func paint(_ lines: ArraySlice<Stroke>, in ctx: CGContext, fraction: CGFloat = 1) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        let count = Int(ceil(CGFloat(lines.count) * fraction))
+        for var s in lines.prefix(count) where !s.points.isEmpty {
+            let ink = color(s.color).withAlphaComponent(CGFloat(s.opacity)).cgColor
+            if s.paint & 2 != 0, let a = s.points.first, let b = s.points.last {
+                ctx.setShouldAntialias(false)
+                ctx.setFillColor(ink)
+                ctx.fill(CGRect(x: CGFloat(a.x) - 0.5, y: CGFloat(a.y) - 0.5, width: CGFloat(b.x - a.x) + 1, height: 1))
+                continue
+            }
+            if fraction < 1, lines.count == 1 {
+                s.points = Array(s.points.prefix(Int(ceil(CGFloat(s.points.count) * fraction))))
+            }
+            ctx.setShouldAntialias(true)
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(CGFloat(s.width))
+            ctx.addPath(path(s))
+            ctx.strokePath()
         }
     }
 
@@ -431,7 +466,7 @@ enum DrawRender {
 
     /// total animation steps: strokes + painted cells
     static func steps(_ d: Drawing) -> Int {
-        d.layers.filter(\.visible).reduce(0) { $0 + ($1.pixels.map { $0.order.isEmpty ? $0.cells.filter { $0 > 0 }.count : $0.order.count } ?? $1.strokes.count) }
+        d.layers.filter(\.visible).reduce(0) { $0 + ($1.pixels.map { $0.order.isEmpty ? $0.cells.filter { $0 > 0 }.count : $0.order.count } ?? $1.strokes.lazy.filter { $0.paint & 1 == 0 }.count) }
     }
 
     /// `pixelSharp`: pixel layers drawn without smoothing (cell edges on whole pixels)
@@ -455,6 +490,7 @@ final class CanvasView: UIView {
     private(set) var zoom: CGFloat = 1
     private(set) var pan: CGPoint = .zero
     private var current: [Point] = []
+    private var times: [TimeInterval] = []
     private var cache: UIImage?
     private var cacheKey = -1
 
@@ -542,7 +578,10 @@ final class CanvasView: UIView {
         let p = toDrawing(t.location(in: self))
         switch doc.tool {
         case .picker: doc.pick(at: p); return
-        case .fill: if doc.activeIsPixel { doc.fill(at: p); invalidate() }; return
+        case .fill:
+            if doc.activeIsPixel { doc.fill(at: p) } else { doc.bucket(at: p) }
+            invalidate()
+            return
         default: break
         }
         if doc.activeIsPixel {
@@ -553,6 +592,7 @@ final class CanvasView: UIView {
             return
         }
         if doc.tool == .eraser { doc.erase(at: p, radius: 10 / zoom); invalidate(); return }
+        times = [t.timestamp]
         current = [Point(x: Float(p.x), y: Float(p.y))]
         setNeedsDisplay()
     }
@@ -574,6 +614,7 @@ final class CanvasView: UIView {
         for ct in event?.coalescedTouches(for: t) ?? [t] {
             let p = toDrawing(ct.location(in: self))
             if let l = current.last, hypot(CGFloat(l.x) - p.x, CGFloat(l.y) - p.y) < 0.6 / zoom { continue }
+            times.append(ct.timestamp)
             current.append(Point(x: Float(p.x), y: Float(p.y)))
         }
         setNeedsDisplay()
@@ -581,9 +622,10 @@ final class CanvasView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if pixelLast != nil { pixelLast = nil; doc?.endEdit(); return }
         guard !current.isEmpty, let doc, doc.tool == .pen else { current = []; return }
-        let s = Stroke(color: doc.color, width: doc.width, opacity: 1, points: current)
+        let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
         current = []
-        Task { @MainActor in doc.add(stroke: s); invalidate() }
+        doc.add(strokes: strokes)
+        invalidate()
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if pixelLast != nil { pixelLast = nil; doc?.endEdit() }
@@ -604,11 +646,8 @@ final class CanvasView: UIView {
         DrawRender.draw(d, in: ctx)
         if let g = doc.activeLayer?.pixels, doc.activeLayer?.visible == true { drawGrid(g, d, ctx) }
         if current.count > 0 {
-            ctx.setLineCap(.round); ctx.setLineJoin(.round)
-            ctx.setStrokeColor(DrawRender.color(doc.color).cgColor)
-            ctx.setLineWidth(CGFloat(doc.width))
-            ctx.addPath(DrawRender.path(Stroke(color: doc.color, width: doc.width, opacity: 1, points: current)))
-            ctx.strokePath()
+            let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
+            DrawRender.paint(strokes[...], in: ctx)
         }
         ctx.restoreGState()
     }
@@ -657,6 +696,7 @@ struct DrawEditor: View {
     @EnvironmentObject var model: AppModel
     @State private var showLayers = true
     @State private var showColors = false
+    @State private var showBrushes = false
     @State private var showPost = false
     @State private var showPlayer = false
 
@@ -683,6 +723,7 @@ struct DrawEditor: View {
                     .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.ownDrawing) == 0 || doc.budget > 1)
             }
         }
+        .sheet(isPresented: $showBrushes) { BrushSheet(doc: doc) }
         .sheet(isPresented: $showColors) { ColorSheet(doc: doc, owner: model.engine.myPubkey() ?? "").presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showPlayer) { StrokePlayer(drawing: doc.drawing).presentationDetents([.large]) }
         .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
@@ -692,15 +733,13 @@ struct DrawEditor: View {
 
     private var toolbar: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 10) {
+            HStack(spacing: 1) {
                 toolButton(doc.activeIsPixel ? "square.fill" : "pencil.tip", on: doc.tool == .pen) { doc.tool = .pen }
                     .accessibilityLabel("ペン")
                 toolButton("eraser", on: doc.tool == .eraser) { doc.tool = .eraser }
                     .accessibilityLabel("消しゴム")
-                if doc.activeIsPixel {
-                    toolButton("drop.fill", on: doc.tool == .fill) { doc.tool = .fill }
-                        .accessibilityLabel("塗りつぶし")
-                }
+                toolButton("drop.fill", on: doc.tool == .fill) { doc.tool = .fill }
+                    .accessibilityLabel("塗りつぶし")
                 toolButton("eyedropper", on: doc.tool == .picker) { doc.tool = .picker }
                     .accessibilityLabel("スポイト")
                 Button { showColors = true } label: {
@@ -734,6 +773,11 @@ struct DrawEditor: View {
                         Text(L("%@/%@ 色", g.palette.count, DrawDocument.maxPalette)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 } else {
+                    Button { showBrushes = true } label: {
+                        Label(L(doc.ink.rawValue), systemImage: "paintbrush")
+                            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .buttonStyle(.bordered)
                     Slider(value: Binding(get: { Double(doc.width) }, set: { doc.width = Float($0) }), in: 1...40)
                         .frame(maxWidth: 160)
                     Text("\(Int(doc.width))").font(.caption.monospacedDigit()).frame(width: 22)
@@ -773,7 +817,7 @@ struct DrawEditor: View {
                     }
                     Image(systemName: l.pixels == nil ? "scribble" : "square.grid.3x3").font(.caption).foregroundStyle(.secondary)
                     Text(doc.isBase(i) ? "\(l.name)（\(LayerAuthor.name(l.author, model: model))）" : l.name).font(.footnote).lineLimit(1)
-                    Text("\(l.pixels.map { $0.cells.filter { $0 > 0 }.count } ?? l.strokes.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(l.pixels.map { $0.cells.filter { $0 > 0 }.count } ?? l.strokes.lazy.filter { $0.paint & 1 == 0 }.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
                     if !doc.isBase(i) {
                     Slider(value: Binding(get: { Double(l.opacity) }, set: { doc.setOpacity(i, Float($0)) }), in: 0...1).frame(width: 80)
@@ -789,7 +833,6 @@ struct DrawEditor: View {
                 .onTapGesture {
                     guard !doc.isBase(i) else { return }
                     doc.active = i
-                    if l.pixels == nil && doc.tool == .fill { doc.tool = .pen }
                 }
             }
             if doc.drawing.layers.count - doc.baseLayers < 8 {
