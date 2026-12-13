@@ -1,6 +1,482 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "公開済みのパレットには影響しません。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開済みのパレットには影響しません。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "The published palette will not change."
+        }
+      }
+    }
+  },
+  "端末から削除しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "端末から削除しますか？"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Remove from this device?"
+        }
+      }
+    }
+  },
+  "お気に入り": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "お気に入り"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Favorites"
+        }
+      }
+    }
+  },
+  "このパレットを使う": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "このパレットを使う"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Use this palette"
+        }
+      }
+    }
+  },
+  "すでに保存されたコピーは残る場合があります。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "すでに保存されたコピーは残る場合があります。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Previously saved copies may remain."
+        }
+      }
+    }
+  },
+  "みんなのパレット": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "みんなのパレット"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Community"
+        }
+      }
+    }
+  },
+  "キャンセル": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "キャンセル"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Cancel"
+        }
+      }
+    }
+  },
+  "タイムラインに投稿": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "タイムラインに投稿"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Post to timeline"
+        }
+      }
+    }
+  },
+  "チャットに投稿": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "チャットに投稿"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Post to chat"
+        }
+      }
+    }
+  },
+  "パレットがありません": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "パレットがありません"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "No palettes yet"
+        }
+      }
+    }
+  },
+  "パレットを公開しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "パレットを公開しますか？"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Publish this palette?"
+        }
+      }
+    }
+  },
+  "パレット名": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "パレット名"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Palette name"
+        }
+      }
+    }
+  },
+  "マイパレット": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "マイパレット"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "My palettes"
+        }
+      }
+    }
+  },
+  "今の色から新規作成": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "今の色から新規作成"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Start a palette with the current color"
+        }
+      }
+    }
+  },
+  "今の色を追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "今の色を追加"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Add current color"
+        }
+      }
+    }
+  },
+  "保存先はこの端末です。公開するまで共有されません。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "保存先はこの端末です。公開するまで共有されません。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Saved on this device. Nothing is shared until you publish."
+        }
+      }
+    }
+  },
+  "公開": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Publish"
+        }
+      }
+    }
+  },
+  "公開を取り消しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開を取り消しますか？"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Withdraw this palette?"
+        }
+      }
+    }
+  },
+  "公開を取り消す": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開を取り消す"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Withdraw"
+        }
+      }
+    }
+  },
+  "公開を送信しました": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開を送信しました"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Palette sent for publication"
+        }
+      }
+    }
+  },
+  "公開取り消しを送信しました": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開取り消しを送信しました"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Withdrawal sent"
+        }
+      }
+    }
+  },
+  "公開版を共有": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開版を共有"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Share published palette"
+        }
+      }
+    }
+  },
+  "名前と色が公開されます。タイムラインやチャットには投稿しません。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "名前と色が公開されます。タイムラインやチャットには投稿しません。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Only the name and colors will be public. No post will be sent to the timeline or chat."
+        }
+      }
+    }
+  },
+  "基本色": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "基本色"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Basic colors"
+        }
+      }
+    }
+  },
+  "端末から削除": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "端末から削除"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Remove from this device"
+        }
+      }
+    }
+  },
+  "編集": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "編集"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Edit"
+        }
+      }
+    }
+  },
+  "複製して編集": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "複製して編集"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Edit a copy"
+        }
+      }
+    }
+  },
+  "送信できませんでした": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "送信できませんでした"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not send"
+        }
+      }
+    }
+  },
   "通知の画像を自動取得": {
     "extractionState": "manual",
     "localizations": {

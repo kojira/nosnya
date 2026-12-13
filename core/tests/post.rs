@@ -1765,3 +1765,63 @@ fn private_mute_failure_keeps_original() {
     let events: Vec<Event> = String::from_utf8_lossy(&q.stdout).lines().map(|l| Event::from_json(l).unwrap()).collect();
     assert_eq!(events, vec![bad]);
 }
+
+#[test]
+#[ignore]
+fn palette_roundtrip_on_local_relay() {
+    let port = 23500 + (std::process::id() % 300) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://127.0.0.1:{port}/");
+    let new_client = |label: &str| {
+        let dir = std::env::temp_dir().join(format!("palette-{label}-{}", Keys::generate().public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_observer(Arc::new(Nop));
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.generate_key().unwrap();
+        e.clone().start();
+        e
+    };
+    let writer = new_client("writer");
+    let reader = new_client("reader");
+    std::thread::sleep(Duration::from_secs(2));
+    let me = writer.my_pubkey().unwrap();
+    let d = "palette-local".to_string();
+    let publish = |name: &str, withdraw| writer.publish_palette(me.clone(), d.clone(), name.into(), vec!["#aABBcc".into(), "#aABBcc".into()], withdraw).unwrap();
+    assert!(writer.publish_palette(me.clone(), "nostrdraw-favorite-palettes".into(), "bad".into(), vec!["#ffffff".into()], false).is_err());
+    assert!(reader.public_palettes().is_empty());
+    let id = publish("海", false);
+    let signed = Event::from_json(writer.event_json(id).unwrap()).unwrap();
+    signed.verify().unwrap();
+    assert_eq!(signed.kind.as_u16(), 31899);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&signed.content).unwrap(), serde_json::json!({"name":"海","colors":["#aABBcc","#aABBcc"]}));
+    let refresh = || {
+        std::thread::sleep(Duration::from_millis(350));
+        reader.request_palettes();
+        std::thread::sleep(Duration::from_millis(600));
+        reader.public_palettes()
+    };
+    let p = refresh().pop().unwrap();
+    assert_eq!(p.identifier, d);
+    assert_eq!(p.pubkey, me);
+    assert_eq!(p.name, "海");
+    let text = format!("nostr:{}", p.naddr);
+    let cid = EventId::from_byte_array([47; 32]).to_hex();
+    writer.post_note(text.clone(), None).unwrap();
+    writer.post_message(cid.clone(), text.clone(), None).unwrap();
+    let messages = writer.messages(cid, 5, None);
+    assert_eq!(messages[0].content, text);
+    assert_eq!(writer.feed("global".into(), 5, None)[0].segments, messages[0].segments);
+    assert!(matches!(&messages[0].segments[0], nosnya_core::content::Segment::Addr{kind:31899,identifier,..} if identifier==&d));
+    publish("空", false);
+    let rows = refresh();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "空");
+    reader.set_muted_local(me.clone(), true).unwrap();
+    assert!(reader.public_palettes().is_empty());
+    reader.set_muted_local(me.clone(), false).unwrap();
+    publish("空", true);
+    assert!(refresh().is_empty());
+    assert!(reader.palette_at(me, d).is_none());
+}
