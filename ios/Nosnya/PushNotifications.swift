@@ -616,6 +616,11 @@ private struct KeywordPushList: View {
         !push.keywords.keys.contains { $0 != selected && $0.caseInsensitiveCompare(term) == .orderedSame }
     }
     private func reset() { selected = nil; draft = ""; limited = false }
+    private func deleteKeyword(_ word: String) {
+        push.setKeywords(push.keywords.filter { $0.key != word })
+        reset()
+    }
+
     var body: some View {
         Section {
             ForEach(push.keywords.keys.sorted(), id: \.self) { word in
@@ -631,8 +636,7 @@ private struct KeywordPushList: View {
                 }
                 .swipeActions {
                     Button(role: .destructive) {
-                        push.setKeywords(push.keywords.filter { $0.key != word })
-                        reset()
+                        deleteKeyword(word)
                     } label: { Label("削除", systemImage: "trash") }
                 }
             }
@@ -649,12 +653,17 @@ private struct KeywordPushList: View {
                     push.setKeywords(rules)
                     reset()
                 }.disabled(!valid)
-                if selected != nil { Button("キャンセル", action: reset) }
+                if let selected {
+                    Button(role: .destructive) {
+                        deleteKeyword(selected)
+                    } label: { Label("「\(selected)」を削除", systemImage: "trash") }
+                    Button("キャンセル", action: reset)
+                }
             }
         } header: {
             Text("キーワード通知（アカウントごとに3つまで）")
         } footer: {
-            Text("公開投稿とチャットの本文に部分一致（英字の大小区別なし）。タップで編集、左スワイプで削除。変更するとキーワード通知履歴がリセットされます。通知サービスは登録語を復号して照合し、該当する投稿のIDと時刻を端末ごとに直近100件・最長7日保持します。")
+            Text("公開投稿とチャットの本文に部分一致（英字の大小区別なし）。タップで編集・削除できます。左スワイプでも削除できます。変更するとキーワード通知履歴がリセットされます。通知サービスは登録語を復号して照合し、該当する投稿のIDと時刻を端末ごとに直近100件・最長7日保持します。")
         }.disabled(!push.confirmed || push.busy)
     }
 }
