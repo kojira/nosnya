@@ -88,6 +88,14 @@ fn post_message_reaches_relay() {
     let msgs = e.messages(cid.clone(), 10, None);
     let reply = msgs.iter().find(|m| m.content == "返信").unwrap();
     assert_eq!(reply.reply_to.as_deref(), Some(reply_to.as_str()));
+    assert_eq!(e.parent_id(reply_to.clone()), None, "channel root is not a reply");
+    assert_eq!(e.parent_id(reply.id.clone()), Some(reply_to.clone()));
+    let replies = e.replies(reply_to, 20);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].id, reply.id);
+    let signed = Event::from_json(e.event_json(reply.id.clone()).unwrap()).unwrap();
+    assert_eq!(signed.id.to_hex(), reply.id);
+    signed.verify().unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(e.unsent_count(), 0, "relay accepted everything");
 
