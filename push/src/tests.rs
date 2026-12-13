@@ -498,7 +498,53 @@ async fn local_three_relays_ephemeral_and_apns() {
         assert_eq!(p["event"], event.id.to_hex());
         assert_eq!(p["aps"]["badge"], seq + 4);
     }
-    let revoke = json!({"nonce":hash("6"),"seq":6}).to_string();
+    // A normal mention: resolve the actual actor on the existing sockets, not
+    // the author of the recipient's original post. No image host is contacted.
+    let mut change: Value = serde_json::from_str(&watch(6, 0)).unwrap();
+    change["settings"]["images"] = json!(true);
+    let edit = change.to_string();
+    assert_eq!(
+        exchange(0, request(&app, &dev, &k, &edit, None), edit).await,
+        "ok"
+    );
+    sleep(Duration::from_millis(650)).await;
+    let actor = Keys::generate();
+    let profile = EventBuilder::new(
+        Kind::Metadata,
+        r#"{"display_name":"Friend","picture":"https://example.invalid/friend.png"}"#,
+    )
+    .finalize(&actor)
+    .unwrap();
+    publish(&relays[0].1, &profile).await;
+    let image = EventBuilder::new(
+        Kind::TextNote,
+        "https://example.invalid/first.jpg https://example.invalid/last.png",
+    )
+    .tag(Tag::public_key(k.public_key()))
+    .finalize(&actor)
+    .unwrap();
+    publish(&relays[0].1, &image).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p["aps"]["mutable-content"], 1);
+    assert_eq!(p["event"], image.id.to_hex());
+    assert_eq!(p["media"]["avatar"], "https://example.invalid/friend.png");
+    assert_eq!(p["media"]["image"], "https://example.invalid/first.jpg");
+    assert!(p.to_string().len() <= 4096);
+    let warning = EventBuilder::new(Kind::TextNote, "https://example.invalid/warning.png")
+        .tag(Tag::public_key(k.public_key()))
+        .tag(Tag::parse(["content-warning", "sensitive"]).unwrap())
+        .finalize(&actor)
+        .unwrap();
+    publish(&relays[1].1, &warning).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(p.get("media").is_none());
+    let revoke = json!({"nonce":hash("7"),"seq":7}).to_string();
     let cancel = seal(
         &dev,
         app.keys.public_key(),

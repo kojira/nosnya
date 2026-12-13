@@ -56,6 +56,7 @@ impl Preview {
     }
 }
 pub struct Job {
+    pub media: Option<media::Media>,
     pub preview: Preview,
     pub received: u64,
     pub key: String,
@@ -151,6 +152,11 @@ impl Destination {
         }
     }
     async fn send(&self, app: App, job: Job) {
+        if let Some(media) = &job.media {
+            if !app.profiles.lock().unwrap().cached(&media.author) {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+            }
+        }
         // A queued delivery becomes invalid on any registration change, including account switch.
         let (token, payload) = if let Some((token, code)) = job.verification {
             if !app
@@ -190,6 +196,9 @@ impl Destination {
             let mut payload = json!({"aps":{"alert":preview.alert(lang=="ja"),"sound":"default"},"event":job.event,"channel":job.channel,"revision":session.as_ref().unwrap_or(&job.revision)});
             if let Some(count) = badge {
                 payload["aps"]["badge"] = json!(count);
+            }
+            if let Some(media) = job.media {
+                media.attach(&app.profiles.lock().unwrap(), &mut payload);
             }
             (token, payload)
         };

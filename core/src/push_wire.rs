@@ -15,6 +15,8 @@ pub const RELAYS: [&str; 3] = [
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     #[serde(default)]
+    pub images: bool,
+    #[serde(default)]
     pub keywords: std::collections::BTreeMap<String, bool>,
     pub token: String,
     pub channels: Vec<String>,
