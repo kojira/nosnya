@@ -35,6 +35,25 @@ fn https(s: &str) -> Option<String> {
     }
     Some(parsed.to_string())
 }
+pub(super) fn is_image(event: &Event, s: &str) -> bool {
+    if !(s.starts_with("https://") || s.starts_with("http://")) {
+        return false;
+    }
+    let path = s
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    [".png", ".jpeg", ".jpg", ".webp", ".gif", ".heic"]
+        .iter()
+        .any(|e| path.ends_with(e))
+        || event.tags.iter().any(|t| {
+            let fields = t.as_slice();
+            fields[0] == "imeta"
+                && fields.iter().any(|v| v.strip_prefix("url ") == Some(s))
+                && fields.iter().any(|v| v.starts_with("m image/"))
+        })
+}
 impl Media {
     pub fn new(event: &Event) -> Option<Self> {
         if event.tags.iter().any(|t| {
@@ -48,21 +67,11 @@ impl Media {
         }
         let image = matches!(event.kind.as_u16(), 1 | 42)
             .then(|| {
-                event.content.split_whitespace().find_map(|s| {
-                    let url = https(s)?;
-                    let path = url.split(['?', '#']).next()?.to_ascii_lowercase();
-                    let explicit = event.tags.iter().any(|t| {
-                        let fields = t.as_slice();
-                        fields[0] == "imeta"
-                            && fields.iter().any(|v| v.strip_prefix("url ") == Some(s))
-                            && fields.iter().any(|v| v.starts_with("m image/"))
-                    });
-                    (explicit
-                        || [".png", ".jpeg", ".jpg", ".webp", ".gif", ".heic"]
-                            .iter()
-                            .any(|e| path.ends_with(e)))
-                    .then_some(url)
-                })
+                event
+                    .content
+                    .split_whitespace()
+                    .filter(|s| is_image(event, s))
+                    .find_map(https)
             })
             .flatten();
         Some(Self {

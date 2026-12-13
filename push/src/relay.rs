@@ -122,7 +122,8 @@ impl App {
             self.keyword_hits(&tx, &event, &mut targets)?;
         }
         let destination = original.unwrap_or(event_id);
-        let preview = delivery::Preview::new(kind, &event.content);
+        let media = media::Media::new(&event);
+        let preview = delivery::Preview::new(&event, media.is_none());
         let received = millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
@@ -130,7 +131,6 @@ impl App {
              WHERE r.target=? AND d.owner<>? AND d.since<=?",
         )?;
         let author = event.pubkey.to_hex();
-        let media = media::Media::new(&event);
         let watch = (!linked).then(|| {
             format!(
                 "{}{author}",
@@ -193,7 +193,7 @@ impl App {
                                         .take(16)
                                         .collect()
                                 });
-                        delivery::Preview::author(name, &event.content)
+                        preview.author(name)
                     } else {
                         preview.clone()
                     },
