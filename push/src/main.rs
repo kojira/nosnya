@@ -1,6 +1,7 @@
 //! Outbound relay subscriptions and APNs only. No inbound server.
 mod delivery;
 mod keywords;
+mod media;
 #[path = "../../core/src/push_wire.rs"]
 mod push_wire;
 mod relay;
@@ -48,12 +49,13 @@ fn id(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
-type Names = Arc<Mutex<std::collections::HashMap<String, (u64, String)>>>;
+
 #[derive(Clone)]
 struct App {
     db: Arc<Mutex<Connection>>,
     keys: Keys,
-    names: Names,
+    profiles: Arc<Mutex<media::Profiles>>,
+    lookups: tokio::sync::broadcast::Sender<String>,
     follows: keywords::Contacts,
     changed: watch::Sender<u64>,
     queue: mpsc::Sender<delivery::Job>,
@@ -80,7 +82,8 @@ impl App {
             db: Arc::new(Mutex::new(db)),
             keys,
             follows: Default::default(),
-            names: Default::default(),
+            profiles: Default::default(),
+            lookups: tokio::sync::broadcast::channel(512).0,
             changed: watch::channel(0).0,
             queue,
         })
@@ -263,6 +266,8 @@ impl App {
                     revision: revision.into(),
                     event: change.nonce,
                     channel: None,
+                    reactor: None,
+                    media: None,
                     preview: delivery::Preview::Generic,
                     received: 0,
                     verification: Some((token, code)),
@@ -283,7 +288,7 @@ impl App {
                 "DELETE FROM badge WHERE key=? AND session IS NOT ?",
                 params![key, settings.session],
             )?;
-            if let Some(session) = settings.session {
+            if let Some(ref session) = settings.session {
                 tx.execute(
                     "INSERT OR IGNORE INTO badge(key,session) VALUES(?,?)",
                     params![key, session],
@@ -291,6 +296,9 @@ impl App {
             }
             if !keywords::replace(&tx, key, &owner, settings.keywords, t)? {
                 return Ok(None);
+            }
+            if settings.images && settings.session.is_some() {
+                tx.execute("INSERT INTO topic VALUES('images',?)", [key])?;
             }
             for (author, flags) in settings.authors {
                 for (prefix, required) in [("a", 0), ("r", 1), ("c", 2)] {
@@ -346,6 +354,7 @@ async fn main() {
     let cleanup = app.clone();
     tokio::spawn(async move {
         loop {
+            cleanup.profiles.lock().unwrap().expire(now());
             let _ = cleanup
                 .db
                 .lock()

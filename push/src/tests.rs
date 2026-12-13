@@ -334,7 +334,7 @@ async fn local_three_relays_ephemeral_and_apns() {
         "ok"
     );
     sleep(Duration::from_millis(550)).await;
-    let event = EventBuilder::new(Kind::ChannelMessage, "not on lockscreen")
+    let event = EventBuilder::new(Kind::ChannelMessage, "チャットの本文")
         .tag(Tag::parse(["p", &k.public_key().to_hex()]).unwrap())
         .tag(Tag::parse(["e", &ch, "", "root"]).unwrap())
         .finalize(&sender)
@@ -347,10 +347,9 @@ async fn local_three_relays_ephemeral_and_apns() {
         .unwrap()
         .unwrap();
     assert_eq!(payload["aps"]["badge"], 1);
-    assert_eq!(payload["aps"]["alert"], "新着があります");
+    assert_eq!(payload["aps"]["alert"], "チャットの本文");
     assert_eq!(payload["channel"], ch);
     assert_eq!(payload["event"], event.id.to_hex());
-    assert!(!payload.to_string().contains("not on lockscreen"));
     for (index, (_, url)) in relays.iter().enumerate() {
         let e = message(&sender, &ch, &format!("only {index}"));
         publish(url, &e).await;
@@ -412,7 +411,14 @@ async fn local_three_relays_ephemeral_and_apns() {
                 original.clone()
             }
         );
-        assert_eq!(payload["aps"]["alert"], alert);
+        if kind == 7 {
+            use nostr::prelude::ToBech32;
+            let short = sender.public_key().to_bech32().unwrap();
+            assert_eq!(payload["aps"]["alert"]["title"], &short[..16]);
+            assert_eq!(payload["aps"]["alert"]["body"], alert);
+        } else {
+            assert_eq!(payload["aps"]["alert"], alert);
+        }
         assert_eq!(payload["aps"]["badge"], i + 1);
         assert_eq!(payload["revision"], session);
         assert_eq!(exchange(1, seen.clone(), receipt.clone()).await, "ok");
@@ -498,7 +504,143 @@ async fn local_three_relays_ephemeral_and_apns() {
         assert_eq!(p["event"], event.id.to_hex());
         assert_eq!(p["aps"]["badge"], seq + 4);
     }
-    let revoke = json!({"nonce":hash("6"),"seq":6}).to_string();
+    // A normal mention: resolve the actual actor on the existing sockets, not
+    // the author of the recipient's original post. No image host is contacted.
+    let mut change: Value = serde_json::from_str(&watch(6, 0)).unwrap();
+    change["settings"]["images"] = json!(true);
+    let edit = change.to_string();
+    assert_eq!(
+        exchange(0, request(&app, &dev, &k, &edit, None), edit).await,
+        "ok"
+    );
+    sleep(Duration::from_millis(650)).await;
+    let actor = Keys::generate();
+    let profile = EventBuilder::new(
+        Kind::Metadata,
+        r#"{"display_name":"Friend","picture":"https://example.invalid/friend.png"}"#,
+    )
+    .finalize(&actor)
+    .unwrap();
+    publish(&relays[0].1, &profile).await;
+    let image = EventBuilder::new(
+        Kind::TextNote,
+        "https://example.invalid/first.jpg https://example.invalid/last.png",
+    )
+    .tag(Tag::public_key(k.public_key()))
+    .finalize(&actor)
+    .unwrap();
+    publish(&relays[0].1, &image).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p["aps"]["mutable-content"], 1);
+    assert_eq!(p["aps"]["alert"]["body"], "画像");
+    assert_eq!(p["event"], image.id.to_hex());
+    assert_eq!(p["media"]["avatar"], "https://example.invalid/friend.png");
+    assert_eq!(p["media"]["image"], "https://example.invalid/first.jpg");
+    assert!(p.to_string().len() <= 4096);
+    let warning = EventBuilder::new(Kind::TextNote, "https://example.invalid/warning.png")
+        .tag(Tag::public_key(k.public_key()))
+        .tag(Tag::parse(["content-warning", "sensitive"]).unwrap())
+        .finalize(&actor)
+        .unwrap();
+    publish(&relays[1].1, &warning).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(p.get("media").is_none());
+    assert_eq!(p["aps"]["alert"], "新着があります");
+    assert!(!p.to_string().contains("warning.png"));
+    // p-only delivery: no watched author, keyword or channel. Same public
+    // reply text for kind 1 and 42, even when an attachment cannot be fetched.
+    for (seq, lang, images) in [(7, "ja", false), (8, "en", true)] {
+        let edit=json!({"nonce":hash(seq.to_string()),"seq":seq,"settings":{"token":hash("token"),"channels":[],"language":lang,"session":session,"images":images}}).to_string();
+        assert_eq!(
+            exchange(1, request(&app, &dev, &k, &edit, None), edit).await,
+            "ok"
+        );
+        sleep(Duration::from_millis(650)).await;
+        for (kind, body, expected) in [
+            (
+                1,
+                "返信本文 https://example.invalid/missing.jpg",
+                "返信本文",
+            ),
+            (
+                42,
+                "返信本文 https://example.invalid/missing.jpg",
+                "返信本文",
+            ),
+            (
+                42,
+                "https://example.invalid/only.jpg",
+                if lang == "ja" { "画像" } else { "Image" },
+            ),
+            (7, "🥳", "🥳"),
+            (
+                6,
+                "embedded",
+                if lang == "ja" {
+                    "リポストされました"
+                } else {
+                    "Your post was reposted"
+                },
+            ),
+        ] {
+            let e = EventBuilder::new(Kind::from(kind), body)
+                .tag(Tag::public_key(k.public_key()))
+                .tag(Tag::parse(["e", &hash(seq.to_string()), "", "root"]).unwrap())
+                .finalize(&actor)
+                .unwrap();
+            publish(&relays[0].1, &e).await;
+            let p = timeout(Duration::from_secs(3), received.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let alert = &p["aps"]["alert"];
+            assert_eq!(alert.get("body").unwrap_or(alert), expected);
+            if kind == 7 {
+                assert_eq!(alert["title"], "Friend");
+                if images {
+                    assert_eq!(p["media"]["name"], alert["title"]);
+                }
+            }
+            if !images {
+                assert!(p.get("media").is_none());
+            }
+        }
+    }
+    // Image opt-out must not disable on-demand metadata for a new reactor.
+    let plain=json!({"nonce":hash("9"),"seq":9,"settings":{"token":hash("token"),"channels":[],"language":"ja","session":session,"images":false}}).to_string();
+    assert_eq!(
+        exchange(0, request(&app, &dev, &k, &plain, None), plain).await,
+        "ok"
+    );
+    sleep(Duration::from_millis(650)).await;
+    let new_actor = Keys::generate();
+    let metadata = EventBuilder::new(
+        Kind::Metadata,
+        r#"{"display_name":"新しい人","name":"alias"}"#,
+    )
+    .finalize(&new_actor)
+    .unwrap();
+    publish(&relays[0].1, &metadata).await;
+    let reaction = EventBuilder::new(Kind::Reaction, "+")
+        .tag(Tag::public_key(k.public_key()))
+        .tag(Tag::parse(["e", &original]).unwrap())
+        .finalize(&new_actor)
+        .unwrap();
+    publish(&relays[1].1, &reaction).await;
+    let p = timeout(Duration::from_secs(3), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p["aps"]["alert"], json!({"title":"新しい人","body":"👍"}));
+    assert!(p.get("media").is_none());
+    assert_eq!(p["event"], original);
+    let revoke = json!({"nonce":hash("10"),"seq":10}).to_string();
     let cancel = seal(
         &dev,
         app.keys.public_key(),

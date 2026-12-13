@@ -12,50 +12,71 @@ use tokio::task::JoinSet;
 pub enum Preview {
     Generic,
     Text(String),
-    Repost,
+    Label(&'static str, &'static str),
+    Author(String, Box<Preview>),
 }
 impl Preview {
-    pub fn author(name: String, content: &str) -> Self {
-        let text: String = content
-            .trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(160)
-            .collect();
-        Self::Text(format!("{name}: {text}"))
+    pub fn author(&self, name: String) -> Self {
+        match self {
+            Self::Generic => Self::Generic,
+            _ => Self::Author(name, Box::new(self.clone())),
+        }
     }
-    pub fn new(kind: u16, content: &str) -> Self {
-        // Bound even JSON-escaped text; never include embedded repost JSON or emoji URLs.
-        let snippet = |limit| {
-            content
-                .trim()
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(limit)
-                .collect::<String>()
-        };
-        match kind {
-            1 if !content.trim().is_empty() => Self::Text(snippet(160)),
-            7 => Self::Text(match content.trim() {
+    // Apply identical content rules before considering recipient, route or media preferences.
+    pub fn new(event: &Event, hidden: bool) -> Self {
+        if hidden {
+            return Self::Generic;
+        }
+        let body = event.content.trim();
+        match event.kind.as_u16() {
+            1 | 42 => {
+                let mut text = String::new();
+                for token in body
+                    .split_whitespace()
+                    .filter(|s| !media::is_image(event, s))
+                {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.extend(token.chars().filter(|c| !c.is_control()).take(160));
+                    if text.chars().count() >= 160 {
+                        break;
+                    }
+                }
+                if !text.is_empty() {
+                    Self::Text(text.chars().take(160).collect())
+                } else if !body.is_empty() {
+                    Self::Label("画像", "Image")
+                } else {
+                    Self::Label("本文なしの投稿", "Post without text")
+                }
+            }
+            7 => Self::Text(match body {
                 "" | "+" => "👍".into(),
                 "-" => "👎".into(),
-                _ => snippet(80),
+                _ => body.chars().filter(|c| !c.is_control()).take(80).collect(),
             }),
-            6 | 16 => Self::Repost,
+            6 | 16 => Self::Label("リポストされました", "Your post was reposted"),
             _ => Self::Generic,
         }
     }
-    fn alert(&self, ja: bool) -> &str {
+    fn alert(&self, ja: bool) -> String {
         match self {
-            Self::Text(text) if !text.is_empty() => text,
-            Self::Repost if ja => "リポストされました",
-            Self::Repost => "Your post was reposted",
-            _ if ja => "新着があります",
-            _ => "New activity",
+            Self::Text(text) => text.clone(),
+            Self::Label(j, e) => if ja { *j } else { *e }.into(),
+            Self::Author(name, preview) => format!("{name}: {}", preview.alert(ja)),
+            Self::Generic => if ja {
+                "新着があります"
+            } else {
+                "New activity"
+            }
+            .into(),
         }
     }
 }
 pub struct Job {
+    pub reactor: Option<nostr::prelude::PublicKey>,
+    pub media: Option<media::Media>,
     pub preview: Preview,
     pub received: u64,
     pub key: String,
@@ -151,6 +172,15 @@ impl Destination {
         }
     }
     async fn send(&self, app: App, job: Job) {
+        let reactor = job.reactor.map(|pk| pk.to_hex());
+        if let Some(pk) = reactor
+            .as_ref()
+            .or_else(|| job.media.as_ref().map(|m| &m.author))
+        {
+            if !app.profiles.lock().unwrap().cached(pk) {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+            }
+        }
         // A queued delivery becomes invalid on any registration change, including account switch.
         let (token, payload) = if let Some((token, code)) = job.verification {
             if !app
@@ -190,6 +220,17 @@ impl Destination {
             let mut payload = json!({"aps":{"alert":preview.alert(lang=="ja"),"sound":"default"},"event":job.event,"channel":job.channel,"revision":session.as_ref().unwrap_or(&job.revision)});
             if let Some(count) = badge {
                 payload["aps"]["badge"] = json!(count);
+            }
+            let profiles = app.profiles.lock().unwrap();
+            if let (Some(pk), Some(hex), Some(_)) = (job.reactor, reactor, session) {
+                use nostr::prelude::ToBech32;
+                let title = profiles
+                    .name(&hex)
+                    .unwrap_or_else(|| pk.to_bech32().unwrap_or(hex).chars().take(16).collect());
+                payload["aps"]["alert"] = json!({"title":title,"body":payload["aps"]["alert"]});
+            }
+            if let Some(media) = job.media {
+                media.attach(&profiles, &mut payload);
             }
             (token, payload)
         };

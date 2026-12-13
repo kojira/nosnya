@@ -28,6 +28,12 @@ final class PushNotifications: ObservableObject {
     @Published private(set) var badgeDisabled = false
     @Published private(set) var account = UserDefaults.standard.string(forKey: "pushAccount")
     @Published private(set) var channels = Set(UserDefaults.standard.stringArray(forKey: "pushChannels") ?? [])
+    @Published private(set) var images = UserDefaults.standard.object(forKey: "pushImages") as? Bool ?? true
+    func setImages(_ enabled: Bool) {
+        images = enabled
+        prefs.set(enabled, forKey: "pushImages")
+        sync()
+    }
     @Published private(set) var keywords = UserDefaults.standard.dictionary(forKey: "pushKeywords") as? [String: Bool] ?? [:]
     private var matchedIDs: [String] = []
     private var inboxAttempt = 0
@@ -332,12 +338,12 @@ final class PushNotifications: ObservableObject {
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
             let watches = authors.keys.sorted().map { "\($0):\(authors[$0] ?? 0)" }
             let rules = keywords.keys.sorted().map { "keyword:\($0):\(keywords[$0] == true)" }
-            let state = ([owner, token, language] + channels.sorted() + watches + rules).joined(separator: "\n")
+            let state = ([owner, token, language, String(images)] + channels.sorted() + watches + rules).joined(separator: "\n")
             if lastRegistration == state { confirmed = true; refreshInbox(); flushRead(); return }
             let handle = session ?? random()
             session = handle
             fingerprint = state
-            settings = ["keywords": keywords, "authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
+            settings = ["images": images, "keywords": keywords, "authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
         } else if !prefs.bool(forKey: "pushRegistered") { return }
         if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
             Keychain.save(random(), account: Self.key)
@@ -493,6 +499,12 @@ struct PushSettings: View {
                 KeywordPushList()
             }
             if push.enabled && push.confirmed {
+                Section {
+                    Toggle("通知の画像を自動取得", isOn: Binding(get: { push.images }, set: push.setImages))
+                        .disabled(push.busy)
+                } footer: {
+                    Text("投稿者のアイコンと最初の画像を取得します。画像の配信元に端末のIPアドレスが伝わります。")
+                }
                 Section("新着を通知するチャンネル") {
                     ForEach(model.engine.joinedChannels(), id: \.id) { ch in
                         Toggle(isOn: Binding(get: { push.channels.contains(ch.id) }, set: { push.setChannel(ch.id, enabled: $0) })) {

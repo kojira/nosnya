@@ -31,10 +31,6 @@ impl App {
         ];
         let since = now().saturating_sub(120);
         self.keyword_filters(&db, &mut requests, since)?;
-        self.names
-            .lock()
-            .unwrap()
-            .retain(|a, _| authors.binary_search(a).is_ok());
         for group in authors.chunks(200) {
             requests.push(json!(["REQ",format!("a{}",requests.len()),{"kinds":[1,42],"authors":group,"since":since},{"kinds":[0],"authors":group}]).to_string());
         }
@@ -54,39 +50,18 @@ impl App {
             self.contacts(&event)?;
             return Ok(0);
         }
-        // Only the public display label is cached in memory, never the metadata body.
         if event.kind.as_u16() == 0 {
-            let author = event.pubkey.to_hex();
-            if created > t + 10
-                || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
-                || event.verify().is_err()
-                || !self
+            if created <= t + 10
+                && !event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
+                && event.verify().is_ok()
+            {
+                let watched = self
                     .db
                     .lock()
                     .unwrap()
                     .prepare("SELECT 1 FROM topic WHERE target=?")?
-                    .exists([format!("a{author}")])?
-            {
-                return Ok(0);
-            }
-            if let Ok(meta) = serde_json::from_str::<Value>(&event.content) {
-                if let Some(name) = ["display_name", "name"]
-                    .iter()
-                    .filter_map(|k| meta[*k].as_str())
-                    .map(str::trim)
-                    .find(|s| !s.is_empty())
-                {
-                    let mut names = self.names.lock().unwrap();
-                    if names.get(&author).is_none_or(|(ts, _)| *ts < created) {
-                        names.insert(
-                            author,
-                            (
-                                created,
-                                name.chars().filter(|c| !c.is_control()).take(50).collect(),
-                            ),
-                        );
-                    }
-                }
+                    .exists([format!("a{}", event.pubkey.to_hex())])?;
+                self.profiles.lock().unwrap().accept(&event, watched);
             }
             return Ok(0);
         }
@@ -147,11 +122,13 @@ impl App {
             self.keyword_hits(&tx, &event, &mut targets)?;
         }
         let destination = original.unwrap_or(event_id);
-        let preview = delivery::Preview::new(kind, &event.content);
+        let media = media::Media::new(&event);
+        let preview = delivery::Preview::new(&event, media.is_none());
+        let reactor = (kind == 7 && media.is_some()).then_some(event.pubkey);
         let received = millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
-            "SELECT d.key,d.revision,b.session FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
+            "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key) FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
              WHERE r.target=? AND d.owner<>? AND d.since<=?",
         )?;
         let author = event.pubkey.to_hex();
@@ -188,28 +165,39 @@ impl App {
                     tx.execute("INSERT INTO unread VALUES(?,?,1) ON CONFLICT(key,at_ms) DO UPDATE SET n=n+1",params![key,received])?;
                     tx.execute("UPDATE badge SET total=total+1 WHERE key=?", [&key])?;
                 }
+                let media = if row.get::<_, bool>(3)? {
+                    media.clone()
+                } else {
+                    None
+                };
+                if (reactor.is_some() || media.is_some())
+                    && self.profiles.lock().unwrap().request(&author)
+                {
+                    let _ = self.lookups.send(author.clone());
+                }
                 let job = delivery::Job {
+                    reactor,
+                    media,
                     key: key.clone(),
                     revision: row.get(1)?,
                     event: destination.clone(),
                     preview: if watched {
                         use nostr::prelude::ToBech32;
-                        let name = self
-                            .names
-                            .lock()
-                            .unwrap()
-                            .get(&author)
-                            .map(|(_, name)| name.clone())
-                            .unwrap_or_else(|| {
-                                event
-                                    .pubkey
-                                    .to_bech32()
-                                    .unwrap_or_else(|_| author.clone())
-                                    .chars()
-                                    .take(16)
-                                    .collect()
-                            });
-                        delivery::Preview::author(name, &event.content)
+                        let name =
+                            self.profiles
+                                .lock()
+                                .unwrap()
+                                .name(&author)
+                                .unwrap_or_else(|| {
+                                    event
+                                        .pubkey
+                                        .to_bech32()
+                                        .unwrap_or_else(|_| author.clone())
+                                        .chars()
+                                        .take(16)
+                                        .collect()
+                                });
+                        preview.author(name)
                     } else {
                         preview.clone()
                     },
@@ -253,10 +241,20 @@ pub(super) async fn run(app: App, url: String) {
                     .ok()?;
             }
             let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
+            let mut lookups = app.lookups.subscribe();
+            let mut batch = tokio::time::interval(Duration::from_millis(100));
             let mut waiting = false;
             loop {
                 tokio::select! {
                     _ = changes.changed() => return Some(()),
+                    _ = batch.tick() => {
+                        let mut group=vec![];
+                        while group.len()<100 {match lookups.try_recv(){Ok(pk)=>group.push(pk),Err(_)=>break}}
+                        if !group.is_empty(){
+                            let req=json!(["REQ","avatars",{"kinds":[0],"authors":group}]);
+                            timeout(Duration::from_secs(3),ws.send(Message::Text(req.to_string().into()))).await.ok()?.ok()?;
+                        }
+                    },
                     _ = heartbeat.tick() => {
                         if waiting { return None::<()>; }
                         waiting = true;
@@ -268,6 +266,10 @@ pub(super) async fn run(app: App, url: String) {
                         Message::Close(_) => return None,
                         Message::Text(text) => {
                             let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                            if v[1]=="avatars" && v[0]=="CLOSED" {continue;}
+                            if v[1]=="avatars" && v[0]=="EOSE" {
+                                timeout(Duration::from_secs(3),ws.send(Message::Text(r#"["CLOSE","avatars"]"#.into()))).await.ok()?.ok()?;continue;
+                            }
                             if v[0] == "CLOSED" { return None; }
                             if v[0] != "EVENT" { continue; }
                             let Ok(event) = Event::from_json(v[2].to_string()) else { continue };
