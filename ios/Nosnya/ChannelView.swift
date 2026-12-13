@@ -627,14 +627,7 @@ struct MessageRow: View {
                         Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
-                if let r = m.replyPreview {
-                    HStack(spacing: 6) {
-                        Rectangle().fill(Theme.accent).frame(width: 3)
-                        Text(r).font(.system(size: settings.bodySize - 3)).lineLimit(2).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-                }
-                RichContent(segments: m.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                messageContent(outgoing: false)
                 ReactionRow(reactions: m.reactions, noteId: m.id, author: m.pubkey)
                 HStack(spacing: 28) {
                     Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
@@ -651,6 +644,23 @@ struct MessageRow: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private func messageContent(outgoing: Bool) -> some View {
+        if let preview = m.replyPreview {
+            // A flexible bar in the stack can claim height from the message body.
+            // Draw it only after the preview has been measured.
+            Text(preview).font(.system(size: settings.bodySize - 3)).lineLimit(2)
+                .foregroundStyle(outgoing ? Color.white.opacity(0.8) : .secondary)
+                .padding(.leading, 9)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(outgoing ? Color.white.opacity(0.7) : Theme.accent).frame(width: 3)
+                }
+                .padding(.vertical, 2)
+        }
+        RichContent(segments: m.segments, fontSize: settings.bodySize,
+                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var bubble: some View {
@@ -679,17 +689,7 @@ struct MessageRow: View {
                         }
                     }
                 }
-                if let r = m.replyPreview {
-                    HStack(spacing: 6) {
-                        Rectangle().fill(m.mine ? Color.white.opacity(0.7) : Theme.accent).frame(width: 3)
-                        Text(r).font(.system(size: settings.bodySize - 3)).lineLimit(2)
-                            .foregroundStyle(m.mine ? Color.white.opacity(0.8) : .secondary)
-                    }
-                    .padding(.vertical, 2)
-                }
-                RichContent(segments: m.segments, fontSize: settings.bodySize,
-                            foreground: m.mine ? .white : .primary,
-                            linkColor: m.mine ? .white : Theme.accent)
+                messageContent(outgoing: m.mine)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 18).fill(m.mine ? Theme.mine : Theme.bubble))
