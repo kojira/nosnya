@@ -14,6 +14,7 @@ struct StudioEditor: View {
     @State private var undo: [StudioScore] = []
     @State private var redo: [StudioScore] = []
     @State private var muted: Set<Int> = []
+    @State private var hidden: Set<Int> = []
     @State private var loop = false
     @State private var through = 0
     @State private var sending = false
@@ -44,8 +45,8 @@ struct StudioEditor: View {
             transport
             trackControls
             barControls
-            PianoRoll(track: current, bar: bar, octave: octave, tap: tap, stretch: stretch)
-            Text(locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
+            PianoRoll(tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
+            Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
             if let message { Text(message).font(.callout).lineLimit(2) }
         }
@@ -103,27 +104,64 @@ struct StudioEditor: View {
 
     private var trackControls: some View {
         VStack {
+            HStack(spacing: 4) {
+                ForEach(score.tracks.indices, id: \.self) { i in
+                    layerButton(i)
+                }
+                if score.tracks.count < 4 {
+                    Button {
+                        checkpoint(); draft.score.tracks.append(StudioTrack()); track = score.tracks.count - 1
+                    } label: { Image(systemName: "plus").frame(width: 32, height: 36) }
+                    .accessibilityLabel("トラックを追加")
+                }
+            }
             HStack {
-                Picker("トラック", selection: $track) {
-                    ForEach(score.tracks.indices, id: \.self) { i in
-                        Text((i < score.locked ? "🔒" : "") + String(i + 1)).tag(i)
-                    }
-                }.pickerStyle(.segmented)
-                Button { checkpoint(); draft.score.tracks.append(StudioTrack()); track = score.tracks.count - 1 } label: { Image(systemName: "plus") }
-                    .disabled(score.tracks.count >= 4).accessibilityLabel("トラックを追加")
+                Button {
+                    if !hidden.insert(track).inserted { hidden.remove(track) }
+                } label: {
+                    Image(systemName: hidden.contains(track) ? "eye.slash" : "eye").frame(width: 32, height: 36)
+                }.accessibilityLabel(hidden.contains(track) ? L("トラックを表示") : L("トラックを隠す"))
                 Button {
                     if !muted.insert(track).inserted { muted.remove(track) }
                     if playing { play() }
-                } label: { Image(systemName: muted.contains(track) ? "speaker.slash.fill" : "speaker.wave.2") }.accessibilityLabel("ミュート")
-            }
-            HStack {
+                } label: {
+                    Image(systemName: muted.contains(track) ? "speaker.slash.fill" : "speaker.wave.2").frame(width: 32, height: 36)
+                }.accessibilityLabel(muted.contains(track) ? L("ミュートを解除") : L("ミュート"))
                 Picker("音色", selection: $draft.score.tracks[track].wave) {
                     Text("矩形波").tag("square"); Text("三角波").tag("triangle"); Text("正弦波").tag("sine")
                     Text("のこぎり波").tag("sawtooth"); Text("ノイズ").tag("noise")
-                }
+                }.disabled(locked)
                 Slider(value: $draft.score.tracks[track].volume, in: 0.01...0.3, step: 0.01).accessibilityLabel("音量")
-            }.disabled(locked)
+                    .disabled(locked)
+            }
         }
+    }
+
+    private func layerButton(_ i: Int) -> some View {
+        let color = layerColors[i]
+        let selected = track == i
+        let name = switch score.tracks[i].wave {
+        case "triangle": L("三角波")
+        case "sine": L("正弦波")
+        case "sawtooth": L("のこぎり波")
+        case "noise": L("ノイズ")
+        default: L("矩形波")
+        }
+        return Button { track = i } label: {
+            VStack(spacing: 1) {
+                HStack(spacing: 3) {
+                    Text(String(i + 1)).bold()
+                    if i < score.locked { Image(systemName: "lock.fill") }
+                    if hidden.contains(i) { Image(systemName: "eye.slash") }
+                    if muted.contains(i) { Image(systemName: "speaker.slash.fill") }
+                }
+                Text(name).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .font(.caption).foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(color.opacity(selected ? 0.28 : 0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color, lineWidth: selected ? 3 : 1))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var barControls: some View {
@@ -143,6 +181,7 @@ struct StudioEditor: View {
     private func restore(_ old: StudioScore) {
         stop(); track = min(track, old.tracks.count - 1); bar = min(bar, old.bars - 1)
         through = min(through, old.bars - 1); draft.score = old
+        hidden = hidden.filter { $0 < old.tracks.count }
         muted = muted.filter { $0 < old.tracks.count }
     }
     private func appendBar(copy: Bool) {
@@ -165,10 +204,9 @@ struct StudioEditor: View {
         draft.score.tracks[track].replace(tick..<(tick + 1), with: erase ? [] : [note])
         if !erase { play(note: tick) }
     }
-    private func stretch(_ note: StudioNote, _ end: Int) {
+    private func stretch(_ note: StudioNote) {
         guard !locked else { return }; checkpoint()
-        var updated = note; updated.length = max(1, min(end - note.start, score.bars * 16 - note.start, 128))
-        draft.score.tracks[track].replace(note.start..<updated.end, with: [updated])
+        draft.score.tracks[track].replace(note.start..<note.end, with: [note])
     }
     private func stop() { if playing { player.stop() } }
     private func play(note: Int? = nil) {
@@ -198,12 +236,19 @@ struct StudioEditor: View {
     }
 }
 
+private let layerColors: [Color] = [.blue, .orange, .green, .purple]
+
 private struct PianoRoll: View {
-    let track: StudioTrack
+    let tracks: [StudioTrack]
+    let selected: Int
+    let hidden: Set<Int>
+    let bars: Int
+    @GestureState private var preview: StudioNote?
+    private var track: StudioTrack { tracks[selected] }
     let bar: Int
     let octave: Int
     let tap: (Int, String) -> Void
-    let stretch: (StudioNote, Int) -> Void
+    let stretch: (StudioNote) -> Void
     private let names = ["B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C"]
     var body: some View {
         GeometryReader { geo in
@@ -220,28 +265,65 @@ private struct PianoRoll: View {
                         }
                     }.offset(y: CGFloat(row) * height)
                 }
-                ForEach(track.notes, id: \.start) { n in
-                    if n.start < first + 16, n.end > first, let row = names.firstIndex(where: { $0 + String(octave) == n.pitch }) {
-                        RoundedRectangle(cornerRadius: 4).fill(Theme.accent)
-                            .frame(width: max(1, CGFloat(min(n.end, first + 16) - max(first, n.start)) * width - 1), height: max(1, height - 2))
-                            .overlay(alignment: .trailing) { Capsule().fill(.white).frame(width: 2, height: min(12, height * 0.6)).padding(3) }
-                            .offset(x: 30 + CGFloat(max(0, n.start - first)) * width, y: CGFloat(row) * height + 1)
+                Canvas { context, _ in
+                    // Give simultaneous voices stable bands, even when a note spans several ticks.
+                    let visible = tracks.indices.filter { !hidden.contains($0) }
+                    let notes = visible.map { i in
+                        var voice = tracks[i]
+                        if i == selected, let preview { voice.replace(preview.start..<preview.end, with: [preview]) }
+                        return voice.notes.filter { $0.start < first + 16 && $0.end > first }
+                    }
+                    for (lane, i) in visible.enumerated() {
+                        for n in notes[lane] {
+                            guard let row = names.firstIndex(where: { $0 + String(octave) == n.pitch }) else { continue }
+                            let overlaps = notes.indices.contains { other in
+                                other != lane && notes[other].contains { $0.pitch == n.pitch && $0.start < n.end && $0.end > n.start }
+                            }
+                            let band = height / CGFloat(overlaps ? visible.count : 1)
+                            let rect = CGRect(x: 30 + CGFloat(max(0, n.start - first)) * width,
+                                              y: CGFloat(row) * height + (overlaps ? CGFloat(lane) * band : 0) + 0.5,
+                                              width: CGFloat(min(n.end, first + 16) - max(first, n.start)) * width - 1,
+                                              height: max(1, band - 1))
+                            let color = layerColors[i].opacity(selected == i ? 1 : 0.5)
+                            context.fill(Path(roundedRect: rect, cornerRadius: min(4, band / 3)), with: .color(color))
+                            if selected == i && n.end <= first + 16 {
+                                let h = min(12, rect.height * 0.65)
+                                context.fill(Path(CGRect(x: rect.maxX - 5, y: rect.midY - h / 2, width: 2, height: h)), with: .color(.white))
+                            }
+                        }
                     }
                 }
             }
             // Offsets move the rows visually without increasing the stack's hit area.
             .frame(width: geo.size.width, height: height * CGFloat(names.count), alignment: .topLeading)
             .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0).onEnded { g in
-                guard track.lockedJSON == nil, let (tick, pitch) = cell(at: g.startLocation, width: width, height: height) else { return }
-                let dx = abs(g.translation.width), dy = abs(g.translation.height)
-                if dx < 10 && dy < 10 {
-                    tap(tick, pitch)
-                } else if dx > dy, let note = track.notes.first(where: { $0.pitch == pitch && tick == $0.end - 1 }) {
-                    stretch(note, first + Int(((g.location.x - 30) / width).rounded()))
+            .highPriorityGesture(DragGesture(minimumDistance: 0)
+                .updating($preview) { gesture, state, _ in
+                    state = resized(gesture, width: width, height: height)
                 }
-            })
+                .onEnded { gesture in
+                    guard !hidden.contains(selected), track.lockedJSON == nil else { return }
+                    if let note = resized(gesture, width: width, height: height) {
+                        stretch(note)
+                    } else if abs(gesture.translation.width) < 10, abs(gesture.translation.height) < 10,
+                              let (tick, pitch) = cell(at: gesture.startLocation, width: width, height: height) {
+                        tap(tick, pitch)
+                    }
+                })
         }
+    }
+
+    // Preview and commit use the same snapped end. Gesture cancellation drops only the preview.
+    private func resized(_ gesture: DragGesture.Value, width: CGFloat, height: CGFloat) -> StudioNote? {
+        let dx = abs(gesture.translation.width)
+        guard !hidden.contains(selected), track.lockedJSON == nil, dx >= 10, dx > abs(gesture.translation.height),
+              let (tick, pitch) = cell(at: gesture.startLocation, width: width, height: height),
+              var note = track.notes.first(where: { $0.pitch == pitch && tick == $0.end - 1 }) else { return nil }
+        let end = bar * 16 + Int(((gesture.location.x - 30) / width).rounded())
+        let length = max(1, min(end - note.start, bars * 16 - note.start, 128))
+        guard length != note.length else { return nil }
+        note.length = length
+        return note
     }
 
     private func cell(at point: CGPoint, width: CGFloat, height: CGFloat) -> (Int, String)? {
