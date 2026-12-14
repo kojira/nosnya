@@ -23,6 +23,8 @@ struct StudioEditor: View {
     @State private var message: String?
     @State private var showSettings = false
     @State private var confirm = false
+    /// Bar whose scene is being chosen in the drawing picker.
+    @State private var choosingScene: Int?
     private var score: StudioScore { draft.score }
     private var locked: Bool { track < score.locked }
     private var playing: Bool { player.owner == token }
@@ -35,7 +37,6 @@ struct StudioEditor: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                if let id = draft.art { StudioArtPreview(id: id) }
                 Button { showSettings = true } label: {
                 HStack {
                     Text(score.title.isEmpty ? L("曲名") : score.title).lineLimit(1)
@@ -51,6 +52,8 @@ struct StudioEditor: View {
             transport
             trackControls
             barControls
+            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { bar = $0 },
+                       choose: { choosingScene = $0 }, move: moveScene, remove: removeScene)
             PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
             Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
@@ -58,6 +61,9 @@ struct StudioEditor: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .sheet(isPresented: $showSettings) { settings }
+        .sheet(item: Binding(get: { choosingScene.map(SceneTarget.init) }, set: { choosingScene = $0?.bar })) { target in
+            ScenePicker(owner: owner) { art in choosingScene = nil; setScene(art, at: target.bar) }
+        }
         .disabled(sending)
         .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -203,6 +209,26 @@ struct StudioEditor: View {
         }
         draft.score.bars += 1; bar = score.bars - 1
     }
+    private func setScene(_ art: String, at bar: Int) {
+        checkpoint()
+        if let i = score.scenes.firstIndex(where: { $0.bar == bar }) { draft.score.scenes[i].art = art; return }
+        guard score.scenes.count < StudioScore.maxScenes else { return }
+        draft.score.scenes.append(StudioScene(art: art, bar: bar))
+        draft.score.scenes.sort { $0.bar < $1.bar }
+    }
+    private func moveScene(from bar: Int, by offset: Int) {
+        let target = bar + offset
+        guard (0..<score.bars).contains(target), !score.scenes.contains(where: { $0.bar == target }),
+              let i = score.scenes.firstIndex(where: { $0.bar == bar }) else { return }
+        checkpoint()
+        draft.score.scenes[i].bar = target
+        draft.score.scenes.sort { $0.bar < $1.bar }
+        self.bar = target
+    }
+    private func removeScene(at bar: Int) {
+        checkpoint()
+        draft.score.scenes.removeAll { $0.bar == bar }
+    }
     private func tap(_ position: Int, _ pitch: String) {
         guard !locked else { return }; checkpoint()
         // Hit-test the actual note, not the grid cell: the other grid can straddle it.
@@ -234,20 +260,116 @@ struct StudioEditor: View {
     private func publish() {
         guard !sending, canPublish, let wire = score.wire() else { return }
         stop(); sending = true
-        let engine = model.engine, song = score, account = owner, artwork = draft.art
+        let engine = model.engine, song = score, account = owner
+        let scenes = score.scenes.map { SceneLink(art: $0.art, bar: UInt32($0.bar)) }
         Task {
             defer { sending = false }
             do {
                 let id = try await Task.detached {
-                    try engine.publishScoreWithArt(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, art: artwork)
+                    try engine.publishScoreWithScenes(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, scenes: scenes)
                 }.value
                 undo.removeAll(); redo.removeAll(); draft.score.previous = id; message = L("公開を送信しました")
-            } catch { message = L("公開できませんでした。通信、最新版、コラボ許可、曲のサイズを確認してください。") }
+            } catch { message = L("公開できませんでした。通信、最新版、コラボ許可、曲のサイズ、シーンの絵を確認してください。") }
         }
     }
 }
 
 private let layerColors: [Color] = [.blue, .orange, .green, .purple]
+
+private struct SceneTarget: Identifiable { let bar: Int; var id: Int { bar } }
+
+/// One cell per bar. A scene starts at a bar with a thumbnail and lasts until the next one.
+private struct SceneStrip: View {
+    let scenes: [StudioScene]
+    let bars: Int
+    let bar: Int
+    let select: (Int) -> Void
+    let choose: (Int) -> Void
+    let move: (Int, Int) -> Void
+    let remove: (Int) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 3) {
+                    ForEach(0..<bars, id: \.self) { i in cell(i).id(i) }
+                }.padding(.horizontal, 2)
+            }
+            .onChange(of: bar) { _, b in withAnimation { proxy.scrollTo(b, anchor: .center) } }
+        }
+        .frame(height: 44)
+    }
+
+    @ViewBuilder private func cell(_ i: Int) -> some View {
+        let start = scenes.first { $0.bar == i }
+        let index = scenes.lastIndex { $0.bar <= i }
+        let label = start != nil ? L("%@ 小節目：シーン %@", i + 1, (index ?? 0) + 1)
+            : index != nil ? L("%@ 小節目：シーン %@ の続き", i + 1, index! + 1) : L("%@ 小節目：シーンなし", i + 1)
+        Menu {
+            if start != nil {
+                Button("絵を差し替え", systemImage: "photo.on.rectangle") { choose(i) }
+                Button("前の小節から始める", systemImage: "arrow.left") { move(i, -1) }
+                    .disabled(i == 0 || scenes.contains { $0.bar == i - 1 })
+                Button("次の小節から始める", systemImage: "arrow.right") { move(i, 1) }
+                    .disabled(i + 1 >= bars || scenes.contains { $0.bar == i + 1 })
+                Button("シーンを削除", systemImage: "trash", role: .destructive) { remove(i) }
+            } else {
+                Button("この小節から絵を表示", systemImage: "photo.badge.plus") { choose(i) }
+                    .disabled(scenes.count >= StudioScore.maxScenes)
+            }
+        } label: {
+            ZStack {
+                if let start { SceneThumb(id: start.art) }
+                else if let index { Color.accentColor.opacity(0.12); Text(String(index + 1)).font(.caption2).foregroundStyle(.secondary) }
+                else { Image(systemName: "photo.badge.plus").font(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(i == bar ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: i == bar ? 2 : 1))
+        } primaryAction: {
+            if i == bar { if start == nil, scenes.count < StudioScore.maxScenes { choose(i) } } else { select(i) }
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// Every drawing of mine, and other people's drawings that allow me to add to them.
+private struct ScenePicker: View {
+    let owner: String
+    let pick: (String) -> Void
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [DrawingRow] = []
+    @State private var loaded = false
+    private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: grid, spacing: 10) {
+                    ForEach(rows, id: \.id) { row in
+                        Button { pick(row.id) } label: { DrawingCell(row: row) }.buttonStyle(.plain)
+                    }
+                }.padding(12)
+                if loaded && rows.isEmpty { Text("使える絵がありません").foregroundStyle(.secondary).padding() }
+            }
+            .navigationTitle("シーンの絵").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } } }
+        }
+        .task {
+            model.engine.openDrawings()
+            let engine = model.engine, me = owner
+            rows = await Task.detached {
+                var seen = Set<String>()
+                return (engine.drawings(section: "mine", limit: 200) + engine.drawings(section: "new", limit: 200)).filter { row in
+                    seen.insert(row.address).inserted && (row.pubkey == me || engine.canAddToDrawing(address: row.address))
+                        && engine.pinnedDrawing(id: row.id) != nil
+                }
+            }.value
+            loaded = true
+        }
+    }
+}
 
 private struct PianoRoll: View {
     let step: Int

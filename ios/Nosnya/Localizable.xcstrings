@@ -1,6 +1,227 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "シーン %@/%@": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "シーン %@/%@"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Scene %@/%@"
+        }
+      }
+    }
+  },
+  "シーン %@ 枚": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "シーン %@ 枚"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ scenes"
+        }
+      }
+    }
+  },
+  "%@ 小節目：シーン %@": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 小節目：シーン %@"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bar %@: scene %@"
+        }
+      }
+    }
+  },
+  "%@ 小節目：シーン %@ の続き": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 小節目：シーン %@ の続き"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bar %@: scene %@ continues"
+        }
+      }
+    }
+  },
+  "%@ 小節目：シーンなし": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 小節目：シーンなし"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bar %@: no scene"
+        }
+      }
+    }
+  },
+  "絵を差し替え": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "絵を差し替え"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Replace drawing"
+        }
+      }
+    }
+  },
+  "前の小節から始める": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "前の小節から始める"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Start one bar earlier"
+        }
+      }
+    }
+  },
+  "次の小節から始める": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "次の小節から始める"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Start one bar later"
+        }
+      }
+    }
+  },
+  "シーンを削除": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "シーンを削除"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Remove scene"
+        }
+      }
+    }
+  },
+  "この小節から絵を表示": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "この小節から絵を表示"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Show a drawing from this bar"
+        }
+      }
+    }
+  },
+  "使える絵がありません": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "使える絵がありません"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "No drawings available"
+        }
+      }
+    }
+  },
+  "シーンの絵": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "シーンの絵"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Scene drawing"
+        }
+      }
+    }
+  },
+  "公開できませんでした。通信、最新版、コラボ許可、曲のサイズ、シーンの絵を確認してください。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開できませんでした。通信、最新版、コラボ許可、曲のサイズ、シーンの絵を確認してください。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Couldn't publish. Check your connection, the latest version, collab permission, song size and scene drawings."
+        }
+      }
+    }
+  },
   "通常": {
     "extractionState": "manual",
     "localizations": {

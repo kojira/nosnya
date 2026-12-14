@@ -7,7 +7,7 @@ struct StudioDetail: View {
     @State private var history: [StudioVersion] = []
     @State private var edit: StudioDraft?
     @State private var join = false
-    @State private var art: String?
+    @State private var scenes: [SongScene] = []
     @State private var newDrawing = false
     @State private var route: NewDrawingRoute?
     @State private var version: UInt64 = 0
@@ -19,7 +19,7 @@ struct StudioDetail: View {
         List {
             if let song = history.last {
                 Section(song.title) {
-                    if let art { MixPlayback(art: art, song: id) }
+                    if !scenes.isEmpty { MixPlayback(scenes: scenes, song: id) }
                     if join, !owner.isEmpty {
                         Button("この曲に絵を描く") { stop(); newDrawing = true }
                         if song.count < 4 { Button("コラボに参加") { begin(true) } }
@@ -71,7 +71,7 @@ struct StudioDetail: View {
         .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
         .task(id: version) {
             history = model.engine.scoreHistory(id: id)
-            art = model.engine.mixSource(id: id)
+            scenes = model.engine.scoreScenes(id: id)
             refreshPermission()
         }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
@@ -91,7 +91,10 @@ struct StudioDetail: View {
     }
     private func begin(_ fork: Bool) {
         stop()
-        if let score = StudioScore.open(history, fork: fork) { edit = StudioDraft(score: score, art: art) }
+        // A fork is a new song: it starts without the original's scenes, which stay pinned to that version.
+        guard var score = StudioScore.open(history, fork: fork) else { return }
+        if !fork { score.scenes = scenes.filter(\.available).map { StudioScene(art: $0.art, bar: Int($0.bar)) } }
+        edit = StudioDraft(score: score)
     }
     private func share(_ address: String, _ channel: String?) {
         let text = "nostr:" + address

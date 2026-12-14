@@ -82,6 +82,8 @@ private struct GalleryWork: Identifiable {
     let created: UInt64
     let drawing: DrawingRow?
     let music: StudioVersion?
+    /// Number of drawings shown as scenes of a song (0 for a drawing).
+    let scenes: Int
     let open: Bool
     let mine: Bool
 
@@ -94,14 +96,15 @@ private struct GalleryWork: Identifiable {
         for row in rows where seen.insert(row.address).inserted {
             let song = engine.mixSource(id: row.id).flatMap { engine.scoreHistory(id: $0).last }
             let open = engine.canAddToDrawing(address: row.address) && row.pubkey != owner
-            works.append(Self(id: row.id, created: row.createdAt, drawing: row, music: song, open: open, mine: row.pubkey == owner))
+            works.append(Self(id: row.id, created: row.createdAt, drawing: row, music: song, scenes: 0, open: open, mine: row.pubkey == owner))
         }
         for id in ids {
             let history = engine.scoreHistory(id: id)
             guard let first = history.first, let song = history.last else { continue }
-            let drawing = engine.mixSource(id: id).flatMap { engine.pinnedDrawing(id: $0) }
+            let scenes = engine.scoreScenes(id: id)
+            let drawing = scenes.first.flatMap { $0.available ? engine.pinnedDrawing(id: $0.art) : nil }
             let open = first.allowed && engine.scoreOpen(owner: first.owner, identifier: first.identifier)
-            works.append(Self(id: id, created: song.createdAt, drawing: drawing, music: song, open: open, mine: song.owner == owner))
+            works.append(Self(id: id, created: song.createdAt, drawing: drawing, music: song, scenes: scenes.count, open: open, mine: song.owner == owner))
         }
         return works.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
     }
@@ -197,7 +200,7 @@ private struct DrawingGallery: View {
                                 }.contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(id); drafts = DrawDrafts.list() } }
                             }
                         case .song(let draft):
-                            if filter.includes(art: draft.art != nil, song: true) {
+                            if filter.includes(art: !draft.score.scenes.isEmpty, song: true) {
                                 Button { edit = draft } label: {
                                     VStack { SongDraftThumb(title: draft.score.title); Label("下書き", systemImage: "music.note") }
                                 }.contextMenu {
@@ -218,7 +221,14 @@ private struct DrawingGallery: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             if let drawing = row.drawing {
-                                DrawingCell(row: drawing)
+                                DrawingCell(row: drawing).overlay(alignment: .topTrailing) {
+                                    if row.scenes > 1 {
+                                        Label(String(row.scenes), systemImage: "photo.stack").font(.caption2.bold())
+                                            .padding(.horizontal, 6).padding(.vertical, 3)
+                                            .background(.ultraThinMaterial, in: Capsule()).padding(6)
+                                            .accessibilityLabel(L("シーン %@ 枚", row.scenes))
+                                    }
+                                }
                                 if row.music != nil { Text(drawing.author).font(.caption).foregroundStyle(.secondary) }
                             }
                             if let song = row.music {
