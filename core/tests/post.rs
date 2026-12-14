@@ -1917,13 +1917,26 @@ fn studio_roundtrip_on_local_relay() {
     let mut long = body.clone();
     long["tracks"][0]["steps"] = json!([["C4",4],["E4",4],["G4",4]]);
     let scene = |art:&str,bar:u32| SceneLink{art:art.into(),bar};
-    let scened = |name:&str,scenes:Vec<SceneLink>| a.publish_score_with_scenes(root.clone(),format!("sfx-song/{name}"),None,long.to_string(),None,scenes);
+    let scened = |name:&str,scenes:Vec<SceneLink>| a.publish_score_with_scenes(root.clone(),format!("sfx-song/{name}"),None,long.to_string(),None,scenes,vec![]);
     assert!(scened("past-end",vec![scene(&own.id,3)]).is_err());
     assert!(scened("same-bar",vec![scene(&own.id,1),scene(&painted.id,1)]).is_err());
     assert!(scened("too-many",(0..9).map(|i|scene(&own.id,i)).collect()).is_err());
     let scenes = scened("scenes",vec![scene(&own.id,2),scene(&painted.id,0)]).unwrap();
     assert_eq!(a.mix_source(scenes.clone()),Some(painted.id.clone()));
     assert_eq!(a.score_scenes(scenes.clone()),vec![SongScene{art:painted.id.clone(),bar:0,available:true},SongScene{art:own.id.clone(),bar:2,available:true}]);
+    // Tags: normalized `t` tags on songs and drawings; untagged works read as no tags.
+    let tagged = a.publish_score_with_scenes(root.clone(),"sfx-song/tagged".into(),None,long.to_string(),None,vec![],
+        vec!["#Piano".into(),"sfx-song".into(),"piano".into(),"Night".into()]).unwrap();
+    let tagged_song = a.score_history(tagged.clone()).pop().unwrap();
+    assert_eq!(tagged_song.tags, ["piano","night"]);
+    assert!(tagged_song.signed.contains(r#"["t","sfx-song"]"#) && tagged_song.signed.contains(r#"["t","piano"]"#));
+    assert!(a.score_history(scenes.clone()).pop().unwrap().tags.is_empty());
+    let mut cat = art("cat");
+    cat.hashtags = vec!["#Cat".into(),"cat".into(),"Night".into()];
+    a.post_drawing_with_song(cat,None).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    assert_eq!(a.drawing(root.clone(),"cat".into()).unwrap().tags, ["cat","night"]);
+    assert!(own.tags.is_empty());
     std::thread::sleep(Duration::from_millis(1200)); // setting changes use whole-second stamps
     b.set_drawing_collab("mixed".into(),"none".into()).unwrap();
     std::thread::sleep(Duration::from_millis(700));

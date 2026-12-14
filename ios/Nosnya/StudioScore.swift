@@ -92,6 +92,8 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var bars = 1
     /// Ordered by bar, at most one scene per bar.
     var scenes: [StudioScene] = []
+    /// Space-separated tag input; normalized to `t` tags when publishing.
+    var tagText = ""
     var locked: Int { tracks.prefix { $0.lockedJSON != nil }.count }
 
     static func open(_ history: [StudioVersion], fork: Bool) -> StudioScore? {
@@ -101,7 +103,7 @@ struct StudioScore: Codable, Equatable, Identifiable {
         let base = fork ? last : history.dropLast().last
         var score = StudioScore(parent: base?.signed, title: last.title, bpm: bpm, collab: !fork && last.allowed,
                                 looping: body["loop"] as? Bool ?? false, tracks: [])
-        if !fork { score.id = last.identifier; score.previous = last.id }
+        if !fork { score.id = last.identifier; score.previous = last.id; score.tagText = last.tags.joined(separator: " ") }
         for (index, row) in source.enumerated() {
             guard let wave = row["wave"] as? String, let volume = row["volume"] as? Double,
                   let steps = row["steps"] as? [[Any]] else { return nil }
@@ -137,9 +139,9 @@ struct StudioScore: Codable, Equatable, Identifiable {
 }
 
 extension StudioScore {
-    private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes }
+    private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes, tagText }
 
-    // Drafts saved before scenes have no "scenes" key.
+    // Drafts saved before scenes or tags have no "scenes" or "tagText" key.
     init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
@@ -153,6 +155,7 @@ extension StudioScore {
         tracks = try data.decode([StudioTrack].self, forKey: .tracks)
         bars = try data.decode(Int.self, forKey: .bars)
         scenes = try data.decodeIfPresent([StudioScene].self, forKey: .scenes) ?? []
+        tagText = try data.decodeIfPresent(String.self, forKey: .tagText) ?? ""
     }
 }
 

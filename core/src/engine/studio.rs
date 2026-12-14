@@ -35,6 +35,8 @@ pub struct StudioVersion {
     pub count: u32,
     pub allowed: bool,
     pub address: String,
+    /// normalized `t` tags of this version, without the `sfx-song` marker
+    pub tags: Vec<String>,
 }
 fn identifier(e: &Event) -> Option<String> {
     let d = event_d(e)?;
@@ -262,6 +264,7 @@ impl Engine {
             count: v["tracks"].as_array()?.len() as u32,
             allowed: v["collab"] == true,
             address,
+            tags: work_tags(&e.tags.iter().map(|t| t.as_slice().to_vec()).collect::<Vec<_>>(), "sfx-song"),
         })
     }
 }
@@ -339,10 +342,12 @@ impl Engine {
         art: Option<String>,
     ) -> Result<String, NosnyaError> {
         let scenes = art.map(|art| SceneLink { art, bar: 0 }).into_iter().collect();
-        self.publish_score_with_scenes(owner, d, previous, score, parent, scenes)
+        self.publish_score_with_scenes(owner, d, previous, score, parent, scenes, vec![])
     }
     /// Each scene pins one drawing version. The first one is also written as the
-    /// single-art `mix` tag so earlier app versions still show it.
+    /// single-art `mix` tag so earlier app versions still show it. `tags` become
+    /// normalized `t` tags next to the `sfx-song` marker.
+    #[allow(clippy::too_many_arguments)]
     pub fn publish_score_with_scenes(
         &self,
         owner: String,
@@ -351,7 +356,9 @@ impl Engine {
         score: String,
         parent: Option<String>,
         mut scenes: Vec<SceneLink>,
+        tags: Vec<String>,
     ) -> Result<String, NosnyaError> {
+        let words = creative_tags(tags.iter().map(String::as_str).filter(|w| !w.trim_start_matches('#').eq_ignore_ascii_case("sfx-song")));
         scenes.sort_by_key(|s| s.bar);
         if scenes.len() > MAX_SCENES || scenes.windows(2).any(|w| w[0].bar == w[1].bar) {
             return Err(invalid());
@@ -413,6 +420,9 @@ impl Engine {
             return Err(invalid());
         }
         let mut tags = vec![Tag::parse(["d", &d])?, Tag::parse(["t", "sfx-song"])?];
+        for word in words {
+            tags.push(Tag::hashtag(word));
+        }
         for (i, scene) in scenes.into_iter().enumerate() {
             let mut link = self.art_mix_tag(scene.art, &owner)?;
             if i == 0 {
@@ -448,6 +458,17 @@ mod tests {
         assert!(valid(&v));
         v["tracks"][0]["steps"][1][1] = json!(0.083);
         assert!(!valid(&v));
+    }
+
+    #[test]
+    fn creative_tags_are_normalized_and_capped() {
+        assert_eq!(normalize_creative_tags("#Cat  cat\u{3000}#ネコ ## Dog".into()), ["cat", "ネコ", "dog"]);
+        let many = (0..12).map(|i| format!("t{i}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(normalize_creative_tags(many).len(), 10);
+        assert!(normalize_creative_tags("x".repeat(65)).is_empty());
+        let tags = vec![vec!["t".into(), "sfx-song".into()], vec!["t".into(), "Piano".into()], vec!["d".into(), "x".into()]];
+        assert_eq!(work_tags(&tags, "sfx-song"), ["piano"]);
+        assert_eq!(work_tags(&[], "sfx-song"), Vec::<String>::new());
     }
 
     #[test]

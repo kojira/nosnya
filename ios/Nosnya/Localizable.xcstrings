@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "題名で探す": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "題名で探す"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Search titles"
+        }
+      }
+    }
+  },
+  "絞り込みを解除": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "絞り込みを解除"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Clear filters"
+        }
+      }
+    }
+  },
+  "タグ %@": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "タグ %@"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tag %@"
+        }
+      }
+    }
+  },
+  "タグは10個まで。公開後に変えるときは公開版を更新します。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "タグは10個まで。公開後に変えるときは公開版を更新します。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Up to 10 tags. To change them after publishing, update the published song."
+        }
+      }
+    }
+  },
   "シーン %@/%@": {
     "extractionState": "manual",
     "localizations": {
