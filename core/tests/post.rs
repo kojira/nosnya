@@ -1825,3 +1825,72 @@ fn palette_roundtrip_on_local_relay() {
     assert!(refresh().is_empty());
     assert!(reader.palette_at(me, d).is_none());
 }
+
+#[test]
+#[ignore]
+fn studio_roundtrip_on_local_relay() {
+    use serde_json::json;
+    let port = 24500 + (std::process::id() % 300) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://127.0.0.1:{port}/");
+    let new_client = |label: &str| {
+        let dir = std::env::temp_dir().join(format!("studio-{label}-{}", Keys::generate().public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_observer(Arc::new(Nop));
+        e.set_fallback_relays(vec![url.clone()]);
+        e.configure_cluster(false);
+        e.generate_key().unwrap();
+        e.clone().start();
+        e
+    };
+    let a = new_client("a");
+    let b = new_client("b");
+    let c = new_client("c");
+    std::thread::sleep(Duration::from_secs(2));
+    let track = |pitch: &str| json!({"wave":"triangle","volume":0.15,"steps":[[pitch,1],[0,3]]});
+    let mut body = json!({"version":1,"bpm":120,"title":"作曲","collab":true,"tracks":[track("A4")]});
+    let root = a.my_pubkey().unwrap();
+    let publish = |e: &Engine, name: &str, old: Option<String>, song: &serde_json::Value, parent: Option<&str>| {
+        e.publish_score(e.my_pubkey().unwrap(), format!("sfx-song/{name}"), old, song.to_string(), parent.map(str::to_string))
+    };
+    let id = publish(&a, "first", None, &body, None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    b.request_scores();
+    std::thread::sleep(Duration::from_millis(550));
+    assert!(b.score_ids().contains(&id));
+    let first = b.score_history(id.clone()).pop().unwrap();
+    assert_eq!(first.owner, root);
+    let mut next = body.clone();
+    next["tracks"].as_array_mut().unwrap().push(track("C4"));
+    let mut damaged = next.clone();
+    damaged["tracks"][0] = track("D4");
+    assert!(publish(&b, "bad", None, &damaged, Some(&first.signed)).is_err());
+    damaged = next.clone();
+    damaged["bpm"] = json!(123);
+    assert!(publish(&b, "bad", None, &damaged, Some(&first.signed)).is_err());
+    assert!(publish(&b, "bad", None, &next, Some(&first.signed.replace("A4", "A5"))).is_err());
+    let fork = publish(&b, "second", None, &next, Some(&first.signed)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let second = b.score_history(fork).pop().unwrap();
+    next["tracks"].as_array_mut().unwrap().push(track("G5"));
+    let branch = publish(&c, "third", None, &next, Some(&second.signed)).unwrap();
+    let history = c.score_history(branch.clone());
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[0].id, id);
+    assert_eq!(history[1].owner, b.my_pubkey().unwrap());
+    assert_eq!(history[2].count, 3);
+    let text = format!("nostr:{}", history[2].address);
+    let cid = EventId::from_byte_array([46;32]).to_hex();
+    c.post_note(text.clone(), None).unwrap();
+    c.post_message(cid.clone(), text.clone(), None).unwrap();
+    assert_eq!(c.messages(cid, 5, None)[0].content, text);
+    assert_eq!(c.feed("global".into(), 5, None)[0].content, text);
+    body["tracks"][0] = track("B4");
+    body["collab"] = json!(false);
+    publish(&a, "first", Some(id.clone()), &body, None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(publish(&c, "fourth", None, &next, Some(&second.signed)).is_err());
+    assert!(publish(&a, "first", Some(id), &body, None).is_err());
+    assert!(c.score_history(branch)[0].score.contains("A4"));
+}

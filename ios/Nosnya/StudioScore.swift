@@ -1,0 +1,121 @@
+import Foundation
+
+/// Positions and lengths are sixteenth notes. A track has one voice, as in sfx-song v1.
+struct StudioNote: Codable, Equatable {
+    var start: Int
+    var length: Int
+    var pitch: String
+    var end: Int { start + length }
+}
+
+struct StudioTrack: Codable, Equatable {
+    var wave = "square"
+    var volume = 0.15
+    var notes: [StudioNote] = []
+    /// Retain the exact step boundaries, including rests, of signed ancestor tracks.
+    var lockedJSON: Data?
+
+    mutating func replace(_ interval: Range<Int>, with inserted: [StudioNote]) {
+        guard lockedJSON == nil else { return }
+        notes.removeAll { interval.overlaps($0.start..<$0.end) }
+        notes.append(contentsOf: inserted)
+        notes.sort { $0.start < $1.start }
+    }
+
+    func wire(_ range: Range<Int>, preview: Bool) -> [String: Any] {
+        if !preview, let lockedJSON, let raw = try? JSONSerialization.jsonObject(with: lockedJSON) as? [String: Any] { return raw }
+        var steps: [[Any]] = []
+        var cursor = range.lowerBound
+        func rest(to tick: Int) {
+            while cursor < tick {
+                let n = min(128, tick - cursor)
+                steps.append([0, Double(n) / 4])
+                cursor += n
+            }
+        }
+        for note in notes where range.overlaps(note.start..<note.end) {
+            rest(to: note.start)
+            let end = min(range.upperBound, note.end)
+            steps.append([note.pitch, Double(end - cursor) / 4])
+            cursor = end
+        }
+        rest(to: range.upperBound)
+        return ["wave": wave, "volume": volume, "steps": steps]
+    }
+}
+
+struct StudioScore: Codable, Equatable, Identifiable {
+    var id = "sfx-song/" + UUID().uuidString.lowercased()
+    var previous: String?
+    var parent: String?
+    var title = ""
+    var bpm = 120
+    var collab = false
+    var looping = false
+    var tracks = [StudioTrack()]
+    var bars = 1
+    var locked: Int { tracks.prefix { $0.lockedJSON != nil }.count }
+
+    static func open(_ history: [StudioVersion], fork: Bool) -> StudioScore? {
+        guard let last = history.last, let body = try? JSONSerialization.jsonObject(with: Data(last.score.utf8)) as? [String: Any],
+              let source = body["tracks"] as? [[String: Any]], let bpm = body["bpm"] as? Int,
+              !source.isEmpty, source.count <= (fork ? 3 : 4) else { return nil }
+        let base = fork ? last : history.dropLast().last
+        var score = StudioScore(parent: base?.signed, title: last.title, bpm: bpm, collab: !fork && last.allowed,
+                                looping: body["loop"] as? Bool ?? false, tracks: [])
+        if !fork { score.id = last.identifier; score.previous = last.id }
+        for (index, row) in source.enumerated() {
+            guard let wave = row["wave"] as? String, let volume = row["volume"] as? Double,
+                  let steps = row["steps"] as? [[Any]] else { return nil }
+            var track = StudioTrack(wave: wave, volume: volume)
+            var tick = 0
+            for step in steps {
+                guard step.count == 2, let beats = step[1] as? Double, (0.25...32).contains(beats) else { return nil }
+                let n = Int(beats * 4)
+                if let pitch = step[0] as? String { track.notes.append(StudioNote(start: tick, length: n, pitch: pitch)) }
+                tick += n
+            }
+            guard tick <= 1024 else { return nil }
+            score.bars = max(score.bars, (tick + 15) / 16)
+            if index < Int(base?.count ?? 0) { track.lockedJSON = try? JSONSerialization.data(withJSONObject: row) }
+            score.tracks.append(track)
+        }
+        if fork { score.tracks.append(StudioTrack()) }
+        return score
+    }
+
+    func wire(preview: Range<Int>? = nil, muted: Set<Int> = [], repeatSelection: Bool = false) -> String? {
+        let rows = tracks.enumerated().compactMap { i, track -> [String: Any]? in
+            if preview != nil && muted.contains(i) { return nil }
+            return track.wire(preview ?? 0..<(bars * 16), preview: preview != nil)
+        }
+        let body: [String: Any] = ["version": 1, "title": title, "bpm": bpm, "loop": preview == nil ? looping : repeatSelection,
+                                    "collab": collab, "tracks": rows]
+        guard !rows.isEmpty, let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
+
+/// Only locally generated UUIDs are used as file names, never relay-supplied identifiers.
+struct StudioDraft: Codable, Identifiable {
+    var id = UUID()
+    var score: StudioScore
+    var modified = Date()
+    private static func folder(_ owner: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "Scores").appending(path: owner)
+    }
+    func save(_ owner: String) throws {
+        let dir = Self.folder(owner)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: dir.appending(path: id.uuidString), options: [.atomic, .completeFileProtection])
+    }
+    static func load(_ owner: String) -> [Self] {
+        let files = try? FileManager.default.contentsOfDirectory(at: folder(owner), includingPropertiesForKeys: nil)
+        return (files ?? []).compactMap { url in
+            try? JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        }.sorted { $0.modified > $1.modified }
+    }
+    func remove(_ owner: String) throws {
+        try FileManager.default.removeItem(at: Self.folder(owner).appending(path: id.uuidString))
+    }
+}
