@@ -41,10 +41,10 @@ struct SongStudio: View {
             }
             if error { Text("削除できませんでした") }
         }
-        .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button { edit = StudioDraft(score: StudioScore()) } label: { Image(systemName: "plus") }
-                .disabled(owner.isEmpty).accessibilityLabel("新しい曲")
+        .contentMargins(.bottom, 90, for: .scrollContent)
+        .overlay(alignment: .bottomTrailing) {
+            NewWorkButton(label: "新しい曲") { edit = StudioDraft(score: StudioScore()) }
+                .disabled(owner.isEmpty)
         }
         .task(id: owner) { await refresh() }
         .refreshable { await refresh() }

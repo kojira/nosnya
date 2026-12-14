@@ -145,8 +145,8 @@ struct RootView: View {
             if UserDefaults.standard.string(forKey: "quoteTest") != nil {
                 QuoteTestTab().tabItem { Label("t", systemImage: "hammer") }.tag(9)
             }
-            DrawTab()
-                .tabItem { Image(systemName: "paintbrush.pointed").accessibilityLabel("お絵描き") }.tag(4)
+            CreativeTab()
+                .tabItem { Image(systemName: "paintbrush.pointed").accessibilityLabel("創作") }.tag(4)
             MyProfileTab()
                 .tabItem { Image(systemName: "person.crop.circle").accessibilityLabel("自分") }.tag(3)
         }
@@ -186,7 +186,6 @@ struct MyProfileTab: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if model.npub != nil {
-                        NavigationLink { SongStudio() } label: { Image(systemName: "music.note.list") }.accessibilityLabel("作曲")
                         NavigationLink(value: SettingsRoute()) { Image(systemName: "gearshape") }
                             .accessibilityLabel("設定")
                     }
