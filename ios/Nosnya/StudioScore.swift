@@ -100,6 +100,7 @@ struct StudioScore: Codable, Equatable, Identifiable {
 struct StudioDraft: Codable, Identifiable {
     var id = UUID()
     var score: StudioScore
+    var art: String?
     var modified = Date()
     private static func folder(_ owner: String) -> URL {
         URL.applicationSupportDirectory.appending(path: "Scores").appending(path: owner)

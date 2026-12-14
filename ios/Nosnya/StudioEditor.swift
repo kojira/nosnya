@@ -31,12 +31,15 @@ struct StudioEditor: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Button { showSettings = true } label: {
+            HStack {
+                if let id = draft.art { StudioArtPreview(id: id) }
+                Button { showSettings = true } label: {
                 HStack {
                     Text(score.title.isEmpty ? L("曲名") : score.title).lineLimit(1)
                     Spacer()
                     Label("設定", systemImage: "slider.horizontal.3")
                 }.frame(minHeight: 32).contentShape(Rectangle())
+            }
             }
             transport
             trackControls
@@ -182,12 +185,12 @@ struct StudioEditor: View {
     private func publish() {
         guard !sending, canPublish, let wire = score.wire() else { return }
         stop(); sending = true
-        let engine = model.engine, song = score, account = owner
+        let engine = model.engine, song = score, account = owner, artwork = draft.art
         Task {
             defer { sending = false }
             do {
                 let id = try await Task.detached {
-                    try engine.publishScore(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent)
+                    try engine.publishScoreWithArt(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, art: artwork)
                 }.value
                 undo.removeAll(); redo.removeAll(); draft.score.previous = id; message = L("公開を送信しました")
             } catch { message = L("公開できませんでした。通信、最新版、コラボ許可、曲のサイズを確認してください。") }

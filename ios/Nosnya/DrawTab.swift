@@ -5,23 +5,14 @@ private enum DrawingSection: String {
 }
 
 struct CreativeTab: View {
-    @AppStorage("creative.compose") private var compose = false
     @State private var path = NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if compose { SongStudio() } else { DrawingGallery(path: $path) }
-            }
+            DrawingGallery(path: $path)
             .navigationTitle("創作")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("創作", selection: $compose) {
-                        Text("お絵描き").tag(false)
-                        Text("作曲").tag(true)
-                    }.pickerStyle(.segmented)
-                }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
             .profileNavigation(path: $path)
@@ -45,107 +36,167 @@ struct NewWorkButton: View {
     }
 }
 
+private enum WorkFilter: String {
+    case all, art, music, mixed
+    func includes(art: Bool, song: Bool) -> Bool {
+        switch self {
+        case .all: true
+        case .art: art
+        case .music: song
+        case .mixed: art && song
+        }
+    }
+}
+
+private struct GalleryWork: Identifiable {
+    let id: String
+    let created: UInt64
+    let drawing: DrawingRow?
+    let music: StudioVersion?
+    let open: Bool
+    let mine: Bool
+
+    static func load(_ engine: Engine, owner: String, request: Bool) -> [Self] {
+        let rows = engine.drawings(section: "new", limit: 120) + engine.drawings(section: "mine", limit: 120)
+        let ids = engine.scoreIds()
+        if request { engine.requestMixSources(ids: ids + rows.map(\.id)) }
+        var seen = Set<String>()
+        var works = [Self]()
+        for row in rows where seen.insert(row.address).inserted {
+            let song = engine.mixSource(id: row.id).flatMap { engine.scoreHistory(id: $0).last }
+            let open = engine.canAddToDrawing(address: row.address) && row.pubkey != owner
+            works.append(Self(id: row.id, created: row.createdAt, drawing: row, music: song, open: open, mine: row.pubkey == owner))
+        }
+        for id in ids {
+            let history = engine.scoreHistory(id: id)
+            guard let first = history.first, let song = history.last else { continue }
+            let drawing = engine.mixSource(id: id).flatMap { engine.pinnedDrawing(id: $0) }
+            let open = first.allowed && engine.scoreOpen(owner: first.owner, identifier: first.identifier)
+            works.append(Self(id: id, created: song.createdAt, drawing: drawing, music: song, open: open, mine: song.owner == owner))
+        }
+        return works.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
+    }
+}
+
 private struct DrawingGallery: View {
     @EnvironmentObject var model: AppModel
     @Binding var path: NavigationPath
     @State private var section = DrawingSection.new
+    @State private var filter = WorkFilter.all
+    @State private var choose = false
     @State private var starting = false
     @State private var drafts: [(id: String, date: Date)] = []
-    @State private var rows: [DrawingRow] = []
-    @State private var version = ""
-
+    @State private var scores: [StudioDraft] = []
+    @State private var edit: StudioDraft?
+    @State private var rows: [GalleryWork] = []
+    @State private var version: UInt64 = 0
+    @State private var requested = false
+    private var owner: String { model.engine.myPubkey() ?? "" }
     private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $section) {
+            Picker("創作", selection: $section) {
                 Text("新着").tag(DrawingSection.new)
                 Text("コラボ").tag(DrawingSection.collab)
                 Text("パレット").tag(DrawingSection.palettes)
                 Text("自分").tag(DrawingSection.mine)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.vertical, 8)
             if section == .palettes {
-                let owner = model.engine.myPubkey() ?? ""
-                PublicPaletteGallery(owner: owner) { starting = true }
-                    .id(owner)
+                PublicPaletteGallery(owner: owner) { starting = true }.id(owner)
             } else {
-                drawingGallery
+                Picker("作品の種類", selection: $filter) {
+                    Text("すべて").tag(WorkFilter.all)
+                    Text("絵").tag(WorkFilter.art)
+                    Text("音楽").tag(WorkFilter.music)
+                    Text("絵＋音楽").tag(WorkFilter.mixed)
+                }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.bottom, 8)
+                gallery
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            NewWorkButton(label: "新しい絵を描く") { starting = true }
+            NewWorkButton(label: "新しい作品") { choose = true }
+                .confirmationDialog("新しい作品", isPresented: $choose) {
+                    Button("新しい絵を描く") { starting = true }
+                    Button("作曲") { edit = StudioDraft(score: StudioScore()) }.disabled(owner.isEmpty)
+                }
         }
         .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
+        .fullScreenCover(item: $edit, onDismiss: refresh) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
         .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
         .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
         .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
-        .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload()
-        }
+        .onAppear { MemLog.shared.mark("draw"); refresh() }
         .onDisappear { model.engine.closeDrawings() }
-        .onChange(of: path) { _, _ in drafts = DrawDrafts.list(); reload() }
-        .onChange(of: section) { _, _ in version = ""; reload() }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onChange(of: owner) { _, _ in rows = []; refresh() }
+        .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
+        .task(id: "\(owner):\(version):\(requested)") {
+            let engine = model.engine, user = owner, request = requested
+            if !request { try? await Task.sleep(for: .milliseconds(220)) }
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached { GalleryWork.load(engine, owner: user, request: request) }.value
+            guard !Task.isCancelled, owner == user else { return }
+            rows = result
+            if request { requested = false }
+        }
     }
 
-    private var drawingGallery: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if section == .mine && !drafts.isEmpty {
-                    Text("描きかけ（この端末だけ）").font(.caption.bold()).foregroundStyle(.secondary)
-                    LazyVGrid(columns: grid, spacing: 10) {
-                        ForEach(drafts, id: \.id) { d in
+    private func refresh() {
+        drafts = DrawDrafts.list(); scores = owner.isEmpty ? [] : StudioDraft.load(owner)
+        model.engine.openDrawings(); model.engine.requestScores(); requested = true
+        version = model.engine.creativeVersion()
+    }
+
+    private var gallery: some View {
+        let visible = rows.filter { row in
+            (section != .mine || row.mine) && (section != .collab || row.open) && filter.includes(art: row.drawing != nil, song: row.music != nil)
+        }
+        return ScrollView {
+            LazyVGrid(columns: grid, spacing: 14) {
+                if section == .mine {
+                    ForEach(drafts, id: \.id) { d in
+                        if filter.includes(art: true, song: DrawDrafts.meta(d.id)?.song != nil) {
                             NavigationLink(value: DraftRoute(id: d.id)) {
-                                DraftThumb(id: d.id)
-                                    .overlay(alignment: .topTrailing) {
-                                        if DrawPosted.contains(d.id) {
-                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Theme.accent).padding(6)
-                                        }
-                                    }
+                                VStack { DraftThumb(id: d.id); Label("下書き", systemImage: DrawPosted.contains(d.id) ? "checkmark.circle.fill" : "pencil") }
+                            }.contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
+                        }
+                    }
+                    ForEach(scores) { draft in
+                        if filter.includes(art: draft.art != nil, song: true) {
+                            Button { edit = draft } label: {
+                                VStack { Text(draft.score.title.isEmpty ? L("無題") : draft.score.title); Label("下書き", systemImage: "music.note") }
+                            }.contextMenu {
+                                Button("削除", role: .destructive) {
+                                    do { try draft.remove(owner); scores.removeAll { $0.id == draft.id } }
+                                    catch { model.toast = L("削除できませんでした") }
+                                }
                             }
-                            .contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
                         }
                     }
                 }
-                if !rows.isEmpty {
-                    if section == .mine { Text("投稿した絵").font(.caption.bold()).foregroundStyle(.secondary) }
-                    LazyVGrid(columns: grid, spacing: 14) {
-                        ForEach(rows, id: \.id) { r in
-                            NavigationLink(value: DrawingRoute(pubkey: r.pubkey, identifier: r.identifier)) { DrawingCell(row: r) }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                } else if !(section == .mine && !drafts.isEmpty) {
-                    VStack(spacing: 12) {
-                        Image(systemName: "paintbrush.pointed").font(.system(size: 44)).foregroundStyle(Theme.accent)
-                        Text(emptyTitle).font(.headline).multilineTextAlignment(.center)
-                        Text("右下の ＋ から描き始められます。描きかけは「自分」に残ります。")
-                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 80).padding(.horizontal, 16)
+                ForEach(visible) { row in
+                    NavigationLink {
+                        if let drawing = row.drawing, row.id == drawing.id {
+                            DrawingView(pubkey: drawing.pubkey, identifier: drawing.identifier)
+                        } else { StudioDetail(id: row.id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let drawing = row.drawing {
+                                DrawingCell(row: drawing)
+                                if row.music != nil { Text(drawing.author).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            if let song = row.music {
+                                Label(song.title, systemImage: "music.note").font(.headline)
+                                Text(song.author).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
                 }
+            }.padding(.horizontal, 14)
+            if visible.isEmpty && !(section == .mine && (!drafts.isEmpty || !scores.isEmpty)) {
+                Text("作品がありません").foregroundStyle(.secondary).padding()
             }
-            .padding(.horizontal, 14).padding(.bottom, 90)
-        }
-        .refreshable { model.engine.openDrawings(); reload() }
-    }
-
-    private var emptyTitle: String {
-        switch section {
-        case .collab: return L("描き足しを募集している絵は、まだありません")
-        default: return L("まだ絵がありません")
-        }
-    }
-
-    private func reload() {
-        guard section != .palettes else { return }
-        let sectionKey = section.rawValue
-        let v = model.engine.drawingsVersion() + sectionKey
-        guard v != version else { return }
-        version = v
-        rows = model.engine.drawings(section: sectionKey, limit: 120)
+        }.contentMargins(.bottom, 90, for: .scrollContent).refreshable { refresh() }
     }
 }
 

@@ -39,6 +39,7 @@ final class DrawDocument: ObservableObject {
     /// adding onto someone's drawing: its address, and how many layers at the
     /// bottom belong to it (shown, never edited or posted)
     var parent: String = ""
+    var song: String?
     var baseLayers = 0
     static let maxPalette = 64
 
@@ -48,6 +49,12 @@ final class DrawDocument: ObservableObject {
                                    layers: [DrawDocument.newLayer(L("レイヤー 1"), pixelGrid: pixelGrid)])
         self.drawing = d
         pixelArt = d.layers.first?.pixels != nil
+    }
+
+    func withSong(_ source: String?) -> DrawDocument {
+        song = source
+        if let source { DrawDrafts.saveMeta(id, parent: parent, baseLayers: baseLayers, song: source) }
+        return self
     }
 
     var markup: PhotoMarkup { PhotoMarkup(drawing: drawing, masks: masks) }
@@ -332,15 +339,17 @@ enum DrawDrafts {
     }
 
     /// additions: which drawing the draft adds onto (Application Support/drafts/<id>.json)
-    static func saveMeta(_ id: String, parent: String, baseLayers: Int) {
-        let j = try? JSONSerialization.data(withJSONObject: ["parent": parent, "base": baseLayers])
+    static func saveMeta(_ id: String, parent: String, baseLayers: Int, song: String? = nil) {
+        var object: [String: Any] = ["parent": parent, "base": baseLayers]
+        object["song"] = song
+        let j = try? JSONSerialization.data(withJSONObject: object)
         try? j?.write(to: dir.appendingPathComponent("\(id).json"))
     }
-    static func meta(_ id: String) -> (parent: String, baseLayers: Int)? {
+    static func meta(_ id: String) -> (parent: String, baseLayers: Int, song: String?)? {
         guard let d = try? Data(contentsOf: dir.appendingPathComponent("\(id).json")),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let p = o["parent"] as? String, let b = o["base"] as? Int else { return nil }
-        return (p, b)
+        return (p, b, o["song"] as? String)
     }
 
     static func list() -> [(id: String, date: Date)] {
@@ -745,6 +754,7 @@ struct DrawEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let song = doc.song { MixPlayback(art: nil, song: song) }
             CanvasRepresentable(doc: doc)
             toolbar
             if showLayers { layerList }
