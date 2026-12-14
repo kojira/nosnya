@@ -225,7 +225,7 @@ struct StudioEditor: View {
         let range = note.map { $0..<($0 + step) } ?? (loop ? (bar * StudioTime.bar)..<((max(bar, through) + 1) * StudioTime.bar) : 0..<(score.bars * StudioTime.bar))
         let silent = note == nil ? muted : Set(score.tracks.indices.filter { $0 != track })
         guard let wire = score.wire(preview: range, muted: silent, repeatSelection: loop && note == nil), let audio = auditionScore(score: wire) else { return }
-        do { try player.play(audio, token: token, mixWithOthers: note != nil) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
+        do { try player.play(audio, token: token, mixWithOthers: true) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
     }
     private func save() {
         draft.modified = Date()

@@ -179,6 +179,18 @@ pub fn parse(content: &str, slug: &str, author: String, deleted: bool) -> SongIn
     info
 }
 
+// Smooth both edges within the note, without shifting the beat or changing
+// the existing decay. Keep at least half of even the shortest note intact.
+fn edge_gain(offset: u64, frames: u64) -> f64 {
+    let ramp = (frames / 4).min((RATE * 0.002) as u64);
+    let distance = offset.min(frames - 1 - offset);
+    if distance >= ramp {
+        return 1.0;
+    }
+    let x = distance as f64 / ramp as f64;
+    x * x * (3.0 - 2.0 * x)
+}
+
 impl Mixer {
     fn rewind(&mut self) {
         self.cursor = 0;
@@ -204,8 +216,11 @@ impl Mixer {
             } else {
                 t.steps[t.index - 1].end
             };
-            let progress = (self.cursor - start) as f64 / (s.end - start) as f64;
-            let phase = ((self.cursor - start) as f64 * s.hz / RATE).fract();
+            let offset = self.cursor - start;
+            let frames = s.end - start;
+            let gain = t.volume * edge_gain(offset, frames);
+            let progress = offset as f64 / frames as f64;
+            let phase = (offset as f64 * s.hz / RATE).fract();
             let wave = match t.wave {
                 Wave::Square => {
                     if phase < 0.5 {
@@ -221,11 +236,11 @@ impl Mixer {
                     self.noise = self.noise.wrapping_mul(1664525).wrapping_add(1013904223);
                     let white = self.noise as f64 * 2.0 / u32::MAX as f64 - 1.0;
                     self.filtered += 0.43 * (white - self.filtered);
-                    sum += self.filtered * t.volume * (0.0001 / t.volume).powf(progress);
+                    sum += self.filtered * gain * (0.0001 / t.volume).powf(progress);
                     continue;
                 }
             };
-            sum += wave * t.volume * (1.0 - progress);
+            sum += wave * gain * (1.0 - progress);
         }
         self.cursor += 1;
         sum.clamp(-1.0, 1.0) as f32
@@ -299,7 +314,8 @@ mod tests {
         let samples: Vec<_> = (0..7).flat_map(|_| audio.next_chunk()).collect();
         assert_eq!(samples.len(), 22050);
         assert!(samples[..11025].iter().all(|&v| v == 0.0));
-        assert!(samples[11025] > 0.0);
+        assert_eq!(samples[11025], 0.0);
+        assert!(samples[11026] > 0.0);
         assert!(audio.next_chunk().is_empty());
         audio.rewind();
         assert_eq!(audio.next_chunk(), samples[..CHUNK]);
@@ -312,5 +328,49 @@ mod tests {
         assert!(s.audio.unwrap().next_chunk()[3000..]
             .iter()
             .any(|v| v.abs() > 0.001));
+    }
+
+    #[test]
+    fn smooth_triplet_note_rest_and_loop_edges() {
+        for wave in ["square", "triangle", "sine", "sawtooth", "noise"] {
+            let third = 1.0 / 3.0;
+            let score = serde_json::json!({
+                "loop": true, "bpm": 120,
+                "tracks": [{"wave": wave, "steps": [
+                    [440, third], [330, third], [0, third], [550, third]
+                ]}]
+            });
+            let audio = parse(&score.to_string(), "", String::new(), false)
+                .audio
+                .unwrap();
+            const STEP: usize = 7350; // One third of a beat at 120 BPM.
+            assert_eq!(audio.frame_count(), (STEP * 4) as u64);
+            let samples: Vec<_> = (0..8).flat_map(|_| audio.next_chunk()).collect();
+            assert!(samples[2 * STEP..3 * STEP].iter().all(|&v| v == 0.0));
+            for start in [0, STEP, 3 * STEP, 4 * STEP] {
+                if start > 0 {
+                    assert_eq!(samples[start - 1], 0.0);
+                }
+                assert_eq!(samples[start], 0.0);
+                assert!(samples[start + 1].abs() < 0.0001, "{wave}");
+                assert!(
+                    samples[start..start + 512].iter().any(|x| x.abs() > 0.01),
+                    "{wave}"
+                );
+            }
+            assert_eq!(samples[2 * STEP - 1], 0.0);
+        }
+    }
+
+    #[test]
+    fn short_notes_keep_their_sustain() {
+        // Shortest permitted step: 0.01 beat at 300 BPM.
+        for frames in [88, 89, 7350] {
+            assert_eq!(edge_gain(0, frames), 0.0);
+            assert_eq!(edge_gain(frames - 1, frames), 0.0);
+            for i in frames / 4..frames - frames / 4 {
+                assert_eq!(edge_gain(i, frames), 1.0);
+            }
+        }
     }
 }
