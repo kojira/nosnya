@@ -28,7 +28,19 @@ final class DrawDocument: ObservableObject {
     @Published var masks: [MosaicMask] = []
     @Published var mosaicWidth: Float = 70
     @Published var blockSize: Float = 18
-    private typealias Snapshot = (Drawing, [MosaicMask])
+    /// emoji stamps and the crop of a photo edit (local only, like the masks)
+    @Published var stamps: [PhotoStamp] = []
+    @Published var crop: PhotoCrop?
+    /// the crop frame's shape (kept for re-editing)
+    @Published var cropAspect: CropAspect = .free
+    /// emoji placed by the next tap in the stamp tool
+    @Published var stampEmoji = "😺"
+    @Published var selectedStamp: UUID?
+    /// long-pressed stamp: the editor offers duplicate / delete
+    @Published var stampMenu: UUID?
+    private typealias Snapshot = (drawing: Drawing, masks: [MosaicMask], stamps: [PhotoStamp], crop: PhotoCrop?)
+    private var current: Snapshot { (drawing, masks, stamps, crop) }
+    private func restore(_ s: Snapshot) { drawing = s.drawing; masks = s.masks; stamps = s.stamps; crop = s.crop }
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
     /// state before the current touch; pushed to undo only when something changed
@@ -57,7 +69,9 @@ final class DrawDocument: ObservableObject {
         return self
     }
 
-    var markup: PhotoMarkup { PhotoMarkup(drawing: drawing, masks: masks) }
+    var markup: PhotoMarkup { PhotoMarkup(drawing: drawing, masks: masks, stamps: stamps, crop: crop) }
+    var photoSize: CGSize { CGSize(width: CGFloat(drawing.width), height: CGFloat(drawing.height)) }
+    var cropOrFull: PhotoCrop { crop ?? .full(photoSize) }
 
     convenience init(photo: CGImage, previous: DrawDocument?) {
         self.init(drawing: previous?.drawing ?? Drawing(width: UInt32(photo.width), height: UInt32(photo.height), background: "",
@@ -65,6 +79,10 @@ final class DrawDocument: ObservableObject {
         self.photo = photo
         if let previous {
             masks = previous.masks
+            stamps = previous.stamps
+            crop = previous.crop
+            cropAspect = previous.cropAspect
+            stampEmoji = previous.stampEmoji
             undoStack = previous.undoStack
             redoStack = previous.redoStack
             ink = previous.ink
@@ -102,14 +120,94 @@ final class DrawDocument: ObservableObject {
     }
     var activeIsPixel: Bool { activeLayer?.pixels != nil }
 
-    private func snapshot() {
-        undoStack.append((drawing, masks))
+    private func snapshot() { push(current) }
+    private func push(_ s: Snapshot) {
+        undoStack.append(s)
         if undoStack.count > 50 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
 
-    func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append((drawing, masks)); (drawing, masks) = d; refresh() }
-    func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append((drawing, masks)); (drawing, masks) = d; refresh() }
+    func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append(current); restore(d); dropMissingSelection(); refresh() }
+    func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append(current); restore(d); dropMissingSelection(); refresh() }
+    private func dropMissingSelection() { if let id = selectedStamp, !stamps.contains(where: { $0.id == id }) { selectedStamp = nil } }
+
+    // MARK: photo stamps and crop
+
+    /// stamps before the current stamp gesture; pushed to undo only when something changed
+    private var stampsBefore: [PhotoStamp]?
+
+    func placeStamp(at p: CGPoint) {
+        guard photo != nil, !stampEmoji.isEmpty else { return }
+        let side = min(cropOrFull.rect.width, cropOrFull.rect.height)
+        // upright on screen: the shown photo is turned counterclockwise by the crop's quarter turns
+        let stamp = PhotoStamp(emoji: stampEmoji, center: p, size: max(PhotoStamp.minSize, side * 0.18), angle: CGFloat(cropOrFull.turns) * .pi / 2)
+        snapshot()
+        stamps.append(stamp)
+        selectedStamp = stamp.id
+    }
+
+    /// topmost stamp under `p` (drawing coordinates)
+    func stamp(at p: CGPoint, slop: CGFloat) -> UUID? { stamps.last { $0.contains(p, slop: slop) }?.id }
+
+    func beginStampEdit() { stampsBefore = stamps }
+    func changeStamp(_ id: UUID, _ change: (inout PhotoStamp) -> Void) {
+        guard let i = stamps.firstIndex(where: { $0.id == id }) else { return }
+        change(&stamps[i])
+        stamps[i].size = min(max(stamps[i].size, PhotoStamp.minSize), max(photoSize.width, photoSize.height) * 2)
+    }
+    func endStampEdit() {
+        if let before = stampsBefore, before != stamps { push((drawing, masks, before, crop)) }
+        stampsBefore = nil
+    }
+
+    func duplicateStamp(_ id: UUID) {
+        guard let s = stamps.first(where: { $0.id == id }) else { return }
+        var copy = PhotoStamp(emoji: s.emoji, center: s.center, size: s.size, angle: s.angle)
+        copy.center.x += s.size * 0.3
+        copy.center.y += s.size * 0.3
+        snapshot()
+        stamps.append(copy)
+        selectedStamp = copy.id
+    }
+
+    func deleteStamp(_ id: UUID) {
+        guard stamps.contains(where: { $0.id == id }) else { return }
+        snapshot()
+        stamps.removeAll { $0.id == id }
+        if selectedStamp == id { selectedStamp = nil }
+    }
+
+    /// Change the frame's shape: the largest frame of that shape around the current centre.
+    func setCropAspect(_ a: CropAspect) {
+        cropAspect = a
+        let c = cropOrFull
+        let turnedPhoto = PhotoCrop(rect: CGRect(origin: .zero, size: photoSize), turns: c.turns).outputSize
+        guard let ratio = a.ratio(photo: turnedPhoto) else { return }
+        let bounds = CGRect(origin: .zero, size: turnedPhoto)
+        let now = c.turnedRect(photo: photoSize)
+        var r = CropGeometry.fit(aspect: ratio, in: bounds)
+        r.origin = CGPoint(x: now.midX - r.width / 2, y: now.midY - r.height / 2)
+        setCrop(.fromTurned(CropGeometry.clamp(r, in: bounds), turns: c.turns, photo: photoSize))
+    }
+
+    /// a quarter turn counterclockwise (the frame's shape turns with it)
+    func turnCrop() {
+        cropAspect = cropAspect.turned
+        setCrop(cropOrFull.turned())
+    }
+
+    func resetCrop() {
+        cropAspect = .free
+        setCrop(nil)
+    }
+
+    /// nil or a full, unturned crop means no crop
+    func setCrop(_ c: PhotoCrop?) {
+        let next = c.flatMap { $0 == .full(photoSize) ? nil : $0 }
+        guard next != crop else { return }
+        snapshot()
+        crop = next
+    }
 
     func addMask(_ points: [Point]) {
         guard photo != nil, !points.isEmpty else { return }
@@ -175,9 +273,7 @@ final class DrawDocument: ObservableObject {
     func beginEdit() { pending = drawing }
     func endEdit() {
         if let p = pending, p != drawing {
-            undoStack.append((p, masks))
-            if undoStack.count > 50 { undoStack.removeFirst() }
-            redoStack.removeAll()
+            push((p, masks, stamps, crop))
             refresh()
         }
         pending = nil
@@ -322,7 +418,7 @@ final class DrawDocument: ObservableObject {
     }
 }
 
-enum DrawTool { case pen, eraser, fill, picker, mosaic }
+enum DrawTool { case pen, eraser, fill, picker, mosaic, stamp }
 
 // MARK: - Drafts (device only, never sent to relays)
 
@@ -543,19 +639,46 @@ final class CanvasView: UIView {
         undo2.numberOfTouchesRequired = 2
         let redo3 = UITapGestureRecognizer(target: self, action: #selector(onRedo))
         redo3.numberOfTouchesRequired = 3
-        [pinch, pan2, undo2, redo3].forEach { $0.cancelsTouchesInView = true; addGestureRecognizer($0) }
+        let rotate = UIRotationGestureRecognizer(target: self, action: #selector(onRotate(_:)))
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(onHold(_:)))
+        pinch.delegate = self
+        rotate.delegate = self
+        hold.delegate = self
+        [pinch, pan2, undo2, redo3, rotate, hold].forEach { $0.cancelsTouchesInView = true; addGestureRecognizer($0) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Photo edits show the cropped, turned result: drawing → that space (identity otherwise).
+    private var shown: CGAffineTransform { doc.flatMap { $0.photo == nil ? nil : $0.cropOrFull.outputTransform() } ?? .identity }
+    private var shownSize: CGSize {
+        guard let doc else { return .zero }
+        return doc.photo == nil ? CGSize(width: CGFloat(doc.drawing.width), height: CGFloat(doc.drawing.height)) : doc.cropOrFull.outputSize
+    }
+    /// crop last fitted to the view (a new crop is fitted again)
+    private var fittedCrop: PhotoCrop?
+
     func fit() {
-        guard let d = doc?.drawing, bounds.width > 0 else { return }
-        let s = min(bounds.width / CGFloat(d.width), bounds.height / CGFloat(d.height))
+        let size = shownSize
+        guard size.width > 0, bounds.width > 0 else { return }
+        let s = min(bounds.width / size.width, bounds.height / size.height)
         zoom = s
-        pan = CGPoint(x: (bounds.width - CGFloat(d.width) * s) / 2, y: (bounds.height - CGFloat(d.height) * s) / 2)
+        pan = CGPoint(x: (bounds.width - size.width * s) / 2, y: (bounds.height - size.height * s) / 2)
+        fittedCrop = doc?.crop
         setNeedsDisplay()
     }
 
     override func layoutSubviews() { super.layoutSubviews(); if zoom == 1 && pan == .zero { fit() } }
+
+    /// after an undo or a new crop the shown photo changes shape
+    func refitIfCropChanged() { if let doc, doc.photo != nil, doc.crop != fittedCrop { fit() } }
+
+    /// photo edits: stamps for VoiceOver and UI tests ("2" stamps)
+    func updateAccessibility() {
+        guard let doc, doc.photo != nil else { return }
+        isAccessibilityElement = true
+        accessibilityIdentifier = "photoCanvas"
+        accessibilityValue = "\(doc.stamps.count)"
+    }
 
     /// The navigation stack's swipe-back gestures (edge, and the iOS 26 full-width
     /// content swipe) would steal horizontal strokes, so they are off while the
@@ -587,15 +710,78 @@ final class CanvasView: UIView {
         return nil
     }
 
-    private func toDrawing(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - pan.x) / zoom, y: (p.y - pan.y) / zoom) }
+    private func toShown(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - pan.x) / zoom, y: (p.y - pan.y) / zoom) }
+    private func toDrawing(_ p: CGPoint) -> CGPoint { toShown(p).applying(shown.inverted()) }
+    /// view points per drawing unit
+    private var unit: CGFloat { zoom }
 
     @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
+        if let id = stampGesture(g) {
+            doc?.changeStamp(id) { $0.size *= g.scale }
+            g.scale = 1
+            invalidate()
+            return
+        }
         let c = g.location(in: self)
-        let before = toDrawing(c)
+        let before = toShown(c)
         zoom = max(0.2, min(12, zoom * g.scale)); g.scale = 1
         pan = CGPoint(x: c.x - before.x * zoom, y: c.y - before.y * zoom)
         current = []
         setNeedsDisplay()
+    }
+
+    // MARK: stamps
+
+    /// stamp being dragged by one finger
+    private var draggedStamp: UUID?
+    private var dragLast: CGPoint?
+    private var tapStart: CGPoint?
+    /// two-finger gestures that scale or turn a stamp, and the stamp
+    private var stampTouches = Set<ObjectIdentifier>()
+    private var stampTouched: UUID?
+
+    /// the stamp a pinch or rotation acts on (nil: it zooms the canvas)
+    private func stampGesture(_ g: UIGestureRecognizer) -> UUID? {
+        guard let doc, doc.tool == .stamp else { return nil }
+        let key = ObjectIdentifier(g)
+        switch g.state {
+        case .began:
+            current = []
+            let p = toDrawing(g.location(in: self))
+            // the selected stamp, or the one under the fingers
+            let selected = doc.selectedStamp.flatMap { id in doc.stamps.first { $0.id == id } }
+            let id = selected.flatMap { $0.contains(p, slop: 60 / unit) ? $0.id : nil } ?? doc.stamp(at: p, slop: 30 / unit)
+            guard let id else { return nil }
+            if stampTouches.isEmpty { doc.beginStampEdit(); stampTouched = id }
+            doc.selectedStamp = stampTouched
+            stampTouches.insert(key)
+            return stampTouched
+        case .changed:
+            return stampTouches.contains(key) ? stampTouched : nil
+        default:
+            guard stampTouches.remove(key) != nil else { return nil }
+            if stampTouches.isEmpty { doc.endStampEdit(); let id = stampTouched; stampTouched = nil; return id }
+            return stampTouched
+        }
+    }
+
+    @objc private func onRotate(_ g: UIRotationGestureRecognizer) {
+        guard let id = stampGesture(g) else { return }
+        // the shown photo is only ever turned by quarter turns, which keep angles
+        doc?.changeStamp(id) { $0.angle += g.rotation }
+        g.rotation = 0
+        invalidate()
+    }
+
+    @objc private func onHold(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, let doc, doc.tool == .stamp else { return }
+        current = []
+        if draggedStamp != nil { doc.endStampEdit(); draggedStamp = nil }
+        tapStart = nil
+        guard let id = doc.stamp(at: toDrawing(g.location(in: self)), slop: 30 / unit) else { return }
+        doc.selectedStamp = id
+        doc.stampMenu = id
+        invalidate()
     }
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self); g.setTranslation(.zero, in: self)
@@ -612,9 +798,25 @@ final class CanvasView: UIView {
     private var pixelLast: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard event?.allTouches?.count == 1, let t = touches.first, let doc else { current = []; return }
+        guard event?.allTouches?.count == 1, let t = touches.first, let doc else {
+            current = []
+            if draggedStamp != nil { doc?.endStampEdit(); draggedStamp = nil }
+            tapStart = nil
+            return
+        }
         let p = toDrawing(t.location(in: self))
         switch doc.tool {
+        case .stamp:
+            if let id = doc.stamp(at: p, slop: 22 / unit) {
+                doc.selectedStamp = id
+                doc.beginStampEdit()
+                draggedStamp = id
+                dragLast = p
+            } else {
+                tapStart = t.location(in: self)
+            }
+            invalidate()
+            return
         case .picker: doc.pick(at: p); return
         case .fill:
             if doc.activeIsPixel { doc.fill(at: p) } else { doc.bucket(at: p) }
@@ -635,7 +837,15 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard event?.allTouches?.count == 1, let t = touches.first else { current = []; pixelLast = nil; setNeedsDisplay(); return }
+        guard event?.allTouches?.count == 1, let t = touches.first else { current = []; pixelLast = nil; tapStart = nil; setNeedsDisplay(); return }
+        if let id = draggedStamp, let last = dragLast, let doc {
+            let p = toDrawing(t.location(in: self))
+            doc.changeStamp(id) { $0.center.x += p.x - last.x; $0.center.y += p.y - last.y }
+            dragLast = p
+            invalidate()
+            return
+        }
+        if let s = tapStart, hypot(t.location(in: self).x - s.x, t.location(in: self).y - s.y) > 10 { tapStart = nil }
         if let last = pixelLast, let doc {
             let p = toDrawing(t.location(in: self))
             doc.paint(from: last, to: p, erase: doc.tool == .eraser)
@@ -659,6 +869,13 @@ final class CanvasView: UIView {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if pixelLast != nil { pixelLast = nil; doc?.endEdit(); return }
+        if draggedStamp != nil { draggedStamp = nil; doc?.endStampEdit(); invalidate(); return }
+        if tapStart != nil, let doc, doc.tool == .stamp, let t = touches.first {
+            tapStart = nil
+            if doc.selectedStamp != nil { doc.selectedStamp = nil } else { doc.placeStamp(at: toDrawing(t.location(in: self))) }
+            invalidate()
+            return
+        }
         if let doc, doc.tool == .mosaic {
             doc.addMask(current)
             current = []
@@ -673,6 +890,8 @@ final class CanvasView: UIView {
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if pixelLast != nil { pixelLast = nil; doc?.endEdit() }
+        if draggedStamp != nil { draggedStamp = nil; doc?.endStampEdit() }
+        tapStart = nil
         current = []; setNeedsDisplay()
     }
 
@@ -682,17 +901,20 @@ final class CanvasView: UIView {
         ctx.saveGState()
         ctx.translateBy(x: pan.x, y: pan.y)
         ctx.scaleBy(x: zoom, y: zoom)
+        ctx.concatenate(shown)
+        let area = doc.photo == nil ? CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)) : doc.cropOrFull.rect
         ctx.setShadow(offset: CGSize(width: 0, height: 1 / zoom), blur: 6 / zoom, color: UIColor.black.withAlphaComponent(0.25).cgColor)
         ctx.setFillColor(UIColor.white.cgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
+        ctx.fill(area)
         ctx.setShadow(offset: .zero, blur: 0)
-        ctx.clip(to: CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
+        ctx.clip(to: area)
         if let photo = doc.photo {
             var masks = doc.masks
             if doc.tool == .mosaic && !current.isEmpty {
                 masks.append(MosaicMask(points: current, width: doc.mosaicWidth, block: doc.blockSize))
             }
-            PhotoMarkup(drawing: d, masks: masks).paint(photo, in: ctx)
+            PhotoMarkup(drawing: d, masks: masks, stamps: doc.stamps).paint(photo, in: ctx)
+            if doc.tool == .stamp, let id = doc.selectedStamp, let s = doc.stamps.first(where: { $0.id == id }) { drawSelection(s, ctx) }
         } else {
             DrawRender.draw(d, in: ctx)
         }
@@ -701,6 +923,31 @@ final class CanvasView: UIView {
             let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
             DrawRender.paint(strokes[...], in: ctx)
         }
+        ctx.restoreGState()
+    }
+}
+
+extension CanvasView: UIGestureRecognizerDelegate {
+    /// a stamp can be scaled and turned at once; the long press waits for nothing
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        (g is UIPinchGestureRecognizer && other is UIRotationGestureRecognizer) || (g is UIRotationGestureRecognizer && other is UIPinchGestureRecognizer)
+    }
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g is UIRotationGestureRecognizer || g is UILongPressGestureRecognizer { return doc?.tool == .stamp }
+        return true
+    }
+
+    /// dashed box around the selected stamp
+    fileprivate func drawSelection(_ s: PhotoStamp, _ ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: s.center.x, y: s.center.y)
+        ctx.rotate(by: s.angle)
+        let r = s.reach
+        ctx.setLineWidth(1.5 / zoom)
+        ctx.setStrokeColor(UIColor.white.cgColor)
+        ctx.setShadow(offset: .zero, blur: 2 / zoom, color: UIColor.black.withAlphaComponent(0.6).cgColor)
+        ctx.setLineDash(phase: 0, lengths: [6 / zoom, 4 / zoom])
+        ctx.stroke(CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
         ctx.restoreGState()
     }
 }
@@ -737,7 +984,7 @@ extension CanvasView {
 struct CanvasRepresentable: UIViewRepresentable {
     @ObservedObject var doc: DrawDocument
     func makeUIView(context: Context) -> CanvasView { let v = CanvasView(); v.doc = doc; return v }
-    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.invalidate() }
+    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
 }
 
 // MARK: - Editor screen

@@ -48,10 +48,14 @@ struct NoteView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let p = parent {
-                            Button { openNote(p.id) } label: { compact(p) }.buttonStyle(.plain)
+                            MutedFold(muted: p.muted, inset: 16) {
+                                Button { openNote(p.id) } label: { compact(p) }.buttonStyle(.plain)
+                            }
+                            .id(p.id)
                             Rectangle().fill(Color(.separator)).frame(width: 2, height: 14).padding(.leading, 34)
                         }
                         if let n = note {
+                            // opened on purpose (e.g. from a revealed quote): shown even when muted
                             if Self.isEventLike(n) {
                                 // not a post: show it as an event (who, what, to whom)
                                 eventCard(n).id("main")
@@ -76,7 +80,10 @@ struct NoteView: View {
                             Divider().padding(.leading, 60)
                         }
                     }
+                    // a tap on the thread while typing only closes the keyboard
+                    .background(KeyboardTapDismissInstaller())
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .onChange(of: parent?.id) { _, _ in proxy.scrollTo("main", anchor: .top) }
             }
             // reactions, Yo and profiles are not replied to
@@ -285,6 +292,8 @@ struct NoteView: View {
 
     private func send() {
         let submitted = text
+        // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
+        focused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted else { return }
             publish()
@@ -301,8 +310,8 @@ struct NoteView: View {
             } else {
                 _ = try model.engine.postNote(content: body, replyTo: id)
             }
-            text = ""; tray.clear(); focused = false; error = nil
-        } catch { self.error = error.message }
+            text = ""; tray.clear(); error = nil
+        } catch { self.error = error.message; focused = true }
     }
 
     private func react(_ n: FeedRow, _ c: String) {

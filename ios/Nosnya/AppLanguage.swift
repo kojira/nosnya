@@ -61,6 +61,7 @@ enum AppLanguage: String {
         "金額は %@〜%@ sats の間で指定してください", "絵のデータが大きすぎます（%@ KB。上限 %@ KB）",
         "クラスタはオフ。あなたのリレーリスト（NIP-65）の %@ 台を使用", "%@ のメンバー %@ 台から %@ 台を使用",
         "%@ の申告が見つからないため、既定のリレーを使用", "%@ の相互 peer がまだないため、既定のリレーを使用",
+        "署名アプリでこの種類の署名が許可されていません（kind %@）",
     ].compactMap { key in
         let expression = key.components(separatedBy: "%@").map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "(.+?)")
         guard let pattern = try? NSRegularExpression(pattern: "^" + expression + "$") else { return nil }

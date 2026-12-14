@@ -23,6 +23,13 @@ struct ProfileEditView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // a remote signer: approve here, or see why it was not signed (the screen stays open)
+                if (busy && model.engine.signerKind() == "remote") || error != nil {
+                    Section {
+                        if busy && model.engine.signerKind() == "remote" { SigningBanner().listRowInsets(EdgeInsets()) }
+                        if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                    }
+                }
                 if !loaded {
                     HStack { ProgressView(); Text("いまのプロフィールを読み込み中").font(.footnote).foregroundStyle(.secondary) }
                 } else {
@@ -91,7 +98,6 @@ struct ProfileEditView: View {
                     } footer: {
                         Text("月と日を入れると、その日にプロフィールに猫が出ます。")
                     }
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("プロフィールを編集")
@@ -130,13 +136,19 @@ struct ProfileEditView: View {
         if let u = bannerTray.urls.last { q.banner = u }
         if q.birthMonth == 0 || q.birthDay == 0 { q.birthMonth = 0; q.birthDay = 0; q.birthYear = 0 }
         busy = true
+        error = nil
         let engine = model.engine
         Task.detached {
             do {
                 _ = try engine.updateProfile(p: q)
                 await MainActor.run { busy = false; onSaved(); dismiss() }
             } catch {
-                await MainActor.run { busy = false; self.error = error.message }
+                // a remote signer refused or did not answer: say it was not signed
+                let refused = engine.signerKind() == "remote" && engine.signingStatus().lastError != nil
+                await MainActor.run {
+                    busy = false
+                    self.error = refused ? L("署名できませんでした: %@", error.message) : error.message
+                }
             }
         }
     }

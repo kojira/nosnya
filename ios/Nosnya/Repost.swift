@@ -102,6 +102,8 @@ struct QuoteSheet: View {
 
     private func send() {
         let submitted = text
+        // let go of the keyboard before the form is disabled for sending (see FeedView.send)
+        focused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted else { return }
             publish()
@@ -120,6 +122,7 @@ struct QuoteSheet: View {
             dismiss()
         } catch {
             self.error = error.message
+            focused = true
         }
     }
 }

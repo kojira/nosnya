@@ -1,6 +1,244 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "送信": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Send"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "送信"
+        }
+      }
+    }
+  },
+  "絵文字キーボード": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Emoji keyboard"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "絵文字キーボード"
+        }
+      }
+    }
+  },
+  "モード": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Mode"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "モード"
+        }
+      }
+    }
+  },
+  "切り抜き": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Crop"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "切り抜き"
+        }
+      }
+    }
+  },
+  "スタンプ": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Stamps"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "スタンプ"
+        }
+      }
+    }
+  },
+  "リセット": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Reset"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "リセット"
+        }
+      }
+    }
+  },
+  "複製": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Duplicate"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "複製"
+        }
+      }
+    }
+  },
+  "自由": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Freeform"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "自由"
+        }
+      }
+    }
+  },
+  "元の比率": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Original"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元の比率"
+        }
+      }
+    }
+  },
+  "正方形": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Square"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "正方形"
+        }
+      }
+    }
+  },
+  "回転": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Rotate"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "回転"
+        }
+      }
+    }
+  },
+  "ほかの絵文字": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "More emoji"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ほかの絵文字"
+        }
+      }
+    }
+  },
+  "タップで置く・長押しで複製と削除": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tap to place, long-press to duplicate or delete"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "タップで置く・長押しで複製と削除"
+        }
+      }
+    }
+  },
+  "ドラッグで移動・2 本指で大きさと向き": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Drag to move, two fingers to resize and rotate"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ドラッグで移動・2 本指で大きさと向き"
+        }
+      }
+    }
+  },
   "題名で探す": {
     "extractionState": "manual",
     "localizations": {
@@ -5934,6 +6172,23 @@
         }
       }
     },
+    "ミュートしています": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ミュートしています"
+          }
+        }
+      }
+    },
     "タップで表示": {
       "extractionState": "manual",
       "localizations": {
@@ -11268,6 +11523,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "署名できませんでした: %@"
+          }
+        }
+      }
+    },
+    "署名アプリでこの種類の署名が許可されていません（kind %@）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The signer does not allow this kind of event (kind %@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリでこの種類の署名が許可されていません（kind %@）"
+          }
+        }
+      }
+    },
+    "署名アプリで許可されていません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not allowed by the signer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリで許可されていません"
+          }
+        }
+      }
+    },
+    "署名アプリで拒否されました": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declined in the signer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリで拒否されました"
+          }
+        }
+      }
+    },
+    "署名アプリで前の依頼が承認待ちです": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An earlier request is still waiting for approval in the signer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリで前の依頼が承認待ちです"
+          }
+        }
+      }
+    },
+    "署名アプリで承認されないまま時間切れになりました": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The signer request expired before it was approved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリで承認されないまま時間切れになりました"
           }
         }
       }

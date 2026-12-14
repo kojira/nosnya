@@ -10,6 +10,8 @@ echo "== cargo test"
 (cd core && cargo test --quiet 2>&1 | tail -3)
 echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
+echo "== photo crop (export geometry)"
+scripts/photo-crop-test.sh
 echo "== xcframework (debug)"
 scripts/build-xcframework.sh debug >/dev/null
 echo "== iOS build (simulator)"

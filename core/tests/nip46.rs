@@ -406,3 +406,228 @@ fn follow_large_list_classic_nip44_signer_fails_visibly() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// What the scripted signer does with the next `sign_event`.
+#[derive(Clone)]
+enum Answer {
+    Sign,
+    Error(&'static str),
+    Silent,
+    AuthUrlThenSign,
+}
+
+/// A signer on `url` that answers `connect` / `get_public_key` and takes
+/// `sign_event` answers from `script` (then signs). Returns its bunker URI.
+fn spawn_scripted_signer(url: &str, user: &Keys, script: Arc<std::sync::Mutex<std::collections::VecDeque<Answer>>>) -> String {
+    use nostr::nips::nip46::{NostrConnectMessage, NostrConnectRequest, NostrConnectResponse, ResponseResult};
+    let signer = user.clone();
+    let url2 = url.to_string();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            use futures_util::{SinkExt, StreamExt};
+            use tokio_tungstenite::tungstenite::Message;
+            let (mut ws, _) = tokio_tungstenite::connect_async(url2.as_str()).await.unwrap();
+            let req = serde_json::json!(["REQ", "s", {"kinds": [24133], "#p": [signer.public_key().to_hex()]}]).to_string();
+            ws.send(Message::text(req)).await.unwrap();
+            let wrap = |to: PublicKey, m: NostrConnectMessage| {
+                let c = signer.nip44_encrypt(&to, &m.as_json()).unwrap();
+                let out = EventBuilder::new(Kind::NostrConnect, c).tag(Tag::public_key(to)).finalize(&signer).unwrap();
+                Message::text(format!("[\"EVENT\",{}]", out.as_json()))
+            };
+            while let Some(Ok(m)) = ws.next().await {
+                let Message::Text(t) = m else { continue };
+                let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+                if v[0] != "EVENT" { continue; }
+                let ev = Event::from_json(v[2].to_string()).unwrap();
+                let Ok(plain) = signer.nip44_decrypt(&ev.pubkey, &ev.content) else { continue };
+                let Ok(NostrConnectMessage::Request { id, method, params }) = NostrConnectMessage::from_json(&plain) else { continue };
+                let res = match NostrConnectRequest::from_message(method, params).unwrap() {
+                    NostrConnectRequest::Connect { .. } => NostrConnectResponse::with_result(ResponseResult::Ack),
+                    NostrConnectRequest::GetPublicKey => NostrConnectResponse::with_result(ResponseResult::GetPublicKey(signer.public_key())),
+                    NostrConnectRequest::SignEvent(u) => {
+                        let answer = script.lock().unwrap().pop_front().unwrap_or(Answer::Sign);
+                        match answer {
+                            Answer::Sign => NostrConnectResponse::with_result(ResponseResult::SignEvent(Box::new(signer.sign_event(u).unwrap()))),
+                            Answer::Error(e) => NostrConnectResponse::with_error(e),
+                            Answer::Silent => continue,
+                            Answer::AuthUrlThenSign => {
+                                let auth = NostrConnectResponse::new(Some(ResponseResult::AuthUrl), Some("https://signer.invalid/approve".into()));
+                                ws.send(wrap(ev.pubkey, NostrConnectMessage::response(id.clone(), auth))).await.unwrap();
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                NostrConnectResponse::with_result(ResponseResult::SignEvent(Box::new(signer.sign_event(u).unwrap())))
+                            }
+                        }
+                    }
+                    _ => continue,
+                };
+                ws.send(wrap(ev.pubkey, NostrConnectMessage::response(id, res))).await.unwrap();
+            }
+        });
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    format!("bunker://{}?relay={}", user.public_key().to_hex(), url)
+}
+
+/// Waits until no remote signing is pending; returns the last error.
+fn wait_signed(e: &Engine, secs: u64) -> Option<String> {
+    for _ in 0..secs * 4 {
+        if e.signing_status().waiting == 0 { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let st = e.signing_status();
+    assert_eq!(st.waiting, 0, "still waiting after {secs} s");
+    st.last_error
+}
+
+fn notes_on(url: &str, pubkey: &str) -> String {
+    let q = Command::new(nak()).args(["req", "-k", "1", "-a", pubkey, url]).output().unwrap();
+    String::from_utf8_lossy(&q.stdout).into_owned()
+}
+
+/// A refused profile (the signer does not allow kind 0), a request the signer
+/// never answers and an auth_url challenge: each ends visibly, and the next
+/// post is signed without restarting.
+#[test]
+#[ignore]
+fn remote_sign_recovers_after_refusal_silence_and_auth_url() {
+    let port = 13800 + (std::process::id() % 200) as u16;
+    let url = format!("ws://127.0.0.1:{port}");
+    let _relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let user = Keys::generate();
+    let me = user.public_key().to_hex();
+    let script = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let uri = spawn_scripted_signer(&url, &user, script.clone());
+    let (e, dir) = engine_logged_in(&url, uri, "rec");
+    let profile = |name: &str| nosnya_core::engine::EditableProfile { name: name.into(), display_name: String::new(), about: String::new(), picture: String::new(), banner: String::new(), website: String::new(), nip05: String::new(), lud16: String::new(), birth_year: 0, birth_month: 0, birth_day: 0 };
+
+    // the profile save waits for the signer and reports the refusal
+    script.lock().unwrap().push_back(Answer::Error("sign_event: kind 0 is not permitted"));
+    let err = e.update_profile(profile("refused")).unwrap_err().to_string();
+    assert_eq!(err, "署名アプリでこの種類の署名が許可されていません（kind 0）");
+    assert_eq!(e.signing_status().last_error.as_deref(), Some(err.as_str()));
+    assert_eq!(e.signing_status().waiting, 0);
+    e.post_note("拒否のあとの投稿".into(), None).unwrap();
+    assert_eq!(wait_signed(&e, 10), None, "a success clears the old error");
+
+    // an approved profile is signed before update_profile returns
+    e.update_profile(profile("signed")).unwrap();
+    assert_eq!(e.signing_status().waiting, 0);
+
+    // a denial
+    script.lock().unwrap().push_back(Answer::Error("denied"));
+    e.post_note("断られる投稿".into(), None).unwrap();
+    assert_eq!(wait_signed(&e, 10).as_deref(), Some("署名アプリで拒否されました"));
+
+    // no answer at all: times out, then the next post goes through
+    script.lock().unwrap().push_back(Answer::Silent);
+    e.post_note("返事のない投稿".into(), None).unwrap();
+    assert_eq!(wait_signed(&e, 75).as_deref(), Some("署名アプリから応答がありません"));
+    e.post_note("時間切れのあとの投稿".into(), None).unwrap();
+    assert_eq!(wait_signed(&e, 10), None);
+
+    // auth_url: shown while that request waits, gone once it is answered
+    script.lock().unwrap().push_back(Answer::AuthUrlThenSign);
+    e.post_note("承認ページを開く投稿".into(), None).unwrap();
+    let mut seen = false;
+    for _ in 0..40 {
+        if e.signer_auth_url().is_some() { seen = true; break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(seen, "auth_url offered while waiting");
+    assert_eq!(wait_signed(&e, 10), None);
+    assert_eq!(e.signer_auth_url(), None, "no stale approval link");
+
+    std::thread::sleep(Duration::from_millis(800));
+    let got = notes_on(&url, &me);
+    for t in ["拒否のあとの投稿", "時間切れのあとの投稿", "承認ページを開く投稿"] {
+        assert!(got.contains(t), "{t} missing");
+    }
+    assert!(!got.contains("断られる投稿") && !got.contains("返事のない投稿"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// TCP proxy to `upstream`. `cut()` turns every open connection into a black
+/// hole (bytes are read and dropped, nothing is closed: a half-open path after
+/// sleep or a network change); connections made afterwards pass normally.
+struct HalfOpenProxy {
+    port: u16,
+    epoch: Arc<std::sync::atomic::AtomicU64>,
+}
+impl HalfOpenProxy {
+    fn start(upstream: u16) -> Self {
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let ep = epoch.clone();
+        std::thread::spawn(move || {
+            for down in listener.incoming().map_while(Result::ok) {
+                let up = std::net::TcpStream::connect(("127.0.0.1", upstream)).unwrap();
+                let born = ep.load(Ordering::Acquire);
+                for (mut from, mut to) in [(down.try_clone().unwrap(), up.try_clone().unwrap()), (up, down)] {
+                    let ep = ep.clone();
+                    std::thread::spawn(move || {
+                        use std::io::{Read, Write};
+                        let mut buf = [0u8; 16384];
+                        while let Ok(n) = from.read(&mut buf) {
+                            if n == 0 { break; }
+                            if ep.load(Ordering::Acquire) == born && to.write_all(&buf[..n]).is_err() { break; }
+                        }
+                    });
+                }
+            }
+        });
+        HalfOpenProxy { port, epoch }
+    }
+    fn cut(&self) {
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// The signer connection dies without a close (half-open). A post made then is
+/// still signed: the dead connection is found by ping, replaced, and the
+/// waiting request is sent again. Coming back to the foreground
+/// (`retry_relays`) checks at once.
+#[test]
+#[ignore]
+fn remote_sign_survives_half_open_signer_connection() {
+    let port = 14050 + (std::process::id() % 200) as u16;
+    let direct = format!("ws://127.0.0.1:{port}");
+    let _relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let proxy = HalfOpenProxy::start(port);
+    let user = Keys::generate();
+    let me = user.public_key().to_hex();
+    let script = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    // the signer sits on the relay directly; the app reaches it through the proxy
+    let uri = spawn_scripted_signer(&direct, &user, script).replace(&direct, &format!("ws://127.0.0.1:{}", proxy.port));
+    let dir = std::env::temp_dir().join(format!("nosnya-46half-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_observer(Arc::new(Nop));
+    e.set_fallback_relays(vec![format!("{direct}/")]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login_bunker(uri).unwrap();
+
+    // found by the regular ping
+    proxy.cut();
+    let started = std::time::Instant::now();
+    e.post_note("半開きのあとの投稿".into(), None).unwrap();
+    assert_eq!(wait_signed(&e, 45), None);
+    println!("signed after a silent cut in {:?}", started.elapsed());
+
+    // found at once when the app comes back
+    proxy.cut();
+    let started = std::time::Instant::now();
+    e.post_note("戻ったときの投稿".into(), None).unwrap();
+    e.retry_relays();
+    assert_eq!(wait_signed(&e, 20), None);
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+
+    std::thread::sleep(Duration::from_millis(800));
+    let got = notes_on(&direct, &me);
+    assert!(got.contains("半開きのあとの投稿") && got.contains("戻ったときの投稿"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
