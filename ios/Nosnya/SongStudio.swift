@@ -1,83 +1,5 @@
 import SwiftUI
 
-struct SongStudio: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var section = 0
-    @State private var songs: [[StudioVersion]] = []
-    @State private var open: Set<String> = []
-    @State private var drafts: [StudioDraft] = []
-    @State private var edit: StudioDraft?
-    @State private var error = false
-    private var owner: String { model.engine.myPubkey() ?? "" }
-    var body: some View {
-        List {
-            Picker("作曲", selection: $section) {
-                Text("新着").tag(0); Text("コラボ").tag(1); Text("自分").tag(2)
-            }.pickerStyle(.segmented)
-            if section == 2 {
-                Section("下書き") {
-                    ForEach(drafts) { draft in
-                        Button(draft.score.title.isEmpty ? L("無題") : draft.score.title) { edit = draft }
-                            .swipeActions {
-                                Button("削除", role: .destructive) {
-                                    deleteDraft(draft)
-                                }
-                            }
-                    }
-                }
-            }
-            Section("公開曲") {
-                ForEach(songs.indices, id: \.self) { i in
-                    let history = songs[i]
-                    if let song = history.last, section == 0 || (section == 1 ? open.contains(song.id) : song.owner == owner) {
-                        NavigationLink { StudioDetail(id: song.id) } label: {
-                            VStack(alignment: .leading) {
-                                Text(song.title).font(.headline)
-                                Text(song.author).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            if error { Text("削除できませんでした") }
-        }
-        .contentMargins(.bottom, 90, for: .scrollContent)
-        .overlay(alignment: .bottomTrailing) {
-            NewWorkButton(label: "新しい曲") { edit = StudioDraft(score: StudioScore()) }
-                .disabled(owner.isEmpty)
-        }
-        .task(id: owner) { await refresh() }
-        .refreshable { await refresh() }
-        .fullScreenCover(item: $edit, onDismiss: { drafts = StudioDraft.load(owner) }) { draft in
-            NavigationStack { StudioEditor(owner: owner, draft: draft) }
-        }
-    }
-    private func deleteDraft(_ draft: StudioDraft) {
-        do { try draft.remove(owner); drafts.removeAll { $0.id == draft.id } }
-        catch { self.error = true }
-    }
-    private func refresh() async {
-        let engine = model.engine
-        drafts = StudioDraft.load(owner)
-        engine.requestScores()
-        for delay in [0, 2] {
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            let result = await Task.detached {
-                let histories = engine.scoreIds().map { engine.scoreHistory(id: $0) }.filter { !$0.isEmpty }
-                var ids = Set<String>()
-                for history in histories {
-                    if let root = history.first, let song = history.last, root.allowed, song.count < 4,
-                       engine.scoreOpen(owner: root.owner, identifier: root.identifier) { ids.insert(song.id) }
-                }
-                return (histories, ids)
-            }.value
-            guard !Task.isCancelled else { return }
-            songs = result.0; open = result.1
-        }
-    }
-}
-
 struct StudioDetail: View {
     let id: String
     @EnvironmentObject private var model: AppModel
@@ -85,6 +7,10 @@ struct StudioDetail: View {
     @State private var history: [StudioVersion] = []
     @State private var edit: StudioDraft?
     @State private var join = false
+    @State private var art: String?
+    @State private var newDrawing = false
+    @State private var route: NewDrawingRoute?
+    @State private var version: UInt64 = 0
     @State private var failed = false
     @State private var token = UUID().uuidString
     @ObservedObject private var player = SongPlayer.shared
@@ -93,7 +19,11 @@ struct StudioDetail: View {
         List {
             if let song = history.last {
                 Section(song.title) {
-                    if join, !owner.isEmpty { Button("コラボに参加") { begin(true) } }
+                    if let art { MixPlayback(art: art, song: id) }
+                    if join, !owner.isEmpty {
+                        Button("この曲に絵を描く") { stop(); newDrawing = true }
+                        if song.count < 4 { Button("コラボに参加") { begin(true) } }
+                    }
                     if song.owner == owner { Button("公開曲を編集") { begin(false) } }
                     if model.engine.signerKind() != "readonly", !owner.isEmpty {
                         Menu("公開版を共有") {
@@ -126,18 +56,30 @@ struct StudioDetail: View {
         }
         .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
+            model.engine.requestMixSources(ids: [id])
             history = model.engine.scoreHistory(id: id)
-            guard let root = history.first, root.allowed, let last = history.last, last.count < 4 else { return }
+            guard let root = history.first, root.allowed else { return }
             model.engine.openSong(token: token, pubkey: root.owner, identifier: root.identifier, relays: [])
             refreshPermission()
         }
-        .onChange(of: model.tick) { _, _ in refreshPermission() }
+        .sheet(isPresented: $newDrawing) {
+            NewDrawingSheet { item in newDrawing = false; route = item }
+        }
+        .navigationDestination(item: $route) { r in
+            DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil).withSong(id)).id(r.id)
+        }
+        .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
+        .task(id: version) {
+            history = model.engine.scoreHistory(id: id)
+            art = model.engine.mixSource(id: id)
+            refreshPermission()
+        }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onDisappear { stop(); model.engine.closeSong(token: token) }
         .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
     }
     private func refreshPermission() {
-        guard let root = history.first, root.allowed, let last = history.last, last.count < 4 else { join = false; return }
+        guard let root = history.first, root.allowed else { join = false; return }
         join = model.engine.scoreOpen(owner: root.owner, identifier: root.identifier)
     }
     private func stop() { if player.owner?.hasPrefix(token) == true { player.stop() } }
@@ -149,7 +91,7 @@ struct StudioDetail: View {
     }
     private func begin(_ fork: Bool) {
         stop()
-        if let score = StudioScore.open(history, fork: fork) { edit = StudioDraft(score: score) }
+        if let score = StudioScore.open(history, fork: fork) { edit = StudioDraft(score: score, art: art) }
     }
     private func share(_ address: String, _ channel: String?) {
         let text = "nostr:" + address

@@ -10,6 +10,12 @@ import AVFoundation
     private var generation = 0
     private var queued = 0
 
+    func progress(frames: UInt64) -> Double {
+        guard frames > 0, let node, let time = node.lastRenderTime,
+              let t = node.playerTime(forNodeTime: time), t.sampleTime > 0 else { return 0 }
+        return Double(UInt64(t.sampleTime) % frames) / Double(frames)
+    }
+
     func stop() {
         generation &+= 1
         owner = nil

@@ -12,6 +12,7 @@ pub struct StudioVersion {
     pub id: String,
     pub owner: String,
     pub author: String,
+    pub created_at: u64,
     pub identifier: String,
     pub title: String,
     pub score: String,
@@ -21,17 +22,20 @@ pub struct StudioVersion {
     pub address: String,
 }
 fn identifier(e: &Event) -> Option<String> {
-    let d = e.tags.iter().find_map(|t| {
-        let a = t.as_slice();
-        (a.first()?.as_str() == "d")
-            .then(|| a.get(1).cloned())
-            .flatten()
-    })?;
+    let d = event_d(e)?;
     (e.kind.as_u16() == KIND
         && d.starts_with("sfx-song/")
         && (10..=128).contains(&d.len())
         && !d.chars().any(char::is_control))
     .then_some(d)
+}
+fn event_d(e: &Event) -> Option<String> {
+    e.tags.iter().find_map(|t| {
+        let a = t.as_slice();
+        (a.first()?.as_str() == "d")
+            .then(|| a.get(1).cloned())
+            .flatten()
+    })
 }
 fn valid(v: &Value) -> bool {
     let Some(ts) = v["tracks"].as_array() else {
@@ -104,10 +108,10 @@ fn filter(pk: &str, d: &str) -> Value {
     json!({"kinds":[KIND],"authors":[pk],"#d":[d],"limit":1})
 }
 // Require an actual signed result and EOSE, not just completion of a cache request.
-async fn latest(url: String, pk: String, d: String) -> Option<Event> {
+async fn latest(url: String, pk: String, d: String, kind: u16) -> Option<Event> {
     let (mut ws, _) = crate::tls::connect_ws(&url).await.ok()?;
     ws.send(Message::text(
-        json!(["REQ", "studio", filter(&pk, &d)]).to_string(),
+        json!(["REQ", "studio", {"kinds":[kind],"authors":[pk],"#d":[d],"limit":1}]).to_string(),
     ))
     .await
     .ok()?;
@@ -128,7 +132,10 @@ async fn latest(url: String, pk: String, d: String) -> Option<Event> {
         }
         if v[0] == "EVENT" {
             let e = Event::from_json(v[2].to_string()).ok()?;
-            if e.pubkey.to_hex() == pk && identifier(&e).as_ref() == Some(&d) && e.verify().is_ok()
+            if e.pubkey.to_hex() == pk
+                && e.kind.as_u16() == kind
+                && event_d(&e).as_ref() == Some(&d)
+                && e.verify().is_ok()
             {
                 events.push(e)
             }
@@ -152,12 +159,15 @@ impl Engine {
             .then_some(e)
     }
     fn confirmed_score(&self, pk: &str, d: &str) -> Option<Event> {
+        self.confirmed_version(pk, d, KIND)
+    }
+    fn confirmed_version(&self, pk: &str, d: &str, kind: u16) -> Option<Event> {
         let queries = self
             .pool
             .urls()
             .into_iter()
             .take(8)
-            .map(|url| latest(url, pk.into(), d.into()))
+            .map(|url| latest(url, pk.into(), d.into(), kind))
             .collect::<Vec<_>>();
         let events = self.rt.block_on(async {
             futures_util::future::join_all(
@@ -172,10 +182,11 @@ impl Engine {
         });
         let confirmed = newest(events)?;
         if self.is_deleted(&confirmed.id.to_hex(), pk)
-            || self.cached_score(pk, d).is_some_and(|cached| {
-                (cached.created_at, std::cmp::Reverse(cached.id))
-                    > (confirmed.created_at, std::cmp::Reverse(confirmed.id))
-            })
+            || (kind == KIND
+                && self.cached_score(pk, d).is_some_and(|cached| {
+                    (cached.created_at, std::cmp::Reverse(cached.id))
+                        > (confirmed.created_at, std::cmp::Reverse(confirmed.id))
+                }))
         {
             return None;
         }
@@ -197,6 +208,7 @@ impl Engine {
         Some(StudioVersion {
             id: e.id.to_hex(),
             author: self.name_of(&pk),
+            created_at: e.created_at.as_secs(),
             owner: pk,
             identifier: d,
             title: title.into(),
@@ -270,6 +282,17 @@ impl Engine {
         score: String,
         parent: Option<String>,
     ) -> Result<String, NosnyaError> {
+        self.publish_score_with_art(owner, d, previous, score, parent, None)
+    }
+    pub fn publish_score_with_art(
+        &self,
+        owner: String,
+        d: String,
+        previous: Option<String>,
+        score: String,
+        parent: Option<String>,
+        art: Option<String>,
+    ) -> Result<String, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(invalid)?;
         if signer.pubkey().to_hex() != owner
             || !d.starts_with("sfx-song/")
@@ -326,9 +349,13 @@ impl Engine {
         {
             return Err(invalid());
         }
+        let mut tags = vec![Tag::parse(["d", &d])?, Tag::parse(["t", "sfx-song"])?];
+        if let Some(id) = art {
+            tags.push(Tag::parse(self.art_mix_tag(id, &owner)?)?);
+        }
         let b = EventBuilder::new(Kind::Custom(KIND), text)
             .custom_created_at(self.next_replaceable_at(KIND.into()))
-            .tags([Tag::parse(["d", &d])?, Tag::parse(["t", "sfx-song"])?]);
+            .tags(tags);
         self.sign_publish_now(b, &signer)
     }
 }
@@ -354,5 +381,173 @@ mod tests {
         assert!(!valid(&score));
         score["tracks"] = json!([{"wave":"square","volume":0.15,"steps":vec![[0,32];9]}]);
         assert!(!valid(&score));
+    }
+}
+
+// A link pins one exact version. A missing version is never resolved by substituting
+// another event at its coordinate. The new side stays a standalone v1 work.
+fn link_tag(id: String, address: String) -> Vec<String> {
+    vec!["mix".into(), id, address]
+}
+impl Engine {
+    fn pinned_event(&self, id: &str) -> Option<Event> {
+        if id.len() != 64 {
+            return None;
+        }
+        let ev = Event::from_json(self.store.event_json(id)?).ok()?;
+        if ev.id.to_hex() != id || self.is_deleted(id, &ev.pubkey.to_hex()) {
+            return None;
+        }
+        ev.verify().ok()?;
+        Some(ev)
+    }
+    pub(super) fn song_mix_tag(&self, id: String) -> Result<Vec<String>, NosnyaError> {
+        let parts = self.score_history(id.clone());
+        let root = parts.first().filter(|r| r.allowed).ok_or_else(invalid)?;
+        let song = parts.last().ok_or_else(invalid)?;
+        let now = self
+            .confirmed_score(&root.owner, &root.identifier)
+            .and_then(chain)
+            .ok_or_else(invalid)?;
+        if now.len() != 1 || now[0].1["collab"] != true {
+            return Err(invalid());
+        }
+        Ok(link_tag(
+            id,
+            format!("{KIND}:{}:{}", song.owner, song.identifier),
+        ))
+    }
+    fn art_mix_tag(&self, id: String, owner: &str) -> Result<Vec<String>, NosnyaError> {
+        let r = self.pinned_drawing(id.clone()).ok_or_else(invalid)?;
+        let root = if r.root.is_empty() {
+            &r.address
+        } else {
+            &r.root
+        };
+        let (pk, d) = split_draw_address(root).ok_or_else(invalid)?;
+        let current = self
+            .confirmed_version(&pk, &d, KIND_DRAW_COLLAB)
+            .ok_or_else(invalid)?;
+        let setting = current
+            .tags
+            .iter()
+            .map(|t| t.as_slice())
+            .find(|a| a[0] == "collab")
+            .and_then(|a| a.get(1))
+            .ok_or_else(invalid)?;
+        if !self.may_add(root, owner)
+            || !self.permits(setting, &pk, owner)
+            || current.created_at.as_secs() < self.collab_of(root).1
+        {
+            return Err(invalid());
+        }
+        Ok(link_tag(id, r.address))
+    }
+}
+#[uniffi::export]
+impl Engine {
+    pub fn pinned_drawing(&self, id: String) -> Option<DrawingRow> {
+        let e = self.pinned_event(&id)?;
+        if e.kind.as_u16() != KIND_DRAWING {
+            return None;
+        }
+        let r = self.drawing_at(&format!(
+            "{KIND_DRAWING}:{}:{}",
+            e.pubkey.to_hex(),
+            event_d(&e)?
+        ))?;
+        if r.id != id {
+            return None;
+        }
+        let path = self.drawing_path(r.address.clone());
+        let root = path.first()?;
+        if !root.parent.is_empty()
+            || !root.root.is_empty()
+            || path.iter().any(|p| {
+                (!p.parent.is_empty() && p.root != root.address)
+                    || !self.addition_allowed(p)
+                    || self.pinned_event(&p.id).is_none()
+                    || self
+                        .mutes()
+                        .hides(&p.pubkey, &format!("{} {}", p.title, p.summary))
+            })
+        {
+            return None;
+        }
+        Some(r)
+    }
+    pub fn mix_source(&self, id: String) -> Option<String> {
+        let ev = self.pinned_event(&id)?;
+        let mut tags = ev
+            .tags
+            .iter()
+            .map(|t| t.as_slice())
+            .filter(|a| a[0] == "mix");
+        let [_, source, address] = tags.next()? else {
+            return None;
+        };
+        if tags.next().is_some() {
+            return None;
+        }
+        match ev.kind.as_u16() {
+            KIND_DRAWING => {
+                self.pinned_drawing(id)?;
+                let history = self.score_history(source.clone());
+                let song = history.last()?;
+                if !history.first()?.allowed
+                    || format!("{KIND}:{}:{}", song.owner, song.identifier) != *address
+                {
+                    return None;
+                }
+            }
+            KIND => {
+                self.score_history(id).last()?;
+                let r = self.pinned_drawing(source.clone())?;
+                if r.address != *address {
+                    return None;
+                }
+                let root = if r.root.is_empty() {
+                    &r.address
+                } else {
+                    &r.root
+                };
+                let (pk, _) = split_draw_address(root)?;
+                let h = self.collab_history(root);
+                let (_, setting) = h
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at <= ev.created_at.as_secs())
+                    .or(h.first())?;
+                if !self.permits(setting, &pk, &ev.pubkey.to_hex()) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(source.clone())
+    }
+    pub fn request_mix_sources(&self, ids: Vec<String>) {
+        let mut missing = std::collections::BTreeSet::new();
+        for id in ids.into_iter().take(320) {
+            if let Some(s) = self.store.event_json(&id).filter(|s| s.contains("\"mix\"")) {
+                if let Ok(ev) = Event::from_json(s) {
+                    if let Some(t) = ev
+                        .tags
+                        .iter()
+                        .map(|t| t.as_slice())
+                        .find(|a| a.len() == 3 && a[0] == "mix")
+                    {
+                        if EventId::from_hex(&t[1]).is_ok()
+                            && self.store.event_json(&t[1]).is_none()
+                        {
+                            missing.insert(t[1].clone());
+                        }
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            self.pool.request_once("mix-sources",&[json!({"ids":missing.into_iter().take(300).collect::<Vec<_>>(),"kinds":[KIND,KIND_DRAWING]}).to_string()]);
+        }
     }
 }

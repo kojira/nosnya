@@ -134,7 +134,7 @@ struct DrawPostSheet: View {
         let animServer = settings.animServer
         let stillServer = settings.blossomServer
         let engine = model.engine
-        let id = doc.id
+        let id = doc.id, song = doc.song
         do {
             let enc = try drawEncode(drawing: d)
             // the image for the timeline and the gallery thumbnail
@@ -168,7 +168,7 @@ struct DrawPostSheet: View {
                                 content: enc.content, width: d.width, height: d.height,
                                 layers: UInt32(d.layers.filter(\.visible).count), pixel: pixel,
                                 imageUrl: imageURL, parent: parent, timeline: timeline)
-            _ = try await Task.detached { try engine.postDrawing(p: post) }.value
+            _ = try await Task.detached { try engine.postDrawingWithSong(p: post, song: song) }.value
             DrawPosted.mark(id)
             if let converted {
                 // posted, but tell what happened to the picture
@@ -363,6 +363,7 @@ extension DrawDocument {
         if let m = DrawDrafts.meta(id) {
             doc.parent = m.parent
             doc.baseLayers = m.baseLayers
+            doc.song = m.song
             doc.active = max(doc.active, m.baseLayers)
         }
         return doc
@@ -413,6 +414,9 @@ struct DrawingView: View {
     @State private var confirmDelete = false
     @State private var error: String?
     @State private var addRoute: AddRoute?
+    @State private var compose: StudioDraft?
+    @State private var music: String?
+    @State private var mixVersion: UInt64 = 0
 
     private var address: String { "31892:\(pubkey):\(identifier)" }
     private var children: [DrawNode] {
@@ -446,6 +450,10 @@ struct DrawingView: View {
                     }
                 }
                 if let r = row {
+                    if let music { MixPlayback(art: r.id, song: music) }
+                    if canAdd {
+                        Button("この絵に曲をつける") { compose = StudioDraft(score: StudioScore(), art: r.id) }
+                    }
                     if !r.title.isEmpty { Text(r.title).font(.title3.bold()) }
                     if !r.summary.isEmpty { Text(r.summary).font(.system(size: settings.bodySize)) }
                     HStack(spacing: 8) {
@@ -496,7 +504,13 @@ struct DrawingView: View {
         .sheet(isPresented: $showTree) {
             BranchList(title: L("系図"), nodes: family, open: open, tree: true, current: address).presentationDetents([.large])
         }
-        .navigationDestination(item: $addRoute) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)) }
+        .navigationDestination(item: $addRoute) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base).withSong(music)) }
+        .fullScreenCover(item: $compose) { draft in
+            NavigationStack { StudioEditor(owner: model.engine.myPubkey() ?? "", draft: draft) }
+        }
+        .onChange(of: model.tick) { _, _ in mixVersion = model.engine.creativeVersion() }
+        .task(id: row?.id) { if let row { model.engine.requestMixSources(ids: [row.id]) } }
+        .task(id: "\(row?.id ?? ""):\(mixVersion)") { music = row.flatMap { model.engine.mixSource(id: $0.id) } }
         .onAppear { model.engine.openDrawingFamily(address: address); load() }
         .onChange(of: model.tick) { _, _ in load() }
     }

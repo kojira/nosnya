@@ -1886,10 +1886,43 @@ fn studio_roundtrip_on_local_relay() {
     c.post_message(cid.clone(), text.clone(), None).unwrap();
     assert_eq!(c.messages(cid, 5, None)[0].content, text);
     assert_eq!(c.feed("global".into(), 5, None)[0].content, text);
+    // Mixed works pin the other signed version, never the latest at the address.
+    use nosnya_core::{draw::*, engine::DrawPost};
+    let drawing = Drawing {
+        width: 800, height: 800, background: "#ffffff".into(),
+        layers: vec![Layer { name: "line".into(), visible: true, opacity: 1.0, author: String::new(),
+            strokes: vec![Stroke { paint: 0, color: "#123456".into(), width: 6.0, opacity: 1.0,
+                points: vec![Point{x:0., y:0.}, Point{x:300.,y:300.}] }], pixels: None }],
+    };
+    let art = |d:&str| DrawPost { identifier: d.into(), title: d.into(), summary: String::new(), hashtags: vec![],
+        collab: "anyone".into(), content: encode(&drawing).unwrap().content, width:800,height:800,layers:1,
+        pixel:false,image_url:String::new(),parent:String::new(),timeline:false };
+    b.open_drawings(); a.open_drawings();
+    b.post_drawing_with_song(art("mixed"),Some(id.clone())).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    let painted = b.drawing(b.my_pubkey().unwrap(),"mixed".into()).unwrap();
+    assert_eq!(b.mix_source(painted.id.clone()),Some(id.clone()));
+    assert!(a.pinned_drawing(painted.id.clone()).is_some());
+    let compose = |name:&str,src:&str| a.publish_score_with_art(root.clone(),format!("sfx-song/{name}"),None,body.to_string(),None,Some(src.into()));
+    assert!(compose("bogus",&id).is_err());
+    assert!(compose("missing",&"0".repeat(64)).is_err());
+    let composed=compose("linked",&painted.id).unwrap();
+    assert_eq!(a.mix_source(composed.clone()),Some(painted.id.clone()));
+    std::thread::sleep(Duration::from_millis(1200)); // setting changes use whole-second stamps
+    b.set_drawing_collab("mixed".into(),"none".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(compose("closed",&painted.id).is_err());
+    assert_eq!(a.mix_source(composed.clone()),Some(painted.id.clone()));
     body["tracks"][0] = track("B4");
     body["collab"] = json!(false);
     publish(&a, "first", Some(id.clone()), &body, None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
+    assert!(b.post_drawing_with_song(art("closed"),Some(id.clone())).is_err());
+    assert!(b.mix_source(painted.id.clone()).is_none_or(|source|source==id));
+    b.delete_drawing(painted.id.clone(),"mixed".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(b.mix_source(painted.id).is_none());
+    assert!(!a.score_history(composed).is_empty());
     assert!(publish(&c, "fourth", None, &next, Some(&second.signed)).is_err());
     assert!(publish(&a, "first", Some(id), &body, None).is_err());
     assert!(c.score_history(branch)[0].score.contains("A4"));

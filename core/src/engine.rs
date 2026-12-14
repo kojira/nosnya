@@ -424,6 +424,7 @@ pub struct Engine {
     /// channel id -> metadata (cleared when kind 40/41 arrive)
     chan_meta: Mutex<HashMap<String, Option<crate::store::ChannelInfo>>>,
     /// bumped whenever profiles / channel metadata arrive
+    creative_gen: std::sync::atomic::AtomicU64,
     palette_gen: std::sync::atomic::AtomicU64,
     meta_gen: std::sync::atomic::AtomicU64,
     index: Mutex<crate::chanindex::ChannelIndex>,
@@ -589,6 +590,7 @@ impl Engine {
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
             chan_meta: Mutex::new(HashMap::new()),
+            creative_gen: std::sync::atomic::AtomicU64::new(0),
             palette_gen: std::sync::atomic::AtomicU64::new(0),
             meta_gen: std::sync::atomic::AtomicU64::new(0),
             index: Mutex::new(Default::default()),
@@ -646,6 +648,7 @@ impl Engine {
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let creative_sub = engine.store.subscribe_kinds(&[30078, 31892, 31893, 5])?;
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
@@ -699,6 +702,10 @@ impl Engine {
                     }
                     if e.store.poll_new(cat_sub, 1024) > 0 {
                         e.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    if e.store.poll_new(creative_sub, 256) > 0 {
+                        e.creative_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                     if e.store.poll_new(palette_sub, 256) > 0 {
@@ -4040,6 +4047,10 @@ impl Engine {
     /// Publish a drawing: the drawing (31892), its collab setting (31893) and,
     /// when asked, a timeline note with the image and a link. Returns the naddr.
     pub fn post_drawing(&self, p: DrawPost) -> Result<String, NosnyaError> {
+        self.post_drawing_with_song(p, None)
+    }
+
+    pub fn post_drawing_with_song(&self, p: DrawPost, song: Option<String>) -> Result<String, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         if !p.content.starts_with(crate::draw::PREFIX) || p.content.len() > crate::draw::MAX_CONTENT {
             return Err(NosnyaError::Msg("絵のデータが正しくないか、大きすぎます".into()));
@@ -4074,6 +4085,9 @@ impl Engine {
         }
         if !p.image_url.is_empty() {
             tags.push(vec!["image".into(), p.image_url.clone()]);
+        }
+        if let Some(id) = song {
+            tags.push(self.song_mix_tag(id)?);
         }
         let parent = p.parent.trim().to_string();
         if !parent.is_empty() {
@@ -4164,6 +4178,10 @@ impl Engine {
         let root = self.drawing_at(&address).map(|r| if r.root.is_empty() { r.address } else { r.root }).unwrap_or(address);
         let n = self.store.feed(&serde_json::json!({"kinds": [KIND_DRAWING], "#a": [root]}), 2000, None).map(|v| v.len()).unwrap_or(0);
         format!("{n}:{}:{}", self.drawings_version(), self.cat_gen.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    pub fn creative_version(&self) -> u64 {
+        self.creative_gen.load(std::sync::atomic::Ordering::Acquire).wrapping_add(self.curation_version())
     }
 
     /// Subscribe drawings and their collab settings on the relays.

@@ -234,6 +234,10 @@ impl Mixer {
 
 #[uniffi::export]
 impl SongAudio {
+    pub fn frame_count(&self) -> u64 {
+        self.0.lock().unwrap().frames
+    }
+
     pub fn rewind(&self) {
         self.0.lock().unwrap().rewind();
     }
