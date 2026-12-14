@@ -1850,6 +1850,7 @@ fn studio_roundtrip_on_local_relay() {
     std::thread::sleep(Duration::from_secs(2));
     let track = |pitch: &str| json!({"wave":"triangle","volume":0.15,"steps":[[pitch,1],[0,3]]});
     let mut body = json!({"version":1,"bpm":120,"title":"作曲","collab":true,"tracks":[track("A4")]});
+    body["tracks"][0]["steps"] = json!([["A4",0.25],[0,1./12.],["B4",1./3.],["C4",1./3.],[0,3]]);
     let root = a.my_pubkey().unwrap();
     let publish = |e: &Engine, name: &str, old: Option<String>, song: &serde_json::Value, parent: Option<&str>| {
         e.publish_score(e.my_pubkey().unwrap(), format!("sfx-song/{name}"), old, song.to_string(), parent.map(str::to_string))

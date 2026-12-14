@@ -48,7 +48,8 @@ fn valid(v: &Value) -> bool {
         && v["bpm"].as_u64().is_some_and(|n| (40..=300).contains(&n))
         && (1..=4).contains(&ts.len())
         && ts.iter().all(|t| {
-            let mut beats = 0.;
+            // Both four and three subdivisions must land on integer ticks.
+            let mut ticks = 0_u32;
             matches!(
                 t["wave"].as_str(),
                 Some("square" | "sawtooth" | "sine" | "triangle" | "noise")
@@ -57,14 +58,17 @@ fn valid(v: &Value) -> bool {
                 .is_some_and(|x| (0.01..=0.3).contains(&x))
                 && t["steps"].as_array().is_some_and(|s| {
                     !s.is_empty()
-                        && s.len() <= 1024
+                        && s.len() <= 3072
                         && s.iter().all(|p| {
                             let Some(b) = p[1].as_f64() else { return false };
-                            beats += b;
+                            let scaled = b * 12.;
+                            let n = scaled.round();
+                            if !(1.0..=384.).contains(&n) || (scaled - n).abs() > 1e-9 {
+                                return false;
+                            }
+                            ticks += n as u32;
                             p.as_array().is_some_and(|a| a.len() == 2)
-                                && (0.25..=32.).contains(&b)
-                                && (b * 4.).fract() == 0.
-                                && beats <= 256.
+                                && ticks <= 3072
                                 && (p[0] == 0
                                     || p[0].as_str().is_some_and(|s| {
                                         s.len() <= 3
@@ -367,6 +371,19 @@ pub fn audition_score(score: String) -> Option<Arc<crate::song::SongAudio>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_grids_have_exact_bar_boundaries() {
+        let mut v = json!({"version":1,"title":"mix","bpm":120,"tracks":[
+            {"wave":"square","volume":0.15,"steps":vec![json!([0, 1. / 3.]); 768]}]});
+        assert!(valid(&v));
+        v["tracks"][0]["steps"][0][1] = json!(5./12.);
+        assert!(!valid(&v));
+        v["tracks"][0]["steps"] = json!([["C4",0.25],[0,1./12.],["G4",1./3.],[0,10./3.]]);
+        assert!(valid(&v));
+        v["tracks"][0]["steps"][1][1] = json!(0.083);
+        assert!(!valid(&v));
+    }
 
     #[test]
     fn studio_rejects_lossy_edits_and_oversized_tracks() {

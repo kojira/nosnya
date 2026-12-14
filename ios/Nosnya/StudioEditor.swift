@@ -10,6 +10,8 @@ struct StudioEditor: View {
     @State private var token = UUID().uuidString
     @State private var track = 0
     @State private var bar = 0
+    @State private var triplets = false
+    private var step: Int { StudioTime.beat / (triplets ? 3 : 4) }
     @State private var octave = 4
     @State private var undo: [StudioScore] = []
     @State private var redo: [StudioScore] = []
@@ -41,11 +43,15 @@ struct StudioEditor: View {
                     Label("設定", systemImage: "slider.horizontal.3")
                 }.frame(minHeight: 32).contentShape(Rectangle())
             }
+                Picker("入力グリッド", selection: $triplets) {
+                    Text("通常").tag(false)
+                    Text("三連符").tag(true)
+                }.pickerStyle(.segmented).frame(width: 144)
             }
             transport
             trackControls
             barControls
-            PianoRoll(tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
+            PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
             Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
             if let message { Text(message).font(.callout).lineLimit(2) }
@@ -186,23 +192,28 @@ struct StudioEditor: View {
     }
     private func appendBar(copy: Bool) {
         checkpoint()
-        let first = bar * 16, target = score.bars * 16
+        let first = bar * StudioTime.bar, target = score.bars * StudioTime.bar
         if copy {
             for i in score.locked..<score.tracks.count {
-                let copied = score.tracks[i].notes.filter { $0.start >= first && $0.start < first + 16 }.map {
-                    StudioNote(start: target + $0.start - first, length: min($0.length, first + 16 - $0.start), pitch: $0.pitch)
+                let copied = score.tracks[i].notes.filter { $0.start >= first && $0.start < first + StudioTime.bar }.map {
+                    StudioNote(start: target + $0.start - first, length: min($0.length, first + StudioTime.bar - $0.start), pitch: $0.pitch)
                 }
                 draft.score.tracks[i].notes.append(contentsOf: copied)
             }
         }
         draft.score.bars += 1; bar = score.bars - 1
     }
-    private func tap(_ tick: Int, _ pitch: String) {
+    private func tap(_ position: Int, _ pitch: String) {
         guard !locked else { return }; checkpoint()
-        let erase = current.notes.contains { $0.pitch == pitch && ($0.start..<$0.end).contains(tick) }
-        let note = StudioNote(start: tick, length: 1, pitch: pitch)
-        draft.score.tracks[track].replace(tick..<(tick + 1), with: erase ? [] : [note])
-        if !erase { play(note: tick) }
+        // Hit-test the actual note, not the grid cell: the other grid can straddle it.
+        if current.notes.contains(where: { $0.pitch == pitch && ($0.start..<$0.end).contains(position) }) {
+            draft.score.tracks[track].replace(position..<(position + 1), with: [])
+            return
+        }
+        let tick = position / step * step
+        let note = StudioNote(start: tick, length: step, pitch: pitch)
+        draft.score.tracks[track].replace(tick..<note.end, with: [note])
+        play(note: tick)
     }
     private func stretch(_ note: StudioNote) {
         guard !locked else { return }; checkpoint()
@@ -211,10 +222,10 @@ struct StudioEditor: View {
     private func stop() { if playing { player.stop() } }
     private func play(note: Int? = nil) {
         stop()
-        let range = note.map { $0..<($0 + 1) } ?? (loop ? (bar * 16)..<((max(bar, through) + 1) * 16) : 0..<(score.bars * 16))
+        let range = note.map { $0..<($0 + step) } ?? (loop ? (bar * StudioTime.bar)..<((max(bar, through) + 1) * StudioTime.bar) : 0..<(score.bars * StudioTime.bar))
         let silent = note == nil ? muted : Set(score.tracks.indices.filter { $0 != track })
         guard let wire = score.wire(preview: range, muted: silent, repeatSelection: loop && note == nil), let audio = auditionScore(score: wire) else { return }
-        do { try player.play(audio, token: token) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
+        do { try player.play(audio, token: token, mixWithOthers: note != nil) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
     }
     private func save() {
         draft.modified = Date()
@@ -239,6 +250,7 @@ struct StudioEditor: View {
 private let layerColors: [Color] = [.blue, .orange, .green, .purple]
 
 private struct PianoRoll: View {
+    let step: Int
     let tracks: [StudioTrack]
     let selected: Int
     let hidden: Set<Int>
@@ -253,15 +265,15 @@ private struct PianoRoll: View {
     var body: some View {
         GeometryReader { geo in
             let height = geo.size.height / CGFloat(names.count)
-            let width = max(1, (geo.size.width - 30) / 16)
-            let first = bar * 16
+            let width = max(1, (geo.size.width - 30) / CGFloat(StudioTime.bar))
+            let first = bar * StudioTime.bar
             ZStack(alignment: .topLeading) {
                 ForEach(names.indices, id: \.self) { row in
                     HStack(spacing: 0) {
                         Text(names[row]).font(.caption.monospaced()).frame(width: 30)
-                        ForEach(0..<16, id: \.self) { col in
-                            Rectangle().fill(Color.secondary.opacity(col % 4 == 0 ? 0.24 : 0.09))
-                                .border(Color.secondary.opacity(0.16)).frame(width: width, height: height)
+                        ForEach(0..<(StudioTime.bar / step), id: \.self) { col in
+                            Rectangle().fill(Color.secondary.opacity(col * step % StudioTime.beat == 0 ? 0.24 : 0.09))
+                                .border(Color.secondary.opacity(0.16)).frame(width: width * CGFloat(step), height: height)
                         }
                     }.offset(y: CGFloat(row) * height)
                 }
@@ -271,7 +283,7 @@ private struct PianoRoll: View {
                     let notes = visible.map { i in
                         var voice = tracks[i]
                         if i == selected, let preview { voice.replace(preview.start..<preview.end, with: [preview]) }
-                        return voice.notes.filter { $0.start < first + 16 && $0.end > first }
+                        return voice.notes.filter { $0.start < first + StudioTime.bar && $0.end > first }
                     }
                     for (lane, i) in visible.enumerated() {
                         for n in notes[lane] {
@@ -282,11 +294,11 @@ private struct PianoRoll: View {
                             let band = height / CGFloat(overlaps ? visible.count : 1)
                             let rect = CGRect(x: 30 + CGFloat(max(0, n.start - first)) * width,
                                               y: CGFloat(row) * height + (overlaps ? CGFloat(lane) * band : 0) + 0.5,
-                                              width: CGFloat(min(n.end, first + 16) - max(first, n.start)) * width - 1,
+                                              width: CGFloat(min(n.end, first + StudioTime.bar) - max(first, n.start)) * width - 1,
                                               height: max(1, band - 1))
                             let color = layerColors[i].opacity(selected == i ? 1 : 0.5)
                             context.fill(Path(roundedRect: rect, cornerRadius: min(4, band / 3)), with: .color(color))
-                            if selected == i && n.end <= first + 16 {
+                            if selected == i && n.end <= first + StudioTime.bar {
                                 let h = min(12, rect.height * 0.65)
                                 context.fill(Path(CGRect(x: rect.maxX - 5, y: rect.midY - h / 2, width: 2, height: h)), with: .color(.white))
                             }
@@ -318,9 +330,9 @@ private struct PianoRoll: View {
         let dx = abs(gesture.translation.width)
         guard !hidden.contains(selected), track.lockedJSON == nil, dx >= 10, dx > abs(gesture.translation.height),
               let (tick, pitch) = cell(at: gesture.startLocation, width: width, height: height),
-              var note = track.notes.first(where: { $0.pitch == pitch && tick == $0.end - 1 }) else { return nil }
-        let end = bar * 16 + Int(((gesture.location.x - 30) / width).rounded())
-        let length = max(1, min(end - note.start, bars * 16 - note.start, 128))
+              var note = track.notes.first(where: { $0.pitch == pitch && tick >= max($0.start, $0.end - step) && tick < $0.end }) else { return nil }
+        let end = bar * StudioTime.bar + Int(((gesture.location.x - 30) / (width * CGFloat(step))).rounded()) * step
+        let length = max(step - note.start % step, min(end - note.start, bars * StudioTime.bar - note.start, StudioTime.maxStep))
         guard length != note.length else { return nil }
         note.length = length
         return note
@@ -328,7 +340,7 @@ private struct PianoRoll: View {
 
     private func cell(at point: CGPoint, width: CGFloat, height: CGFloat) -> (Int, String)? {
         let x = (point.x - 30) / width, y = point.y / height
-        guard (0..<16).contains(x), (0..<CGFloat(names.count)).contains(y) else { return nil }
-        return (bar * 16 + Int(x), names[Int(y)] + String(octave))
+        guard (0..<CGFloat(StudioTime.bar)).contains(x), (0..<CGFloat(names.count)).contains(y) else { return nil }
+        return (bar * StudioTime.bar + Int(x), names[Int(y)] + String(octave))
     }
 }
