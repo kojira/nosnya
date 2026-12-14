@@ -5747,6 +5747,23 @@
         }
       }
     },
+    "承認待ち": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Awaiting approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ち"
+          }
+        }
+      }
+    },
     "投稿型": {
       "extractionState": "manual",
       "localizations": {
