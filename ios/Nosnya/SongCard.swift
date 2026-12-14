@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 
 /// One transport for all cards. Queue only three short chunks, even for long songs.
-@MainActor private final class SongPlayer: ObservableObject {
+@MainActor final class SongPlayer: ObservableObject {
     static let shared = SongPlayer()
     @Published private(set) var owner: String?
     private var engine: AVAudioEngine?
@@ -72,6 +72,7 @@ struct SongCard: View {
     @State private var currentID: String?
     @State private var info: SongInfo?
     @State private var waited = false
+    @State private var studio = false
     private var playing: Bool { player.owner == token }
 
     var body: some View {
@@ -91,6 +92,10 @@ struct SongCard: View {
                 .accessibilityLabel(playing ? L("曲を停止") : L("曲を再生"))
             } else {
                 Image(systemName: "music.note").frame(width: 44).foregroundStyle(.secondary)
+            }
+            if info?.audio != nil {
+                Button { studio = true } label: { Image(systemName: "music.note.list") }
+                    .buttonStyle(.borderless).accessibilityLabel("作曲")
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text("sfx-song").font(.caption2.bold()).foregroundStyle(.secondary)
@@ -112,6 +117,9 @@ struct SongCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { if fixedID == nil, let currentID { openNote(currentID) } }
+        }
+        .sheet(isPresented: $studio) {
+            if let currentID { NavigationStack { StudioDetail(id: currentID).toolbar { Button("完了") { studio = false } } } }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))

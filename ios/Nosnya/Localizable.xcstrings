@@ -1,6 +1,601 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "%@ · トラック %@〜%@": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ · トラック %@〜%@"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ · Tracks %@–%@"
+        }
+      }
+    }
+  },
+  "%@ 小節目まで": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 小節目まで"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Through bar %@"
+        }
+      }
+    }
+  },
+  "この小節を末尾にコピー": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "この小節を末尾にコピー"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Copy this bar to the end"
+        }
+      }
+    }
+  },
+  "この曲は編集できません": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "この曲は編集できません"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This song cannot be edited"
+        }
+      }
+    }
+  },
+  "この曲を公開しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "この曲を公開しますか？"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Publish this song?"
+        }
+      }
+    }
+  },
+  "のこぎり波": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "のこぎり波"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Sawtooth"
+        }
+      }
+    }
+  },
+  "コラボに参加": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "コラボに参加"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Join collaboration"
+        }
+      }
+    }
+  },
+  "コラボを許可": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "コラボを許可"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Allow collaboration"
+        }
+      }
+    }
+  },
+  "コラボ履歴": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "コラボ履歴"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Collaboration history"
+        }
+      }
+    }
+  },
+  "タップで入力・削除、右端をドラッグで長さを変更": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "タップで入力・削除、右端をドラッグで長さを変更"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tap to add or remove a note. Drag its right edge to resize."
+        }
+      }
+    }
+  },
+  "トラック": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "トラック"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Track"
+        }
+      }
+    }
+  },
+  "トラックを追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "トラックを追加"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Add track"
+        }
+      }
+    }
+  },
+  "ノイズ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ノイズ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Noise"
+        }
+      }
+    }
+  },
+  "ミュートと小節の選択は試聴専用です。公開と共有は別の操作です。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ミュートと小節の選択は試聴専用です。公開と共有は別の操作です。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Muting and bar selection only affect previews. Sharing is separate from publishing."
+        }
+      }
+    }
+  },
+  "三角波": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "三角波"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Triangle"
+        }
+      }
+    }
+  },
+  "下書き": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "下書き"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Drafts"
+        }
+      }
+    }
+  },
+  "下書きを保存できませんでした": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "下書きを保存できませんでした"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not save draft"
+        }
+      }
+    }
+  },
+  "作曲": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "作曲"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Compose"
+        }
+      }
+    }
+  },
+  "元のトラックは試聴のみです": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元のトラックは試聴のみです"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Original tracks are read-only"
+        }
+      }
+    }
+  },
+  "公開できませんでした。通信、最新版、コラボ許可、曲のサイズを確認してください。": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開できませんでした。通信、最新版、コラボ許可、曲のサイズを確認してください。"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not publish. Check your connection, the latest version, collaboration permission and song size."
+        }
+      }
+    }
+  },
+  "公開曲": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開曲"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Published songs"
+        }
+      }
+    }
+  },
+  "公開曲をループ再生": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開曲をループ再生"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Loop published song"
+        }
+      }
+    }
+  },
+  "公開曲を編集": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開曲を編集"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Edit published song"
+        }
+      }
+    }
+  },
+  "公開版を更新": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "公開版を更新"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Update published song"
+        }
+      }
+    }
+  },
+  "削除できませんでした": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "削除できませんでした"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not delete"
+        }
+      }
+    }
+  },
+  "新しい曲": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "新しい曲"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "New song"
+        }
+      }
+    }
+  },
+  "曲名": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "曲名"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Song title"
+        }
+      }
+    }
+  },
+  "正弦波": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "正弦波"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Sine"
+        }
+      }
+    }
+  },
+  "無題": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "無題"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Untitled"
+        }
+      }
+    }
+  },
+  "矩形波": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "矩形波"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Square"
+        }
+      }
+    }
+  },
+  "空の小節を追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "空の小節を追加"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Add empty bar"
+        }
+      }
+    }
+  },
+  "送信しました": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "送信しました"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Sent"
+        }
+      }
+    }
+  },
+  "選んだ小節をループ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "選んだ小節をループ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Loop selected bars"
+        }
+      }
+    }
+  },
+  "音色": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "音色"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Waveform"
+        }
+      }
+    }
+  },
+  "音量": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "音量"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Volume"
+        }
+      }
+    }
+  },
   "太さ": {
     "extractionState": "manual",
     "localizations": {

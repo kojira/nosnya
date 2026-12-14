@@ -5,6 +5,7 @@ mod private_mutes;
 mod push;
 mod watched;
 pub mod palettes;
+pub mod studio;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

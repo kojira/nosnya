@@ -48,7 +48,7 @@ struct Mixer {
     filtered: f64,
 }
 
-fn frequency(value: &Value) -> Option<f64> {
+pub(crate) fn frequency(value: &Value) -> Option<f64> {
     if let Some(hz) = value.as_f64() {
         return Some(hz);
     }

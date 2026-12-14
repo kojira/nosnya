@@ -186,6 +186,7 @@ struct MyProfileTab: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if model.npub != nil {
+                        NavigationLink { SongStudio() } label: { Image(systemName: "music.note.list") }.accessibilityLabel("作曲")
                         NavigationLink(value: SettingsRoute()) { Image(systemName: "gearshape") }
                             .accessibilityLabel("設定")
                     }
