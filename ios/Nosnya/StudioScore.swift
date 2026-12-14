@@ -50,7 +50,7 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var parent: String?
     var title = ""
     var bpm = 120
-    var collab = false
+    var collab = true
     var looping = false
     var tracks = [StudioTrack()]
     var bars = 1

@@ -48,7 +48,7 @@ struct SongStudio: View {
         }
         .task(id: owner) { await refresh() }
         .refreshable { await refresh() }
-        .sheet(item: $edit, onDismiss: { drafts = StudioDraft.load(owner) }) { draft in
+        .fullScreenCover(item: $edit, onDismiss: { drafts = StudioDraft.load(owner) }) { draft in
             NavigationStack { StudioEditor(owner: owner, draft: draft) }
         }
     }
@@ -134,7 +134,7 @@ struct StudioDetail: View {
         .onChange(of: model.tick) { _, _ in refreshPermission() }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onDisappear { stop(); model.engine.closeSong(token: token) }
-        .sheet(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
+        .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
     }
     private func refreshPermission() {
         guard let root = history.first, root.allowed, let last = history.last, last.count < 4 else { join = false; return }
