@@ -1,66 +1,61 @@
 import SwiftUI
 import AVFoundation
 
-/// One transport for all cards. Queue only three short chunks, even for long songs.
+/// One transport for all cards. A mixing thread keeps about half a second ahead,
+/// and the render thread pulls from it, so main-thread stalls cannot cut the sound.
 @MainActor final class SongPlayer: ObservableObject {
     static let shared = SongPlayer()
     @Published private(set) var owner: String?
     private var engine: AVAudioEngine?
-    private var node: AVAudioPlayerNode?
+    private var stream: SongStream?
     private var generation = 0
-    private var queued = 0
 
     func progress(frames: UInt64) -> Double {
-        guard frames > 0, let node, let time = node.lastRenderTime,
-              let t = node.playerTime(forNodeTime: time), t.sampleTime > 0 else { return 0 }
-        return Double(UInt64(t.sampleTime) % frames) / Double(frames)
+        guard frames > 0, let stream else { return 0 }
+        return Double(stream.played % frames) / Double(frames)
     }
 
     func stop() {
         generation &+= 1
         owner = nil
-        node?.stop()
+        stream?.cancel()
         engine?.stop()
-        node = nil
         engine = nil
-        queued = 0
+        stream = nil
     }
 
     func play(_ song: SongAudio, token: String, mixWithOthers: Bool = false) throws {
         stop()
         try AVAudioSession.sharedInstance().setCategory(.playback, options: mixWithOthers ? [.mixWithOthers] : [])
+        song.rewind()
+        guard let stream = SongStream(next: { song.nextChunk() }) else { return }
         let engine = AVAudioEngine()
-        let node = AVAudioPlayerNode()
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
+        let source = Self.source(stream, format: format)
+        engine.attach(source)
+        engine.connect(source, to: engine.mainMixerNode, format: format)
         try engine.start()
         self.engine = engine
-        self.node = node
+        self.stream = stream
         owner = token
-        song.rewind()
-        for _ in 0..<3 { enqueue(song, on: node, format: format) }
-        node.play()
+        let ticket = generation
+        stream.start { [weak self] in
+            Task { @MainActor in
+                // A late end of an earlier song must not stop the current one.
+                guard let self, self.generation == ticket else { return }
+                self.stop()
+            }
+        }
     }
 
-    private func enqueue(_ song: SongAudio, on node: AVAudioPlayerNode, format: AVAudioFormat) {
-        let samples = song.nextChunk()
-        guard !samples.isEmpty, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
-              let data = buffer.floatChannelData else {
-            if queued == 0 { stop() }
-            return
-        }
-        buffer.frameLength = buffer.frameCapacity
-        samples.withUnsafeBufferPointer { data[0].update(from: $0.baseAddress!, count: $0.count) }
-        queued += 1
-        let ticket = generation
-        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in
-                // A delayed completion after switching songs must not restart the old one.
-                guard let self, self.generation == ticket, let node = self.node else { return }
-                self.queued -= 1
-                self.enqueue(song, on: node, format: format)
+    /// Render thread: copy from the ring only (no locks, allocation or Rust calls).
+    /// Built outside the main actor so the block carries no main-actor isolation.
+    private nonisolated static func source(_ stream: SongStream, format: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { _, _, count, list in
+            if let data = UnsafeMutableAudioBufferListPointer(list).first?.mData?.assumingMemoryBound(to: Float.self) {
+                song_ring_render(stream.ring, data, count)
             }
+            return noErr
         }
     }
 }
