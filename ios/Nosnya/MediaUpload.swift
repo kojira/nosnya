@@ -33,7 +33,12 @@ enum ImageCompressor {
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = props?[kCGImagePropertyPixelWidth] as? Int ?? 4096
         let h = props?[kCGImagePropertyPixelHeight] as? Int ?? 4096
-        let maxPx = min(level.maxPixel ?? max(w, h), max(w, h))
+        var maxPx = min(level.maxPixel ?? max(w, h), max(w, h))
+        // a crop keeps more of the chosen part (decoding at most twice the preset, 2560 px)
+        if let crop = markup?.crop, let limit = level.maxPixel {
+            let kept = max(crop.rect.width, crop.rect.height) / max(markup!.size.width, markup!.size.height)
+            maxPx = min(max(w, h), max(maxPx, min(2 * limit, 2560, Int((CGFloat(limit) / max(kept, 0.01)).rounded()))))
+        }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,   // apply EXIF orientation
@@ -44,11 +49,19 @@ enum ImageCompressor {
         // keep the source colour space (P3 stays P3); fall back to sRGB
         let space = cg.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let icc = (space.copyICCData() as Data?) ?? Data()
-        let width = cg.width, height = cg.height
+        var width = cg.width, height = cg.height
+        // drawing units → decoded pixels
+        let scale = markup.map { CGFloat(cg.width) / $0.size.width } ?? 1
+        if let markup, markup.crop != nil { (width, height) = markup.outputPixels(scale: scale) }
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
             guard let ctx = CGContext(data: buf.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            if let markup, markup.crop != nil {
+                ctx.translateBy(x: 0, y: CGFloat(height))
+                ctx.scaleBy(x: 1, y: -1)
+                return markup.export(cg, in: ctx, scale: scale)
+            }
             if let markup {
                 ctx.translateBy(x: 0, y: CGFloat(height))
                 ctx.scaleBy(x: CGFloat(width) / CGFloat(markup.drawing.width), y: -CGFloat(height) / CGFloat(markup.drawing.height))
@@ -250,6 +263,14 @@ final class AttachmentTray: ObservableObject {
         items.append(b)
     }
 
+    /// UI test hook: attach a local photo as if picked for a post (kept local until sent).
+    func addTestPhoto(path: String, engine: Engine, settings: Settings) {
+        guard let d = FileManager.default.contents(atPath: path) else { return }
+        let a = Attachment(preview: UIImage(systemName: "photo")!)
+        items.append(a)
+        Task { await prepare(a, raw: d, type: UTType(filenameExtension: (path as NSString).pathExtension), engine: engine, settings: settings, forPost: true) }
+    }
+
     nonisolated static func thumbnail(_ data: Data, px: Int) -> UIImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: px]
@@ -349,7 +370,7 @@ private struct AttachmentThumb: View {
                         Button(action: onEdit) {
                             Image(systemName: "pencil").foregroundStyle(.white).frame(width: 34, height: 34)
                                 .background(.black.opacity(0.65), in: Circle()).padding(4)
-                        }.accessibilityLabel("描き足す")
+                        }.accessibilityLabel("編集")
                     }
                 }
             Button(action: onRemove) {

@@ -12,6 +12,7 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
+    @FocusState private var composerFocused: Bool
     @StateObject private var tray = AttachmentTray()
     @State private var joined = false
     @State private var myCategory: String?
@@ -121,6 +122,7 @@ struct ChannelView: View {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
                 TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", name), text: $text, axis: .vertical)
+                    .focused($composerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
                     .padding(.horizontal, 14).padding(.vertical, 9)
@@ -167,6 +169,8 @@ struct ChannelView: View {
     private func send() {
         let submitted = text
         let recipient = replyTo?.id
+        // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
+        composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
             publish()
@@ -187,6 +191,7 @@ struct ChannelView: View {
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
         } catch {
             self.error = error.message
+            composerFocused = true
         }
     }
 
@@ -356,6 +361,7 @@ struct MessageList: UIViewRepresentable {
         // late cards (link preview, quote) resize their row instead of overlapping
         cv.selfSizingInvalidation = .enabledIncludingConstraints
         cv.keyboardDismissMode = .interactive
+        KeyboardTapDismiss.install(on: cv)
         container.scrollView = cv
         cv.scrollsToTop = false
         cv.delegate = context.coordinator

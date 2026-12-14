@@ -92,6 +92,7 @@ struct FeedView: View {
         .onAppear {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
+            if composer, let p = UserDefaults.standard.string(forKey: "testAttachPhoto"), tray.items.isEmpty { tray.addTestPhoto(path: p, engine: model.engine, settings: settings) }
             model.engine.openFeed(name: feed)
             if tabTag == 1 {
                 // Settings may have changed while another tab was visible.
@@ -153,6 +154,7 @@ struct FeedView: View {
                         .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
                 }
                 .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
+                .accessibilityLabel("送信")
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -178,6 +180,10 @@ struct FeedView: View {
     private func send() {
         let submitted = text
         let recipient = replyTo?.id
+        // let go of the keyboard before the bar is disabled for sending: a disabled
+        // field that still holds focus gets it back (and the keyboard reopens) when
+        // sending ends
+        composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
             publish()
@@ -193,12 +199,12 @@ struct FeedView: View {
             let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear(); showCompose = false
             // notifications: say it went, briefly, above the box (not as a red note under it)
-            if wasReply && !composer { composerFocused = false; error = nil; withAnimation { done = L("返信しました") }; return }
+            if wasReply && !composer { error = nil; withAnimation { done = L("返信しました") }; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
             awaitingMine = true
-        } catch { self.error = error.message }
+        } catch { self.error = error.message; composerFocused = true }
     }
 
     private func react(_ r: FeedRow) {
@@ -369,6 +375,7 @@ struct FeedList: UIViewRepresentable {
         // let the cell grow / shrink instead of overlapping the next row
         cv.selfSizingInvalidation = .enabledIncludingConstraints
         cv.keyboardDismissMode = .interactive
+        KeyboardTapDismiss.install(on: cv)
         // newest at the bottom: keep the bottom in view when the keyboard comes up.
         // newest at the top: the top stays put by itself.
         container.scrollView = top ? nil : cv
@@ -639,6 +646,20 @@ struct FeedRowView: View {
         let original = r.reposted
         let target = r.asReplyTarget
         let outgoing = original == nil ? r.mine : target.pubkey == AppModel.shared?.engine.myPubkey()
+        return VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+            if original != nil {
+                Label(L("%@ がリポスト", r.author), systemImage: "arrow.2.squarepath")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .onTapGesture { openProfile(r.pubkey) }
+            }
+            MutedFold(muted: original?.muted == true, inset: 38) {
+                bubbleBody(r: r, original: original, target: target, outgoing: outgoing)
+            }
+            .id(original?.id ?? r.id)
+        }
+    }
+
+    private func bubbleBody(r: FeedRow, original: RepostedNote?, target: FeedRow, outgoing: Bool) -> some View {
         let segments = original?.segments ?? r.segments
         let author = target.author
         let pk = target.pubkey
@@ -647,11 +668,6 @@ struct FeedRowView: View {
         let picture = original == nil ? r.picture : original?.picture
         let preview = original == nil ? r.targetContent : original?.replyToContent
         return VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
-            if original != nil {
-                Label(L("%@ がリポスト", r.author), systemImage: "arrow.2.squarepath")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .onTapGesture { openProfile(r.pubkey) }
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 if outgoing {
                     Spacer(minLength: 50)
@@ -711,41 +727,46 @@ struct FeedRowView: View {
             .padding(.leading, 26)
             .contentShape(Rectangle())
             .onTapGesture { openProfile(r.pubkey) }
-            HStack(alignment: .top, spacing: 10) {
-                RemoteImage(url: o.picture, size: 40) {
-                    Theme.color(for: o.pubkey).overlay(Text(String(o.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
-                }
-                .clipShape(Circle())
-                .contentShape(Circle())
-                .onTapGesture { openProfile(o.pubkey) }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    if settings.showVia, let c = o.client {
-                        Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
-                    }
-                    if let t = o.replyToContent, !t.isEmpty {
-                        Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
-                            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
-                    }
-                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
-                    if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
-                    HStack(spacing: 28) {
-                        Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                        RepostButton(destination: .timeline, noteId: o.id, author: o.author, preview: plain(o.segments))
-                        ReactionButtons(noteId: o.id, author: o.pubkey)
-                        if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
-                        ModerationMenu(pubkey: o.pubkey, name: o.author, noteId: o.id, text: plain(o.segments))
-                    }
-                    .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
-                }
-            }
+            MutedFold(muted: o.muted, inset: 26) { repostBody(o) }
+                .id(o.id)
         }
         .padding(.horizontal, 4)
+    }
+
+    private func repostBody(_ o: RepostedNote) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            RemoteImage(url: o.picture, size: 40) {
+                Theme.color(for: o.pubkey).overlay(Text(String(o.author.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .onTapGesture { openProfile(o.pubkey) }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if settings.showVia, let c = o.client {
+                    Text("via \(c)").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                }
+                if let t = o.replyToContent, !t.isEmpty {
+                    Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                }
+                RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
+                HStack(spacing: 28) {
+                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    RepostButton(destination: .timeline, noteId: o.id, author: o.author, preview: plain(o.segments))
+                    ReactionButtons(noteId: o.id, author: o.pubkey)
+                    if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
+                    ModerationMenu(pubkey: o.pubkey, name: o.author, noteId: o.id, text: plain(o.segments))
+                }
+                .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
+            }
+        }
     }
 
     private var single: some View {

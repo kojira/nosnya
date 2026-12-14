@@ -191,6 +191,8 @@ pub struct RepostedNote {
     pub zappable: bool,
     /// it is a reply: a short preview of what it answers
     pub reply_to_content: Option<String>,
+    /// the author or a word in it is muted: drawn folded until tapped
+    pub muted: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -336,6 +338,9 @@ pub struct FeedRow {
     /// how many of the embedded notes / addressable events (quotes, drawings…)
     /// are here: changes when one arrives, so the row is measured again
     pub embeds_ready: u32,
+    /// a quoted or reposted note from a muted author or with a muted word
+    /// (only embedded notes keep these; feeds still drop them)
+    pub muted: bool,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -2148,6 +2153,10 @@ impl Engine {
     pub fn retry_relays(&self) {
         self.pool.retry_given_up();
         self.watch_pool.retry_given_up();
+        // back from the background: a signer connection may have died silently
+        if let Some(Signer::Remote(r)) = &*self.keys.lock().unwrap() {
+            r.check_connections();
+        }
     }
 
     /// Number of relays currently connected.
@@ -2210,9 +2219,13 @@ impl Engine {
         } else {
             m.remove("birthday");
         }
-        let r = self.finish_plain(EventBuilder::new(Kind::Metadata, serde_json::Value::Object(m).to_string()).custom_created_at(self.next_replaceable_at(0)), vec![], &signer);
+        // waits for a remote signer: the edit screen stays open until the profile is signed
+        let ev = self.sign_now(EventBuilder::new(Kind::Metadata, serde_json::Value::Object(m).to_string()).custom_created_at(self.next_replaceable_at(0)), &signer)?;
+        let json = ev.as_json();
+        self.store.ingest_own_event(&json)?;
+        let sent = self.pool.publish_signed(&ev, &json);
         self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        r
+        Ok(sent)
     }
 
     /// Profile screen data. Fetches kind 0 / kind 3 from relays when missing.
@@ -2345,7 +2358,7 @@ impl Engine {
     pub fn quoted_note(&self, id: String, relays: Vec<String>) -> Option<FeedRow> {
         let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
         if let Some(n) = found {
-            return self.feed_rows_any(vec![n]).into_iter().next();
+            return self.embedded_rows(vec![n]).into_iter().next();
         }
         {
             let mut asked = self.asked_notes.lock().unwrap();
@@ -3266,15 +3279,22 @@ impl Engine {
     }
 
     fn feed_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
-        self.feed_rows_inner(rows, true)
+        self.feed_rows_inner(rows, true, false)
     }
 
-    /// Like feed_rows, but keeps our own events of any kind (quotes, repost originals).
+    /// Like feed_rows, but keeps our own events of any kind.
     fn feed_rows_any(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
-        self.feed_rows_inner(rows, false)
+        self.feed_rows_inner(rows, false, false)
     }
 
-    fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool) -> Vec<FeedRow> {
+    /// Notes embedded in another one (quotes, repost originals, the note screen):
+    /// muted ones are kept and marked, so the app can fold them instead of
+    /// waiting for a note that never comes.
+    fn embedded_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
+        self.feed_rows_inner(rows, false, true)
+    }
+
+    fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool, keep_muted: bool) -> Vec<FeedRow> {
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         // notes that reactions / replies point at, so their text can be shown
@@ -3305,9 +3325,7 @@ impl Engine {
         rows.into_iter()
             .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
-            .filter(|n| !mutes.hides(&n.pubkey, &n.content))
-            // reposts of a muted person's note
-            .filter(|n| (n.kind != 6 && n.kind != 16) || !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1).is_some_and(|p| mutes.pubkeys.contains(p))))
+            .filter(|n| keep_muted || !mutes.hides(&n.pubkey, &n.content))
             // in feeds, our own reactions / zaps etc. are not shown as rows
             .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16)
             .map(|n| {
@@ -3348,7 +3366,8 @@ impl Engine {
                         // never from the repost's content: a copy would outlive the author's deletion
                         .filter(|o| !self.is_deleted(&o.id, &o.pubkey));
                     // any kind: looked up by id only, shown with its content
-                    orig.and_then(|o| self.feed_rows_any(vec![o]).into_iter().next()).map(|r| RepostedNote {
+                    // a muted original stays, marked: the row folds it
+                    orig.and_then(|o| self.embedded_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
                         id: r.id,
                         pubkey: r.pubkey,
                         author: r.author,
@@ -3358,11 +3377,14 @@ impl Engine {
                         client: r.client,
                         zappable: r.zappable,
                         reply_to_content: r.target_content,
+                        muted: r.muted,
                     })
                 } else {
                     None
                 };
+                let muted = mutes.hides(&n.pubkey, &n.content);
                 FeedRow {
+                    muted,
                     watched: false,
                     card_ready: false,
                     embeds_ready: 0,
@@ -3479,19 +3501,31 @@ impl Engine {
 
     /// Sign right away (waits for a remote signer) and publish; returns the event id.
     fn sign_publish_now(&self, b: EventBuilder, signer: &Signer) -> Result<String, NosnyaError> {
-        let ev = match signer {
-            Signer::ReadOnly(_) => return Err(NosnyaError::Msg("閲覧専用のため投稿できません".into())),
-            Signer::Local(keys) => b.finalize(keys)?,
-            Signer::Remote(r) => {
-                let unsigned = b.finalize_unsigned(r.user_pubkey());
-                let r = r.clone();
-                self.rt.block_on(async move { r.sign(unsigned).await }).map_err(NosnyaError::Msg)?
-            }
-        };
+        let ev = self.sign_now(b, signer)?;
         let json = ev.as_json();
         self.store.ingest_own_event(&json)?;
         self.pool.publish_signed(&ev, &json);
         Ok(ev.id.to_hex())
+    }
+
+    /// Sign, waiting for a remote signer. A remote request counts in
+    /// `signing_status` while it waits and leaves its error there like a post.
+    fn sign_now(&self, b: EventBuilder, signer: &Signer) -> Result<Event, NosnyaError> {
+        match signer {
+            Signer::ReadOnly(_) => Err(NosnyaError::Msg("閲覧専用のため投稿できません".into())),
+            Signer::Local(keys) => Ok(b.finalize(keys)?),
+            Signer::Remote(r) => {
+                let unsigned = b.finalize_unsigned(r.user_pubkey());
+                let r = r.clone();
+                self.signing_arc.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                self.dirty.store(true, std::sync::atomic::Ordering::Release);
+                let signed = self.rt.block_on(async move { r.sign(unsigned).await });
+                *self.sign_error_arc.lock().unwrap() = signed.as_ref().err().cloned();
+                self.signing_arc.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                self.dirty.store(true, std::sync::atomic::Ordering::Release);
+                signed.map_err(NosnyaError::Msg)
+            }
+        }
     }
 
     fn sign_error_handle(&self) -> Arc<Mutex<Option<String>>> {
@@ -4787,5 +4821,74 @@ mod reaction_mute_tests {
         assert_eq!(e.mute_state(pk.clone()), "both");
         e.set_muted_local(pk, false).unwrap();
         check(1);
+    }
+}
+
+#[cfg(test)]
+mod embedded_mute_tests {
+    use super::*;
+
+    #[test]
+    fn muted_quotes_and_repost_originals_are_marked_but_stay_out_of_feeds() {
+        let me = Keys::generate();
+        let hidden = Keys::generate();
+        let friend = Keys::generate();
+        let pk = hidden.public_key().to_hex();
+        let dir = std::env::temp_dir().join(format!("nosnya-embedded-mute-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let store = |b: EventBuilder, author: &Keys| {
+            let ev = b.finalize(author).unwrap();
+            e.store.ingest_own_event(&ev.as_json()).unwrap();
+            ev
+        };
+        let muted_note = store(EventBuilder::new(Kind::TextNote, "from a muted person"), &hidden);
+        let worded = store(EventBuilder::new(Kind::TextNote, "talks about Spoiler stuff"), &friend);
+        let id = muted_note.id.to_hex();
+        let nevent = Nip19Event::new(muted_note.id).to_bech32().unwrap();
+        let quote = store(EventBuilder::new(Kind::TextNote, format!("look nostr:{nevent}")).tag(Tag::parse(["q", &id]).unwrap()), &friend);
+        let repost_of = |n: &Event| {
+            EventBuilder::new(Kind::Repost, "")
+                .tag(Tag::parse(["e", &n.id.to_hex()]).unwrap())
+                .tag(Tag::parse(["p", &n.pubkey.to_hex()]).unwrap())
+        };
+        let repost = store(repost_of(&muted_note), &friend);
+        let word_repost = store(repost_of(&worded), &friend);
+        e.set_muted_local(pk.clone(), true).unwrap();
+        e.set_muted_word_local("spoiler".into(), true).unwrap();
+
+        // the quote card: found at once and marked, content still readable
+        let row = e.quoted_note(id.clone(), vec![]).expect("muted quote is returned");
+        assert!(row.muted);
+        assert!(matches!(&row.segments[..], [crate::content::Segment::Text { .. }]));
+        assert!(e.quoted_note(worded.id.to_hex(), vec![]).unwrap().muted);
+        assert!(!e.quoted_note(quote.id.to_hex(), vec![]).unwrap().muted);
+
+        // reposts of muted notes: the original is attached and marked
+        let feed = e.feed("global".into(), 20, None);
+        let ids: Vec<&str> = feed.iter().map(|r| r.id.as_str()).collect();
+        assert!(!ids.contains(&id.as_str()));
+        assert!(!ids.contains(&worded.id.to_hex().as_str()));
+        assert!(ids.contains(&quote.id.to_hex().as_str()));
+        for r in [repost.id.to_hex(), word_repost.id.to_hex()] {
+            let row = feed.iter().find(|x| x.id == r).expect("repost row stays");
+            assert!(!row.muted);
+            assert!(row.reposted.as_ref().is_some_and(|o| o.muted && !o.segments.is_empty()));
+        }
+
+        // a muted reposter stays hidden as before
+        e.set_muted_local(friend.public_key().to_hex(), true).unwrap();
+        let feed = e.feed("global".into(), 20, None);
+        assert!(!feed.iter().any(|r| r.id == repost.id.to_hex() || r.id == quote.id.to_hex()));
+
+        // unmuting clears the mark without refetching
+        e.set_muted_local(friend.public_key().to_hex(), false).unwrap();
+        e.set_muted_local(pk, false).unwrap();
+        e.set_muted_word_local("spoiler".into(), false).unwrap();
+        assert!(!e.quoted_note(id, vec![]).unwrap().muted);
+        let feed = e.feed("global".into(), 20, None);
+        assert!(feed.iter().any(|r| r.id == muted_note.id.to_hex()));
     }
 }
