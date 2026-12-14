@@ -68,6 +68,7 @@ struct SongCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var phase
     @Environment(\.openNote) private var openNote
+    @Environment(\.openProfile) private var openProfile
     @ObservedObject private var player = SongPlayer.shared
     @State private var token = UUID().uuidString
     @State private var currentID: String?
@@ -101,8 +102,9 @@ struct SongCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("sfx-song").font(.caption2.bold()).foregroundStyle(.secondary)
                 if let info {
-                    Text(info.title).font(.subheadline.bold()).lineLimit(2)
-                    Text(info.author).font(.caption).lineLimit(1)
+                    Text(info.title).font(.subheadline.bold()).lineLimit(2).contentShape(Rectangle()).zIndex(1)
+                    if info.pubkey.isEmpty { Text(info.author).font(.caption).lineLimit(1) }
+                    else { AuthorName(info.author, pubkey: info.pubkey).font(.caption).lineLimit(1) }
                     if info.audio != nil {
                         HStack(spacing: 5) {
                             Text(L("%@ BPM · %@ · %@ トラック", info.bpm.formatted(), duration(info.seconds), info.tracks))
@@ -120,7 +122,14 @@ struct SongCard: View {
             .onTapGesture { if fixedID == nil, let currentID { openNote(currentID) } }
         }
         .sheet(isPresented: $studio) {
-            if let currentID { NavigationStack { StudioDetail(id: currentID).toolbar { Button("完了") { studio = false } } } }
+            if let currentID {
+                NavigationStack { StudioDetail(id: currentID).toolbar { Button("完了") { studio = false } } }
+                    // Close the sheet first, then push the profile in the screen below.
+                    .environment(\.openProfile, OpenProfileAction { pk in
+                        studio = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openProfile(pk) }
+                    })
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))

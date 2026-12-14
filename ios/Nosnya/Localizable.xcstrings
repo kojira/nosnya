@@ -528,19 +528,36 @@
       }
     }
   },
-  "%@ · トラック %@〜%@": {
+  "· トラック %@〜%@": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "%@ · トラック %@〜%@"
+          "value": "· トラック %@〜%@"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "%@ · Tracks %@–%@"
+          "value": "· Tracks %@–%@"
+        }
+      }
+    }
+  },
+  "%@のプロフィール": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@のプロフィール"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@'s profile"
         }
       }
     }

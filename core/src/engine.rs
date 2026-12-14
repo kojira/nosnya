@@ -2435,7 +2435,9 @@ impl Engine {
     pub fn song_info(&self, id: String) -> Option<crate::song::SongInfo> {
         let n = self.store.feed(&serde_json::json!({"ids":[id]}), 1, None).ok()?.pop()?;
         let d = song_identifier(&n)?;
-        Some(crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), self.is_deleted(&id, &n.pubkey)))
+        let mut info = crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), self.is_deleted(&id, &n.pubkey));
+        info.pubkey = n.pubkey;
+        Some(info)
     }
 
     /// Open Graph preview of a link. Returns the cached preview, or None while
@@ -2751,6 +2753,7 @@ fn song_coordinate_uses_latest_withdrawal_but_nevent_is_pinned() {
     assert_eq!(engine.latest_song(author, d.into()), Some(last.clone()));
     assert!(engine.song_info(last).unwrap().withdrawn);
     assert!(engine.song_info(first.clone()).unwrap().audio.is_some());
+    assert_eq!(engine.song_info(first.clone()).unwrap().pubkey, keys.public_key().to_hex());
     assert_eq!(engine.note(first.clone()).unwrap().segments, vec![crate::content::Segment::Song { id: first }]);
 }
 

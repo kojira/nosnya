@@ -17,6 +17,62 @@ extension EnvironmentValues {
     }
 }
 
+/// An author's name inside a card: only the name opens the profile, the card keeps its own tap.
+/// The own style is set here so a surrounding list or bordered style does not restyle the name.
+/// The hit area reaches 44 pt tall without changing the layout; it extends above and below the
+/// name, so a sibling placed above it that must keep its own tap needs `.zIndex(1)`.
+struct AuthorName<Content: View>: View {
+    let name: String
+    let pubkey: String
+    /// set inside sheets to close them before the profile is pushed
+    var open: ((String) -> Void)?
+    @ViewBuilder let content: Content
+    @Environment(\.openProfile) private var openProfile
+    var body: some View {
+        Button { if let open { open(pubkey) } else { openProfile(pubkey) } } label: { content }
+            .buttonStyle(AuthorNameStyle())
+            .accessibilityLabel(L("%@のプロフィール", name))
+    }
+}
+
+extension AuthorName where Content == Text {
+    init(_ name: String, pubkey: String, open: ((String) -> Void)? = nil) {
+        self.init(name: name, pubkey: pubkey, open: open) { Text(name) }
+    }
+}
+
+/// Avatar and name as one profile button, filling the width it is given.
+struct AuthorLine: View {
+    let name: String
+    let pubkey: String
+    let picture: String?
+    var body: some View {
+        AuthorName(name: name, pubkey: pubkey) {
+            HStack(spacing: 4) {
+                RemoteImage(url: picture, size: 16) { Theme.color(for: pubkey) }.clipShape(Circle())
+                Text(name).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+/// Dims while pressed; the tap area is at least 44 pt tall.
+private struct AuthorNameStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.5 : 1)
+            .contentShape(AuthorTapArea())
+    }
+}
+
+/// The view's rectangle grown evenly above and below to 44 pt.
+private struct AuthorTapArea: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -max(0, (44 - rect.height) / 2)))
+    }
+}
+
 /// Navigation value for profiles (distinct from channel ids, which are Strings).
 struct ProfileRoute: Hashable { let pubkey: String }
 
