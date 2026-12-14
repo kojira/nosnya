@@ -36,6 +36,35 @@ struct NewWorkButton: View {
     }
 }
 
+/// Segmented pickers show only one Image per segment, so symbol pairs are drawn into a single template image.
+private struct SegmentIcon: View {
+    let symbols: [String]
+    let label: LocalizedStringKey
+
+    init(symbol: String, label: LocalizedStringKey) { self.init(symbols: [symbol], label: label) }
+    init(symbols: [String], label: LocalizedStringKey) { self.symbols = symbols; self.label = label }
+
+    var body: some View {
+        Image(uiImage: Self.image(symbols)).accessibilityLabel(Text(label))
+    }
+
+    private static func image(_ names: [String]) -> UIImage {
+        let config = UIImage.SymbolConfiguration(textStyle: .body)
+        let parts = names.compactMap { UIImage(systemName: $0, withConfiguration: config) }
+        let gap: CGFloat = 3
+        let width = parts.reduce(0) { $0 + $1.size.width } + gap * CGFloat(max(parts.count - 1, 0))
+        let height = parts.map(\.size.height).max() ?? 0
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height)).image { _ in
+            var x: CGFloat = 0
+            for part in parts {
+                part.draw(at: CGPoint(x: x, y: (height - part.size.height) / 2))
+                x += part.size.width + gap
+            }
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+}
+
 private enum WorkFilter: String {
     case all, art, music, mixed
     func includes(art: Bool, song: Bool) -> Bool {
@@ -97,19 +126,19 @@ private struct DrawingGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("創作", selection: $section) {
-                Text("新着").tag(DrawingSection.new)
-                Text("コラボ").tag(DrawingSection.collab)
-                Text("パレット").tag(DrawingSection.palettes)
-                Text("自分").tag(DrawingSection.mine)
+                SegmentIcon(symbol: "clock", label: "新着").tag(DrawingSection.new)
+                SegmentIcon(symbol: "person.2", label: "コラボ").tag(DrawingSection.collab)
+                SegmentIcon(symbol: "paintpalette", label: "パレット").tag(DrawingSection.palettes)
+                SegmentIcon(symbol: "person", label: "自分").tag(DrawingSection.mine)
             }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.vertical, 8)
             if section == .palettes {
                 PublicPaletteGallery(owner: owner) { starting = true }.id(owner)
             } else {
                 Picker("作品の種類", selection: $filter) {
-                    Text("すべて").tag(WorkFilter.all)
-                    Text("絵").tag(WorkFilter.art)
-                    Text("音楽").tag(WorkFilter.music)
-                    Text("絵＋音楽").tag(WorkFilter.mixed)
+                    SegmentIcon(symbol: "square.grid.2x2", label: "すべて").tag(WorkFilter.all)
+                    SegmentIcon(symbol: "paintbrush", label: "絵").tag(WorkFilter.art)
+                    SegmentIcon(symbol: "music.note", label: "音楽").tag(WorkFilter.music)
+                    SegmentIcon(symbols: ["paintbrush", "music.note"], label: "絵＋音楽").tag(WorkFilter.mixed)
                 }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.bottom, 8)
                 gallery
             }
