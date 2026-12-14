@@ -2690,6 +2690,34 @@ fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
     TYPES.iter().copied().find(|x| *x == t).ok_or_else(|| NosnyaError::Msg("通報の種類が正しくありません".into()))
 }
 
+/// Creative work tags as NIP-12 `t` values: whitespace-separated words, leading
+/// `#` removed, lowercased, unique, at most 10 (longer or control-character words are dropped).
+#[uniffi::export]
+pub fn normalize_creative_tags(text: String) -> Vec<String> {
+    creative_tags(text.split_whitespace())
+}
+
+fn creative_tags<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for w in words {
+        let t = w.trim().trim_start_matches('#').to_lowercase();
+        if t.is_empty() || t.chars().count() > 64 || t.chars().any(|c| c.is_control() || c.is_whitespace()) || out.contains(&t) {
+            continue;
+        }
+        out.push(t);
+        if out.len() == 10 {
+            break;
+        }
+    }
+    out
+}
+
+/// `t` values of a signed work, normalized like input; `skip` drops a format marker.
+fn work_tags(tags: &[Vec<String>], skip: &str) -> Vec<String> {
+    let words = tags.iter().filter(|t| t.first().map(String::as_str) == Some("t")).filter_map(|t| t.get(1)).map(String::as_str);
+    creative_tags(words.filter(|w| !w.eq_ignore_ascii_case(skip)))
+}
+
 fn tag_value(tags: &[Vec<String>], name: &str) -> Option<String> {
     tags.iter().find(|t| t.first().map(String::as_str) == Some(name)).and_then(|t| t.get(1).cloned()).filter(|v| !v.trim().is_empty())
 }
@@ -3838,6 +3866,8 @@ pub struct DrawingRow {
     pub root: String,
     /// address of the drawing this one was added onto ("" when none)
     pub parent: String,
+    /// normalized `t` tags (none on older drawings without tags)
+    pub tags: Vec<String>,
 }
 
 /// One drawing in a family tree (collab), parents before children.
@@ -3906,6 +3936,7 @@ impl Engine {
             picture: self.picture_of(&n.pubkey),
             title: tag_value(&n.tags, "title").unwrap_or_default().chars().take(80).collect(),
             summary: tag_value(&n.tags, "summary").unwrap_or_default().chars().take(280).collect(),
+            tags: work_tags(&n.tags, ""),
             id: n.id,
             pubkey: n.pubkey,
             identifier: d,
@@ -4080,7 +4111,7 @@ impl Engine {
         if p.pixel {
             tags.push(vec!["t".into(), "pixelart".into()]);
         }
-        for h in p.hashtags.iter().map(|h| h.trim().trim_start_matches('#').to_lowercase()).filter(|h| !h.is_empty()).take(10) {
+        for h in creative_tags(p.hashtags.iter().map(String::as_str)).into_iter().filter(|h| !(p.pixel && h == "pixelart")) {
             tags.push(vec!["t".into(), h]);
         }
         if !p.image_url.is_empty() {

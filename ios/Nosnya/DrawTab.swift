@@ -77,6 +77,67 @@ private enum WorkFilter: String {
     }
 }
 
+/// Title search plus tag chips shared by the creative gallery and the scene picker.
+/// A work matches when its title contains the text and it has every selected tag.
+struct WorkQuery: Equatable {
+    var text = ""
+    var tags: [String] = []
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty && tags.isEmpty }
+
+    func matches(title: String, tags workTags: [String]) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return tags.allSatisfy(workTags.contains) && words.allSatisfy { title.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Most used tags first (ties alphabetical), at most 12.
+    static func frequent(_ lists: [[String]]) -> [String] {
+        var counts: [String: Int] = [:]
+        for list in lists { for tag in Set(list) { counts[tag, default: 0] += 1 } }
+        return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(12).map(\.key)
+    }
+}
+
+struct WorkQueryBar: View {
+    @Binding var query: WorkQuery
+    let suggestions: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("題名で探す", text: $query.text).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = WorkQuery() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .accessibilityLabel("絞り込みを解除")
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+            let chips = query.tags + suggestions.filter { !query.tags.contains($0) }
+            if !chips.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(chips, id: \.self) { tag in
+                            let on = query.tags.contains(tag)
+                            Button {
+                                if on { query.tags.removeAll { $0 == tag } } else { query.tags.append(tag) }
+                            } label: {
+                                Text("#" + tag).font(.footnote).lineLimit(1)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .foregroundStyle(on ? Color.white : Color.primary)
+                                    .background(on ? Theme.accent : Color.secondary.opacity(0.16), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("タグ %@", tag))
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct GalleryWork: Identifiable {
     let id: String
     let created: UInt64
@@ -86,6 +147,9 @@ private struct GalleryWork: Identifiable {
     let scenes: Int
     let open: Bool
     let mine: Bool
+    /// Tags of the drawing and the song together.
+    var tags: [String] { Array(Set((drawing?.tags ?? []) + (music?.tags ?? []))) }
+    var title: String { [drawing?.title, music?.title].compactMap { $0 }.joined(separator: " ") }
 
     static func load(_ engine: Engine, owner: String, request: Bool) -> [Self] {
         let rows = engine.drawings(section: "new", limit: 120) + engine.drawings(section: "mine", limit: 120)
@@ -115,6 +179,7 @@ private struct DrawingGallery: View {
     @Binding var path: NavigationPath
     @State private var section = DrawingSection.new
     @State private var filter = WorkFilter.all
+    @State private var query = WorkQuery()
     @State private var choose = false
     @State private var starting = false
     @State private var drafts: [(id: String, date: Date)] = []
@@ -143,6 +208,8 @@ private struct DrawingGallery: View {
                     SegmentIcon(symbol: "music.note", label: "音楽").tag(WorkFilter.music)
                     SegmentIcon(symbols: ["paintbrush", "music.note"], label: "絵＋音楽").tag(WorkFilter.mixed)
                 }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.bottom, 8)
+                WorkQueryBar(query: $query, suggestions: WorkQuery.frequent(scoped.map(\.tags)))
+                    .padding(.horizontal, 14).padding(.bottom, 8)
                 gallery
             }
         }
@@ -184,14 +251,29 @@ private struct DrawingGallery: View {
             .sorted { $0.modified == $1.modified ? $0.id < $1.id : $0.modified > $1.modified }
     }
 
-    private var gallery: some View {
-        let visible = rows.filter { row in
+    /// Works of the current section and kind, before the search and tag query.
+    private var scoped: [GalleryWork] {
+        rows.filter { row in
             (section != .mine || row.mine) && (section != .collab || row.open) && filter.includes(art: row.drawing != nil, song: row.music != nil)
         }
+    }
+
+    /// Drafts have no published tags; a song draft matches its tag input.
+    private func draftMatches(_ item: MineDraft) -> Bool {
+        guard !query.isEmpty else { return true }
+        switch item {
+        case .art: return false
+        case .song(let draft): return query.matches(title: draft.score.title, tags: normalizeCreativeTags(text: draft.score.tagText))
+        }
+    }
+
+    private var gallery: some View {
+        let visible = scoped.filter { query.matches(title: $0.title, tags: $0.tags) }
+        let shownDrafts = section == .mine ? mineDrafts.filter(draftMatches) : []
         return ScrollView {
             LazyVGrid(columns: grid, spacing: 14) {
                 if section == .mine {
-                    ForEach(mineDrafts) { item in
+                    ForEach(shownDrafts) { item in
                         switch item {
                         case .art(let id, _):
                             if filter.includes(art: true, song: DrawDrafts.meta(id)?.song != nil) {
@@ -239,7 +321,7 @@ private struct DrawingGallery: View {
                     }.buttonStyle(.plain)
                 }
             }.padding(.horizontal, 14)
-            if visible.isEmpty && !(section == .mine && (!drafts.isEmpty || !scores.isEmpty)) {
+            if visible.isEmpty && shownDrafts.isEmpty {
                 Text("作品がありません").foregroundStyle(.secondary).padding()
             }
         }.contentMargins(.bottom, 90, for: .scrollContent).refreshable { refresh() }

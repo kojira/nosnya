@@ -90,6 +90,9 @@ struct StudioEditor: View {
                 if loop {
                     Stepper(L("%@ 小節目まで", max(bar, through) + 1), value: Binding(get: { max(bar, through) }, set: { through = $0 }), in: bar...(score.bars - 1))
                 }
+                Section {
+                    TextField("タグ（空白で区切る）", text: $draft.score.tagText).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("タグは10個まで。公開後に変えるときは公開版を更新します。") }
                 Toggle("公開曲をループ再生", isOn: $draft.score.looping)
                 if score.parent == nil { Toggle("コラボを許可", isOn: $draft.score.collab) }
                 Text("ミュートと小節の選択は試聴専用です。公開と共有は別の操作です。")
@@ -262,11 +265,12 @@ struct StudioEditor: View {
         stop(); sending = true
         let engine = model.engine, song = score, account = owner
         let scenes = score.scenes.map { SceneLink(art: $0.art, bar: UInt32($0.bar)) }
+        let tags = normalizeCreativeTags(text: score.tagText)
         Task {
             defer { sending = false }
             do {
                 let id = try await Task.detached {
-                    try engine.publishScoreWithScenes(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, scenes: scenes)
+                    try engine.publishScoreWithScenes(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, scenes: scenes, tags: tags)
                 }.value
                 undo.removeAll(); redo.removeAll(); draft.score.previous = id; message = L("公開を送信しました")
             } catch { message = L("公開できませんでした。通信、最新版、コラボ許可、曲のサイズ、シーンの絵を確認してください。") }
@@ -341,17 +345,20 @@ private struct ScenePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [DrawingRow] = []
     @State private var loaded = false
+    @State private var query = WorkQuery()
     private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         NavigationStack {
+            let shown = rows.filter { query.matches(title: $0.title, tags: $0.tags) }
             ScrollView {
+                WorkQueryBar(query: $query, suggestions: WorkQuery.frequent(rows.map(\.tags))).padding(.horizontal, 12).padding(.top, 8)
                 LazyVGrid(columns: grid, spacing: 10) {
-                    ForEach(rows, id: \.id) { row in
+                    ForEach(shown, id: \.id) { row in
                         Button { pick(row.id) } label: { DrawingCell(row: row) }.buttonStyle(.plain)
                     }
                 }.padding(12)
-                if loaded && rows.isEmpty { Text("使える絵がありません").foregroundStyle(.secondary).padding() }
+                if loaded && shown.isEmpty { Text("使える絵がありません").foregroundStyle(.secondary).padding() }
             }
             .navigationTitle("シーンの絵").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } } }
