@@ -18,6 +18,7 @@ struct StudioEditor: View {
     @State private var through = 0
     @State private var sending = false
     @State private var message: String?
+    @State private var showSettings = false
     @State private var confirm = false
     private var score: StudioScore { draft.score }
     private var locked: Bool { track < score.locked }
@@ -29,27 +30,24 @@ struct StudioEditor: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                TextField("曲名", text: $draft.score.title).textFieldStyle(.roundedBorder)
-                transport
-                trackControls
-                barControls
-                PianoRoll(track: current, bar: bar, octave: octave, tap: tap, stretch: stretch)
-                    .disabled(locked)
-                Text(locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("選んだ小節をループ", isOn: $loop)
-                if loop {
-                    Stepper(L("%@ 小節目まで", max(bar, through) + 1), value: Binding(get: { max(bar, through) }, set: { through = $0 }), in: bar...(score.bars - 1))
-                }
-                Toggle("公開曲をループ再生", isOn: $draft.score.looping)
-                if score.parent == nil { Toggle("コラボを許可", isOn: $draft.score.collab) }
-                Text("ミュートと小節の選択は試聴専用です。公開と共有は別の操作です。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let message { Text(message).font(.callout) }
-            }.padding()
+        VStack(spacing: 6) {
+            Button { showSettings = true } label: {
+                HStack {
+                    Text(score.title.isEmpty ? L("曲名") : score.title).lineLimit(1)
+                    Spacer()
+                    Label("設定", systemImage: "slider.horizontal.3")
+                }.frame(minHeight: 32).contentShape(Rectangle())
+            }
+            transport
+            trackControls
+            barControls
+            PianoRoll(track: current, bar: bar, octave: octave, tap: tap, stretch: stretch)
+            Text(locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
+                .font(.caption).foregroundStyle(.secondary)
+            if let message { Text(message).font(.callout).lineLimit(2) }
         }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .sheet(isPresented: $showSettings) { settings }
         .disabled(sending)
         .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -66,6 +64,26 @@ struct StudioEditor: View {
         .onChange(of: score) { _, _ in save() }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onDisappear { stop() }
+    }
+
+    private var settings: some View {
+        NavigationStack {
+            Form {
+                TextField("曲名", text: $draft.score.title)
+                Toggle("選んだ小節をループ", isOn: $loop)
+                if loop {
+                    Stepper(L("%@ 小節目まで", max(bar, through) + 1), value: Binding(get: { max(bar, through) }, set: { through = $0 }), in: bar...(score.bars - 1))
+                }
+                Toggle("公開曲をループ再生", isOn: $draft.score.looping)
+                if score.parent == nil { Toggle("コラボを許可", isOn: $draft.score.collab) }
+                Text("ミュートと小節の選択は試聴専用です。公開と共有は別の操作です。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .navigationTitle("設定").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完了") { showSettings = false } }
+            }
+        }
     }
 
     private var transport: some View {
@@ -184,9 +202,9 @@ private struct PianoRoll: View {
     let tap: (Int, String) -> Void
     let stretch: (StudioNote, Int) -> Void
     private let names = ["B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C"]
-    private let height: CGFloat = 24
     var body: some View {
         GeometryReader { geo in
+            let height = geo.size.height / CGFloat(names.count)
             let width = max(1, (geo.size.width - 30) / 16)
             let first = bar * 16
             ZStack(alignment: .topLeading) {
@@ -202,22 +220,30 @@ private struct PianoRoll: View {
                 ForEach(track.notes, id: \.start) { n in
                     if n.start < first + 16, n.end > first, let row = names.firstIndex(where: { $0 + String(octave) == n.pitch }) {
                         RoundedRectangle(cornerRadius: 4).fill(Theme.accent)
-                            .frame(width: max(1, CGFloat(min(n.end, first + 16) - max(first, n.start)) * width - 1), height: height - 2)
-                            .overlay(alignment: .trailing) { Capsule().fill(.white).frame(width: 2, height: 12).padding(3) }
+                            .frame(width: max(1, CGFloat(min(n.end, first + 16) - max(first, n.start)) * width - 1), height: max(1, height - 2))
+                            .overlay(alignment: .trailing) { Capsule().fill(.white).frame(width: 2, height: min(12, height * 0.6)).padding(3) }
                             .offset(x: 30 + CGFloat(max(0, n.start - first)) * width, y: CGFloat(row) * height + 1)
                     }
                 }
-            }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onEnded { g in
-                let x = (g.startLocation.x - 30) / width
-                let row = Int(g.startLocation.y / height)
-                guard (0..<16).contains(x), names.indices.contains(row) else { return }
-                let pitch = names[row] + String(octave), tick = first + Int(x)
-                if abs(g.translation.width) > 5 {
-                    if let n = track.notes.first(where: { $0.pitch == pitch && $0.start <= tick && tick == $0.end - 1 }) {
-                        stretch(n, first + Int(((g.location.x - 30) / width).rounded()))
-                    }
-                } else if abs(g.translation.height) < 6 { tap(tick, pitch) }
+            }
+            // Offsets move the rows visually without increasing the stack's hit area.
+            .frame(width: geo.size.width, height: height * CGFloat(names.count), alignment: .topLeading)
+            .contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 0).onEnded { g in
+                guard track.lockedJSON == nil, let (tick, pitch) = cell(at: g.startLocation, width: width, height: height) else { return }
+                let dx = abs(g.translation.width), dy = abs(g.translation.height)
+                if dx < 10 && dy < 10 {
+                    tap(tick, pitch)
+                } else if dx > dy, let note = track.notes.first(where: { $0.pitch == pitch && tick == $0.end - 1 }) {
+                    stretch(note, first + Int(((g.location.x - 30) / width).rounded()))
+                }
             })
-        }.frame(height: height * 12)
+        }
+    }
+
+    private func cell(at point: CGPoint, width: CGFloat, height: CGFloat) -> (Int, String)? {
+        let x = (point.x - 30) / width, y = point.y / height
+        guard (0..<16).contains(x), (0..<CGFloat(names.count)).contains(y) else { return nil }
+        return (bar * 16 + Int(x), names[Int(y)] + String(octave))
     }
 }
