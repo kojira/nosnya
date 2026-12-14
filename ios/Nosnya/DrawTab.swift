@@ -147,6 +147,11 @@ private struct DrawingGallery: View {
         version = model.engine.creativeVersion()
     }
 
+    private var mineDrafts: [MineDraft] {
+        (drafts.map { MineDraft.art(id: $0.id, modified: $0.date) } + scores.map(MineDraft.song))
+            .sorted { $0.modified == $1.modified ? $0.id < $1.id : $0.modified > $1.modified }
+    }
+
     private var gallery: some View {
         let visible = rows.filter { row in
             (section != .mine || row.mine) && (section != .collab || row.open) && filter.includes(art: row.drawing != nil, song: row.music != nil)
@@ -154,21 +159,23 @@ private struct DrawingGallery: View {
         return ScrollView {
             LazyVGrid(columns: grid, spacing: 14) {
                 if section == .mine {
-                    ForEach(drafts, id: \.id) { d in
-                        if filter.includes(art: true, song: DrawDrafts.meta(d.id)?.song != nil) {
-                            NavigationLink(value: DraftRoute(id: d.id)) {
-                                VStack { DraftThumb(id: d.id); Label("下書き", systemImage: DrawPosted.contains(d.id) ? "checkmark.circle.fill" : "pencil") }
-                            }.contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(d.id); drafts = DrawDrafts.list() } }
-                        }
-                    }
-                    ForEach(scores) { draft in
-                        if filter.includes(art: draft.art != nil, song: true) {
-                            Button { edit = draft } label: {
-                                VStack { Text(draft.score.title.isEmpty ? L("無題") : draft.score.title); Label("下書き", systemImage: "music.note") }
-                            }.contextMenu {
-                                Button("削除", role: .destructive) {
-                                    do { try draft.remove(owner); scores.removeAll { $0.id == draft.id } }
-                                    catch { model.toast = L("削除できませんでした") }
+                    ForEach(mineDrafts) { item in
+                        switch item {
+                        case .art(let id, _):
+                            if filter.includes(art: true, song: DrawDrafts.meta(id)?.song != nil) {
+                                NavigationLink(value: DraftRoute(id: id)) {
+                                    VStack { DraftThumb(id: id); Label("下書き", systemImage: DrawPosted.contains(id) ? "checkmark.circle.fill" : "pencil") }
+                                }.contextMenu { Button("描きかけを消す", role: .destructive) { DrawDrafts.delete(id); drafts = DrawDrafts.list() } }
+                            }
+                        case .song(let draft):
+                            if filter.includes(art: draft.art != nil, song: true) {
+                                Button { edit = draft } label: {
+                                    VStack { SongDraftThumb(title: draft.score.title); Label("下書き", systemImage: "music.note") }
+                                }.contextMenu {
+                                    Button("削除", role: .destructive) {
+                                        do { try draft.remove(owner); scores.removeAll { $0.id == draft.id } }
+                                        catch { model.toast = L("削除できませんでした") }
+                                    }
                                 }
                             }
                         }
@@ -197,6 +204,38 @@ private struct DrawingGallery: View {
                 Text("作品がありません").foregroundStyle(.secondary).padding()
             }
         }.contentMargins(.bottom, 90, for: .scrollContent).refreshable { refresh() }
+    }
+}
+
+/// Drawing and song drafts share one newest-first list in the 自分 section.
+private enum MineDraft: Identifiable {
+    case art(id: String, modified: Date)
+    case song(StudioDraft)
+    var id: String {
+        switch self {
+        case .art(let id, _): "art:" + id
+        case .song(let draft): "song:" + draft.id.uuidString
+        }
+    }
+    var modified: Date {
+        switch self {
+        case .art(_, let modified): modified
+        case .song(let draft): draft.modified
+        }
+    }
+}
+
+private struct SongDraftThumb: View {
+    let title: String
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12).fill(Theme.accent.opacity(0.18))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                VStack(spacing: 8) {
+                    Image(systemName: "music.note").font(.system(size: 40, weight: .semibold)).foregroundStyle(Theme.accent)
+                    Text(title.isEmpty ? L("無題") : title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
+                }.padding(10)
+            }
     }
 }
 
