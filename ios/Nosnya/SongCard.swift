@@ -26,9 +26,9 @@ import AVFoundation
         queued = 0
     }
 
-    func play(_ song: SongAudio, token: String) throws {
+    func play(_ song: SongAudio, token: String, mixWithOthers: Bool = false) throws {
         stop()
-        try AVAudioSession.sharedInstance().setCategory(.playback)
+        try AVAudioSession.sharedInstance().setCategory(.playback, options: mixWithOthers ? [.mixWithOthers] : [])
         let engine = AVAudioEngine()
         let node = AVAudioPlayerNode()
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!

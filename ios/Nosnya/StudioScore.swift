@@ -1,11 +1,40 @@
 import Foundation
 
-/// Positions and lengths are sixteenth notes. A track has one voice, as in sfx-song v1.
+/// Integer ticks are the common subdivision for straight and triplet input.
+enum StudioTime {
+    static let beat = 12
+    static let bar = beat * 4
+    static let maxStep = beat * 32
+}
+
+/// A track has one voice, as in sfx-song v1.
 struct StudioNote: Codable, Equatable {
     var start: Int
     var length: Int
     var pitch: String
     var end: Int { start + length }
+}
+
+extension StudioNote {
+    private enum CodingKeys: String, CodingKey { case start = "startTick", length = "lengthTicks", pitch }
+    private enum LegacyKeys: String, CodingKey { case start, length }
+
+    // Drafts before triplet support stored sixteenths. Separate keys prevent double migration.
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        pitch = try data.decode(String.self, forKey: .pitch)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        let old = !data.contains(.start) && !data.contains(.length)
+        let offset = try old ? legacy.decode(Int.self, forKey: .start) : data.decode(Int.self, forKey: .start)
+        let duration = try old ? legacy.decode(Int.self, forKey: .length) : data.decode(Int.self, forKey: .length)
+        let scale = old ? StudioTime.beat / 4 : 1
+        guard (0..<(64 * StudioTime.bar / scale)).contains(offset),
+              (1...(StudioTime.maxStep / scale)).contains(duration) else {
+            throw DecodingError.dataCorruptedError(forKey: .length, in: data, debugDescription: "Invalid note timing")
+        }
+        start = offset * scale
+        length = duration * scale
+    }
 }
 
 struct StudioTrack: Codable, Equatable {
@@ -28,15 +57,15 @@ struct StudioTrack: Codable, Equatable {
         var cursor = range.lowerBound
         func rest(to tick: Int) {
             while cursor < tick {
-                let n = min(128, tick - cursor)
-                steps.append([0, Double(n) / 4])
+                let n = min(StudioTime.maxStep, tick - cursor)
+                steps.append([0, Double(n) / Double(StudioTime.beat)])
                 cursor += n
             }
         }
         for note in notes where range.overlaps(note.start..<note.end) {
             rest(to: note.start)
             let end = min(range.upperBound, note.end)
-            steps.append([note.pitch, Double(end - cursor) / 4])
+            steps.append([note.pitch, Double(end - cursor) / Double(StudioTime.beat)])
             cursor = end
         }
         rest(to: range.upperBound)
@@ -70,13 +99,15 @@ struct StudioScore: Codable, Equatable, Identifiable {
             var track = StudioTrack(wave: wave, volume: volume)
             var tick = 0
             for step in steps {
-                guard step.count == 2, let beats = step[1] as? Double, (0.25...32).contains(beats) else { return nil }
-                let n = Int(beats * 4)
+                guard step.count == 2, let beats = step[1] as? Double, beats.isFinite, beats > 0, beats <= 32 else { return nil }
+                let scaled = beats * Double(StudioTime.beat)
+                let n = Int(scaled.rounded())
+                guard n > 0, abs(scaled - Double(n)) <= 1e-9 else { return nil }
                 if let pitch = step[0] as? String { track.notes.append(StudioNote(start: tick, length: n, pitch: pitch)) }
                 tick += n
             }
-            guard tick <= 1024 else { return nil }
-            score.bars = max(score.bars, (tick + 15) / 16)
+            guard tick <= 64 * StudioTime.bar else { return nil }
+            score.bars = max(score.bars, (tick + StudioTime.bar - 1) / StudioTime.bar)
             if index < Int(base?.count ?? 0) { track.lockedJSON = try? JSONSerialization.data(withJSONObject: row) }
             score.tracks.append(track)
         }
@@ -87,7 +118,7 @@ struct StudioScore: Codable, Equatable, Identifiable {
     func wire(preview: Range<Int>? = nil, muted: Set<Int> = [], repeatSelection: Bool = false) -> String? {
         let rows = tracks.enumerated().compactMap { i, track -> [String: Any]? in
             if preview != nil && muted.contains(i) { return nil }
-            return track.wire(preview ?? 0..<(bars * 16), preview: preview != nil)
+            return track.wire(preview ?? 0..<(bars * StudioTime.bar), preview: preview != nil)
         }
         let body: [String: Any] = ["version": 1, "title": title, "bpm": bpm, "loop": preview == nil ? looping : repeatSelection,
                                     "collab": collab, "tracks": rows]

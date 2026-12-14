@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "通常": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "通常"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Straight"
+        }
+      }
+    }
+  },
+  "三連符": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "三連符"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Triplet"
+        }
+      }
+    }
+  },
+  "入力グリッド": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "入力グリッド"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Input grid"
+        }
+      }
+    }
+  },
   "作品の種類": {
     "extractionState": "manual",
     "localizations": {
