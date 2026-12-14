@@ -375,6 +375,74 @@
       }
     }
   },
+  "トラックを表示": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "トラックを表示"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Show track"
+        }
+      }
+    }
+  },
+  "トラックを隠す": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "トラックを隠す"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Hide track"
+        }
+      }
+    }
+  },
+  "非表示のトラックです": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "非表示のトラックです"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This track is hidden"
+        }
+      }
+    }
+  },
+  "ミュートを解除": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ミュートを解除"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Unmute"
+        }
+      }
+    }
+  },
   "トラックを追加": {
     "extractionState": "manual",
     "localizations": {
