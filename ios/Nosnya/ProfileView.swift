@@ -149,6 +149,9 @@ struct ProfileView: View {
     @State private var p: Profile?
     @State private var busy = false
     @State private var error: String?
+    /// follow state asked of the remote signer, shown until it answers
+    @State private var pendingFollow: Bool?
+    @MainActor private static var testFollowTapped = false
     @State private var aboutExpanded = false
     @State private var copied = false
     @State private var jsonFor: JSONTarget?
@@ -228,6 +231,18 @@ struct ProfileView: View {
     private func reload() {
         let n = model.engine.profile(pubkey: pubkey)
         if n != p { p = n }
+        // UI test hook: -testFollowTap YES presses フォロー once
+        if UserDefaults.standard.bool(forKey: "testFollowTap"), !Self.testFollowTapped, !n.isMe, model.npub != nil,
+           model.engine.profile(pubkey: model.engine.myPubkey() ?? "").following != nil {
+            Self.testFollowTapped = true
+            toggleFollow(n)
+        }
+        if let want = pendingFollow, n.followedByMe == want || model.engine.signingStatus().waiting == 0 {
+            pendingFollow = nil
+            if n.followedByMe != want, let e = model.engine.signingStatus().lastError {
+                error = L("署名できませんでした: %@", AppLanguage.coreMessage(e))
+            }
+        }
     }
 
     @ViewBuilder private func header(_ p: Profile) -> some View {
@@ -320,12 +335,12 @@ struct ProfileView: View {
                     Button {
                         toggleFollow(p)
                     } label: {
-                        Text(p.followedByMe ? L("フォロー中") : L("フォローする")).font(.subheadline.bold())
+                        Text(pendingFollow != nil ? L("承認待ち") : p.followedByMe ? L("フォロー中") : L("フォローする")).font(.subheadline.bold())
                             .padding(.horizontal, 14).padding(.vertical, 7)
                             .background(Capsule().fill(p.followedByMe ? Color(.tertiarySystemFill) : Theme.accent))
                             .foregroundStyle(p.followedByMe ? Color.primary : Color.white)
                     }
-                    .disabled(busy)
+                    .disabled(busy || pendingFollow != nil)
                 }
             }
             if !p.aboutSegments.isEmpty {
@@ -387,6 +402,7 @@ struct ProfileView: View {
         error = nil
         do {
             _ = try model.engine.setFollowing(pubkey: p.pubkey, follow: !p.followedByMe)
+            if model.engine.signerKind() == "remote" { pendingFollow = !p.followedByMe }
         } catch { self.error = error.message }
         busy = false
         reload()

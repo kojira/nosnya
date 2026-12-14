@@ -3457,6 +3457,7 @@ impl Engine {
                 self.signing_arc.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 let me_err = self.sign_error_handle();
                 let counter = self.signing_handle();
+                let dirty = self.dirty.clone();
                 self.rt.spawn(async move {
                     match r.sign(unsigned).await {
                         Ok(ev) => {
@@ -3468,6 +3469,8 @@ impl Engine {
                         Err(e) => *me_err.lock().unwrap() = Some(e),
                     }
                     counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    // redraw: the signed event (or the error) is now visible
+                    dirty.store(true, std::sync::atomic::Ordering::Release);
                 });
                 Ok(vec![])
             }
