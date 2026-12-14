@@ -41,15 +41,24 @@ struct StudioDetail: View {
                     ForEach(history.indices, id: \.self) { i in
                         let v = history[i]
                         let start = i == 0 ? 1 : history[i - 1].count + 1
-                        Button { play(v) } label: {
-                            HStack {
-                                Image(systemName: player.owner == token + v.id ? "stop.circle" : "play.circle")
-                                VStack(alignment: .leading) {
-                                    Text(v.title)
-                                    Text(L("%@ · トラック %@〜%@", v.author, start, v.count)).font(.caption)
-                                }
+                        // The row plays the version; only the author's name opens the profile.
+                        let playing = player.owner == token + v.id
+                        HStack {
+                            Image(systemName: playing ? "stop.circle" : "play.circle")
+                            VStack(alignment: .leading) {
+                                Text(v.title).contentShape(Rectangle()).zIndex(1)
+                                HStack(spacing: 4) {
+                                    AuthorName(v.author, pubkey: v.owner)
+                                    Text(L("· トラック %@〜%@", start, v.count))
+                                }.font(.caption)
                             }
+                            Spacer(minLength: 0)
                         }
+                        .foregroundStyle(.tint)
+                        .contentShape(Rectangle())
+                        .onTapGesture { play(v) }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(named: playing ? L("停止") : L("曲を再生")) { play(v) }
                     }
                 }
             } else { Text("この曲は編集できません") }

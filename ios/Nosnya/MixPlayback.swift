@@ -43,8 +43,11 @@ struct MixPlayback: View {
                         .aspectRatio(1, contentMode: .fit)
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .zIndex(1)
                         HStack {
-                            if let drawing = scene.drawing { Label(drawing.author, systemImage: "paintbrush").font(.caption) }
+                            if let drawing = scene.drawing {
+                                AuthorName(name: drawing.author, pubkey: drawing.pubkey) { Label(drawing.author, systemImage: "paintbrush") }.font(.caption)
+                            }
                             Spacer()
                             if loaded.count > 1 {
                                 Text(L("シーン %@/%@", index + 1, loaded.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -59,7 +62,7 @@ struct MixPlayback: View {
                         Button(playing && animated ? L("停止") : L("描き順と再生")) { play(music, animate: true) }
                     }
                     Button(playing && !animated ? L("停止") : L("曲を再生")) { play(music, animate: false) }
-                    Label(music.author, systemImage: "music.note").font(.caption).lineLimit(1)
+                    AuthorName(name: music.author, pubkey: music.owner) { Label(music.author, systemImage: "music.note") }.font(.caption).lineLimit(1)
                 }.buttonStyle(.bordered)
             }
         }
@@ -72,7 +75,7 @@ struct MixPlayback: View {
                     guard scene.available, let row = engine.pinnedDrawing(id: scene.art),
                           let drawing = engine.drawingMerged(address: row.address),
                           engine.pinnedDrawing(id: scene.art) != nil else { return LoadedScene(bar: Int(scene.bar), drawing: nil) }
-                    return LoadedScene(bar: Int(scene.bar), drawing: (row.author, drawing, DrawRender.steps(drawing)))
+                    return LoadedScene(bar: Int(scene.bar), drawing: (row.author, row.pubkey, drawing, DrawRender.steps(drawing)))
                 }
                 return (music, loaded)
             }.value
@@ -122,7 +125,7 @@ struct MixPlayback: View {
 
 private struct LoadedScene {
     let bar: Int
-    let drawing: (author: String, content: Drawing, steps: Int)?
+    let drawing: (author: String, pubkey: String, content: Drawing, steps: Int)?
 }
 
 /// Small finished image of a pinned drawing version, for the composer's scene strip.

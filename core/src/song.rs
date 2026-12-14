@@ -9,6 +9,8 @@ const CHUNK: usize = 4096;
 pub struct SongInfo {
     pub title: String,
     pub author: String,
+    /// hex pubkey of the author (empty for drafts auditioned locally)
+    pub pubkey: String,
     pub bpm: f64,
     pub seconds: f64,
     pub tracks: u32,
@@ -143,6 +145,7 @@ pub fn parse(content: &str, slug: &str, author: String, deleted: bool) -> SongIn
     let mut info = SongInfo {
         title,
         author,
+        pubkey: String::new(),
         bpm,
         looping,
         withdrawn,

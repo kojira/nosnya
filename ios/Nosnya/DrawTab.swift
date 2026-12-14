@@ -143,6 +143,8 @@ private struct GalleryWork: Identifiable {
     let created: UInt64
     let drawing: DrawingRow?
     let music: StudioVersion?
+    /// avatar of the song's author
+    let musicPicture: String?
     /// Number of drawings shown as scenes of a song (0 for a drawing).
     let scenes: Int
     let open: Bool
@@ -160,7 +162,7 @@ private struct GalleryWork: Identifiable {
         for row in rows where seen.insert(row.address).inserted {
             let song = engine.mixSource(id: row.id).flatMap { engine.scoreHistory(id: $0).last }
             let open = engine.canAddToDrawing(address: row.address) && row.pubkey != owner
-            works.append(Self(id: row.id, created: row.createdAt, drawing: row, music: song, scenes: 0, open: open, mine: row.pubkey == owner))
+            works.append(Self(id: row.id, created: row.createdAt, drawing: row, music: song, musicPicture: song.flatMap { engine.authorPicture(pubkey: $0.owner) }, scenes: 0, open: open, mine: row.pubkey == owner))
         }
         for id in ids {
             let history = engine.scoreHistory(id: id)
@@ -168,7 +170,7 @@ private struct GalleryWork: Identifiable {
             let scenes = engine.scoreScenes(id: id)
             let drawing = scenes.first.flatMap { $0.available ? engine.pinnedDrawing(id: $0.art) : nil }
             let open = first.allowed && engine.scoreOpen(owner: first.owner, identifier: first.identifier)
-            works.append(Self(id: id, created: song.createdAt, drawing: drawing, music: song, scenes: scenes.count, open: open, mine: song.owner == owner))
+            works.append(Self(id: id, created: song.createdAt, drawing: drawing, music: song, musicPicture: engine.authorPicture(pubkey: song.owner), scenes: scenes.count, open: open, mine: song.owner == owner))
         }
         return works.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
     }
@@ -176,6 +178,7 @@ private struct GalleryWork: Identifiable {
 
 private struct DrawingGallery: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.openProfile) private var openProfile
     @Binding var path: NavigationPath
     @State private var section = DrawingSection.new
     @State private var filter = WorkFilter.all
@@ -297,13 +300,16 @@ private struct DrawingGallery: View {
                 }
                 ForEach(visible) { row in
                     NavigationLink {
-                        if let drawing = row.drawing, row.id == drawing.id {
-                            DrawingView(pubkey: drawing.pubkey, identifier: drawing.identifier)
-                        } else { StudioDetail(id: row.id) }
+                        // Pushed views take the stack's environment, not this content's; pass the action on.
+                        Group {
+                            if let drawing = row.drawing, row.id == drawing.id {
+                                DrawingView(pubkey: drawing.pubkey, identifier: drawing.identifier)
+                            } else { StudioDetail(id: row.id) }
+                        }.environment(\.openProfile, openProfile)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             if let drawing = row.drawing {
-                                DrawingCell(row: drawing).overlay(alignment: .topTrailing) {
+                                DrawingCell(row: drawing, showsAuthor: true).overlay(alignment: .topTrailing) {
                                     if row.scenes > 1 {
                                         Label(String(row.scenes), systemImage: "photo.stack").font(.caption2.bold())
                                             .padding(.horizontal, 6).padding(.vertical, 3)
@@ -311,11 +317,12 @@ private struct DrawingGallery: View {
                                             .accessibilityLabel(L("シーン %@ 枚", row.scenes))
                                     }
                                 }
-                                if row.music != nil { Text(drawing.author).font(.caption).foregroundStyle(.secondary) }
                             }
                             if let song = row.music {
                                 Label(song.title, systemImage: "music.note").font(.headline)
-                                Text(song.author).font(.caption).foregroundStyle(.secondary)
+                                    // keeps opening the work where the author's taller tap area reaches up
+                                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).zIndex(1)
+                                AuthorLine(name: song.author, pubkey: song.owner, picture: row.musicPicture).font(.caption).foregroundStyle(.secondary)
                             }
                         }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain)

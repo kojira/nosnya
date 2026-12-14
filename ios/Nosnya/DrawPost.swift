@@ -334,14 +334,27 @@ struct DrawingThumb: View {
 
 struct DrawingCell: View {
     let row: DrawingRow
+    /// title on its own line with the author's profile button below it (inside a link to the work)
+    var showsAuthor = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             DrawingThumb(content: row.content)
             HStack(spacing: 4) {
-                RemoteImage(url: row.picture, size: 16) { Theme.color(for: row.pubkey) }.clipShape(Circle())
-                Text(row.title.isEmpty ? row.author : row.title).font(.caption).lineLimit(1)
+                if showsAuthor {
+                    Text(row.title.isEmpty ? L("無題") : row.title).font(.caption).lineLimit(1)
+                        .foregroundStyle(row.title.isEmpty ? .secondary : .primary)
+                } else {
+                    RemoteImage(url: row.picture, size: 16) { Theme.color(for: row.pubkey) }.clipShape(Circle())
+                    Text(row.title.isEmpty ? row.author : row.title).font(.caption).lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 if row.collab != "none" { Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(Theme.accent) }
+            }
+            // the whole title row keeps opening the work where the author's taller tap area reaches up
+            .contentShape(Rectangle())
+            .zIndex(1)
+            if showsAuthor {
+                AuthorLine(name: row.author, pubkey: row.pubkey, picture: row.picture).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -456,14 +469,16 @@ struct DrawingView: View {
                     }
                     if !r.title.isEmpty { Text(r.title).font(.title3.bold()) }
                     if !r.summary.isEmpty { Text(r.summary).font(.system(size: settings.bodySize)) }
-                    HStack(spacing: 8) {
-                        RemoteImage(url: r.picture, size: 28) { Theme.color(for: r.pubkey) }.clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(r.author).font(.subheadline.bold())
-                            Text(TimeFormat.absolute(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    AuthorName(name: r.author, pubkey: r.pubkey) {
+                        HStack(spacing: 8) {
+                            RemoteImage(url: r.picture, size: 28) { Theme.color(for: r.pubkey) }.clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.author).font(.subheadline.bold())
+                                Text(TimeFormat.absolute(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                         }
                     }
-                    .onTapGesture { openProfile(r.pubkey) }
+                    .accessibilityValue(TimeFormat.absolute(r.createdAt, settings: settings))
                     collabRow(r)
                     if path.count > 1 || !children.isEmpty || family.count > 1 { lineage }
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
@@ -499,10 +514,10 @@ struct DrawingView: View {
         } message: { Text("リレーに削除をお願いします（NIP-09）。すでに見た人の端末には残ることがあります。") }
         .sheet(item: $branchesOf) { b in
             BranchList(title: L("ここからの描き足し"), nodes: family.filter { $0.row.parent == b.address && !$0.hidden }, open: open)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.medium, .large]).environment(\.openProfile, openProfile)
         }
         .sheet(isPresented: $showTree) {
-            BranchList(title: L("系図"), nodes: family, open: open, tree: true, current: address).presentationDetents([.large])
+            BranchList(title: L("系図"), nodes: family, open: open, tree: true, current: address).presentationDetents([.large]).environment(\.openProfile, openProfile)
         }
         .navigationDestination(item: $addRoute) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base).withSong(music)) }
         .fullScreenCover(item: $compose) { draft in
@@ -544,7 +559,8 @@ struct DrawingView: View {
                         VStack(spacing: 3) {
                             DrawingThumb(content: p.content, side: 160).frame(width: 64)
                                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.address == address ? Theme.accent : .clear, lineWidth: 2))
-                            Text(p.author).font(.caption2).lineLimit(1).frame(maxWidth: 70)
+                                .contentShape(Rectangle()).zIndex(1)
+                            AuthorName(p.author, pubkey: p.pubkey).font(.caption2).lineLimit(1).frame(maxWidth: 70)
                             if others > 1 {
                                 Button { branchesOf = p } label: { Label("\(others)", systemImage: "arrow.triangle.branch").font(.caption2) }
                             }
@@ -635,6 +651,7 @@ struct BranchList: View {
     var current = ""
     @ObservedObject private var settings = Settings.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openProfile) private var openProfile
     var body: some View {
         NavigationStack {
             List {
@@ -644,19 +661,29 @@ struct BranchList: View {
                         Label("ミュートした人の枝（隠しています）", systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
                             .padding(.leading, tree ? CGFloat(n.depth - minDepth) * 18 : 0)
                     } else {
-                        Button { dismiss(); open(n.row) } label: {
-                            HStack(spacing: 10) {
-                                DrawingThumb(content: n.row.content, side: 160).frame(width: 52)
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(n.row.address == current ? Theme.accent : .clear, lineWidth: 2))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(n.row.title.isEmpty ? n.row.author : n.row.title).font(.subheadline).lineLimit(1)
-                                    Text("\(n.row.author) · \(TimeFormat.absolute(n.row.createdAt, settings: settings))").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                if n.children > 0 { Label("\(n.children)", systemImage: "arrow.triangle.branch").font(.caption2).foregroundStyle(.secondary) }
+                        // The row opens the drawing; only the author's name opens the profile.
+                        HStack(spacing: 10) {
+                            DrawingThumb(content: n.row.content, side: 160).frame(width: 52)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(n.row.address == current ? Theme.accent : .clear, lineWidth: 2))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(n.row.title.isEmpty ? n.row.author : n.row.title).font(.subheadline).lineLimit(1)
+                                    .contentShape(Rectangle()).zIndex(1)
+                                HStack(spacing: 4) {
+                                    AuthorName(n.row.author, pubkey: n.row.pubkey) { pk in
+                                        // close this sheet first, then push the profile in the screen below
+                                        dismiss()
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openProfile(pk) }
+                                    }
+                                    Text("· \(TimeFormat.absolute(n.row.createdAt, settings: settings))")
+                                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                             }
+                            Spacer()
+                            if n.children > 0 { Label("\(n.children)", systemImage: "arrow.triangle.branch").font(.caption2).foregroundStyle(.secondary) }
                         }
-                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .onTapGesture { dismiss(); open(n.row) }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(named: L("開く")) { dismiss(); open(n.row) }
                         .padding(.leading, tree ? CGFloat(n.depth - minDepth) * 18 : 0)
                     }
                 }
