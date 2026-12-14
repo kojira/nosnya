@@ -7,6 +7,21 @@ use tokio_tungstenite::tungstenite::Message;
 
 const KIND: u16 = 30078;
 const LIMIT: usize = 100_000;
+const MAX_SCENES: usize = 8;
+/// A drawing shown from the start of `bar` (0-based) until the next scene.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct SceneLink {
+    pub art: String,
+    pub bar: u32,
+}
+/// A scene of a published song. `available` is false when the pinned drawing
+/// version cannot be shown; another version is never substituted.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct SongScene {
+    pub art: String,
+    pub bar: u32,
+    pub available: bool,
+}
 #[derive(uniffi::Record)]
 pub struct StudioVersion {
     pub id: String,
@@ -78,6 +93,32 @@ fn valid(v: &Value) -> bool {
                         })
                 })
         })
+}
+/// Whole bars covered by the longest track (valid() guarantees integer ticks).
+fn bars(v: &Value) -> u32 {
+    let ticks = v["tracks"].as_array().into_iter().flatten().map(|t| {
+        t["steps"].as_array().into_iter().flatten().map(|p| (p[1].as_f64().unwrap_or(0.) * 12.).round() as u32).sum::<u32>()
+    });
+    ticks.max().unwrap_or(0).div_ceil(48)
+}
+/// `["scene", <drawing event id>, <31892 address>, <bar>]` in strictly increasing bar order.
+fn scene_tags(e: &Event, bars: u32) -> Option<Vec<(String, String, u32)>> {
+    let mut out: Vec<(String, String, u32)> = vec![];
+    for a in e.tags.iter().map(|t| t.as_slice()).filter(|a| a[0] == "scene") {
+        let [_, id, address, bar] = a else { return None };
+        let n: u32 = bar.parse().ok()?;
+        if id.len() != 64
+            || EventId::from_hex(id).is_err()
+            || n.to_string() != *bar
+            || n >= bars
+            || out.last().is_some_and(|l| l.2 >= n)
+            || out.len() >= MAX_SCENES
+        {
+            return None;
+        }
+        out.push((id.clone(), address.clone(), n));
+    }
+    Some(out)
 }
 fn extends(parent: &Value, child: &Value) -> bool {
     let (Some(p), Some(c)) = (parent["tracks"].as_array(), child["tracks"].as_array()) else {
@@ -297,6 +338,24 @@ impl Engine {
         parent: Option<String>,
         art: Option<String>,
     ) -> Result<String, NosnyaError> {
+        let scenes = art.map(|art| SceneLink { art, bar: 0 }).into_iter().collect();
+        self.publish_score_with_scenes(owner, d, previous, score, parent, scenes)
+    }
+    /// Each scene pins one drawing version. The first one is also written as the
+    /// single-art `mix` tag so earlier app versions still show it.
+    pub fn publish_score_with_scenes(
+        &self,
+        owner: String,
+        d: String,
+        previous: Option<String>,
+        score: String,
+        parent: Option<String>,
+        mut scenes: Vec<SceneLink>,
+    ) -> Result<String, NosnyaError> {
+        scenes.sort_by_key(|s| s.bar);
+        if scenes.len() > MAX_SCENES || scenes.windows(2).any(|w| w[0].bar == w[1].bar) {
+            return Err(invalid());
+        }
         let signer = self.keys.lock().unwrap().clone().ok_or_else(invalid)?;
         if signer.pubkey().to_hex() != owner
             || !d.starts_with("sfx-song/")
@@ -307,7 +366,7 @@ impl Engine {
             return Err(invalid());
         }
         let mut body: Value = serde_json::from_str(&score).map_err(|_| invalid())?;
-        if !valid(&body) || body.get("parent").is_some() {
+        if !valid(&body) || body.get("parent").is_some() || scenes.last().is_some_and(|s| s.bar >= bars(&body)) {
             return Err(invalid());
         }
         if let Some(old) = previous {
@@ -354,8 +413,14 @@ impl Engine {
             return Err(invalid());
         }
         let mut tags = vec![Tag::parse(["d", &d])?, Tag::parse(["t", "sfx-song"])?];
-        if let Some(id) = art {
-            tags.push(Tag::parse(self.art_mix_tag(id, &owner)?)?);
+        for (i, scene) in scenes.into_iter().enumerate() {
+            let mut link = self.art_mix_tag(scene.art, &owner)?;
+            if i == 0 {
+                tags.push(Tag::parse(link.clone())?);
+            }
+            link[0] = "scene".into();
+            link.push(scene.bar.to_string());
+            tags.push(Tag::parse(link)?);
         }
         let b = EventBuilder::new(Kind::Custom(KIND), text)
             .custom_created_at(self.next_replaceable_at(KIND.into()))
@@ -383,6 +448,23 @@ mod tests {
         assert!(valid(&v));
         v["tracks"][0]["steps"][1][1] = json!(0.083);
         assert!(!valid(&v));
+    }
+
+    #[test]
+    fn scene_tags_need_ordered_bars_inside_the_song() {
+        let keys = Keys::generate();
+        let id = "a".repeat(64);
+        let sign = |bars: &[&str]| {
+            let tags = bars.iter().map(|b| Tag::parse(["scene", &id, "31892:x:y", b]).unwrap());
+            EventBuilder::new(Kind::Custom(KIND), "").tags(tags).finalize(&keys).unwrap()
+        };
+        assert_eq!(scene_tags(&sign(&["0", "2"]), 3).unwrap().iter().map(|s| s.2).collect::<Vec<_>>(), [0, 2]);
+        for bad in [&["2", "0"][..], &["1", "1"], &["3"], &["01"], &["-1"]] {
+            assert!(scene_tags(&sign(bad), 3).is_none(), "{bad:?}");
+        }
+        assert!(scene_tags(&sign(&["0", "1", "2", "3", "4", "5", "6", "7", "8"]), 64).is_none());
+        let song = json!({"version":1,"title":"t","bpm":120,"tracks":[{"wave":"sine","volume":0.1,"steps":[["C4",4],[0,1./3.]]}]});
+        assert_eq!(bars(&song), 2);
     }
 
     #[test]
@@ -433,6 +515,21 @@ impl Engine {
             id,
             format!("{KIND}:{}:{}", song.owner, song.identifier),
         ))
+    }
+    /// The pinned drawing is shown and its family allowed the song author when the song was signed.
+    fn art_linked(&self, song: &Event, source: &str, address: &str) -> bool {
+        let Some(r) = self.pinned_drawing(source.to_string()) else { return false };
+        if r.address != address {
+            return false;
+        }
+        let root = if r.root.is_empty() { &r.address } else { &r.root };
+        let Some((pk, _)) = split_draw_address(root) else { return false };
+        let h = self.collab_history(root);
+        h.iter()
+            .rev()
+            .find(|(at, _)| *at <= song.created_at.as_secs())
+            .or(h.first())
+            .is_some_and(|(_, setting)| self.permits(setting, &pk, &song.pubkey.to_hex()))
     }
     fn art_mix_tag(&self, id: String, owner: &str) -> Result<Vec<String>, NosnyaError> {
         let r = self.pinned_drawing(id.clone()).ok_or_else(invalid)?;
@@ -519,23 +616,7 @@ impl Engine {
             }
             KIND => {
                 self.score_history(id).last()?;
-                let r = self.pinned_drawing(source.clone())?;
-                if r.address != *address {
-                    return None;
-                }
-                let root = if r.root.is_empty() {
-                    &r.address
-                } else {
-                    &r.root
-                };
-                let (pk, _) = split_draw_address(root)?;
-                let h = self.collab_history(root);
-                let (_, setting) = h
-                    .iter()
-                    .rev()
-                    .find(|(at, _)| *at <= ev.created_at.as_secs())
-                    .or(h.first())?;
-                if !self.permits(setting, &pk, &ev.pubkey.to_hex()) {
+                if !self.art_linked(&ev, source, address) {
                     return None;
                 }
             }
@@ -543,17 +624,41 @@ impl Engine {
         }
         Some(source.clone())
     }
+    /// Scenes of a song in bar order. A song with only the earlier single-art
+    /// link is one scene from the first bar.
+    pub fn score_scenes(&self, id: String) -> Vec<SongScene> {
+        let Some(ev) = self.pinned_event(&id).filter(|e| e.kind.as_u16() == KIND) else {
+            return vec![];
+        };
+        let Some(song) = self.score_history(id.clone()).pop() else {
+            return vec![];
+        };
+        let body: Value = serde_json::from_str(&song.score).unwrap_or_default();
+        match scene_tags(&ev, bars(&body)) {
+            Some(tags) if !tags.is_empty() => tags
+                .into_iter()
+                .map(|(art, address, bar)| SongScene {
+                    available: self.art_linked(&ev, &art, &address),
+                    art,
+                    bar,
+                })
+                .collect(),
+            Some(_) => self
+                .mix_source(id)
+                .map(|art| vec![SongScene { art, bar: 0, available: true }])
+                .unwrap_or_default(),
+            None => vec![],
+        }
+    }
     pub fn request_mix_sources(&self, ids: Vec<String>) {
         let mut missing = std::collections::BTreeSet::new();
         for id in ids.into_iter().take(320) {
-            if let Some(s) = self.store.event_json(&id).filter(|s| s.contains("\"mix\"")) {
+            if let Some(s) = self.store.event_json(&id).filter(|s| s.contains("\"mix\"") || s.contains("\"scene\"")) {
                 if let Ok(ev) = Event::from_json(s) {
-                    if let Some(t) = ev
-                        .tags
-                        .iter()
-                        .map(|t| t.as_slice())
-                        .find(|a| a.len() == 3 && a[0] == "mix")
-                    {
+                    let links = ev.tags.iter().map(|t| t.as_slice()).filter(|a| {
+                        (a.len() == 3 && a[0] == "mix") || (a.len() == 4 && a[0] == "scene")
+                    });
+                    for t in links.take(1 + MAX_SCENES) {
                         if EventId::from_hex(&t[1]).is_ok()
                             && self.store.event_json(&t[1]).is_none()
                         {

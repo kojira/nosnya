@@ -73,7 +73,14 @@ struct StudioTrack: Codable, Equatable {
     }
 }
 
+/// A pinned drawing version shown from the start of `bar` until the next scene.
+struct StudioScene: Codable, Equatable {
+    var art: String
+    var bar: Int
+}
+
 struct StudioScore: Codable, Equatable, Identifiable {
+    static let maxScenes = 8
     var id = "sfx-song/" + UUID().uuidString.lowercased()
     var previous: String?
     var parent: String?
@@ -83,6 +90,8 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var looping = false
     var tracks = [StudioTrack()]
     var bars = 1
+    /// Ordered by bar, at most one scene per bar.
+    var scenes: [StudioScene] = []
     var locked: Int { tracks.prefix { $0.lockedJSON != nil }.count }
 
     static func open(_ history: [StudioVersion], fork: Bool) -> StudioScore? {
@@ -127,11 +136,30 @@ struct StudioScore: Codable, Equatable, Identifiable {
     }
 }
 
+extension StudioScore {
+    private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes }
+
+    // Drafts saved before scenes have no "scenes" key.
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        id = try data.decode(String.self, forKey: .id)
+        previous = try data.decodeIfPresent(String.self, forKey: .previous)
+        parent = try data.decodeIfPresent(String.self, forKey: .parent)
+        title = try data.decode(String.self, forKey: .title)
+        bpm = try data.decode(Int.self, forKey: .bpm)
+        collab = try data.decode(Bool.self, forKey: .collab)
+        looping = try data.decode(Bool.self, forKey: .looping)
+        tracks = try data.decode([StudioTrack].self, forKey: .tracks)
+        bars = try data.decode(Int.self, forKey: .bars)
+        scenes = try data.decodeIfPresent([StudioScene].self, forKey: .scenes) ?? []
+    }
+}
+
 /// Only locally generated UUIDs are used as file names, never relay-supplied identifiers.
 struct StudioDraft: Codable, Identifiable {
     var id = UUID()
     var score: StudioScore
-    var art: String?
     var modified = Date()
     private static func folder(_ owner: String) -> URL {
         URL.applicationSupportDirectory.appending(path: "Scores").appending(path: owner)
@@ -149,5 +177,21 @@ struct StudioDraft: Codable, Identifiable {
     }
     func remove(_ owner: String) throws {
         try FileManager.default.removeItem(at: Self.folder(owner).appending(path: id.uuidString))
+    }
+}
+
+extension StudioDraft {
+    private enum CodingKeys: String, CodingKey { case id, score, modified }
+    private enum LegacyKeys: String, CodingKey { case art }
+
+    // Drafts before scenes kept one drawing beside the score; it becomes the first-bar scene.
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        id = try data.decode(UUID.self, forKey: .id)
+        score = try data.decode(StudioScore.self, forKey: .score)
+        modified = try data.decode(Date.self, forKey: .modified)
+        if score.scenes.isEmpty, let art = try decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(String.self, forKey: .art) {
+            score.scenes = [StudioScene(art: art, bar: 0)]
+        }
     }
 }

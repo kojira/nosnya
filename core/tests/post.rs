@@ -1888,7 +1888,7 @@ fn studio_roundtrip_on_local_relay() {
     assert_eq!(c.messages(cid, 5, None)[0].content, text);
     assert_eq!(c.feed("global".into(), 5, None)[0].content, text);
     // Mixed works pin the other signed version, never the latest at the address.
-    use nosnya_core::{draw::*, engine::DrawPost};
+    use nosnya_core::{draw::*, engine::{DrawPost, studio::{SceneLink, SongScene}}};
     let drawing = Drawing {
         width: 800, height: 800, background: "#ffffff".into(),
         layers: vec![Layer { name: "line".into(), visible: true, opacity: 1.0, author: String::new(),
@@ -1909,6 +1909,21 @@ fn studio_roundtrip_on_local_relay() {
     assert!(compose("missing",&"0".repeat(64)).is_err());
     let composed=compose("linked",&painted.id).unwrap();
     assert_eq!(a.mix_source(composed.clone()),Some(painted.id.clone()));
+    assert_eq!(a.score_scenes(composed.clone()),vec![SongScene{art:painted.id.clone(),bar:0,available:true}]);
+    // Several drawings as bar-aligned scenes; the first is also the single-art link.
+    a.post_drawing_with_song(art("own"),None).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    let own = a.drawing(root.clone(),"own".into()).unwrap();
+    let mut long = body.clone();
+    long["tracks"][0]["steps"] = json!([["C4",4],["E4",4],["G4",4]]);
+    let scene = |art:&str,bar:u32| SceneLink{art:art.into(),bar};
+    let scened = |name:&str,scenes:Vec<SceneLink>| a.publish_score_with_scenes(root.clone(),format!("sfx-song/{name}"),None,long.to_string(),None,scenes);
+    assert!(scened("past-end",vec![scene(&own.id,3)]).is_err());
+    assert!(scened("same-bar",vec![scene(&own.id,1),scene(&painted.id,1)]).is_err());
+    assert!(scened("too-many",(0..9).map(|i|scene(&own.id,i)).collect()).is_err());
+    let scenes = scened("scenes",vec![scene(&own.id,2),scene(&painted.id,0)]).unwrap();
+    assert_eq!(a.mix_source(scenes.clone()),Some(painted.id.clone()));
+    assert_eq!(a.score_scenes(scenes.clone()),vec![SongScene{art:painted.id.clone(),bar:0,available:true},SongScene{art:own.id.clone(),bar:2,available:true}]);
     std::thread::sleep(Duration::from_millis(1200)); // setting changes use whole-second stamps
     b.set_drawing_collab("mixed".into(),"none".into()).unwrap();
     std::thread::sleep(Duration::from_millis(700));
@@ -1922,7 +1937,12 @@ fn studio_roundtrip_on_local_relay() {
     assert!(b.mix_source(painted.id.clone()).is_none_or(|source|source==id));
     b.delete_drawing(painted.id.clone(),"mixed".into()).unwrap();
     std::thread::sleep(Duration::from_millis(900));
-    assert!(b.mix_source(painted.id).is_none());
+    assert!(b.mix_source(painted.id.clone()).is_none());
+    // A removed version stays a gap; no other drawing takes its place.
+    b.request_mix_sources(vec![scenes.clone()]);
+    b.request_scores();
+    std::thread::sleep(Duration::from_millis(900));
+    assert_eq!(b.score_scenes(scenes),vec![SongScene{art:painted.id.clone(),bar:0,available:false},SongScene{art:own.id,bar:2,available:true}]);
     assert!(!a.score_history(composed).is_empty());
     assert!(publish(&c, "fourth", None, &next, Some(&second.signed)).is_err());
     assert!(publish(&a, "first", Some(id), &body, None).is_err());

@@ -452,7 +452,7 @@ struct DrawingView: View {
                 if let r = row {
                     if let music { MixPlayback(art: r.id, song: music) }
                     if canAdd {
-                        Button("この絵に曲をつける") { compose = StudioDraft(score: StudioScore(), art: r.id) }
+                        Button("この絵に曲をつける") { compose = StudioDraft(score: StudioScore(scenes: [StudioScene(art: r.id, bar: 0)])) }
                     }
                     if !r.title.isEmpty { Text(r.title).font(.title3.bold()) }
                     if !r.summary.isEmpty { Text(r.summary).font(.system(size: settings.bodySize)) }
