@@ -4,9 +4,50 @@ private enum DrawingSection: String {
     case new, collab, palettes, mine
 }
 
-struct DrawTab: View {
-    @EnvironmentObject var model: AppModel
+struct CreativeTab: View {
+    @AppStorage("creative.compose") private var compose = false
     @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if compose { SongStudio() } else { DrawingGallery(path: $path) }
+            }
+            .navigationTitle("創作")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("創作", selection: $compose) {
+                        Text("お絵描き").tag(false)
+                        Text("作曲").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+                ToolbarItem(placement: .topBarTrailing) { SignalButton() }
+            }
+            .profileNavigation(path: $path)
+        }
+    }
+}
+
+struct NewWorkButton: View {
+    let label: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(Theme.accent))
+                .shadow(color: Theme.accent.opacity(0.45), radius: 10, y: 4)
+        }
+        .padding(.trailing, 18).padding(.bottom, 18)
+        .accessibilityLabel(Text(label))
+    }
+}
+
+private struct DrawingGallery: View {
+    @EnvironmentObject var model: AppModel
+    @Binding var path: NavigationPath
     @State private var section = DrawingSection.new
     @State private var starting = false
     @State private var drafts: [(id: String, date: Date)] = []
@@ -16,49 +57,36 @@ struct DrawTab: View {
     private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                Picker("", selection: $section) {
-                    Text("新着").tag(DrawingSection.new)
-                    Text("コラボ").tag(DrawingSection.collab)
-                    Text("パレット").tag(DrawingSection.palettes)
-                    Text("自分").tag(DrawingSection.mine)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                if section == .palettes {
-                    let owner = model.engine.myPubkey() ?? ""
-                    PublicPaletteGallery(owner: owner) { starting = true }
-                        .id(owner)
-                } else {
-                    drawingGallery
-                }
+        VStack(spacing: 0) {
+            Picker("", selection: $section) {
+                Text("新着").tag(DrawingSection.new)
+                Text("コラボ").tag(DrawingSection.collab)
+                Text("パレット").tag(DrawingSection.palettes)
+                Text("自分").tag(DrawingSection.mine)
             }
-            .overlay(alignment: .bottomTrailing) {
-                Button { starting = true } label: {
-                    Image(systemName: "plus").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 58, height: 58)
-                        .background(Circle().fill(Theme.accent))
-                        .shadow(color: Theme.accent.opacity(0.45), radius: 10, y: 4)
-                }
-                .padding(.trailing, 18).padding(.bottom, 18)
-                .accessibilityLabel("新しい絵を描く")
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            if section == .palettes {
+                let owner = model.engine.myPubkey() ?? ""
+                PublicPaletteGallery(owner: owner) { starting = true }
+                    .id(owner)
+            } else {
+                drawingGallery
             }
-            .navigationTitle("お絵描き")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { SignalButton() } }
-            .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
-            .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
-            .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
-            .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
-            .profileNavigation(path: $path)
-            .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload()
-            }
-            .onDisappear { model.engine.closeDrawings() }
-            .onChange(of: path) { _, _ in drafts = DrawDrafts.list(); reload() }
-            .onChange(of: section) { _, _ in version = ""; reload() }
-            .onChange(of: model.tick) { _, _ in reload() }
         }
+        .overlay(alignment: .bottomTrailing) {
+            NewWorkButton(label: "新しい絵を描く") { starting = true }
+        }
+        .sheet(isPresented: $starting) { NewDrawingSheet { kind in starting = false; path.append(kind) } }
+        .navigationDestination(for: NewDrawingRoute.self) { r in DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil)).id(r.id) }
+        .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
+        .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
+        .onAppear { MemLog.shared.mark("draw"); drafts = DrawDrafts.list(); model.engine.openDrawings(); reload()
+        }
+        .onDisappear { model.engine.closeDrawings() }
+        .onChange(of: path) { _, _ in drafts = DrawDrafts.list(); reload() }
+        .onChange(of: section) { _, _ in version = ""; reload() }
+        .onChange(of: model.tick) { _, _ in reload() }
     }
 
     private var drawingGallery: some View {
