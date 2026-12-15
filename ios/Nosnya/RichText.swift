@@ -101,6 +101,11 @@ struct InlineText: View {
     let linkColor: Color
     @State private var emoji: [String: UIImage] = [:]
     @Environment(\.displayScale) private var scale
+    @Environment(\.openProfile) private var openProfile
+    @Environment(\.openURL) private var openURL
+
+    /// mention links use this scheme; tapping one opens the profile in the app
+    static let mentionScheme = "nosnya-profile"
 
     var body: some View {
         content
@@ -139,6 +144,14 @@ struct InlineText: View {
             .foregroundStyle(foreground)
             .tint(linkColor)
             .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                if url.scheme == Self.mentionScheme, let pk = url.host(), !pk.isEmpty {
+                    openProfile(pk)
+                    return .handled
+                }
+                openURL(url)
+                return .handled
+            })
     }
 
     /// one emoji-only line: images and emoji characters side by side, no gaps
@@ -270,8 +283,10 @@ struct InlineText: View {
                 } else {
                     t = t + Text(":\(code):").foregroundColor(.secondary)
                 }
-            case let .mention(_, label):
-                t = t + Text("@\(label)").foregroundColor(linkColor).bold()
+            case let .mention(pubkey, label):
+                var a = AttributedString("@\(label)")
+                a.link = URL(string: "\(Self.mentionScheme)://\(pubkey)")
+                t = t + Text(a).foregroundColor(linkColor).bold()
             case let .quote(id, _):
                 if showQuoteInline { t = t + Text("note:\(id.prefix(8))…").foregroundColor(linkColor) }
             case let .addr(kind, _, identifier, _):
