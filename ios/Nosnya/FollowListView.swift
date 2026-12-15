@@ -60,8 +60,6 @@ struct FollowListView: View {
                     row(pubkey: f.pubkey, name: pet ?? display(f), original: pet != nil ? display(f) : nil, picture: f.picture, nip05: f.nip05, about: f.about, adding: false)
                         .onAppear { appeared(f.pubkey) }
                 }
-            } header: {
-                if list.loaded { Text(L("%@ 人", list.items.count)) }
             }
         }
         .listStyle(.plain)
@@ -112,6 +110,11 @@ struct FollowListView: View {
         }
         .pickerStyle(.segmented)
         .listRowSeparator(.hidden)
+        if list.loaded {
+            // a plain row, not a section header: plain-style headers stick and show through the rows
+            Text(L("%@ 人", list.items.count)).font(.footnote).foregroundStyle(.secondary)
+                .listRowSeparator(.hidden)
+        }
         if editable && list.loaded {
             HStack(spacing: 12) {
                 Button { searching = true } label: { Label("追加", systemImage: "person.badge.plus") }
