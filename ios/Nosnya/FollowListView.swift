@@ -161,19 +161,8 @@ struct FollowListView: View {
                 Image(systemName: selected.contains(pk) || gone ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(gone ? Color.secondary : Theme.accent)
             }
-            RemoteImage(url: picture, size: 40) {
-                Theme.color(for: pk).overlay(Text(String(name.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
-            }
-            .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(name).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let original, original != name { Text(original).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                }
-                if !nip05.isEmpty { Text(nip05.hasPrefix("_@") ? String(nip05.dropFirst(2)) : nip05).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if !about.isEmpty { Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .opacity(gone ? 0.45 : 1)
+            PersonRowLabel(pubkey: pk, name: name, original: original, picture: picture, nip05: nip05, about: about)
+                .opacity(gone ? 0.45 : 1)
             Spacer(minLength: 4)
             if editable && !selecting {
                 Button {
@@ -321,6 +310,35 @@ struct FollowListView: View {
                         self.error = refused ? L("署名できませんでした: %@", error.message) : error.message
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Avatar, name (petname first, their own name small), NIP-05 and the
+/// first line of the about text: one row of a people list.
+struct PersonRowLabel: View {
+    let pubkey: String
+    let name: String
+    let original: String?
+    let picture: String?
+    let nip05: String
+    let about: String
+    @EnvironmentObject var settings: Settings
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RemoteImage(url: picture, size: 40) {
+                Theme.color(for: pubkey).overlay(Text(String(name.prefix(1))).font(.system(size: 16, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(name).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    if let original, original != name { Text(original).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                if !nip05.isEmpty { Text(nip05.hasPrefix("_@") ? String(nip05.dropFirst(2)) : nip05).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !about.isEmpty { Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
     }
