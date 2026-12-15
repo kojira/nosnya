@@ -7,6 +7,7 @@ struct ChannelView: View {
     var picture: String? = nil
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
+    @Environment(\.openProfile) private var openProfile
     @State private var messages: [Message42] = []
     @State private var text = ""
     @State private var sentTo: [String] = []
@@ -25,6 +26,7 @@ struct ChannelView: View {
     @State private var atLatest = true
     @State private var olderState: OlderState = .idle
     @State private var version = ""
+    @State private var showInfo = false
 
     enum OlderState { case idle, fetching, none }
 
@@ -55,17 +57,22 @@ struct ChannelView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 8) {
-                    RemoteImage(url: picture, size: 28) {
-                        Theme.color(for: channelId).opacity(0.22)
-                            .overlay(Text(String(name.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.color(for: channelId)))
+                Button { showInfo = true } label: {
+                    HStack(spacing: 8) {
+                        RemoteImage(url: picture, size: 28) {
+                            Theme.color(for: channelId).opacity(0.22)
+                                .overlay(Text(String(name.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.color(for: channelId)))
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        Text(name).font(.headline).lineLimit(1).foregroundStyle(.primary)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    Text(name).font(.headline).lineLimit(1)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("%@ の詳細", name))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { showInfo = true } label: { Label(L("チャンネルの詳細"), systemImage: "info.circle") }
                     if model.npub != nil && model.engine.signerKind() != "readonly" {
                         Button { toggleJoin() } label: {
                             Label(joined ? L("チャンネルから抜ける") : L("このチャンネルに参加する"), systemImage: joined ? "minus.circle" : "plus.circle")
@@ -92,6 +99,22 @@ struct ChannelView: View {
             ToolbarItem(placement: .topBarTrailing) { SignalButton() }
         }
         .toolbar(.hidden, for: .tabBar)
+        .sheet(isPresented: $showInfo, onDismiss: refreshMeta) {
+            ChannelInfoSheet(
+                channelId: channelId,
+                canAct: model.npub != nil && model.engine.signerKind() != "readonly",
+                status: error,
+                onToggleJoin: toggleJoin,
+                onSetCategory: setCategory,
+                onReportAdult: reportAdult,
+                onReportIllegal: reportIllegal
+            )
+            .environmentObject(model)
+            .environmentObject(settings)
+            .environment(\.locale, settings.language.locale)
+            // sheets do not reliably inherit it: the profile opens in this channel's stack
+            .environment(\.openProfile, openProfile)
+        }
         .onAppear {
             MemLog.shared.mark("channel:\(name)")
             refreshMeta()

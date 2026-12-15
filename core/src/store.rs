@@ -45,6 +45,12 @@ pub struct ChannelInfo {
     pub name: String,
     pub about: String,
     pub picture: String,
+    /// created_at of the newest kind 41 from the creator, if any
+    pub updated_at: Option<u64>,
+    /// "relays" of the kind 40 / newest kind 41 content (NIP-28)
+    pub relays: Vec<String>,
+    /// tags of the event the shown metadata came from (custom emoji)
+    pub tags: Vec<Vec<String>>,
 }
 
 /// nostrdb drops events whose JSON has `\uXXXX` escapes (it checks the id on
@@ -313,19 +319,36 @@ impl Store {
         let created = self.query_json(&format!("{{\"ids\":[\"{channel_id}\"],\"kinds\":[{KIND_CHANNEL_CREATE}]}}"), 1)?;
         let Some(c) = created.into_iter().next() else { return Ok(None) };
         let mut meta = parse_channel_meta(&c.content);
+        let mut tags = c.tags;
+        let mut updated_at = None;
         let updates = self.query_json(
             &format!("{{\"kinds\":[{KIND_CHANNEL_METADATA}],\"authors\":[\"{}\"],\"#e\":[\"{channel_id}\"],\"limit\":1}}", c.pubkey),
             1,
         )?;
-        if let Some(u) = updates.last() {
+        if let Some(u) = updates.into_iter().last() {
             let m = parse_channel_meta(&u.content);
             for (dst, src) in [(&mut meta.0, m.0), (&mut meta.1, m.1), (&mut meta.2, m.2)] {
                 if !src.is_empty() {
                     *dst = src;
                 }
             }
+            if !m.3.is_empty() {
+                meta.3 = m.3;
+            }
+            updated_at = Some(u.created_at);
+            tags = u.tags;
         }
-        Ok(Some(ChannelInfo { id: c.id, creator: c.pubkey, created_at: c.created_at, name: meta.0, about: meta.1, picture: meta.2 }))
+        Ok(Some(ChannelInfo {
+            id: c.id,
+            creator: c.pubkey,
+            created_at: c.created_at,
+            name: meta.0,
+            about: meta.1,
+            picture: meta.2,
+            updated_at,
+            relays: meta.3,
+            tags,
+        }))
     }
 
     /// Channels that have recent messages, newest activity first.
@@ -624,10 +647,16 @@ fn root_channel(n: &Note<'_>) -> Option<String> {
     first
 }
 
-fn parse_channel_meta(content: &str) -> (String, String, String) {
+/// (name, about, picture, relays) of a kind 40 / 41 content.
+fn parse_channel_meta(content: &str) -> (String, String, String, Vec<String>) {
     let v: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    (s("name"), s("about"), s("picture"))
+    let relays = v
+        .get("relays")
+        .and_then(|r| r.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| x.starts_with("ws")).take(20).collect())
+        .unwrap_or_default();
+    (s("name"), s("about"), s("picture"), relays)
 }
 
 struct OwnedNote {
