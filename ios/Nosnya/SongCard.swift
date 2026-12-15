@@ -6,37 +6,60 @@ import AVFoundation
 @MainActor final class SongPlayer: ObservableObject {
     static let shared = SongPlayer()
     @Published private(set) var owner: String?
+    /// Levels of what is playing, for the song screen.
+    let spectrum = SongSpectrum()
     private var engine: AVAudioEngine?
     private var stream: SongStream?
+    private var audio: SongAudio?
+    private var mixing = false
     private var generation = 0
 
     func progress(frames: UInt64) -> Double {
+        guard frames > 0 else { return 0 }
+        return Double(position(frames: frames)) / Double(frames)
+    }
+
+    /// Frame within one pass of a song `frames` long (a loop wraps around).
+    func position(frames: UInt64) -> UInt64 {
         guard frames > 0, let stream else { return 0 }
-        return Double(stream.played % frames) / Double(frames)
+        return stream.position % frames
+    }
+
+    /// Continues the current song from `frame`, under the same owner.
+    func seek(to frame: UInt64) throws {
+        guard let audio, let owner else { return }
+        try play(audio, token: owner, from: frame, mixWithOthers: mixing)
     }
 
     func stop() {
         generation &+= 1
         owner = nil
         stream?.cancel()
+        engine?.mainMixerNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
         stream = nil
+        audio = nil
+        spectrum.clear()
     }
 
-    func play(_ song: SongAudio, token: String, mixWithOthers: Bool = false) throws {
+    /// `from`: song frame to start at (0 = the beginning).
+    func play(_ song: SongAudio, token: String, from frame: UInt64 = 0, mixWithOthers: Bool = false) throws {
         stop()
         try AVAudioSession.sharedInstance().setCategory(.playback, options: mixWithOthers ? [.mixWithOthers] : [])
-        song.rewind()
-        guard let stream = SongStream(next: { song.nextChunk() }) else { return }
+        if frame == 0 { song.rewind() } else { song.seek(frame: frame) }
+        guard let stream = SongStream(origin: min(frame, song.frameCount()), next: { song.nextChunk() }) else { return }
         let engine = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
         let source = Self.source(stream, format: format)
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: format)
+        spectrum.listen(to: engine.mainMixerNode)
         try engine.start()
         self.engine = engine
         self.stream = stream
+        self.audio = song
+        mixing = mixWithOthers
         owner = token
         let ticket = generation
         stream.start { [weak self] in
