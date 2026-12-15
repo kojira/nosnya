@@ -88,7 +88,7 @@ struct StudioDetail: View {
                         }
                     }
                 } label: { iconLabel("square.and.arrow.up") }
-                .accessibilityLabel(L("公開版を共有"))
+                .accessibilityLabel(L("公開曲を共有"))
             }
             if !scenes.isEmpty { icon("photo.on.rectangle", L("シーン")) { stop(); showScenes = true } }
             icon("clock.arrow.circlepath", L("コラボ履歴")) { showHistory = true }
