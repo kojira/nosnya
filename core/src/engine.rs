@@ -390,6 +390,40 @@ pub struct ChannelRow {
     pub joined: bool,
 }
 
+/// Everything the channel details sheet shows (NIP-28 kind 40 + newest kind 41).
+#[derive(uniffi::Record, Clone, PartialEq)]
+pub struct ChannelDetail {
+    /// kind 40 event id (hex)
+    pub id: String,
+    /// `note1…` of the kind 40
+    pub note: String,
+    /// `nevent1…` with the creator, kind 40 and up to 3 relay hints
+    pub nevent: String,
+    pub name: String,
+    pub about: String,
+    pub about_segments: Vec<crate::content::Segment>,
+    pub picture: String,
+    pub creator: String,
+    /// creator's name (our petname first)
+    pub creator_name: String,
+    pub creator_picture: Option<String>,
+    pub created_at: u64,
+    /// newest kind 41 from the creator
+    pub updated_at: Option<u64>,
+    /// relays named in the metadata, else relays we received the channel from
+    pub relays: Vec<String>,
+    /// category shown in the list (curators first)
+    pub category: Option<String>,
+    /// our own category label
+    pub my_category: Option<String>,
+    pub nsfw: bool,
+    pub joined: bool,
+    /// messages stored on this device, counted up to `CHANNEL_COUNT_MAX`
+    pub message_count: u32,
+    /// true when there are at least `CHANNEL_COUNT_MAX` stored messages
+    pub message_count_more: bool,
+}
+
 #[derive(uniffi::Record, Clone)]
 pub struct RelayRow {
     pub url: String,
@@ -549,6 +583,8 @@ impl Mutes {
 /// Upper bound for the small per-engine caches. When exceeded the cache is
 /// simply cleared: entries are cheap to rebuild from nostrdb.
 const CACHE_MAX: usize = 2000;
+/// Stored messages counted for the channel details sheet at most.
+const CHANNEL_COUNT_MAX: i32 = 10_000;
 
 fn install_crypto() {
     static ONCE: OnceLock<()> = OnceLock::new();
@@ -1159,6 +1195,52 @@ impl Engine {
         let r = self.finish_plain(EventBuilder::new(Kind::Custom(1985), ""), tags, &signer);
         self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         r
+    }
+
+    /// Details of a channel (the details sheet). None until its kind 40 is stored;
+    /// `open_channel` asks relays for it.
+    pub fn channel_detail(&self, channel_id: String) -> Option<ChannelDetail> {
+        let info = self.store.channel_info(&channel_id).ok().flatten()?;
+        let id = EventId::from_hex(&info.id).ok()?;
+        let creator = PublicKey::from_hex(&info.creator).ok()?;
+        let relays = if info.relays.is_empty() { self.store.seen_on(&info.id) } else { info.relays.clone() };
+        let hints: Vec<RelayUrl> = relays.iter().chain(std::iter::once(&self.hint_relay(&info.id))).filter_map(|u| RelayUrl::parse(u).ok()).fold(vec![], |mut v, u| {
+            if !v.contains(&u) && v.len() < 3 {
+                v.push(u);
+            }
+            v
+        });
+        let nevent = Nip19Event::new(id).author(creator).kind(Kind::ChannelCreation).relays(hints).to_bech32().ok()?;
+        let mut about_segments = crate::content::parse(&info.about, &info.tags);
+        for s in about_segments.iter_mut() {
+            if let crate::content::Segment::Mention { pubkey, label } = s {
+                *label = self.name_of(pubkey);
+            }
+        }
+        let labels = self.labels();
+        let l = labels.get(&info.id);
+        let count = self.store.count(&serde_json::json!({"kinds": [42], "#e": [info.id], "limit": CHANNEL_COUNT_MAX}).to_string(), CHANNEL_COUNT_MAX);
+        Some(ChannelDetail {
+            note: id.to_bech32().ok()?,
+            nevent,
+            name: info.name,
+            about: info.about,
+            about_segments,
+            picture: info.picture,
+            creator_name: self.name_of(&info.creator),
+            creator_picture: self.picture_of(&info.creator),
+            creator: info.creator,
+            created_at: info.created_at,
+            updated_at: info.updated_at,
+            relays,
+            category: l.and_then(|l| l.category()),
+            my_category: self.my_channel_category(channel_id.clone()),
+            nsfw: l.is_some_and(|l| l.is_nsfw()),
+            joined: self.joined_ids().contains(&info.id),
+            message_count: count as u32,
+            message_count_more: count >= CHANNEL_COUNT_MAX as usize,
+            id: info.id,
+        })
     }
 
     /// NIP-56 report of a channel as illegal (kind 1984, against the channel and its creator).
@@ -3715,7 +3797,12 @@ impl Engine {
         if let Some(m) = self.chan_meta.lock().unwrap().get(id) {
             return m.clone();
         }
-        let m = self.store.channel_info(id).ok().flatten();
+        // the list only needs names and pictures: keep cached entries small
+        let m = self.store.channel_info(id).ok().flatten().map(|mut i| {
+            i.tags = vec![];
+            i.relays = vec![];
+            i
+        });
         let mut c = self.chan_meta.lock().unwrap();
         if c.len() >= CACHE_MAX {
             c.clear();
@@ -4959,5 +5046,71 @@ mod embedded_mute_tests {
         assert!(!e.quoted_note(id, vec![]).unwrap().muted);
         let feed = e.feed("global".into(), 20, None);
         assert!(feed.iter().any(|r| r.id == muted_note.id.to_hex()));
+    }
+}
+
+#[cfg(test)]
+mod channel_detail_tests {
+    use super::*;
+
+    #[test]
+    fn channel_detail_uses_newest_metadata_and_encodes_ids() {
+        let me = Keys::generate();
+        let creator = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-channel-detail-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let store = |b: EventBuilder, author: &Keys| {
+            let ev = b.finalize(author).unwrap();
+            e.store.ingest_own_event(&ev.as_json()).unwrap();
+            ev
+        };
+        let meta = serde_json::json!({"name": "猫の部屋", "about": "猫の話 :neko:", "picture": "https://example.test/cat.png", "relays": ["wss://relay.one.test", "not-a-relay"]});
+        let create = store(
+            EventBuilder::new(Kind::ChannelCreation, meta.to_string()).custom_created_at(Timestamp::from(1_700_000_000)),
+            &creator,
+        );
+        let cid = create.id.to_hex();
+        assert!(e.channel_detail(Keys::generate().public_key().to_hex()).is_none(), "unknown channel");
+
+        let d = e.channel_detail(cid.clone()).unwrap();
+        assert_eq!(d.name, "猫の部屋");
+        assert_eq!(d.created_at, 1_700_000_000);
+        assert_eq!(d.updated_at, None);
+        assert_eq!(d.relays, ["wss://relay.one.test"]);
+        assert_eq!(d.creator, creator.public_key().to_hex());
+        assert_eq!(d.message_count, 0);
+        assert!(!d.joined);
+        // the ids decode back to the kind 40, with its author, kind and relay hint
+        assert_eq!(EventId::from_bech32(&d.note).unwrap(), create.id);
+        let n = Nip19Event::from_bech32(&d.nevent).unwrap();
+        assert_eq!(n.event_id, create.id);
+        assert_eq!(n.author, Some(creator.public_key()));
+        assert_eq!(n.kind, Some(Kind::ChannelCreation));
+        assert_eq!(n.relays.first().map(|r| r.to_string()), Some("wss://relay.one.test".to_string()));
+
+        // a kind 41 from the creator replaces fields; one from someone else is ignored
+        let upd = serde_json::json!({"name": "猫と犬の部屋", "about": "", "relays": ["wss://relay.two.test"]});
+        let tag = || Tag::parse(["e", &cid, "", "root"]).unwrap();
+        store(EventBuilder::new(Kind::ChannelMetadata, upd.to_string()).tag(tag()).custom_created_at(Timestamp::from(1_700_000_500)), &creator);
+        store(EventBuilder::new(Kind::ChannelMetadata, serde_json::json!({"name": "乗っ取り"}).to_string()).tag(tag()).custom_created_at(Timestamp::from(1_700_000_900)), &me);
+        for i in 0..3 {
+            store(EventBuilder::new(Kind::ChannelMessage, format!("msg {i}")).tag(tag()).custom_created_at(Timestamp::from(1_700_001_000 + i)), &creator);
+        }
+        e.set_joined(cid.clone(), true).unwrap();
+
+        let d = e.channel_detail(cid.clone()).unwrap();
+        assert_eq!(d.name, "猫と犬の部屋");
+        assert_eq!(d.about, "猫の話 :neko:", "an empty field keeps the kind 40 value");
+        assert_eq!(d.picture, "https://example.test/cat.png");
+        assert_eq!(d.updated_at, Some(1_700_000_500));
+        assert_eq!(d.relays, ["wss://relay.two.test"]);
+        assert_eq!(d.message_count, 3);
+        assert!(!d.message_count_more);
+        assert!(d.joined);
+        assert_eq!(Nip19Event::from_bech32(&d.nevent).unwrap().relays.first().map(|r| r.to_string()), Some("wss://relay.two.test".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
