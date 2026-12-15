@@ -69,6 +69,7 @@ struct QuoteSheet: View {
                                 .accessibilityLabel("写真・動画を添付")
                             TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
                         }
+                        MentionSuggestions(text: $text)
                     }
                     .buttonStyle(.borderless)
                 }
