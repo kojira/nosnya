@@ -161,6 +161,7 @@ struct ProfileView: View {
     @State private var viewer: ImageViewerTarget?
     @State private var naming: PetnameTarget?
     @State private var showingFollows = false
+    @State private var showingFollowers = false
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -223,6 +224,9 @@ struct ProfileView: View {
         .sheet(isPresented: $editing) { ProfileEditView { reload() } }
         .navigationDestination(isPresented: $showingFollows) {
             FollowListView(pubkey: pubkey).environment(\.openProfile, openProfile)
+        }
+        .navigationDestination(isPresented: $showingFollowers) {
+            FollowersView(pubkey: pubkey, engine: model.engine).environment(\.openProfile, openProfile)
         }
         .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
         .fullScreenCover(item: $viewer) { v in ImageGallery(urls: v.urls, start: v.start) }
@@ -295,6 +299,11 @@ struct ProfileView: View {
                     if let st = p.status {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if p.followsMe {
+                        Text("フォローされています").font(.caption2.bold()).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Color(.tertiarySystemFill)))
                     }
                     if !p.username.isEmpty && p.username != p.name {
                         Text("@\(p.username)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
@@ -370,16 +379,14 @@ struct ProfileView: View {
                         .font(.footnote.bold())
                 }
             }
-            if let f = p.following {
-                // the header is hosted inside the feed's list: push from the profile itself
-                Button { showingFollows = true } label: {
-                    HStack(spacing: 2) {
-                        Text(L("%@ フォロー", f))
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .font(.footnote)
+            // the header is hosted inside the feed's list: push from the profile itself
+            HStack(spacing: 16) {
+                if let f = p.following {
+                    Button { showingFollows = true } label: { countLink(L("%@ フォロー", f)) }
+                        .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                Button { showingFollowers = true } label: { countLink(L("フォロワー")) }
+                    .buttonStyle(.plain)
             }
             // every kind 0 field, one per row, selectable
             VStack(alignment: .leading, spacing: 4) {
@@ -414,6 +421,14 @@ struct ProfileView: View {
         .padding(.bottom, 8)
         .background(Color(.systemBackground))
         Divider()
+    }
+
+    private func countLink(_ title: String) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.footnote)
     }
 
     @ViewBuilder private func fieldRow<V: View>(icon: String?, label: String?, @ViewBuilder value: () -> V) -> some View {

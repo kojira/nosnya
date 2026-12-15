@@ -1,12 +1,14 @@
 //! The object Swift talks to. Owns the tokio runtime, nostrdb and the relay
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
+mod followers;
 mod follows;
 mod private_mutes;
 mod push;
 mod watched;
 pub mod palettes;
 pub mod studio;
+pub use followers::{Follower, FollowerPage};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
 
 use std::collections::HashMap;
@@ -135,6 +137,8 @@ pub struct Profile {
     pub following: Option<u32>,
     /// true when we follow them
     pub followed_by_me: bool,
+    /// true when their newest follow list (kind 3) has us
+    pub follows_me: bool,
     pub is_me: bool,
     /// about text split into segments (links, mentions, hashtags)
     pub about_segments: Vec<crate::content::Segment>,
@@ -494,6 +498,7 @@ pub struct Engine {
     local_mutes_path: String,
     private_mutes: private_mutes::PrivateMutes,
     follows: follows::FollowState,
+    followers: followers::FollowerSessions,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
 }
@@ -643,6 +648,7 @@ impl Engine {
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
+            followers: followers::FollowerSessions::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -2294,6 +2300,7 @@ impl Engine {
         let contacts = self.store.follows(&pk);
         let has_contacts = self.store.contact_list(&pk).is_some();
         let followed_by_me = me.as_ref().map(|m| self.store.follows(m).contains(&pk)).unwrap_or(false);
+        let follows_me = me.as_ref().is_some_and(|m| *m != pk && contacts.contains(m));
         let mut about_segments = crate::content::parse(&info.about, &[]);
         for s in about_segments.iter_mut() {
             if let crate::content::Segment::Mention { pubkey, label } = s {
@@ -2363,6 +2370,7 @@ impl Engine {
             zappable: self.zap_address(pk.clone()).is_some(),
             following: if has_contacts { Some(contacts.len() as u32) } else { None },
             followed_by_me,
+            follows_me,
             is_me: me.as_deref() == Some(pk.as_str()),
             about_segments,
             pubkey: pk,
