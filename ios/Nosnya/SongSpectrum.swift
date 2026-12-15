@@ -4,7 +4,7 @@ import AVFoundation
 /// Band levels (0...1, low notes first) of what the song player outputs. The tap
 /// only copies samples; the FFT runs on its own queue, at most about 30 times a second.
 final class SongSpectrum: @unchecked Sendable {
-    static let bands = 28
+    static let bands = 40
     private static let size = 2048
     private static let log2n = vDSP_Length(11)
     private let queue = DispatchQueue(label: "song.spectrum", qos: .utility)
