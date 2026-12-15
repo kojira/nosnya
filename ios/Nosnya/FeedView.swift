@@ -85,7 +85,7 @@ struct FeedView: View {
         // closing the sheet without posting drops the reply target, so the next + is a fresh post
         .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
             NavigationStack {
-                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send() })
+                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(warning: $0) })
             }
             .presentationDetents([.medium, .large])
         }
@@ -149,12 +149,8 @@ struct FeedView: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
-                }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
-                .accessibilityLabel("送信")
+                SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
+                           send: { send() }, sendWarned: { send(warning: $0) })
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -177,7 +173,8 @@ struct FeedView: View {
         }
     }
 
-    private func send() {
+    /// `warning`: NIP-36 reason ("" = none) when sent with a content warning.
+    private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
         // let go of the keyboard before the bar is disabled for sending: a disabled
@@ -186,16 +183,16 @@ struct FeedView: View {
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish()
+            publish(warning: warning)
         }
     }
 
-    private func publish() {
+    private func publish(warning: String?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a reply from the notifications may answer a channel message: the core decides
-            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body) } ?? model.engine.postNote(content: body, replyTo: nil)
+            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning)
             let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear(); showCompose = false
             // notifications: say it went, briefly, above the box (not as a red note under it)
@@ -688,9 +685,11 @@ struct FeedRowView: View {
                             .padding(.leading, 9)
                             .overlay(alignment: .leading) { Rectangle().fill(outgoing ? Color.white : Theme.accent).frame(width: 3) }
                     }
-                    RichContent(segments: segments, fontSize: settings.bodySize,
-                                foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ContentWarningCover(id: id, reason: original.map(\.contentWarning) ?? r.contentWarning) {
+                        RichContent(segments: segments, fontSize: settings.bodySize,
+                                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 18).fill(outgoing ? Theme.mine : Theme.bubble))
@@ -755,7 +754,9 @@ struct FeedRowView: View {
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
-                RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                ContentWarningCover(id: o.id, reason: o.contentWarning) {
+                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                }
                 if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                 HStack(spacing: 28) {
                     Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
@@ -796,7 +797,9 @@ struct FeedRowView: View {
                 }
                 if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
                 if !r.segments.isEmpty {
-                    RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    ContentWarningCover(id: r.id, reason: r.kind == 1 || r.kind == 42 ? r.contentWarning : nil) {
+                        RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    }
                 }
                 if let t = r.targetContent, !t.isEmpty {
                     Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(r.kind == 6 ? 8 : 3)
@@ -989,7 +992,9 @@ struct ComposeSheet: View {
     @ObservedObject var tray: AttachmentTray
     @Binding var text: String
     @Binding var replyTo: FeedRow?
-    let onSend: () -> Void
+    /// with the NIP-36 reason when sent with a content warning
+    let onSend: (String?) -> Void
+    @State private var askingWarning = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
@@ -1028,9 +1033,21 @@ struct ComposeSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(tray.sending) }
             ToolbarItem(placement: .confirmationAction) {
-                Button("投稿", action: onSend).bold()
-                    .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
+                Menu {
+                    Button { askingWarning = true } label: { Label("注意書きをつけて送る", systemImage: "exclamationmark.triangle") }
+                } label: {
+                    Text("投稿").bold()
+                } primaryAction: {
+                    onSend(nil)
+                }
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
+                .accessibilityHint("長押しで注意書きをつけて送る")
+                .accessibilityAction(named: Text("注意書きをつけて送る")) { askingWarning = true }
             }
+        }
+        .sheet(isPresented: $askingWarning) {
+            ContentWarningSheet { reason in askingWarning = false; onSend(reason) }
+                .presentationDetents([.medium])
         }
         .onAppear { focused = true }
     }

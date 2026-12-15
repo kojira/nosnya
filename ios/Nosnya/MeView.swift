@@ -136,7 +136,7 @@ struct DisplaySettingsView: View {
                 }
             }
             Section("プレビュー") {
-                MessageRow(channelId: "", m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: L("文字の大きさはここで確かめられます"), segments: [.text(text: L("文字の大きさはここで確かめられます"))], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
+                MessageRow(channelId: "", m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: L("文字の大きさはここで確かめられます"), segments: [.text(text: L("文字の大きさはここで確かめられます"))], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false, contentWarning: nil), showHeader: true, settings: settings)
             }
             Section {
                 Picker("", selection: $settings.feedNewestFirst) {
@@ -211,10 +211,11 @@ struct DisplaySettingsView: View {
                 Toggle("タイムラインにリアクションを表示", isOn: $settings.feedReactions)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
                 Toggle("自分の投稿に via nosnya を付ける", isOn: $settings.sendVia)
+                Toggle("注意書きのある投稿を最初から表示する", isOn: $settings.showContentWarnings)
             } header: {
                 Text("投稿の表示")
             } footer: {
-                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。")
+                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書き（NIP-36）のある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。")
             }
             Section("時刻の表示") {
                 Picker("", selection: $settings.relativeTime) {

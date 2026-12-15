@@ -151,11 +151,8 @@ struct ChannelView: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
-                }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
+                SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
+                           send: { send() }, sendWarned: { send(warning: $0) })
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -189,22 +186,23 @@ struct ChannelView: View {
         do { _ = try model.engine.reportChannelIllegal(channelId: channelId); error = L("通報しました（NIP-56）。キュレーターが確認します") } catch { self.error = error.message }
     }
 
-    private func send() {
+    /// `warning`: NIP-36 reason ("" = none) when sent with a content warning.
+    private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
         // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish()
+            publish(warning: warning)
         }
     }
 
-    private func publish() {
+    private func publish(warning: String?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
-            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id)
+            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning)
             text = ""
             tray.clear()
             replyTo = nil
@@ -702,9 +700,11 @@ struct MessageRow: View {
                 }
                 .padding(.vertical, 2)
         }
-        RichContent(segments: m.segments, fontSize: settings.bodySize,
-                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
-            .fixedSize(horizontal: false, vertical: true)
+        ContentWarningCover(id: m.id, reason: m.contentWarning) {
+            RichContent(segments: m.segments, fontSize: settings.bodySize,
+                        foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var bubble: some View {

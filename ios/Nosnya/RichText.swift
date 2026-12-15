@@ -913,8 +913,10 @@ struct QuoteCard: View {
             if let t = n.targetContent, n.target != nil, n.kind == 1 {
                 Text(L("返信: %@", t)).font(.system(size: settings.bodySize - 3)).foregroundStyle(.secondary).lineLimit(1)
             }
-            RichContent(segments: n.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: depth + 1)
-                .lineLimit(12)
+            ContentWarningCover(id: n.id, reason: n.contentWarning) {
+                RichContent(segments: n.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: depth + 1)
+                    .lineLimit(12)
+            }
         }
     }
 

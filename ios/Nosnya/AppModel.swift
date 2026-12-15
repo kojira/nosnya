@@ -180,6 +180,8 @@ final class Settings: ObservableObject {
     @AppStorage("linkPreviews") var linkPreviews = true
     /// show reaction counts under posts in timelines
     @AppStorage("feedReactions") var feedReactions = true
+    /// NIP-36: show posts with a content warning without the cover
+    @AppStorage("showContentWarnings") var showContentWarnings = false
     /// Blossom server for image uploads
     @AppStorage("blossomServer") var blossomServer = "https://share.yabu.me"
     /// moving pictures of drawings go here (share.yabu.me refuses animated PNG and turns GIF into WebP)
