@@ -6,6 +6,8 @@ mod follows;
 mod private_mutes;
 mod push;
 mod watched;
+mod work_reactions;
+pub(crate) use work_reactions::work_address;
 pub mod palettes;
 pub mod studio;
 pub use followers::{Follower, FollowerPage};
@@ -2205,8 +2207,14 @@ impl Engine {
 
     pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
-        let kind = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).map(|n| n.kind).unwrap_or(1);
-        let mut tags = vec![Tag::parse(["e", note_id.as_str()])?, Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?];
+        let note = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next());
+        let kind = note.as_ref().map(|n| n.kind).unwrap_or(1);
+        let mut tags = vec![Tag::parse(["e", note_id.as_str()])?];
+        // a replaceable work (NIP-25): also name its address, so other versions share the count
+        if let Some(address) = note.as_ref().and_then(work_address) {
+            tags.push(Tag::parse(["a", address.as_str()])?);
+        }
+        tags.extend([Tag::parse(["p", author.as_str()])?, Tag::parse(["k", kind.to_string().as_str()])?]);
         if let Some(url) = emoji_url.filter(|u| u.starts_with("http")) {
             let code = content.trim_matches(':');
             tags.push(Tag::parse(["emoji", code, url.as_str()])?);
@@ -2219,10 +2227,21 @@ impl Engine {
     pub fn unreact(&self, note_id: String, content: String, emoji_url: Option<String>) -> Result<u32, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let me = self.my_pubkey().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
-        let mine = self.store.feed(&serde_json::json!({"kinds": [7], "authors": [me], "#e": [note_id]}), 500, None).unwrap_or_default();
+        let mut mine = self.store.feed(&serde_json::json!({"kinds": [7], "authors": [me], "#e": [note_id]}), 500, None).unwrap_or_default();
+        // a work's chips also count reactions naming only its address (or another version)
+        let address = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).as_ref().and_then(work_address);
+        if let Some(a) = &address {
+            mine.extend(self.store.feed(&serde_json::json!({"kinds": [7], "authors": [me], "#a": [a]}), 500, None).unwrap_or_default());
+            mine.sort_by(|x, y| x.id.cmp(&y.id));
+            mine.dedup_by(|x, y| x.id == y.id);
+        }
+        let names = |n: &crate::store::FeedNote, tag: &str, value: &str| n.tags.iter().any(|t| t.first().map(String::as_str) == Some(tag) && t.get(1).map(String::as_str) == Some(value));
         let ids: Vec<String> = mine
             .into_iter()
-            .filter(|n| n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1)) == Some(&note_id))
+            .filter(|n| {
+                n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1)) == Some(&note_id)
+                    || address.as_deref().is_some_and(|a| names(n, "a", a))
+            })
             .filter(|n| {
                 let key = if n.content.is_empty() { "+" } else { n.content.as_str() };
                 let url = crate::content::emoji_map(&n.tags).get(key.trim_matches(':')).cloned();
@@ -4782,28 +4801,31 @@ impl Engine {
     /// reactions left out (the store drops those), most used first. The one place
     /// that counts reactions: timeline, chat and the note screen all use it.
     pub(crate) fn reaction_counts(&self, ids: &[String]) -> HashMap<String, Vec<ReactionCount>> {
+        self.tally_reactions(ids.chunks(200).flat_map(|chunk| self.store.reactions(chunk, 5000)))
+    }
+
+    /// Counts (target, reactor, content, emoji url) rows into chips by target.
+    pub(crate) fn tally_reactions(&self, rows: impl Iterator<Item = (String, String, String, Option<String>)>) -> HashMap<String, Vec<ReactionCount>> {
         let me = self.my_pubkey();
         let mut by: HashMap<String, Vec<ReactionCount>> = HashMap::new();
         let mut counted = std::collections::HashSet::new();
         let mutes = self.mutes();
-        for chunk in ids.chunks(200) {
-            for (t, who, content, url) in self.store.reactions(chunk, 5000) {
-                if mutes.pubkeys.contains(&who) {
-                    continue;
+        for (t, who, content, url) in rows {
+            if mutes.pubkeys.contains(&who) {
+                continue;
+            }
+            let key = if content.is_empty() { "+".to_string() } else { content };
+            if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
+                continue;
+            }
+            let mine = me.as_deref() == Some(who.as_str());
+            let v = by.entry(t).or_default();
+            match v.iter_mut().find(|r| r.content == key && r.url == url) {
+                Some(r) => {
+                    r.count += 1;
+                    r.mine |= mine;
                 }
-                let key = if content.is_empty() { "+".to_string() } else { content };
-                if !counted.insert((t.clone(), key.clone(), url.clone(), who.clone())) {
-                    continue;
-                }
-                let mine = me.as_deref() == Some(who.as_str());
-                let v = by.entry(t).or_default();
-                match v.iter_mut().find(|r| r.content == key && r.url == url) {
-                    Some(r) => {
-                        r.count += 1;
-                        r.mine |= mine;
-                    }
-                    None => v.push(ReactionCount { content: key, url, count: 1, mine }),
-                }
+                None => v.push(ReactionCount { content: key, url, count: 1, mine }),
             }
         }
         for v in by.values_mut() {
