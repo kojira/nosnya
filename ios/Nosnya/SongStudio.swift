@@ -18,39 +18,29 @@ struct StudioDetail: View {
     @State private var chosen: String?
     @EnvironmentObject private var settings: Settings
     private var selected: StudioVersion? { history.first { $0.id == chosen } ?? history.last }
+    @State private var showHistory = false
+    @State private var showScenes = false
+    @Environment(\.openProfile) private var openProfile
     var body: some View {
-        List {
+        Group {
             if let song = history.last, let shown = selected {
-                Section {
-                    SongDetailPanel(version: shown, origin: history.count > 1 && shown.id != history.first?.id ? history.first : nil, token: token)
-                    WorkReactions(id: song.id, author: song.owner)
+                VStack(alignment: .leading, spacing: 8) {
+                    SongDetailPanel(version: shown, origin: history.count > 1 && shown.id != history.first?.id ? history.first : nil, token: token,
+                                    note: song.detached ? L("元の曲が見つからないため、この曲のトラックだけを再生します") : nil)
+                    actions(song)
+                    if failed { Text("送信できませんでした").font(.caption).foregroundStyle(.red) }
                 }
-                Section {
-                    if !scenes.isEmpty { MixPlayback(scenes: scenes, song: id) }
-                    if join, !owner.isEmpty {
-                        Button("この曲に絵を描く") { stop(); newDrawing = true }
-                        if !song.detached { Button("コラボに参加") { begin(true) } }
-                    }
-                    if song.owner == owner, !song.detached { Button("公開曲を編集") { begin(false) } }
-                    if model.engine.signerKind() != "readonly", !owner.isEmpty {
-                        Menu("公開版を共有") {
-                            Button("タイムラインに投稿") { share(song.address, nil) }
-                            Menu("チャットに投稿") {
-                                ForEach(model.engine.joinedChannels(), id: \.id) { ch in
-                                    Button(ch.name) { share(song.address, ch.id) }
-                                }
-                            }
-                        }
-                    }
-                    if song.detached { Text("元の曲が見つからないため、この曲のトラックだけを再生します").font(.caption).foregroundStyle(.secondary) }
-                    if failed { Text("送信できませんでした") }
-                }
-                Section("コラボ履歴") {
-                    ForEach(history.indices, id: \.self) { i in
-                        historyRow(history[i], first: i == 0 ? 1 : history[i - 1].count + 1, chosen: history[i].id == shown.id)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .sheet(isPresented: $showHistory) { historySheet(shown) }
+                .sheet(isPresented: $showScenes) {
+                    NavigationStack {
+                        ScrollView { MixPlayback(scenes: scenes, song: id).padding() }
+                            .navigationTitle(L("シーン")).navigationBarTitleDisplayMode(.inline)
+                            .toolbar { Button("完了") { showScenes = false } }
                     }
                 }
-            } else { Text("この曲は編集できません") }
+            } else { Text("この曲は編集できません").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .navigationTitle(history.last?.title ?? L("作曲")).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -81,6 +71,50 @@ struct StudioDetail: View {
         .onDisappear { stop(); model.engine.closeSong(token: token) }
         .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
     }
+    /// Icon buttons for what can be done with the song, then its reactions.
+    private func actions(_ song: StudioVersion) -> some View {
+        HStack(spacing: 0) {
+            if join, !owner.isEmpty {
+                icon("paintbrush.pointed", L("この曲に絵を描く")) { stop(); newDrawing = true }
+                if !song.detached { icon("person.2.badge.plus", L("コラボに参加")) { begin(true) } }
+            }
+            if song.owner == owner, !song.detached { icon("pencil", L("公開曲を編集")) { begin(false) } }
+            if model.engine.signerKind() != "readonly", !owner.isEmpty {
+                Menu {
+                    Button("タイムラインに投稿") { share(song.address, nil) }
+                    Menu("チャットに投稿") {
+                        ForEach(model.engine.joinedChannels(), id: \.id) { ch in
+                            Button(ch.name) { share(song.address, ch.id) }
+                        }
+                    }
+                } label: { iconLabel("square.and.arrow.up") }
+                .accessibilityLabel(L("公開版を共有"))
+            }
+            if !scenes.isEmpty { icon("photo.on.rectangle", L("シーン")) { stop(); showScenes = true } }
+            icon("clock.arrow.circlepath", L("コラボ履歴")) { showHistory = true }
+            WorkReactions(id: song.id, author: song.owner, scrolls: true).padding(.leading, 4)
+        }
+    }
+    private func icon(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { iconLabel(symbol) }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    private func iconLabel(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.accent)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+    /// The collab history; a row chooses the version shown on the screen behind.
+    private func historySheet(_ shown: StudioVersion) -> some View {
+        NavigationStack {
+            List {
+                ForEach(history.indices, id: \.self) { i in
+                    historyRow(history[i], first: i == 0 ? 1 : history[i - 1].count + 1, chosen: history[i].id == shown.id)
+                }
+            }
+            .navigationTitle(L("コラボ履歴")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完了") { showHistory = false } }
+        }
+        .presentationDetents([.medium, .large])
+    }
     private func refreshPermission() {
         guard let root = history.first, root.allowed else { join = false; return }
         join = model.engine.scoreOpen(owner: root.owner, identifier: root.identifier)
@@ -94,7 +128,7 @@ struct StudioDetail: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(v.title)
                 HStack(spacing: 4) {
-                    AuthorName(name: v.author, pubkey: v.owner, tightTapArea: true) { Text(v.author) }
+                    AuthorName(name: v.author, pubkey: v.owner, open: { pk in showHistory = false; openProfile(pk) }, tightTapArea: true) { Text(v.author) }
                     Text(L("· トラック %@〜%@", first, v.count))
                 }.font(.caption)
                 Text(TimeFormat.absolute(v.createdAt, settings: settings)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)

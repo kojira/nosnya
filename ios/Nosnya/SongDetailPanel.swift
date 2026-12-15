@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// Top of the song screen: levels, the whole score, the transport and the song's facts
-/// for the chosen version. Choosing another version while playing keeps it playing.
+/// Top of the song screen: levels and the whole score sharing the height left over,
+/// the transport and the song's facts for the chosen version. Choosing another version
+/// while playing keeps it playing.
 struct SongDetailPanel: View {
     let version: StudioVersion
     /// the root version when this one builds on others (a fork)
     let origin: StudioVersion?
     let token: String
+    /// shown under the facts (the original is missing)
+    var note: String?
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var player = SongPlayer.shared
     @State private var audio: SongAudio?
@@ -16,16 +19,22 @@ struct SongDetailPanel: View {
     private var frames: UInt64 { audio?.frameCount() ?? 0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SpectrumBars(active: playing)
-            SongRollOverview(roll: roll, active: playing) {
-                guard frames > 0 else { return 0 }
-                return Double(playing ? player.position(frames: frames) : resting) / Double(frames)
+        VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { g in
+                // the levels get the larger share; the roll about two thirds of theirs
+                let levels = max(0, (g.size.height - 10) / 1.65)
+                VStack(spacing: 10) {
+                    SpectrumView(active: playing, toggle: toggle).frame(height: levels)
+                    SongRollOverview(roll: roll, active: playing) {
+                        guard frames > 0 else { return 0 }
+                        return Double(playing ? player.position(frames: frames) : resting) / Double(frames)
+                    }
+                    .frame(height: max(0, g.size.height - 10 - levels))
+                }
             }
             SongTransport(frames: frames, playing: playing, resting: resting, seek: seek, toggle: toggle)
             facts
         }
-        .padding(.vertical, 4)
         .task(id: version.id) {
             let score = version.score
             let loaded = await Task.detached { (auditionScore(score: score), SongRollNotes(score: score)) }.value
@@ -46,7 +55,7 @@ struct SongDetailPanel: View {
                 if isLooping { Image(systemName: "repeat").accessibilityLabel("ループ") }
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             if !version.tags.isEmpty {
-                Text(version.tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundStyle(Theme.accent)
+                Text(version.tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundStyle(Theme.accent).lineLimit(1)
             }
             if let origin {
                 HStack(spacing: 4) {
@@ -54,7 +63,9 @@ struct SongDetailPanel: View {
                     AuthorName(origin.author, pubkey: origin.owner)
                 }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
+            if let note { Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
         }
+        .lineLimit(1)
     }
 
     private var isLooping: Bool {
@@ -89,6 +100,8 @@ struct WorkReactions: View {
     let id: String
     let author: String
     var compact = false
+    /// chips in one row that scrolls sideways, the add button outside it
+    var scrolls = false
     @EnvironmentObject private var model: AppModel
     @State private var reactions: [ReactionCount] = []
     @State private var version: UInt64 = 0
@@ -97,6 +110,13 @@ struct WorkReactions: View {
         HStack(alignment: .center, spacing: 6) {
             if compact {
                 ForEach(reactions.prefix(4), id: \.key) { r in ReactionChip(r: r, noteId: id, author: author) }
+            } else if scrolls {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(reactions.prefix(24), id: \.key) { r in ReactionChip(r: r, noteId: id, author: author) }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             } else {
                 ReactionChips(reactions: reactions, noteId: id, author: author)
             }

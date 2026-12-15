@@ -44,64 +44,49 @@ private func trackColor(_ index: Int) -> Color {
     [Theme.accent, .orange, .teal, .pink, .green, .yellow, .blue, .red][index % 8]
 }
 
-/// Band levels of the playing song as bars, low notes on the left; low bars while stopped.
-struct SpectrumBars: View {
-    let active: Bool
-    private let spectrum = SongPlayer.shared.spectrum
-
-    var body: some View {
-        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { _ in
-            let levels = active ? spectrum.levels(at: ProcessInfo.processInfo.systemUptime) : []
-            Canvas { ctx, size in
-                let count = SongSpectrum.bands, gap: CGFloat = 3
-                let width = (size.width - gap * CGFloat(count - 1)) / CGFloat(count)
-                let shading = GraphicsContext.Shading.linearGradient(
-                    Gradient(colors: [Theme.accent.opacity(0.35), Theme.accent]),
-                    startPoint: CGPoint(x: 0, y: size.height), endPoint: .zero)
-                for b in 0..<count {
-                    let level = CGFloat(b < levels.count ? levels[b] : 0)
-                    let height = max(3, level * size.height)
-                    let rect = CGRect(x: CGFloat(b) * (width + gap), y: size.height - height, width: width, height: height)
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: min(2, width / 2)), with: shading)
-                }
-            }
-        }
-        .frame(height: 64)
-        .accessibilityElement()
-        .accessibilityLabel(L("音の大きさの表示"))
-        .accessibilityAddTraits(.isImage)
-    }
-}
-
-/// The whole song as a small piano roll, coloured by track, with a line at `progress` (0...1).
+/// The whole song as a piano roll, coloured by track, with a glowing line at `progress`
+/// (0...1); notes under the line light up while they sound.
 struct SongRollOverview: View {
     let roll: SongRollNotes
     let active: Bool
     let progress: () -> Double
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { _ in
             let at = progress()
             Canvas { ctx, size in
                 guard roll.beats > 0 else { return }
+                let dark = scheme == .dark, beat = at * roll.beats
                 let row = size.height / CGFloat(roll.high - roll.low + 1)
+                var lit: [(CGRect, Color)] = []
                 for n in roll.notes {
                     let y = n.pitch < 0 ? size.height - row : size.height - CGFloat(n.pitch - roll.low + 1) * row
                     let rect = CGRect(x: CGFloat(n.start / roll.beats) * size.width, y: y,
-                                      width: max(1, CGFloat(n.length / roll.beats) * size.width - 0.5), height: max(1.5, row))
-                    ctx.fill(Path(rect), with: .color(trackColor(n.track).opacity(n.pitch < 0 ? 0.5 : 0.9)))
+                                      width: max(1, CGFloat(n.length / roll.beats) * size.width - 0.5), height: max(1.5, row - 0.5))
+                    let sounding = active && n.start <= beat && beat < n.start + n.length
+                    let color = trackColor(n.track)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: min(1.5, rect.height / 2)),
+                             with: .color(color.opacity(sounding ? 1 : (n.pitch < 0 ? 0.4 : 0.72))))
+                    if sounding { lit.append((rect, color)) }
                 }
                 let x = CGFloat(at) * size.width
-                ctx.fill(Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.primary))
+                let line = Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height))
+                SpectrumDraw.glowing(ctx, SpectrumPalette(dark: dark), radius: 5) { c in
+                    for (rect, color) in lit {
+                        c.fill(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color))
+                    }
+                    c.fill(line, with: .color(dark ? .white : Theme.accent))
+                }
             }
         }
-        .frame(height: 72)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
     }
 }
 
-/// Elapsed / total time, a seek slider and a large play / stop button.
+/// One row: a play / stop button at the left end, elapsed time, the seek slider, total time.
 struct SongTransport: View {
     let frames: UInt64
     let playing: Bool
@@ -114,11 +99,24 @@ struct SongTransport: View {
     @State private var editing = false
 
     var body: some View {
-        VStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Button(action: toggle) {
+                Image(systemName: playing ? "stop.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Theme.accent, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(frames == 0)
+            .accessibilityLabel(playing ? L("曲を停止") : L("曲を再生"))
             SwiftUI.TimelineView(.animation(minimumInterval: 0.2, paused: !playing)) { _ in
                 let now = playing ? player.position(frames: frames) : resting
                 let fraction = dragging ?? (frames > 0 ? Double(now) / Double(frames) : 0)
-                VStack(spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(clock(fraction * Double(frames))).accessibilityHidden(true)
                     // a drag seeks when it ends; other changes (VoiceOver) seek at once
                     Slider(value: Binding(get: { fraction }, set: { v in
                         dragging = v
@@ -130,20 +128,10 @@ struct SongTransport: View {
                     .tint(Theme.accent)
                     .accessibilityLabel(L("再生位置"))
                     .accessibilityValue(L("%@ / %@", clock(fraction * Double(frames)), clock(Double(frames))))
-                    HStack {
-                        Text(clock(fraction * Double(frames)))
-                        Spacer()
-                        Text(clock(Double(frames)))
-                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(clock(Double(frames))).accessibilityHidden(true)
                 }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Button(action: toggle) {
-                Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 64)).foregroundStyle(Theme.accent)
-            }
-            .buttonStyle(.plain)
-            .disabled(frames == 0)
-            .accessibilityLabel(playing ? L("曲を停止") : L("曲を再生"))
         }
     }
 
