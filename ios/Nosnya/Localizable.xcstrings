@@ -1,6 +1,465 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+  "追加する人": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "To add"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "追加する人"
+        }
+      }
+    }
+  },
+  "まだ誰もフォローしていません": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Not following anyone yet"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "まだ誰もフォローしていません"
+        }
+      }
+    }
+  },
+  "%@ 人": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ people"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 人"
+        }
+      }
+    }
+  },
+  "名前・npub・hex で絞り込み": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Filter by name, npub or hex"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "名前・npub・hex で絞り込み"
+        }
+      }
+    }
+  },
+  "フォローリストを保存しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Save the follow list?"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "フォローリストを保存しますか？"
+        }
+      }
+    }
+  },
+  "フォローが大きく減ります": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Many follows will be removed"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "フォローが大きく減ります"
+        }
+      }
+    }
+  },
+  "このまま保存": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Save anyway"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "このまま保存"
+        }
+      }
+    }
+  },
+  "最新のフォローリストから、外すつもりのない人まで減ります。別の端末での変更が届いていない可能性があります。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "People you did not choose would be removed from your latest follow list. Changes from another device may not have arrived yet."
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "最新のフォローリストから、外すつもりのない人まで減ります。別の端末での変更が届いていない可能性があります。"
+        }
+      }
+    }
+  },
+  "直前の変更を元に戻しますか？": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Undo the last change?"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "直前の変更を元に戻しますか？"
+        }
+      }
+    }
+  },
+  "元に戻す": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Undo"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元に戻す"
+        }
+      }
+    }
+  },
+  "フォローした順": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Followed order"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "フォローした順"
+        }
+      }
+    }
+  },
+  "名前順": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "By name"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "名前順"
+        }
+      }
+    }
+  },
+  "%@ 人を外す": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Unfollow %@"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 人を外す"
+        }
+      }
+    }
+  },
+  "変更を破棄": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Discard"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "変更を破棄"
+        }
+      }
+    }
+  },
+  "選択": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Select"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "選択"
+        }
+      }
+    }
+  },
+  "追加予定": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Adding"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "追加予定"
+        }
+      }
+    }
+  },
+  "呼び名": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Petname"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "呼び名"
+        }
+      }
+    }
+  },
+  "%@ 人を追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Follow %@"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 人を追加"
+        }
+      }
+    }
+  },
+  "呼び名 %@ 件": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ petnames"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "呼び名 %@ 件"
+        }
+      }
+    }
+  },
+  "%@ 人をフォローし直す": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Follow %@ again"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@ 人をフォローし直す"
+        }
+      }
+    }
+  },
+  "保存しました（%@ 人 → %@ 人）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Saved (%@ → %@ people)"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "保存しました（%@ 人 → %@ 人）"
+        }
+      }
+    }
+  },
+  "元に戻しました（%@ 人 → %@ 人）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Undone (%@ → %@ people)"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元に戻しました（%@ 人 → %@ 人）"
+        }
+      }
+    }
+  },
+  "自分だけの呼び名です。タイムラインやチャットで名前の代わりに表示されます。フォローリストに保存され、空にすると消えます。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "A name only you use. It is shown instead of their name in the timeline and chat. It is saved in your follow list; leave it empty to remove it."
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "自分だけの呼び名です。タイムラインやチャットで名前の代わりに表示されます。フォローリストに保存され、空にすると消えます。"
+        }
+      }
+    }
+  },
+  "npub・nprofile・NIP-05・名前で探せます": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Search by npub, nprofile, NIP-05 or name"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "npub・nprofile・NIP-05・名前で探せます"
+        }
+      }
+    }
+  },
+  "フォローする人を追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Add people to follow"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "フォローする人を追加"
+        }
+      }
+    }
+  },
+  "元に戻せる変更がありません": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Nothing to undo"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元に戻せる変更がありません"
+        }
+      }
+    }
+  },
+  "フォローしている人にだけ呼び名を付けられます": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Petnames can only be set for people you follow"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "フォローしている人にだけ呼び名を付けられます"
+        }
+      }
+    }
+  },
   "送信": {
     "extractionState": "manual",
     "localizations": {

@@ -159,6 +159,9 @@ struct ProfileView: View {
     @State private var celebrated = false
     @State private var editing = false
     @State private var viewer: ImageViewerTarget?
+    @State private var naming: PetnameTarget?
+    @State private var showingFollows = false
+    @Environment(\.openProfile) private var openProfile
 
     var body: some View {
         // the profile scrolls away with the posts (newest first)
@@ -180,6 +183,11 @@ struct ProfileView: View {
                         Button { UIPasteboard.general.string = p.pubkey } label: { Label("公開鍵（hex）をコピー", systemImage: "number") }
                         if let id = p.eventId {
                             Button { jsonFor = JSONTarget(id: id) } label: { Label("プロフィールの JSON を表示", systemImage: "curlybraces") }
+                        }
+                        if !p.isMe && p.followedByMe && model.engine.signerKind() != "readonly" {
+                            Button {
+                                naming = PetnameTarget(pubkey: p.pubkey, name: p.profileName.isEmpty ? p.name : p.profileName, petname: p.petname ?? "")
+                            } label: { Label("呼び名", systemImage: "character.cursor.ibeam") }
                         }
                         if !p.isMe {
                             Divider()
@@ -213,6 +221,10 @@ struct ProfileView: View {
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
         .sheet(isPresented: $editing) { ProfileEditView { reload() } }
+        .navigationDestination(isPresented: $showingFollows) {
+            FollowListView(pubkey: pubkey).environment(\.openProfile, openProfile)
+        }
+        .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
         .fullScreenCover(item: $viewer) { v in ImageGallery(urls: v.urls, start: v.start) }
         // their birthday: cats float up (once per opening of the profile)
         .overlay {
@@ -276,6 +288,10 @@ struct ProfileView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name).font(.title3.bold()).lineLimit(2)
+                    if p.petname != nil, !p.profileName.isEmpty, p.profileName != p.name {
+                        // our petname is shown; their own name stays visible, small
+                        Text(p.profileName).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     if let st = p.status {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
@@ -354,7 +370,17 @@ struct ProfileView: View {
                         .font(.footnote.bold())
                 }
             }
-            if let f = p.following { Text(L("%@ フォロー", f)).font(.footnote) }
+            if let f = p.following {
+                // the header is hosted inside the feed's list: push from the profile itself
+                Button { showingFollows = true } label: {
+                    HStack(spacing: 2) {
+                        Text(L("%@ フォロー", f))
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .font(.footnote)
+                }
+                .buttonStyle(.plain)
+            }
             // every kind 0 field, one per row, selectable
             VStack(alignment: .leading, spacing: 4) {
                 if !p.website.isEmpty, let u = URL(string: p.website.hasPrefix("http") ? p.website : "https://\(p.website)") {
@@ -381,6 +407,7 @@ struct ProfileView: View {
                 }
             }
             .font(.footnote)
+            if busy && model.engine.signerKind() == "remote" { SigningBanner().padding(.horizontal, -14) }
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .padding(.horizontal, 16)
@@ -406,6 +433,25 @@ struct ProfileView: View {
         } catch { self.error = error.message }
         busy = false
         reload()
+    }
+
+    /// Saves a petname as one kind 3 (waits for a remote signer off the main thread).
+    private func savePetname(_ pk: String, _ name: String) {
+        busy = true
+        error = nil
+        let engine = model.engine
+        Task.detached {
+            do {
+                _ = try engine.setPetname(pubkey: pk, petname: name)
+                await MainActor.run { busy = false; reload() }
+            } catch {
+                let refused = engine.signerKind() == "remote" && engine.signingStatus().lastError != nil
+                await MainActor.run {
+                    busy = false
+                    self.error = refused ? L("署名できませんでした: %@", error.message) : error.message
+                }
+            }
+        }
     }
 
     private func shortNpub(_ s: String) -> String {
