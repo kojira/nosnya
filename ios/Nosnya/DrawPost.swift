@@ -334,27 +334,14 @@ struct DrawingThumb: View {
 
 struct DrawingCell: View {
     let row: DrawingRow
-    /// title on its own line with the author's profile button below it (inside a link to the work)
-    var showsAuthor = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             DrawingThumb(content: row.content)
             HStack(spacing: 4) {
-                if showsAuthor {
-                    Text(row.title.isEmpty ? L("無題") : row.title).font(.caption).lineLimit(1)
-                        .foregroundStyle(row.title.isEmpty ? .secondary : .primary)
-                } else {
-                    RemoteImage(url: row.picture, size: 16) { Theme.color(for: row.pubkey) }.clipShape(Circle())
-                    Text(row.title.isEmpty ? row.author : row.title).font(.caption).lineLimit(1)
-                }
+                RemoteImage(url: row.picture, size: 16) { Theme.color(for: row.pubkey) }.clipShape(Circle())
+                Text(row.title.isEmpty ? row.author : row.title).font(.caption).lineLimit(1)
                 Spacer(minLength: 0)
                 if row.collab != "none" { Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(Theme.accent) }
-            }
-            // the whole title row keeps opening the work where the author's taller tap area reaches up
-            .contentShape(Rectangle())
-            .zIndex(1)
-            if showsAuthor {
-                AuthorLine(name: row.author, pubkey: row.pubkey, picture: row.picture).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

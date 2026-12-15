@@ -11136,6 +11136,40 @@
         }
       }
     },
+    "%@、%@、詳細を開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, %@, open details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@、%@、詳細を開く"
+          }
+        }
+      }
+    },
+    "曲を読めませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read the song"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲を読めませんでした"
+          }
+        }
+      }
+    },
     "曲を停止": {
       "extractionState": "manual",
       "localizations": {
