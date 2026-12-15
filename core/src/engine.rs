@@ -2595,7 +2595,13 @@ impl Engine {
     pub fn song_info(&self, id: String) -> Option<crate::song::SongInfo> {
         let n = self.store.feed(&serde_json::json!({"ids":[id]}), 1, None).ok()?.pop()?;
         let d = song_identifier(&n)?;
-        let mut info = crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), self.is_deleted(&id, &n.pubkey));
+        // A fork plays over the versions it builds on (JP-04).
+        let deleted = self.is_deleted(&id, &n.pubkey);
+        let layered = if deleted { None } else { self.score_history(id.clone()).pop().filter(|v| v.id == id) };
+        let mut info = match layered {
+            Some(v) => crate::song::parse_tracks(&v.score, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), false, studio::MAX_LAYERED_TRACKS),
+            None => crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), deleted),
+        };
         info.pubkey = n.pubkey;
         Some(info)
     }
@@ -2875,9 +2881,9 @@ fn creative_tags<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 /// `t` values of a signed work, normalized like input; `skip` drops a format marker.
-fn work_tags(tags: &[Vec<String>], skip: &str) -> Vec<String> {
+fn work_tags(tags: &[Vec<String>], skip: &[&str]) -> Vec<String> {
     let words = tags.iter().filter(|t| t.first().map(String::as_str) == Some("t")).filter_map(|t| t.get(1)).map(String::as_str);
-    creative_tags(words.filter(|w| !w.eq_ignore_ascii_case(skip)))
+    creative_tags(words.filter(|w| !skip.iter().any(|s| w.eq_ignore_ascii_case(s))))
 }
 
 fn tag_value(tags: &[Vec<String>], name: &str) -> Option<String> {
@@ -4132,7 +4138,7 @@ impl Engine {
             picture: self.picture_of(&n.pubkey),
             title: tag_value(&n.tags, "title").unwrap_or_default().chars().take(80).collect(),
             summary: tag_value(&n.tags, "summary").unwrap_or_default().chars().take(280).collect(),
-            tags: work_tags(&n.tags, ""),
+            tags: work_tags(&n.tags, &[]),
             id: n.id,
             pubkey: n.pubkey,
             identifier: d,

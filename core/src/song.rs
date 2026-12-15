@@ -4,6 +4,10 @@ use std::sync::{Arc, Mutex};
 
 const RATE: f64 = 44100.0;
 const CHUNK: usize = 4096;
+/// Noise is white noise through a one-pole low-pass at 4 kHz (JP-03).
+const NOISE_CUTOFF: f64 = 4000.0;
+/// Readers play more than the 4 published tracks, up to this many (JP-03).
+pub(crate) const MAX_TRACKS: usize = 8;
 
 #[derive(uniffi::Record)]
 pub struct SongInfo {
@@ -40,6 +44,7 @@ struct Track {
     volume: f64,
     steps: Vec<Step>,
     index: usize,
+    beats: f64,
 }
 struct Mixer {
     tracks: Vec<Track>,
@@ -54,7 +59,12 @@ pub(crate) fn frequency(value: &Value) -> Option<f64> {
     if let Some(hz) = value.as_f64() {
         return Some(hz);
     }
-    let mut chars = value.as_str()?.trim().chars();
+    midi(value.as_str()?).map(tempered)
+}
+
+/// MIDI number of a note name such as `A4`, `C#5` or `Bb3` (0...127 only).
+pub(crate) fn midi(name: &str) -> Option<i32> {
+    let mut chars = name.trim().chars();
     let mut semi = match chars.next()? {
         'C' => 0,
         'D' => 2,
@@ -78,9 +88,56 @@ pub(crate) fn frequency(value: &Value) -> Option<f64> {
     }
     let octave: i8 = chars.as_str().parse().ok()?;
     let midi = 12 * (i32::from(octave) + 1) + semi;
-    (0..128)
-        .contains(&midi)
-        .then(|| 440.0 * 2.0_f64.powf(f64::from(midi - 69) / 12.0))
+    (0..128).contains(&midi).then_some(midi)
+}
+
+/// Equal-temperament frequency of a MIDI number (A4 = 440 Hz), to 0.01 Hz as published.
+pub(crate) fn tempered(midi: i32) -> f64 {
+    (440.0 * 2.0_f64.powf(f64::from(midi - 69) / 12.0) * 100.0).round() / 100.0
+}
+
+/// The MIDI number whose published frequency is exactly `hz`.
+pub(crate) fn tempered_midi(hz: f64) -> Option<i32> {
+    if !hz.is_finite() || hz <= 0.0 {
+        return None;
+    }
+    let midi = (69.0 + 12.0 * (hz / 440.0).log2()).round() as i32;
+    ((0..128).contains(&midi) && tempered(midi) == hz).then_some(midi)
+}
+
+/// Sharp-spelled studio name (`C#4`) of a MIDI number.
+pub(crate) fn studio_name(midi: i32) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{}", NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
+}
+
+/// Display title: the score's title without control characters, else the slug.
+pub(crate) fn display_title(v: &Value, slug: &str) -> String {
+    let clean = |s: &str| {
+        s.trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect::<String>()
+    };
+    let title = clean(v["title"].as_str().unwrap_or_default());
+    if title.is_empty() {
+        clean(slug)
+    } else {
+        title
+    }
+}
+
+/// Beats of the longest track, read the same lenient way as playback.
+pub(crate) fn longest_beats(v: &Value) -> f64 {
+    v["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_TRACKS)
+        .filter_map(|t| track(t, 120.0))
+        .map(|t| t.beats)
+        .fold(0.0, f64::max)
 }
 
 fn track(v: &Value, bpm: f64) -> Option<Track> {
@@ -104,10 +161,11 @@ fn track(v: &Value, bpm: f64) -> Option<Track> {
         if hz != 0.0 && !matches!(wave, Wave::Noise) && !(20.0..=8000.0).contains(&hz) {
             continue;
         }
-        beats += length.clamp(0.01, 32.0);
-        if beats > 4800.0 {
+        let next = beats + length.clamp(0.01, 32.0);
+        if next > 4800.0 {
             break;
         }
+        beats = next;
         steps.push(Step {
             hz,
             end: (beats * RATE * 60.0 / bpm).round() as u64,
@@ -118,28 +176,24 @@ fn track(v: &Value, bpm: f64) -> Option<Track> {
         volume,
         steps,
         index: 0,
+        beats,
     })
 }
 
 pub fn parse(content: &str, slug: &str, author: String, deleted: bool) -> SongInfo {
+    parse_tracks(content, slug, author, deleted, MAX_TRACKS)
+}
+
+/// Like parse(), for a fork layered over its parents (JP-04): up to `max_tracks`.
+pub(crate) fn parse_tracks(content: &str, slug: &str, author: String, deleted: bool, max_tracks: usize) -> SongInfo {
     let value = if content.len() <= 128 * 1024 {
         serde_json::from_str::<Value>(content).ok()
     } else {
         None
     };
     let v = value.unwrap_or_default();
-    let clean = |s: &str| {
-        s.trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(64)
-            .collect::<String>()
-    };
-    let mut title = clean(v["title"].as_str().unwrap_or_default());
-    if title.is_empty() {
-        title = clean(slug);
-    }
-    let bpm = (v["bpm"].as_f64().unwrap_or(120.0).clamp(40.0, 300.0) * 10.0).round() / 10.0;
+    let title = display_title(&v, slug);
+    let bpm = v["bpm"].as_f64().unwrap_or(120.0).clamp(40.0, 300.0);
     let looping = v["loop"] == true;
     let withdrawn = deleted || v["tracks"].as_array().is_some_and(Vec::is_empty);
     let mut info = SongInfo {
@@ -160,7 +214,7 @@ pub fn parse(content: &str, slug: &str, author: String, deleted: bool) -> SongIn
         .as_array()
         .into_iter()
         .flatten()
-        .take(4)
+        .take(max_tracks)
         .filter_map(|t| track(t, bpm))
         .collect();
     if let Some(frames) = tracks
@@ -238,7 +292,8 @@ impl Mixer {
                 Wave::Noise => {
                     self.noise = self.noise.wrapping_mul(1664525).wrapping_add(1013904223);
                     let white = self.noise as f64 * 2.0 / u32::MAX as f64 - 1.0;
-                    self.filtered += 0.43 * (white - self.filtered);
+                    let alpha = 1.0 - (-std::f64::consts::TAU * NOISE_CUTOFF / RATE).exp();
+                    self.filtered += alpha * (white - self.filtered);
                     sum += self.filtered * gain * (0.0001 / t.volume).powf(progress);
                     continue;
                 }
@@ -295,13 +350,43 @@ mod tests {
         assert_eq!(removed.title, "slug");
         let t = serde_json::json!({"volume": 30, "steps": vec![[440, 32]; 200]});
         let s = parse(
-            &serde_json::json!({"bpm": 10, "tracks": vec![t; 5]}).to_string(),
+            &serde_json::json!({"bpm": 10, "tracks": vec![t; 9]}).to_string(),
             "",
             String::new(),
             false,
         );
-        assert_eq!((s.bpm, s.tracks, s.seconds), (40.0, 4, 7200.0));
+        // Readers play more than 4 tracks, up to 8.
+        assert_eq!((s.bpm, s.tracks, s.seconds), (40.0, 8, 7200.0));
         assert!(s.audio.unwrap().next_chunk().iter().all(|x| x.abs() <= 1.0));
+    }
+
+    #[test]
+    fn nokakoi_song_reads_leniently() {
+        // Hz pitches, fractional bpm, no title and no version, as nokakoi publishes them.
+        let score = r#"{"bpm":97.5,"loop":true,"tracks":[
+            {"wave":"square","volume":0.22,"steps":[[880,0.5],[0,0.5],[659.25,1],[99999,1],["C4",0.004],[1,"x"]]},
+            {"wave":"organ","volume":"loud","steps":[[110,1.75]]},
+            {"wave":"noise","volume":0.2,"steps":[[3,0.5],[0,0.5]]},
+            {"wave":"sine","volume":0.1,"steps":[[5,1]]}]}"#;
+        let s = parse(score, "test-drive", String::new(), false);
+        assert_eq!((s.title.as_str(), s.bpm, s.tracks, s.looping), ("test-drive", 97.5, 3, true));
+        // 0.5 + 0.5 + 1 + 0.01 beats; the out-of-range and malformed steps are skipped.
+        assert!((s.seconds - 2.01 * 60.0 / 97.5).abs() < 1e-4);
+        assert!(s.audio.unwrap().next_chunk().iter().any(|x| x.abs() > 0.01));
+        // Over 128 KiB is not read.
+        let big = format!(r#"{{"tracks":[{{"steps":[[440,1]]}}],"pad":"{}"}}"#, "x".repeat(128 * 1024));
+        assert!(parse(&big, "", String::new(), false).audio.is_none());
+        // Steps after 4800 beats are cut off; only the first 8192 steps are read.
+        let long = serde_json::json!({"tracks":[{"steps": vec![[440, 32]; 200]}]});
+        assert_eq!(longest_beats(&long), 4800.0);
+        let many = serde_json::json!({"tracks":[{"steps": vec![[440.0, 0.01]; 9000]}]});
+        assert!((longest_beats(&many) - 81.92).abs() < 1e-6);
+    }
+
+    #[test]
+    fn noise_is_lowpassed_at_four_kilohertz() {
+        let alpha = 1.0 - (-std::f64::consts::TAU * NOISE_CUTOFF / RATE).exp();
+        assert!((alpha - 0.4344).abs() < 1e-3);
     }
 
     #[test]

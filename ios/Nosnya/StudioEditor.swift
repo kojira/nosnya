@@ -113,7 +113,7 @@ struct StudioEditor: View {
             Button { if let old = undo.popLast() { redo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.backward") }.disabled(undo.isEmpty)
             Button { if let old = redo.popLast() { undo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.forward") }.disabled(redo.isEmpty)
             Spacer()
-            Stepper("\(score.bpm) BPM", value: $draft.score.bpm, in: 40...300).disabled(score.parent != nil)
+            Stepper("\(score.bpm.formatted()) BPM", value: $draft.score.bpm, in: 40...300).disabled(score.parent != nil)
         }
     }
 
@@ -123,7 +123,8 @@ struct StudioEditor: View {
                 ForEach(score.tracks.indices, id: \.self) { i in
                     layerButton(i)
                 }
-                if score.tracks.count < 4 {
+                // A version adds at most 4 tracks of its own (JP-03, JP-04).
+                if score.tracks.count - score.locked < 4 {
                     Button {
                         checkpoint(); draft.score.tracks.append(StudioTrack()); track = score.tracks.count - 1
                     } label: { Image(systemName: "plus").frame(width: 32, height: 36) }
@@ -153,7 +154,7 @@ struct StudioEditor: View {
     }
 
     private func layerButton(_ i: Int) -> some View {
-        let color = layerColors[i]
+        let color = layerColors[i % layerColors.count]
         let selected = track == i
         let name = switch score.tracks[i].wave {
         case "triangle": L("三角波")
@@ -425,7 +426,7 @@ private struct PianoRoll: View {
                                               y: CGFloat(row) * height + (overlaps ? CGFloat(lane) * band : 0) + 0.5,
                                               width: CGFloat(min(n.end, first + StudioTime.bar) - max(first, n.start)) * width - 1,
                                               height: max(1, band - 1))
-                            let color = layerColors[i].opacity(selected == i ? 1 : 0.5)
+                            let color = layerColors[i % layerColors.count].opacity(selected == i ? 1 : 0.5)
                             context.fill(Path(roundedRect: rect, cornerRadius: min(4, band / 3)), with: .color(color))
                             if selected == i && n.end <= first + StudioTime.bar {
                                 let h = min(12, rect.height * 0.65)

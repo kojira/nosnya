@@ -1862,7 +1862,14 @@ fn studio_roundtrip_on_local_relay() {
     assert!(b.score_ids().contains(&id));
     let first = b.score_history(id.clone()).pop().unwrap();
     assert_eq!(first.owner, root);
+    // JP-03 on the wire: both markers and tempered Hz, rounded to 0.01 Hz.
+    let wire: serde_json::Value = serde_json::from_str(&first.signed).unwrap();
+    assert!(first.signed.contains(r#"["t","sfx-song"]"#) && first.signed.contains(r#"["t","nokakoi-sfx"]"#));
+    let sent: serde_json::Value = serde_json::from_str(wire["content"].as_str().unwrap()).unwrap();
+    assert_eq!(sent["tracks"][0]["steps"], json!([[440.0,0.25],[0,1./12.],[493.88,1./3.],[261.63,1./3.],[0,3]]));
+    // A fork sends the parent's tracks as written (as the studio does) plus its own.
     let mut next = body.clone();
+    next["tracks"] = serde_json::from_str::<serde_json::Value>(&first.score).unwrap()["tracks"].clone();
     next["tracks"].as_array_mut().unwrap().push(track("C4"));
     let mut damaged = next.clone();
     damaged["tracks"][0] = track("D4");
@@ -1870,11 +1877,28 @@ fn studio_roundtrip_on_local_relay() {
     damaged = next.clone();
     damaged["bpm"] = json!(123);
     assert!(publish(&b, "bad", None, &damaged, Some(&first.signed)).is_err());
-    assert!(publish(&b, "bad", None, &next, Some(&first.signed.replace("A4", "A5"))).is_err());
+    assert!(publish(&b, "bad", None, &next, Some(&first.signed.replace("440", "441"))).is_err());
+    let mut renamed = next.clone();
+    renamed["tracks"][0]["steps"][0][0] = json!("A4");
+    assert!(publish(&b, "bad", None, &renamed, Some(&first.signed)).is_err(), "parent values must stay as written");
     let fork = publish(&b, "second", None, &next, Some(&first.signed)).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let second = b.score_history(fork).pop().unwrap();
+    // JP-04: the fork names its parent by event id and carries only the added track.
+    let signed: serde_json::Value = serde_json::from_str(&second.signed).unwrap();
+    let own: serde_json::Value = serde_json::from_str(signed["content"].as_str().unwrap()).unwrap();
+    assert!(own.get("parent").is_none());
+    assert_eq!(own["tracks"], json!([{"wave":"triangle","volume":0.15,"steps":[[261.63,1],[0,3]]}]));
+    assert_eq!(own["bpm"], sent["bpm"]);
+    for t in [json!(["e", id, "", "root"]), json!(["e", id, "", "parent"]), json!(["p", root])] {
+        assert!(signed["tags"].as_array().unwrap().iter().any(|x| x[0] == t[0] && x[1] == t[1] && (t.get(3).is_none() || x[3] == t[3])), "{t}");
+    }
+    assert_eq!(second.count, 2);
+    next["tracks"] = serde_json::from_str::<serde_json::Value>(&second.score).unwrap()["tracks"].clone();
     next["tracks"].as_array_mut().unwrap().push(track("G5"));
+    // Parents are looked up by event id, so c sees the songs first, as when browsing.
+    c.request_scores();
+    std::thread::sleep(Duration::from_millis(700));
     let branch = publish(&c, "third", None, &next, Some(&second.signed)).unwrap();
     let history = c.score_history(branch.clone());
     assert_eq!(history.len(), 3);
@@ -1959,5 +1983,5 @@ fn studio_roundtrip_on_local_relay() {
     assert!(!a.score_history(composed).is_empty());
     assert!(publish(&c, "fourth", None, &next, Some(&second.signed)).is_err());
     assert!(publish(&a, "first", Some(id), &body, None).is_err());
-    assert!(c.score_history(branch)[0].score.contains("A4"));
+    assert!(c.score_history(branch)[0].score.contains("440"));
 }

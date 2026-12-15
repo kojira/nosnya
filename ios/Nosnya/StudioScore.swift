@@ -85,7 +85,8 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var previous: String?
     var parent: String?
     var title = ""
-    var bpm = 120
+    /// The root's value as written; a fork cannot change it.
+    var bpm = 120.0
     var collab = true
     var looping = false
     var tracks = [StudioTrack()]
@@ -96,11 +97,14 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var tagText = ""
     var locked: Int { tracks.prefix { $0.lockedJSON != nil }.count }
 
+    /// The studio can show and edit a song only when every note is a studio pitch
+    /// (C1...B8, equal temperament) on the 1/12-beat grid. Other songs still play.
     static func open(_ history: [StudioVersion], fork: Bool) -> StudioScore? {
-        guard let last = history.last, let body = try? JSONSerialization.jsonObject(with: Data(last.score.utf8)) as? [String: Any],
-              let source = body["tracks"] as? [[String: Any]], let bpm = body["bpm"] as? Int,
-              !source.isEmpty, source.count <= (fork ? 3 : 4) else { return nil }
+        guard let last = history.last, !last.detached || !fork,
+              let body = try? JSONSerialization.jsonObject(with: Data(last.score.utf8)) as? [String: Any],
+              let source = body["tracks"] as? [[String: Any]], let bpm = body["bpm"] as? Double, !source.isEmpty else { return nil }
         let base = fork ? last : history.dropLast().last
+        guard source.count - Int(base?.count ?? 0) <= (fork ? 0 : 4) else { return nil }
         var score = StudioScore(parent: base?.signed, title: last.title, bpm: bpm, collab: !fork && last.allowed,
                                 looping: body["loop"] as? Bool ?? false, tracks: [])
         if !fork { score.id = last.identifier; score.previous = last.id; score.tagText = last.tags.joined(separator: " ") }
@@ -114,7 +118,14 @@ struct StudioScore: Codable, Equatable, Identifiable {
                 let scaled = beats * Double(StudioTime.beat)
                 let n = Int(scaled.rounded())
                 guard n > 0, abs(scaled - Double(n)) <= 1e-9 else { return nil }
-                if let pitch = step[0] as? String { track.notes.append(StudioNote(start: tick, length: n, pitch: pitch)) }
+                if let pitch = step[0] as? String {
+                    track.notes.append(StudioNote(start: tick, length: n, pitch: pitch))
+                } else if let hz = step[0] as? Double, hz != 0 {
+                    // Noise hits are `1`; they sit on the C4 row.
+                    let name: String? = wave == "noise" ? "C4" : studioPitchName(hz: hz)
+                    guard hz > 0, let pitch = name, studioRange(pitch) else { return nil }
+                    track.notes.append(StudioNote(start: tick, length: n, pitch: pitch))
+                }
                 tick += n
             }
             guard tick <= 64 * StudioTime.bar else { return nil }
@@ -138,6 +149,11 @@ struct StudioScore: Codable, Equatable, Identifiable {
     }
 }
 
+/// Rows of the piano roll: octaves 1 to 8.
+private func studioRange(_ name: String) -> Bool {
+    Int(String(name.drop { !$0.isNumber && $0 != "-" })).map { (1...8).contains($0) } ?? false
+}
+
 extension StudioScore {
     private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes, tagText }
 
@@ -149,7 +165,7 @@ extension StudioScore {
         previous = try data.decodeIfPresent(String.self, forKey: .previous)
         parent = try data.decodeIfPresent(String.self, forKey: .parent)
         title = try data.decode(String.self, forKey: .title)
-        bpm = try data.decode(Int.self, forKey: .bpm)
+        bpm = try data.decode(Double.self, forKey: .bpm)
         collab = try data.decode(Bool.self, forKey: .collab)
         looping = try data.decode(Bool.self, forKey: .looping)
         tracks = try data.decode([StudioTrack].self, forKey: .tracks)
