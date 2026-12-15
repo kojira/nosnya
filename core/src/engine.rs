@@ -1,11 +1,13 @@
 //! The object Swift talks to. Owns the tokio runtime, nostrdb and the relay
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
+mod follows;
 mod private_mutes;
 mod push;
 mod watched;
 pub mod palettes;
 pub mod studio;
+pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -114,8 +116,12 @@ pub struct Message42 {
 pub struct Profile {
     pub pubkey: String,
     pub npub: String,
-    /// display name (falls back to name, then short npub)
+    /// our petname for them, else the display name (falls back to name, then short npub)
     pub name: String,
+    /// our NIP-02 petname for them (from our own kind 3)
+    pub petname: Option<String>,
+    /// display name from their kind 0 (empty when unknown)
+    pub profile_name: String,
     pub username: String,
     pub about: String,
     pub picture: Option<String>,
@@ -176,6 +182,8 @@ struct SearchState {
     /// no older results on the relays
     exhausted: bool,
     pages: u32,
+    /// people found by their NIP-05 address
+    nip05: Vec<String>,
 }
 
 /// The original note inside a repost.
@@ -485,6 +493,9 @@ pub struct Engine {
     local_mutes: Mutex<LocalMutes>,
     local_mutes_path: String,
     private_mutes: private_mutes::PrivateMutes,
+    follows: follows::FollowState,
+    /// the last follow list edit made here (for undo)
+    follow_undo_path: String,
 }
 
 /// Mutes kept only on this device (not sent to relays).
@@ -631,6 +642,8 @@ impl Engine {
             mute_cache: Mutex::new(None),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
+            follows: follows::FollowState::default(),
+            follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
         });
@@ -650,6 +663,7 @@ impl Engine {
             let mut last_list_at: u64 = 0;
             let cat_sub = engine.store.subscribe_kinds(&[1984, 1985, 10005])?;
             let mute_sub = engine.store.subscribe_kinds(&[10000])?;
+            let contact_sub = engine.store.subscribe_kinds(&[3])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
             let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
@@ -704,6 +718,10 @@ impl Engine {
                     }
                     if e.store.poll_new(mute_sub, 1024) > 0 || switched {
                         e.mutes_changed();
+                    }
+                    // our follow list: petnames change the names shown everywhere
+                    if e.store.poll_new(contact_sub, 1024) > 0 || switched {
+                        e.contacts_maybe_changed();
                     }
                     if e.store.poll_new(cat_sub, 1024) > 0 {
                         e.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -1714,8 +1732,20 @@ impl Engine {
         let q = query.trim().to_string();
         self.searches.lock().unwrap().insert(
             token,
-            SearchState { ids: vec![], done: false, kind, query: q, author, exhausted: false, pages: 0 },
+            SearchState { ids: vec![], done: false, kind: kind.clone(), query: q.clone(), author, exhausted: false, pages: 0, nip05: vec![] },
         );
+        if kind == "people" {
+            // a key typed directly needs only its profile from our relays, not a text search
+            if let Ok(p) = PublicKey::parse(&q) {
+                self.fetch_profiles(std::iter::once(p.to_hex().as_str()));
+                if let Some(s) = self.searches.lock().unwrap().get_mut(&token) {
+                    s.done = true;
+                    s.exhausted = true;
+                }
+                return token;
+            }
+            self.resolve_nip05_search(token, &q);
+        }
         self.run_search_page(token, None);
         token
     }
@@ -1771,9 +1801,26 @@ impl Engine {
     pub fn search_people(&self, token: u64) -> PeopleSearch {
         let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return PeopleSearch { items: vec![], done: true, exhausted: true } };
         let mut pks: Vec<String> = vec![];
-        // an npub / hex typed directly
+        // an npub / nprofile / hex typed directly, or a NIP-05 address
         if let Ok(p) = PublicKey::parse(s.query.trim()) {
             pks.push(p.to_hex());
+        }
+        for p in &s.nip05 {
+            if !pks.contains(p) {
+                pks.push(p.clone());
+            }
+        }
+        // our petnames (NIP-02) first: people we named are found by that name
+        let q = s.query.trim().to_lowercase();
+        if !q.is_empty() {
+            let pets = self.petnames();
+            let mut named: Vec<(&String, &String)> = pets.iter().filter(|(_, n)| n.to_lowercase().contains(&q)).collect();
+            named.sort_by_key(|(_, n)| (!n.to_lowercase().starts_with(&q), n.len()));
+            for (p, _) in named.into_iter().take(30) {
+                if !pks.contains(p) {
+                    pks.push(p.clone());
+                }
+            }
         }
         for id in &s.ids {
             if let Some(n) = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
@@ -1973,24 +2020,32 @@ impl Engine {
         if !q.is_empty() {
             pool.extend(self.store.search_profiles(&q, 40));
         }
+        let pets = self.petnames();
         let mut seen = std::collections::HashSet::new();
         let mut out: Vec<(u32, MentionCandidate)> = vec![];
         for pk in pool {
             if pk.len() != 64 || Some(&pk) == me.as_ref() || !seen.insert(pk.clone()) {
                 continue;
             }
-            let Some(info) = self.store.profile(&pk) else { continue };
-            if info.display_name.trim().is_empty() && info.name.trim().is_empty() {
+            let pet = pets.get(&pk).cloned();
+            let info = match self.store.profile(&pk) {
+                Some(i) => i,
+                None if pet.is_some() => Default::default(),
+                None => continue,
+            };
+            if info.display_name.trim().is_empty() && info.name.trim().is_empty() && pet.is_none() {
                 continue;
             }
-            let names = [info.display_name.to_lowercase(), info.name.to_lowercase()];
+            // our petname (NIP-02) matches too
+            let names = [info.display_name.to_lowercase(), info.name.to_lowercase(), pet.as_deref().unwrap_or("").to_lowercase()];
+            let names = names.iter().filter(|n| !n.is_empty()).cloned().collect::<Vec<_>>();
             let hit = q.is_empty() || names.iter().any(|n| n.starts_with(&q)) || names.iter().any(|n| n.contains(&q));
             if !hit {
                 continue;
             }
             let prefix = names.iter().any(|n| n.starts_with(&q));
             let rank = if context.contains(&pk) { 0 } else if follows.contains(&pk) { 1 } else { 2 } * 2 + if prefix { 0 } else { 1 };
-            let display = if info.display_name.trim().is_empty() { info.name.clone() } else { info.display_name.clone() };
+            let display = pet.unwrap_or_else(|| if info.display_name.trim().is_empty() { info.name.clone() } else { info.display_name.clone() });
             out.push((
                 rank,
                 MentionCandidate {
@@ -2296,6 +2351,8 @@ impl Engine {
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
             name: self.name_of(&pk),
+            petname: self.petname(&pk),
+            profile_name: if info.display_name.trim().is_empty() { info.name.clone() } else { info.display_name.clone() },
             username: info.name.clone(),
             about: info.about.clone(),
             picture: opt(&info.picture),
@@ -3660,6 +3717,10 @@ impl Engine {
     }
 
     fn name_of(&self, pubkey: &str) -> String {
+        // our petname (NIP-02) comes before their own name
+        if let Some(n) = self.petname(pubkey) {
+            return n;
+        }
         if let Some(n) = self.names.lock().unwrap().get(pubkey) {
             return n.clone();
         }
