@@ -76,9 +76,10 @@ extension SpectrumDraw {
         func outline(_ values: [Float], scale: CGFloat) -> Path {
             let points = (0..<(2 * n)).map { i -> CGPoint in
                 let v = values[i < n ? i : 2 * n - 1 - i]
-                let angle = 2 * .pi * Double(i) / Double(2 * n) - .pi / 2 - Double(f.rotation) * 0.5
-                let r = base + CGFloat(v) * base * scale
-                return CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r)
+                let turn: Double = Double(i) / Double(2 * n)
+                let angle: Double = 2 * Double.pi * turn - Double.pi / 2 - Double(f.rotation) * 0.5
+                let r: CGFloat = base + CGFloat(v) * base * scale
+                return CGPoint(x: center.x + CGFloat(cos(angle)) * r, y: center.y + CGFloat(sin(angle)) * r)
             }
             return smooth(points, closed: true)
         }
