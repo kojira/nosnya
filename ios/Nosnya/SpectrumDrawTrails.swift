@@ -22,9 +22,9 @@ extension SpectrumDraw {
         ctx.fill(area, with: .linearGradient(Gradient(colors: [p.color(0.25, p.dark ? 0.45 : 0.35), p.color(0, 0.02)]),
                                              startPoint: CGPoint(x: 0, y: floor - top), endPoint: CGPoint(x: 0, y: floor)))
         let stops = (0...6).map { p.color(Float($0) / 6) }
-        glowing(ctx, p, radius: 6) { c in
+        glowing(ctx, p, radius: 6) { c, spread in
             c.stroke(line, with: .linearGradient(Gradient(colors: stops), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
-                     style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                     style: StrokeStyle(lineWidth: 2.5 + spread, lineCap: .round, lineJoin: .round))
         }
     }
 
@@ -45,7 +45,7 @@ extension SpectrumDraw {
                        with: .radialGradient(Gradient(colors: [p.color(0.05, 0.45 * Double(f.kick)), p.color(0.05, 0)]),
                                              center: bottom, startRadius: 0, endRadius: flash))
         }
-        glowing(ctx, p, radius: 4) { c in
+        glowing(ctx, p, radius: 4) { c, spread in
             for s in f.particles {
                 let fade = Double(max(0, 1 - s.age / s.life))
                 let head = CGPoint(x: CGFloat(s.x) * size.width, y: CGFloat(s.y) * size.height)
@@ -54,8 +54,8 @@ extension SpectrumDraw {
                 var streak = Path()
                 streak.move(to: tail); streak.addLine(to: head)
                 c.stroke(streak, with: .linearGradient(Gradient(colors: [p.color(s.hue, 0), p.color(s.hue, fade)]), startPoint: tail, endPoint: head),
-                         style: StrokeStyle(lineWidth: CGFloat(s.size) * 0.8, lineCap: .round))
-                let r = CGFloat(s.size) * (0.6 + 0.4 * CGFloat(fade))
+                         style: StrokeStyle(lineWidth: CGFloat(s.size) * 0.8 + spread, lineCap: .round))
+                let r = CGFloat(s.size) * (0.6 + 0.4 * CGFloat(fade)) + spread / 2
                 c.fill(Path(ellipseIn: CGRect(x: head.x - r, y: head.y - r, width: 2 * r, height: 2 * r)), with: .color(p.color(s.hue, fade)))
             }
         }
@@ -64,11 +64,11 @@ extension SpectrumDraw {
     static func rings(_ f: SpectrumFrame, _ ctx: GraphicsContext, _ size: CGSize, _ p: SpectrumPalette) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let reach = hypot(size.width, size.height) / 2
-        glowing(ctx, p, radius: 6) { c in
+        glowing(ctx, p, radius: 6) { c, spread in
             for ring in f.rings {
                 let fade = Double(max(0, 1 - ring.age / ring.life)), r = CGFloat(ring.radius) * reach
                 c.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)),
-                         with: .color(p.color(ring.hue, fade * Double(ring.strength))), lineWidth: 1.5 + 4 * CGFloat(ring.strength) * CGFloat(fade))
+                         with: .color(p.color(ring.hue, fade * Double(ring.strength))), lineWidth: 1.5 + 4 * CGFloat(ring.strength) * CGFloat(fade) + spread)
             }
         }
         // the current levels as a ring that breathes with the low notes
@@ -84,11 +84,13 @@ extension SpectrumDraw {
             return smooth(points, closed: true)
         }
         ctx.fill(outline(f.ghost, scale: 1.4), with: .color(p.color(0.2, 0.14)))
-        glowing(ctx, p, radius: 9) { c in
+        glowing(ctx, p, radius: 9) { c, spread in
             let shape = outline(f.levels, scale: 1.4)
-            c.fill(shape, with: .radialGradient(Gradient(colors: [p.color(0.0, 0.05), p.color(0.3, 0.4 + 0.3 * Double(f.kick))]),
-                                                center: center, startRadius: 0, endRadius: base * 2.4))
-            c.stroke(shape, with: .color(p.color(0.35, 0.9)), lineWidth: 1.5)
+            if spread == 0 {
+                c.fill(shape, with: .radialGradient(Gradient(colors: [p.color(0.0, 0.05), p.color(0.3, 0.4 + 0.3 * Double(f.kick))]),
+                                                    center: center, startRadius: 0, endRadius: base * 2.4))
+            }
+            c.stroke(shape, with: .color(p.color(0.35, 0.9)), lineWidth: 1.5 + spread)
         }
     }
 }

@@ -31,18 +31,19 @@ enum SpectrumDraw {
         }
     }
 
-    /// Draws `shapes` blurred underneath (added light in dark mode), then sharp on top.
-    static func glowing(_ ctx: GraphicsContext, _ p: SpectrumPalette, radius: CGFloat, _ shapes: (inout GraphicsContext) -> Void) {
+    /// Light around `shapes` without an offscreen layer (a blur layer costs a full-size
+    /// buffer each frame): the shapes are drawn twice `spread` wider and faint (added light
+    /// in dark mode), then sharp on top with `spread` 0.
+    static func glowing(_ ctx: GraphicsContext, _ p: SpectrumPalette, radius: CGFloat, _ shapes: (inout GraphicsContext, CGFloat) -> Void) {
         var glow = ctx
         glow.blendMode = p.dark ? .plusLighter : .normal
-        glow.opacity = p.dark ? 0.9 : 0.45
-        glow.drawLayer { layer in
-            layer.addFilter(.blur(radius: radius))
-            shapes(&layer)
+        for (spread, alpha) in [(radius * 1.6, 0.12), (radius * 0.7, 0.22)] {
+            glow.opacity = (p.dark ? 1 : 0.5) * alpha
+            shapes(&glow, spread)
         }
         var sharp = ctx
         if p.dark { sharp.blendMode = .plusLighter }
-        shapes(&sharp)
+        shapes(&sharp, 0)
     }
 
     /// A smooth line through `points` (Catmull-Rom as cubic curves).
@@ -74,14 +75,14 @@ enum SpectrumDraw {
         for b in 0..<n {
             ctx.fill(Path(roundedRect: rect(b, f.ghost[b]), cornerRadius: 1.5), with: .color(p.band(b, of: n, level: f.ghost[b], 0.2)))
         }
-        glowing(ctx, p, radius: 7) { c in
+        glowing(ctx, p, radius: 7) { c, spread in
             for b in 0..<n {
                 let r = rect(b, f.levels[b])
                 c.fill(Path(roundedRect: r, cornerRadius: min(2, w / 2)), with: .linearGradient(
                     Gradient(colors: [p.band(b, of: n, level: f.levels[b], 0.35), p.band(b, of: n, level: f.levels[b])]),
-                    startPoint: CGPoint(x: r.midX, y: r.maxY), endPoint: CGPoint(x: r.midX, y: r.minY)))
+                    startPoint: CGPoint(x: r.midX, y: r.maxY), endPoint: CGPoint(x: r.midX, y: r.minY)), spread: spread)
                 let cap = size.height - max(2, CGFloat(f.caps[b]) * top) - 4
-                c.fill(Path(CGRect(x: r.minX, y: cap, width: w, height: 2)), with: .color(p.band(b, of: n, level: f.caps[b], 0.95)))
+                c.fill(Path(CGRect(x: r.minX, y: cap, width: w, height: 2)), with: .color(p.band(b, of: n, level: f.caps[b], 0.95)), spread: spread)
             }
         }
     }
@@ -94,21 +95,21 @@ enum SpectrumDraw {
             ctx.fill(Path(roundedRect: CGRect(x: x, y: mid - h, width: w, height: 2 * h), cornerRadius: 1.5),
                      with: .color(p.band(b, of: n, level: f.ghost[b], 0.16)))
         }
-        glowing(ctx, p, radius: 8) { c in
+        glowing(ctx, p, radius: 8) { c, spread in
             for b in 0..<n {
                 let v = f.levels[b], h = max(1.5, CGFloat(v) * reach), x = CGFloat(b) * (w + gap)
                 let up = CGRect(x: x, y: mid - h, width: w, height: h)
                 c.fill(Path(roundedRect: up, cornerRadius: min(2, w / 2)), with: .linearGradient(
                     Gradient(colors: [p.band(b, of: n, level: v, 0.5), p.band(b, of: n, level: v)]),
-                    startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid - h)))
+                    startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid - h)), spread: spread)
                 // the reflection below fades away from the middle
                 let down = CGRect(x: x, y: mid, width: w, height: h)
                 c.fill(Path(roundedRect: down, cornerRadius: min(2, w / 2)), with: .linearGradient(
                     Gradient(colors: [p.band(b, of: n, level: v, 0.6), p.band(b, of: n, level: v, 0)]),
-                    startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid + h)))
+                    startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid + h)), spread: spread)
             }
             c.fill(Path(CGRect(x: 0, y: mid - 0.75, width: size.width, height: 1.5)),
-                   with: .color(p.color(0.2, 0.35 + 0.6 * Double(f.kick))))
+                   with: .color(p.color(0.2, 0.35 + 0.6 * Double(f.kick))), spread: spread)
         }
     }
 
@@ -137,13 +138,21 @@ enum SpectrumDraw {
             let (path, b, v) = spoke(i, f.ghost)
             ctx.stroke(path, with: .color(p.band(b, of: n, level: v, 0.18)), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
-        glowing(ctx, p, radius: 8) { c in
+        glowing(ctx, p, radius: 8) { c, spread in
             for i in 0..<spokes {
                 let (path, b, v) = spoke(i, f.levels)
-                c.stroke(path, with: .color(p.band(b, of: n, level: v)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+                c.stroke(path, with: .color(p.band(b, of: n, level: v)), style: StrokeStyle(lineWidth: width + spread, lineCap: .round))
             }
             c.stroke(Path(ellipseIn: CGRect(x: center.x - core, y: center.y - core, width: 2 * core, height: 2 * core)),
-                     with: .color(p.color(0.05, 0.5 + 0.5 * Double(f.kick))), lineWidth: 1.5 + 2 * CGFloat(f.kick))
+                     with: .color(p.color(0.05, 0.5 + 0.5 * Double(f.kick))), lineWidth: 1.5 + 2 * CGFloat(f.kick) + spread)
         }
+    }
+}
+
+extension GraphicsContext {
+    /// Fills `path`; while glowing (`spread` > 0) also strokes its edge `spread` wide.
+    func fill(_ path: Path, with shading: Shading, spread: CGFloat) {
+        fill(path, with: shading)
+        if spread > 0 { stroke(path, with: shading, style: StrokeStyle(lineWidth: spread, lineCap: .round, lineJoin: .round)) }
     }
 }

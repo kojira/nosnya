@@ -72,11 +72,11 @@ struct SongRollOverview: View {
                 }
                 let x = CGFloat(at) * size.width
                 let line = Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height))
-                SpectrumDraw.glowing(ctx, SpectrumPalette(dark: dark), radius: 5) { c in
+                SpectrumDraw.glowing(ctx, SpectrumPalette(dark: dark), radius: 5) { c, spread in
                     for (rect, color) in lit {
-                        c.fill(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color))
+                        c.fill(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color), spread: spread)
                     }
-                    c.fill(line, with: .color(dark ? .white : Theme.accent))
+                    c.fill(line, with: .color(dark ? .white : Theme.accent), spread: spread)
                 }
             }
         }
