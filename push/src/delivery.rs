@@ -29,6 +29,15 @@ impl Preview {
         }
         let body = event.content.trim();
         match event.kind.as_u16() {
+            // NIP-36: the text stays hidden behind the warning in the notification too
+            1 | 42
+                if event
+                    .tags
+                    .iter()
+                    .any(|t| t.as_slice()[0] == "content-warning") =>
+            {
+                Self::Label("注意書きのある投稿", "Post with a content warning")
+            }
             1 | 42 => {
                 let mut text = String::new();
                 for token in body
@@ -60,7 +69,7 @@ impl Preview {
             _ => Self::Generic,
         }
     }
-    fn alert(&self, ja: bool) -> String {
+    pub(crate) fn alert(&self, ja: bool) -> String {
         match self {
             Self::Text(text) => text.clone(),
             Self::Label(j, e) => if ja { *j } else { *e }.into(),

@@ -666,6 +666,33 @@ async fn local_three_relays_ephemeral_and_apns() {
 }
 
 #[test]
+fn content_warning_hides_the_text_in_the_alert() {
+    let k = Keys::generate();
+    for (kind, tags) in [
+        (
+            Kind::TextNote,
+            vec![Tag::parse(["content-warning", "spoiler"]).unwrap()],
+        ),
+        (
+            Kind::ChannelMessage,
+            vec![Tag::parse(["content-warning"]).unwrap()],
+        ),
+    ] {
+        let e = EventBuilder::new(kind, "secret plot")
+            .tags(tags)
+            .finalize(&k)
+            .unwrap();
+        let p = delivery::Preview::new(&e, false).author("Cat".into());
+        assert_eq!(p.alert(true), "Cat: 注意書きのある投稿");
+        assert_eq!(p.alert(false), "Cat: Post with a content warning");
+    }
+    let plain = EventBuilder::new(Kind::TextNote, "hello")
+        .finalize(&k)
+        .unwrap();
+    assert_eq!(delivery::Preview::new(&plain, false).alert(true), "hello");
+}
+
+#[test]
 fn expired_challenge_and_same_sequence_conflict() {
     let (a, mut rx) = app(4);
     let k = Keys::generate();
