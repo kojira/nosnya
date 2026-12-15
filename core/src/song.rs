@@ -256,6 +256,13 @@ impl Mixer {
         }
     }
 
+    fn seek(&mut self, frame: u64) {
+        self.cursor = frame.min(self.frames);
+        for track in &mut self.tracks {
+            track.index = track.steps.partition_point(|s| s.end <= self.cursor);
+        }
+    }
+
     fn sample(&mut self) -> f32 {
         let mut sum = 0.0;
         for t in &mut self.tracks {
@@ -313,6 +320,11 @@ impl SongAudio {
 
     pub fn rewind(&self) {
         self.0.lock().unwrap().rewind();
+    }
+
+    /// Continue from `frame` (clamped to the end); the next chunk starts there.
+    pub fn seek(&self, frame: u64) {
+        self.0.lock().unwrap().seek(frame);
     }
 
     /// 44.1 kHz Float32 mono; empty after the last frame of a non-looping song.
@@ -448,6 +460,22 @@ mod tests {
             }
             assert_eq!(samples[2 * STEP - 1], 0.0);
         }
+    }
+
+    #[test]
+    fn seek_plays_the_same_samples_as_playing_through() {
+        let score = r#"{"version":1,"bpm":120,"loop":true,"tracks":[{"wave":"square","steps":[["A4",1],[0,0.5],["C5",1]]},{"wave":"triangle","steps":[["E4",2.5]]}]}"#;
+        let audio = parse(score, "s", String::new(), false).audio.unwrap();
+        let mut whole = vec![];
+        while whole.len() < 70_000 {
+            whole.extend(audio.next_chunk());
+        }
+        for frame in [0, 1, 22050, 22051, 33075, 55124] {
+            audio.seek(frame);
+            assert_eq!(audio.next_chunk()[..64], whole[frame as usize..frame as usize + 64], "frame {frame}");
+        }
+        audio.seek(u64::MAX);
+        assert_eq!(audio.next_chunk()[..64], whole[..64]);
     }
 
     #[test]

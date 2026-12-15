@@ -15,10 +15,14 @@ final class SongStream: @unchecked Sendable {
     private var pending: [Float] = []
     private var offset = 0
 
+    /// Song frame the stream starts at (after a seek).
+    let origin: UInt64
+
     /// `next` returns the following samples, or an empty array after the last one.
-    init?(next: @escaping () -> [Float]) {
+    init?(origin: UInt64 = 0, next: @escaping () -> [Float]) {
         guard let ring = song_ring_create(Self.capacity) else { return nil }
         self.ring = ring
+        self.origin = origin
         self.next = next
         fill()
     }
@@ -46,6 +50,8 @@ final class SongStream: @unchecked Sendable {
     func cancel() { lock.withLock { cancelled = true } }
 
     var played: UInt64 { song_ring_played(ring) }
+    /// Song frame being rendered: `origin` plus the frames played (loops not wrapped).
+    var position: UInt64 { origin + played }
     var missing: UInt64 { song_ring_missing(ring) }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }

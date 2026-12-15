@@ -214,10 +214,19 @@ impl Store {
 
     /// Reactions (kind 7) to these notes: (target id, reactor pubkey, content, emoji url).
     pub fn reactions(&self, ids: &[String], max: i32) -> Vec<(String, String, String, Option<String>)> {
-        if ids.is_empty() {
+        self.reactions_tagged("e", ids, max)
+    }
+
+    /// Reactions (kind 7) whose `tag` ("e": event id, the last one; "a":
+    /// `kind:pubkey:d` of a replaceable work, any of them) names one of `values`:
+    /// (target value, reactor pubkey, content, emoji url).
+    pub fn reactions_tagged(&self, tag: &str, values: &[String], max: i32) -> Vec<(String, String, String, Option<String>)> {
+        if values.is_empty() {
             return vec![];
         }
-        let f = serde_json::json!({"kinds": [7], "#e": ids, "limit": max}).to_string();
+        let mut f = serde_json::json!({"kinds": [7], "limit": max});
+        f[format!("#{tag}")] = values.into();
+        let f = f.to_string();
         let notes = self.query_json(&f, max).unwrap_or_default();
         // reactions taken back by their authors (NIP-09)
         let rx_ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
@@ -236,7 +245,8 @@ impl Store {
             .into_iter()
             .filter(|n| !deleted.contains(&(n.id.clone(), n.pubkey.clone())))
             .filter_map(|n| {
-                let target = n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e"))?.get(1)?.clone();
+                let mut named = n.tags.iter().rev().filter(|t| t.first().map(String::as_str) == Some(tag)).filter_map(|t| t.get(1));
+                let target = if tag == "e" { named.next() } else { named.find(|v| values.contains(v)) }?.clone();
                 let url = crate::content::emoji_map(&n.tags).get(n.content.trim_matches(':')).cloned();
                 Some((target, n.pubkey, n.content, url))
             })
