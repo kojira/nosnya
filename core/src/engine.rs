@@ -114,6 +114,8 @@ pub struct Message42 {
     pub mine: bool,
     /// the author has a lightning address: show the zap button
     pub zappable: bool,
+    /// NIP-36 `content-warning` reason ("" when the tag has none); drawn covered
+    pub content_warning: Option<String>,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -207,6 +209,8 @@ pub struct RepostedNote {
     pub reply_to_content: Option<String>,
     /// the author or a word in it is muted: drawn folded until tapped
     pub muted: bool,
+    /// NIP-36 `content-warning` reason ("" when the tag has none)
+    pub content_warning: Option<String>,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -355,6 +359,8 @@ pub struct FeedRow {
     /// a quoted or reposted note from a muted author or with a muted word
     /// (only embedded notes keep these; feeds still drop them)
     pub muted: bool,
+    /// NIP-36 `content-warning` reason ("" when the tag has none); drawn covered
+    pub content_warning: Option<String>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -1404,8 +1410,9 @@ impl Engine {
     }
 
     /// Post a kind 42 to a channel. Adds the cluster tag when the cluster is on.
+    /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// Returns the relays it was sent to.
-    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosnyaError> {
+    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
@@ -1423,6 +1430,7 @@ impl Engine {
         let mentions = mention_tags(&content, &tags);
         tags.extend(mentions);
         tags.extend(self.custom_emoji_tags(&content));
+        tags.extend(content_warning_tag(content_warning.as_deref()));
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
     }
 
@@ -1522,7 +1530,8 @@ impl Engine {
     }
 
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
-    pub fn post_note(&self, content: String, reply_to: Option<String>) -> Result<Vec<String>, NosnyaError> {
+    /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
+    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
@@ -1554,6 +1563,7 @@ impl Engine {
         tags.extend(mention_tags(&content, &tags));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(self.imeta_tags(&content));
+        tags.extend(content_warning_tag(content_warning.as_deref()));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
     }
@@ -2156,11 +2166,11 @@ impl Engine {
 
     /// Reply to any event from a notification: a channel message (kind 42) is
     /// answered in its channel (kind 42 reply), everything else with a kind 1 reply.
-    pub fn reply_to_event(&self, event_id: String, content: String) -> Result<Vec<String>, NosnyaError> {
+    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
         if let Some(channel) = self.channel_of(event_id.clone()) {
-            return self.post_message(channel, content, Some(event_id));
+            return self.post_message(channel, content, Some(event_id), content_warning);
         }
-        self.post_note(content, Some(event_id))
+        self.post_note(content, Some(event_id), content_warning)
     }
 
     /// Repost (kind 6 / 16): content is always empty. The original note is
@@ -2843,6 +2853,19 @@ fn has_web_link(content: &str) -> bool {
             && host.rsplit('.').next().is_some_and(|tld| (2..=10).contains(&tld.len()) && tld.chars().all(|ch| ch.is_ascii_alphabetic()))
             && host.split('.').all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
     })
+}
+
+/// NIP-36 tag for a post: `["content-warning", reason]`, or without a reason when it is empty.
+fn content_warning_tag(reason: Option<&str>) -> Option<Tag> {
+    let reason = reason?.trim();
+    if reason.is_empty() { Tag::parse(["content-warning"]).ok() } else { Tag::parse(["content-warning", reason]).ok() }
+}
+
+/// NIP-36 reason of an event's `content-warning` tag ("" when the tag has none).
+pub(crate) fn content_warning_of(tags: &[Vec<String>]) -> Option<String> {
+    tags.iter()
+        .find(|t| t.first().map(String::as_str) == Some("content-warning"))
+        .map(|t| t.get(1).map(|r| r.trim().to_owned()).unwrap_or_default())
 }
 
 /// `p` tags for `nostr:npub…` / `nostr:nprofile…` mentions in content
@@ -3550,6 +3573,7 @@ impl Engine {
                         zappable: r.zappable,
                         reply_to_content: r.target_content,
                         muted: r.muted,
+                        content_warning: r.content_warning,
                     })
                 } else {
                     None
@@ -3557,6 +3581,7 @@ impl Engine {
                 let muted = mutes.hides(&n.pubkey, &n.content);
                 FeedRow {
                     muted,
+                    content_warning: content_warning_of(&n.tags),
                     watched: false,
                     card_ready: false,
                     embeds_ready: 0,
@@ -3760,6 +3785,7 @@ impl Engine {
                 let reactions = by_target.remove(&m.id).unwrap_or_default();
                 Message42 {
                     zappable,
+                    content_warning: content_warning_of(&m.tags),
                     author: self.name_of(&m.pubkey),
                     picture: self.picture_of(&m.pubkey),
                     mine: me.as_deref() == Some(m.pubkey.as_str()),
@@ -4388,7 +4414,7 @@ impl Engine {
                 text.push('\n');
             }
             text.push_str(&format!("nostr:{naddr}"));
-            self.post_note(text, None)?;
+            self.post_note(text, None, None)?;
         }
         Ok(naddr)
     }
