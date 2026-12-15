@@ -111,15 +111,21 @@ struct SongTransport: View {
     let toggle: () -> Void
     @ObservedObject private var player = SongPlayer.shared
     @State private var dragging: Double?
+    @State private var editing = false
 
     var body: some View {
         VStack(spacing: 8) {
-            SwiftUI.TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+            SwiftUI.TimelineView(.animation(minimumInterval: 0.2, paused: !playing)) { _ in
                 let now = playing ? player.position(frames: frames) : resting
                 let fraction = dragging ?? (frames > 0 ? Double(now) / Double(frames) : 0)
                 VStack(spacing: 2) {
-                    Slider(value: Binding(get: { fraction }, set: { dragging = $0 }), in: 0...1) { editing in
-                        if !editing, let d = dragging { seek(UInt64(d * Double(frames))); dragging = nil }
+                    // a drag seeks when it ends; other changes (VoiceOver) seek at once
+                    Slider(value: Binding(get: { fraction }, set: { v in
+                        dragging = v
+                        if !editing { finish() }
+                    }), in: 0...1) { now in
+                        editing = now
+                        if !now { finish() }
                     }
                     .tint(Theme.accent)
                     .accessibilityLabel(L("再生位置"))
@@ -139,6 +145,12 @@ struct SongTransport: View {
             .disabled(frames == 0)
             .accessibilityLabel(playing ? L("曲を停止") : L("曲を再生"))
         }
+    }
+
+    private func finish() {
+        guard let d = dragging else { return }
+        dragging = nil
+        seek(UInt64(d * Double(frames)))
     }
 
     private func clock(_ frame: Double) -> String {
