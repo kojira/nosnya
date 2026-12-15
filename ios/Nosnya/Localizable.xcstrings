@@ -1616,6 +1616,23 @@
       }
     }
   },
+  "この曲はスタジオで扱えない音や長さを含むため、編集できません": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "この曲はスタジオで扱えない音や長さを含むため、編集できません"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This song uses pitches or lengths the studio can't edit."
+        }
+      }
+    }
+  },
   "この曲は編集できません": {
     "extractionState": "manual",
     "localizations": {
@@ -1935,6 +1952,23 @@
         "stringUnit": {
           "state": "translated",
           "value": "Compose"
+        }
+      }
+    }
+  },
+  "元の曲が見つからないため、この曲のトラックだけを再生します": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "元の曲が見つからないため、この曲のトラックだけを再生します"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "The original song wasn't found, so only this song's tracks play."
         }
       }
     }

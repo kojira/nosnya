@@ -1,12 +1,16 @@
-//! Studio scores are ordinary sfx-song v1 tracks. A fork pins its signed parent
-//! inside the score, so replacing a coordinate cannot change an existing mix.
+//! Studio scores are sfx-song v1 songs (JP-03). A fork carries only the tracks it
+//! adds and pins the version it builds on by event id (JP-04), so replacing a
+//! coordinate cannot change an existing mix.
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
 const KIND: u16 = 30078;
+/// Whole signed event of a fork (JP-04).
 const LIMIT: usize = 100_000;
+/// Songs are found by either marker; only `d` starting with `sfx-song/` is a song (JP-03).
+const MARKERS: [&str; 2] = ["sfx-song", "nokakoi-sfx"];
 const MAX_SCENES: usize = 8;
 /// A drawing shown from the start of `bar` (0-based) until the next scene.
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -35,16 +39,16 @@ pub struct StudioVersion {
     pub count: u32,
     pub allowed: bool,
     pub address: String,
-    /// normalized `t` tags of this version, without the `sfx-song` marker
+    /// normalized `t` tags of this version, without the song markers
     pub tags: Vec<String>,
+    /// A fork whose parent versions could not be fetched or verified: it plays
+    /// only its own tracks, as a plain song (JP-04).
+    pub detached: bool,
 }
 fn identifier(e: &Event) -> Option<String> {
     let d = event_d(e)?;
-    (e.kind.as_u16() == KIND
-        && d.starts_with("sfx-song/")
-        && (10..=128).contains(&d.len())
-        && !d.chars().any(char::is_control))
-    .then_some(d)
+    (e.kind.as_u16() == KIND && d.starts_with("sfx-song/") && !d.chars().any(char::is_control))
+        .then_some(d)
 }
 fn event_d(e: &Event) -> Option<String> {
     e.tags.iter().find_map(|t| {
@@ -54,7 +58,13 @@ fn event_d(e: &Event) -> Option<String> {
             .flatten()
     })
 }
-fn valid(v: &Value) -> bool {
+/// A version a reader can play (JP-03's lenient reading).
+fn readable(content: &str) -> bool {
+    crate::song::parse(content, "", String::new(), false).audio.is_some()
+}
+/// Strict JP-03 limits for a score about to be published. A fork's bpm is the
+/// root's value copied as written (JP-04), so it is not re-checked.
+fn publishable(v: &Value, fork: bool) -> bool {
     let Some(ts) = v["tracks"].as_array() else {
         return false;
     };
@@ -62,46 +72,51 @@ fn valid(v: &Value) -> bool {
         && v["title"].as_str().is_some_and(|s| {
             !s.trim().is_empty() && s.chars().count() <= 64 && !s.chars().any(char::is_control)
         })
-        && v["bpm"].as_u64().is_some_and(|n| (40..=300).contains(&n))
+        && (fork || v["bpm"].as_f64().is_some_and(|n| (40.0..=300.0).contains(&n)))
         && (1..=4).contains(&ts.len())
-        && ts.iter().all(|t| {
-            // Both four and three subdivisions must land on integer ticks.
-            let mut ticks = 0_u32;
-            matches!(
-                t["wave"].as_str(),
-                Some("square" | "sawtooth" | "sine" | "triangle" | "noise")
-            ) && t["volume"]
-                .as_f64()
-                .is_some_and(|x| (0.01..=0.3).contains(&x))
-                && t["steps"].as_array().is_some_and(|s| {
-                    !s.is_empty()
-                        && s.len() <= 3072
-                        && s.iter().all(|p| {
-                            let Some(b) = p[1].as_f64() else { return false };
-                            let scaled = b * 12.;
-                            let n = scaled.round();
-                            if !(1.0..=384.).contains(&n) || (scaled - n).abs() > 1e-9 {
-                                return false;
-                            }
-                            ticks += n as u32;
-                            p.as_array().is_some_and(|a| a.len() == 2)
-                                && ticks <= 3072
-                                && (p[0] == 0
-                                    || p[0].as_str().is_some_and(|s| {
-                                        s.len() <= 3
-                                            && crate::song::frequency(&p[0])
-                                                .is_some_and(|hz| (32.7..=7903.).contains(&hz))
-                                    }))
-                        })
+        && ts.iter().all(publishable_track)
+}
+fn publishable_track(t: &Value) -> bool {
+    let noise = t["wave"] == "noise";
+    let mut beats = 0.0;
+    matches!(
+        t["wave"].as_str(),
+        Some("square" | "sawtooth" | "sine" | "triangle" | "noise")
+    ) && t["volume"]
+        .as_f64()
+        .is_some_and(|x| (0.01..=0.3).contains(&x))
+        && t["steps"].as_array().is_some_and(|s| {
+            (1..=8192).contains(&s.len())
+                && s.iter().all(|p| {
+                    let (Some(hz), Some(b)) = (p[0].as_f64(), p[1].as_f64()) else {
+                        return false;
+                    };
+                    beats += b;
+                    p.as_array().is_some_and(|a| a.len() == 2)
+                        && (0.01..=32.0).contains(&b)
+                        && beats <= 4800.0
+                        && (hz == 0.0 || if noise { hz == 1.0 } else { (20.0..=8000.0).contains(&hz) })
                 })
         })
 }
-/// Whole bars covered by the longest track (valid() guarantees integer ticks).
+/// Studio note names become equal-temperament Hz (0.01 Hz) that name the same
+/// note again; noise hits become `1`. Numbers are left for publishable() to check.
+fn to_hz(track: &mut Value) -> Option<()> {
+    let noise = track["wave"] == "noise";
+    for p in track["steps"].as_array_mut()? {
+        let Some(name) = p[0].as_str() else { continue };
+        let midi = crate::song::midi(name)?;
+        let hz = crate::song::tempered(midi);
+        if crate::song::tempered_midi(hz) != Some(midi) {
+            return None;
+        }
+        p[0] = if noise { json!(1) } else { json!(hz) };
+    }
+    Some(())
+}
+/// Whole bars covered by the longest track, from its (fractional) beats.
 fn bars(v: &Value) -> u32 {
-    let ticks = v["tracks"].as_array().into_iter().flatten().map(|t| {
-        t["steps"].as_array().into_iter().flatten().map(|p| (p[1].as_f64().unwrap_or(0.) * 12.).round() as u32).sum::<u32>()
-    });
-    ticks.max().unwrap_or(0).div_ceil(48)
+    (crate::song::longest_beats(v) / 4.0 - 1e-9).ceil().max(0.0) as u32
 }
 /// `["scene", <drawing event id>, <31892 address>, <bar>]` in strictly increasing bar order.
 fn scene_tags(e: &Event, bars: u32) -> Option<Vec<(String, String, u32)>> {
@@ -122,23 +137,45 @@ fn scene_tags(e: &Event, bars: u32) -> Option<Vec<(String, String, u32)>> {
     }
     Some(out)
 }
+/// The same JSON value as written; numbers compare by value (`1` and `1.0`), unrounded.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+/// A fork keeps the parent's written `bpm` and `tracks` first and adds tracks (JP-04).
 fn extends(parent: &Value, child: &Value) -> bool {
     let (Some(p), Some(c)) = (parent["tracks"].as_array(), child["tracks"].as_array()) else {
         return false;
     };
-    parent["bpm"] == child["bpm"] && c.len() > p.len() && c.starts_with(p)
+    same(&parent["bpm"], &child["bpm"])
+        && c.len() > p.len()
+        && p.iter().zip(c).all(|(p, c)| same(p, c))
 }
-fn chain(e: Event) -> Option<Vec<(Event, Value)>> {
+/// The earlier fork form: the signed parent is embedded as `parent` and every
+/// version repeats the tracks below it. Still read; never published (JP-04).
+fn embedded_chain(e: Event) -> Option<Vec<(Event, Value)>> {
     let mut out = vec![];
     let mut next = Some(e);
     while let Some(ev) = next.take() {
-        if out.len() >= 4 || ev.as_json().len() > LIMIT {
+        if out.len() >= 4 {
             return None;
         }
         ev.verify().ok()?;
         identifier(&ev)?;
         let body: Value = serde_json::from_str(&ev.content).ok()?;
-        if !valid(&body) || out.last().is_some_and(|(_, c)| !extends(&body, c)) {
+        let forked = !out.is_empty() || body.get("parent").is_some();
+        if (forked && ev.as_json().len() > LIMIT)
+            || !readable(&ev.content)
+            || out.last().is_some_and(|(_, c)| !extends(&body, c))
+        {
             return None;
         }
         if let Some(p) = body.get("parent") {
@@ -150,6 +187,43 @@ fn chain(e: Event) -> Option<Vec<(Event, Value)>> {
     }
     out.reverse();
     Some(out)
+}
+/// `["e", <id>, <relay>, "parent"]` of a fork (JP-04).
+fn parent_id(e: &Event) -> Option<String> {
+    e.tags.iter().map(|t| t.as_slice()).find_map(|a| {
+        (a.len() >= 4 && a[0] == "e" && a[3] == "parent" && EventId::from_hex(&a[1]).is_ok())
+            .then(|| a[1].clone())
+    })
+}
+/// A song others may build on: `collab: true` and not itself a fork.
+fn is_root(e: &Event, body: &Value) -> bool {
+    body["collab"] == true && body.get("parent").is_none() && parent_id(e).is_none()
+}
+/// Tracks a version plays as written, up to the reader's limit per song.
+fn own_tracks(body: &Value) -> Vec<Value> {
+    body["tracks"].as_array().into_iter().flatten().take(crate::song::MAX_TRACKS).cloned().collect()
+}
+/// Reader limits for a layered fork (JP-04).
+const MAX_LAYERS: usize = 16;
+pub(crate) const MAX_LAYERED_TRACKS: usize = 32;
+/// Verified versions from the root, each with the tracks it plays (its own
+/// plus everything below it), in the root's bpm and loop.
+struct Lineage {
+    parts: Vec<(Event, Value, Vec<Value>)>,
+    bpm: Value,
+    looping: bool,
+    /// A fork whose parents could not all be verified; it plays alone.
+    detached: bool,
+}
+impl Lineage {
+    fn alone(e: Event, body: Value, detached: bool) -> Self {
+        let tracks = own_tracks(&body);
+        Lineage { bpm: body["bpm"].clone(), looping: body["loop"] == true, parts: vec![(e, body, tracks)], detached }
+    }
+}
+/// Songs by either marker (JP-03); the `d` prefix then picks songs out of other data.
+fn songs_filter() -> Value {
+    json!({"kinds":[KIND],"#t":MARKERS})
 }
 fn filter(pk: &str, d: &str) -> Value {
     json!({"kinds":[KIND],"authors":[pk],"#d":[d],"limit":1})
@@ -167,7 +241,8 @@ async fn latest(url: String, pk: String, d: String, kind: u16) -> Option<Event> 
         let Message::Text(s) = ws.next().await?.ok()? else {
             continue;
         };
-        if s.len() > 128_000 {
+        // A song's content may be up to 128 KiB (JP-03), escaped inside the message.
+        if s.len() > 512 * 1024 {
             return None;
         }
         let v: Value = serde_json::from_str(&s).ok()?;
@@ -239,10 +314,94 @@ impl Engine {
         }
         Some(confirmed)
     }
-    fn version(&self, e: &Event, v: &Value) -> Option<StudioVersion> {
+    /// Resolve a song to the versions it plays on top of (JP-04). A fork whose
+    /// parents cannot all be fetched and verified by event id plays alone.
+    fn lineage(&self, e: Event) -> Option<Lineage> {
+        e.verify().ok()?;
+        identifier(&e)?;
+        if !readable(&e.content) {
+            return None;
+        }
+        let body: Value = serde_json::from_str(&e.content).ok()?;
+        if body.get("parent").is_some() {
+            return Some(match embedded_chain(e.clone()) {
+                Some(parts) => Lineage {
+                    bpm: parts[0].1["bpm"].clone(),
+                    looping: parts[0].1["loop"] == true,
+                    parts: parts.into_iter().map(|(e, v)| { let t = own_tracks(&v); (e, v, t) }).collect(),
+                    detached: false,
+                },
+                None => Lineage::alone(e, body, true),
+            });
+        }
+        let Some(mut next) = parent_id(&e) else {
+            return Some(Lineage::alone(e, body, false));
+        };
+        let mut seen = std::collections::HashSet::from([e.id.to_hex()]);
+        let mut above = vec![(e.clone(), body.clone())];
+        let below = loop {
+            let ev = match self.pinned_event(&next) {
+                Some(ev) if above.len() < MAX_LAYERS && seen.insert(next.clone()) => ev,
+                found => {
+                    if found.is_none() {
+                        self.request_song_parent(&next);
+                    }
+                    return Some(Lineage::alone(e, body, true));
+                }
+            };
+            let parsed = identifier(&ev)
+                .filter(|_| readable(&ev.content))
+                .and_then(|_| serde_json::from_str::<Value>(&ev.content).ok());
+            let Some(v) = parsed else {
+                return Some(Lineage::alone(e, body, true));
+            };
+            if v.get("parent").is_some() {
+                let Some(parts) = embedded_chain(ev) else {
+                    return Some(Lineage::alone(e, body, true));
+                };
+                break parts;
+            }
+            match parent_id(&ev) {
+                Some(id) => {
+                    next = id;
+                    above.push((ev, v));
+                }
+                None if is_root(&ev, &v) => break vec![(ev, v)],
+                None => return Some(Lineage::alone(e, body, true)),
+            }
+        };
+        let root = &below[0].1;
+        let (bpm, looping) = (root["bpm"].clone(), root["loop"] == true);
+        if above.iter().any(|(_, v)| !same(&v["bpm"], &bpm)) {
+            return Some(Lineage::alone(e, body, true));
+        }
+        let mut parts: Vec<(Event, Value, Vec<Value>)> =
+            below.into_iter().map(|(e, v)| { let t = own_tracks(&v); (e, v, t) }).collect();
+        for (ev, v) in above.into_iter().rev() {
+            let mut tracks = parts.last().map(|p| p.2.clone()).unwrap_or_default();
+            tracks.extend(own_tracks(&v));
+            tracks.truncate(MAX_LAYERED_TRACKS);
+            parts.push((ev, v, tracks));
+        }
+        Some(Lineage { parts, bpm, looping, detached: false })
+    }
+    fn request_song_parent(&self, id: &str) {
+        let mut asked = self.asked_notes.lock().unwrap();
+        if asked.len() > 20_000 {
+            asked.clear();
+        }
+        if asked.insert(id.to_string()) {
+            self.pool.request_once("fork-parents", &[json!({"ids":[id],"kinds":[KIND]}).to_string()]);
+        }
+    }
+    /// `score` is what the version plays: its title with the root's bpm and loop
+    /// over every track from the root up to it.
+    fn version(&self, lineage: &Lineage, i: usize) -> Option<StudioVersion> {
+        let (e, v, tracks) = lineage.parts.get(i)?;
         let pk = e.pubkey.to_hex();
         let d = identifier(e)?;
-        let title = v["title"].as_str()?;
+        let title = crate::song::display_title(v, d.strip_prefix("sfx-song/")?);
+        let title = title.as_str();
         if self.is_deleted(&e.id.to_hex(), &pk) || self.mutes().hides(&pk, title) {
             return None;
         }
@@ -252,6 +411,9 @@ impl Engine {
             .ok()?;
         let mut body = v.clone();
         body.as_object_mut()?.remove("parent");
+        body["bpm"] = lineage.bpm.clone();
+        body["loop"] = json!(lineage.looping);
+        body["tracks"] = json!(tracks);
         Some(StudioVersion {
             id: e.id.to_hex(),
             author: self.name_of(&pk),
@@ -261,17 +423,20 @@ impl Engine {
             title: title.into(),
             score: body.to_string(),
             signed: e.as_json(),
-            count: v["tracks"].as_array()?.len() as u32,
-            allowed: v["collab"] == true,
+            count: tracks.len() as u32,
+            allowed: i == 0 && v["collab"] == true && !lineage.detached,
             address,
-            tags: work_tags(&e.tags.iter().map(|t| t.as_slice().to_vec()).collect::<Vec<_>>(), "sfx-song"),
+            tags: work_tags(&e.tags.iter().map(|t| t.as_slice().to_vec()).collect::<Vec<_>>(), &MARKERS),
+            detached: lineage.detached,
         })
     }
 }
 #[uniffi::export]
 impl Engine {
     pub fn request_scores(&self) {
-        let mut filters = vec![json!({"kinds":[KIND],"#t":["sfx-song"],"limit":100}).to_string()];
+        let mut all = songs_filter();
+        all["limit"] = json!(100);
+        let mut filters = vec![all.to_string()];
         if let Some(pk) = self.my_pubkey() {
             filters.push(json!({"kinds":[KIND],"authors":[pk],"limit":100}).to_string())
         }
@@ -281,7 +446,7 @@ impl Engine {
         let mut seen = std::collections::HashSet::new();
         let mut rows = self
             .store
-            .feed(&json!({"kinds":[KIND],"#t":["sfx-song"]}), 100, None)
+            .feed(&songs_filter(), 100, None)
             .unwrap_or_default();
         if let Some(pk) = self.my_pubkey() {
             rows.extend(
@@ -298,29 +463,26 @@ impl Engine {
             })
             .collect()
     }
+    /// Versions from the root up to `id`; a detached fork is a history of one.
     pub fn score_history(&self, id: String) -> Vec<StudioVersion> {
-        let Some(parts) = self
+        let Some(lineage) = self
             .store
             .event_json(&id)
             .and_then(|s| Event::from_json(s).ok())
-            .and_then(chain)
+            .and_then(|e| self.lineage(e))
         else {
             return vec![];
         };
-        parts
-            .iter()
-            .map(|(e, v)| self.version(e, v))
+        (0..lineage.parts.len())
+            .map(|i| self.version(&lineage, i))
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default()
     }
     pub fn score_open(&self, owner: String, identifier: String) -> bool {
-        self.cached_score(&owner, &identifier)
-            .and_then(chain)
-            .is_some_and(|p| {
-                p.len() == 1
-                    && p[0].1["collab"] == true
-                    && !self.is_deleted(&p[0].0.id.to_hex(), &owner)
-            })
+        self.cached_score(&owner, &identifier).is_some_and(|e| {
+            let body: Value = serde_json::from_str(&e.content).unwrap_or_default();
+            readable(&e.content) && is_root(&e, &body) && !self.is_deleted(&e.id.to_hex(), &owner)
+        })
     }
     pub fn publish_score(
         &self,
@@ -346,7 +508,7 @@ impl Engine {
     }
     /// Each scene pins one drawing version. The first one is also written as the
     /// single-art `mix` tag so earlier app versions still show it. `tags` become
-    /// normalized `t` tags next to the `sfx-song` marker.
+    /// normalized `t` tags next to both song markers.
     #[allow(clippy::too_many_arguments)]
     pub fn publish_score_with_scenes(
         &self,
@@ -358,7 +520,9 @@ impl Engine {
         mut scenes: Vec<SceneLink>,
         tags: Vec<String>,
     ) -> Result<String, NosnyaError> {
-        let words = creative_tags(tags.iter().map(String::as_str).filter(|w| !w.trim_start_matches('#').eq_ignore_ascii_case("sfx-song")));
+        let words = creative_tags(tags.iter().map(String::as_str).filter(|w| {
+            !MARKERS.iter().any(|m| w.trim_start_matches('#').eq_ignore_ascii_case(m))
+        }));
         scenes.sort_by_key(|s| s.bar);
         if scenes.len() > MAX_SCENES || scenes.windows(2).any(|w| w[0].bar == w[1].bar) {
             return Err(invalid());
@@ -373,55 +537,108 @@ impl Engine {
             return Err(invalid());
         }
         let mut body: Value = serde_json::from_str(&score).map_err(|_| invalid())?;
-        if !valid(&body) || body.get("parent").is_some() || scenes.last().is_some_and(|s| s.bar >= bars(&body)) {
+        if body.get("parent").is_some() || !body["tracks"].is_array() {
             return Err(invalid());
         }
-        if let Some(old) = previous {
-            let ev = self.confirmed_score(&owner, &d).ok_or_else(invalid)?;
-            if ev.id.to_hex() != old || chain(ev.clone()).is_none() {
+        // A fork (JP-04) names the version it builds on by event id and carries only
+        // the tracks it adds, in the root's bpm and loop as written there.
+        let below = match &parent {
+            Some(raw) if raw.len() <= LIMIT => {
+                let ev = Event::from_json(raw).map_err(|_| invalid())?;
+                let lineage = self.lineage(ev).filter(|l| !l.detached).ok_or_else(invalid)?;
+                let (root, base) = (&lineage.parts[0].0, &lineage.parts[0].1);
+                if !is_root(root, base)
+                    || lineage.parts.iter().any(|(e, _, _)| {
+                        e.pubkey.to_hex() == owner && identifier(e).as_ref() == Some(&d)
+                    })
+                {
+                    return Err(invalid());
+                }
+                Some(lineage)
+            }
+            Some(_) => return Err(invalid()),
+            None => None,
+        };
+        if let Some(lineage) = &below {
+            let layered = &lineage.parts.last().ok_or_else(invalid)?.2;
+            let tempo = same(&body["bpm"], &lineage.bpm);
+            let tracks = body["tracks"].as_array_mut().ok_or_else(invalid)?;
+            if !tempo
+                || tracks.len() <= layered.len()
+                || !layered.iter().zip(tracks.iter()).all(|(p, c)| same(p, c))
+            {
                 return Err(invalid());
             }
+            tracks.drain(..layered.len());
+            body["bpm"] = lineage.bpm.clone();
+            body["loop"] = json!(lineage.looping);
+            body["collab"] = json!(false);
+        }
+        for track in body["tracks"].as_array_mut().ok_or_else(invalid)? {
+            to_hz(track).ok_or_else(invalid)?;
+        }
+        let layered = below.as_ref().map_or(0, |l| l.parts.last().map_or(0, |p| p.2.len()));
+        let mut whole = body.clone();
+        if let Some(l) = &below {
+            whole["tracks"] = json!(l.parts.last().map(|p| p.2.clone()).unwrap_or_default().into_iter().chain(body["tracks"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
+        }
+        if !publishable(&body, below.is_some())
+            || layered + body["tracks"].as_array().map_or(0, Vec::len) > MAX_LAYERED_TRACKS
+            || scenes.last().is_some_and(|s| s.bar >= bars(&whole))
+        {
+            return Err(invalid());
+        }
+        let parent_ev = below.as_ref().and_then(|l| l.parts.last()).map(|p| p.0.clone());
+        if let Some(old) = previous {
+            let ev = self.confirmed_score(&owner, &d).ok_or_else(invalid)?;
+            if ev.id.to_hex() != old || self.lineage(ev.clone()).is_none() {
+                return Err(invalid());
+            }
+            // A fork keeps the version it builds on, in either form.
             let prior: Value = serde_json::from_str(&ev.content).map_err(|_| invalid())?;
-            if prior["parent"].as_str() != parent.as_deref() {
+            let prior_parent = parent_id(&ev).or_else(|| {
+                Some(Event::from_json(prior["parent"].as_str()?).ok()?.id.to_hex())
+            });
+            if prior_parent != parent_ev.as_ref().map(|e| e.id.to_hex()) {
                 return Err(invalid());
             }
         } else if self.cached_score(&owner, &d).is_some() {
             return Err(invalid());
         }
-        if let Some(raw) = parent {
-            if raw.len() > LIMIT {
-                return Err(invalid());
-            }
-            let parts =
-                chain(Event::from_json(&raw).map_err(|_| invalid())?).ok_or_else(invalid)?;
-            let (root, base) = &parts[0];
+        let mut links = vec![];
+        if let (Some(lineage), Some(up)) = (&below, &parent_ev) {
+            let root = &lineage.parts[0].0;
             let pk = root.pubkey.to_hex();
             let root_d = identifier(root).ok_or_else(invalid)?;
-            if base["collab"] != true
-                || !extends(&parts.last().ok_or_else(invalid)?.1, &body)
-                || parts.iter().any(|(e, _)| {
-                    self.is_deleted(&e.id.to_hex(), &e.pubkey.to_hex())
-                        || (e.pubkey.to_hex() == owner && identifier(e).as_ref() == Some(&d))
-                })
-            {
+            let now = self.confirmed_score(&pk, &root_d).ok_or_else(invalid)?;
+            let current: Value = serde_json::from_str(&now.content).map_err(|_| invalid())?;
+            if !is_root(&now, &current) {
                 return Err(invalid());
             }
-            let now = chain(self.confirmed_score(&pk, &root_d).ok_or_else(invalid)?)
-                .ok_or_else(invalid)?;
-            if now.len() != 1 || now[0].1["collab"] != true {
-                return Err(invalid());
+            let hint = |id: &EventId| self.store.seen_on(&id.to_hex()).into_iter().next().unwrap_or_default();
+            links.push(vec!["e".into(), root.id.to_hex(), hint(&root.id), "root".into()]);
+            links.push(vec!["e".into(), up.id.to_hex(), hint(&up.id), "parent".into()]);
+            let up_d = identifier(up).ok_or_else(invalid)?;
+            links.push(vec!["a".into(), format!("{KIND}:{}:{up_d}", up.pubkey.to_hex()), hint(&up.id)]);
+            links.push(vec!["p".into(), up.pubkey.to_hex()]);
+            if root.pubkey != up.pubkey {
+                links.push(vec!["p".into(), pk]);
             }
-            body["parent"] = json!(raw);
-            body["collab"] = json!(false);
         }
         let text = body.to_string();
         if json!(text).to_string().len() > LIMIT - 1500 || self.my_pubkey().as_ref() != Some(&owner)
         {
             return Err(invalid());
         }
-        let mut tags = vec![Tag::parse(["d", &d])?, Tag::parse(["t", "sfx-song"])?];
+        let mut tags = vec![Tag::parse(["d", &d])?];
+        for marker in MARKERS {
+            tags.push(Tag::parse(["t", marker])?);
+        }
         for word in words {
             tags.push(Tag::hashtag(word));
+        }
+        for link in links {
+            tags.push(Tag::parse(link)?);
         }
         for (i, scene) in scenes.into_iter().enumerate() {
             let mut link = self.art_mix_tag(scene.art, &owner)?;
@@ -440,7 +657,12 @@ impl Engine {
 }
 #[uniffi::export]
 pub fn audition_score(score: String) -> Option<Arc<crate::song::SongAudio>> {
-    crate::song::parse(&score, "", String::new(), false).audio
+    crate::song::parse_tracks(&score, "", String::new(), false, MAX_LAYERED_TRACKS).audio
+}
+/// Studio note name (`C#4`) of a published equal-temperament frequency, if it is one.
+#[uniffi::export]
+pub fn studio_pitch_name(hz: f64) -> Option<String> {
+    crate::song::tempered_midi(hz).map(crate::song::studio_name)
 }
 
 #[cfg(test)]
@@ -448,16 +670,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixed_grids_have_exact_bar_boundaries() {
-        let mut v = json!({"version":1,"title":"mix","bpm":120,"tracks":[
-            {"wave":"square","volume":0.15,"steps":vec![json!([0, 1. / 3.]); 768]}]});
-        assert!(valid(&v));
-        v["tracks"][0]["steps"][0][1] = json!(5./12.);
-        assert!(!valid(&v));
-        v["tracks"][0]["steps"] = json!([["C4",0.25],[0,1./12.],["G4",1./3.],[0,10./3.]]);
-        assert!(valid(&v));
-        v["tracks"][0]["steps"][1][1] = json!(0.083);
-        assert!(!valid(&v));
+    fn published_pitches_are_tempered_hz_that_name_the_same_note() {
+        let mut t = json!({"wave":"square","volume":0.15,"steps":[["A4",1],[0,0.5],["C#5",0.25],["C1",1],["B8",1]]});
+        to_hz(&mut t).unwrap();
+        assert_eq!(t["steps"], json!([[440.0,1],[0,0.5],[554.37,0.25],[32.7,1],[7902.13,1]]));
+        for midi in 0..128 {
+            assert_eq!(crate::song::tempered_midi(crate::song::tempered(midi)), Some(midi));
+        }
+        assert_eq!(studio_pitch_name(554.37).as_deref(), Some("C#5"));
+        assert_eq!(studio_pitch_name(165.0), None);
+        let mut noise = json!({"wave":"noise","volume":0.2,"steps":[["C4",0.5],[0,0.5]]});
+        to_hz(&mut noise).unwrap();
+        assert_eq!(noise["steps"], json!([[1,0.5],[0,0.5]]));
+        let score = json!({"version":1,"title":"t","bpm":97.5,"tracks":[t, noise]});
+        assert!(publishable(&score, false));
     }
 
     #[test]
@@ -467,8 +693,10 @@ mod tests {
         assert_eq!(normalize_creative_tags(many).len(), 10);
         assert!(normalize_creative_tags("x".repeat(65)).is_empty());
         let tags = vec![vec!["t".into(), "sfx-song".into()], vec!["t".into(), "Piano".into()], vec!["d".into(), "x".into()]];
-        assert_eq!(work_tags(&tags, "sfx-song"), ["piano"]);
-        assert_eq!(work_tags(&[], "sfx-song"), Vec::<String>::new());
+        assert_eq!(work_tags(&tags, &MARKERS), ["piano"]);
+        let both = vec![vec!["t".into(), "nokakoi-sfx".into()], vec!["t".into(), "SFX-SONG".into()]];
+        assert_eq!(work_tags(&both, &MARKERS), Vec::<String>::new());
+        assert_eq!(work_tags(&[], &MARKERS), Vec::<String>::new());
     }
 
     #[test]
@@ -486,21 +714,150 @@ mod tests {
         assert!(scene_tags(&sign(&["0", "1", "2", "3", "4", "5", "6", "7", "8"]), 64).is_none());
         let song = json!({"version":1,"title":"t","bpm":120,"tracks":[{"wave":"sine","volume":0.1,"steps":[["C4",4],[0,1./3.]]}]});
         assert_eq!(bars(&song), 2);
+        // Off-grid lengths count by beats, not by studio ticks.
+        let fine = json!({"bpm":120,"tracks":[{"steps":[[440,3.99]]},{"steps":[[440,0.01],[0,4.0]]}]});
+        assert_eq!(bars(&fine), 2);
+        assert_eq!(bars(&json!({"tracks":[{"steps":[[440,4.0]]}]})), 1);
     }
 
     #[test]
-    fn studio_rejects_lossy_edits_and_oversized_tracks() {
-        let voice = json!({"wave":"square","volume":0.15,"steps":[["C4",0.25],[0,3.75]]});
+    fn publishing_is_strict_while_reading_is_lenient() {
+        let voice = json!({"wave":"square","volume":0.15,"steps":[[261.63,0.25],[0,3.75]]});
         let mut score = json!({"version":1,"title":"test","bpm":120,"tracks":[voice.clone()]});
-        assert!(valid(&score));
-        for invalid in [json!(0), json!(0.125), json!(33), json!(-1)] {
-            score["tracks"][0]["steps"][0][1] = invalid;
-            assert!(!valid(&score));
+        assert!(publishable(&score, false));
+        for bad in [json!(0), json!(0.001), json!(33), json!(-1)] {
+            score["tracks"][0]["steps"][0][1] = bad;
+            assert!(!publishable(&score, false));
         }
-        score["tracks"] = json!(vec![voice; 5]);
-        assert!(!valid(&score));
-        score["tracks"] = json!([{"wave":"square","volume":0.15,"steps":vec![[0,32];9]}]);
-        assert!(!valid(&score));
+        score["tracks"] = json!(vec![voice.clone(); 5]);
+        assert!(!publishable(&score, false));
+        assert!(readable(&score.to_string()), "5 tracks still play");
+        score["tracks"] = json!([{"wave":"square","volume":0.15,"steps":vec![[0,32];151]}]);
+        assert!(!publishable(&score, false), "over 4800 beats");
+        score["tracks"] = json!([{"wave":"square","volume":0.15,"steps":[[9000,1]]}]);
+        assert!(!publishable(&score, false));
+        assert!(!readable(&score.to_string()), "nothing playable");
+        score["tracks"] = json!([voice]);
+        score["bpm"] = json!(301);
+        assert!(!publishable(&score, false) && publishable(&score, true));
+        score["title"] = json!("");
+        assert!(!publishable(&score, false));
+    }
+
+    fn local_engine() -> Arc<Engine> {
+        let dir = std::env::temp_dir().join(format!("nosnya-studio-{}", Keys::generate().public_key()));
+        let engine = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        engine.configure_cluster(false);
+        engine.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        engine
+    }
+    fn song(engine: &Engine, keys: &Keys, d: &str, content: Value, tags: &[&[&str]]) -> Event {
+        let mut b = EventBuilder::new(Kind::Custom(KIND), content.to_string()).tag(Tag::parse(["d", d]).unwrap());
+        for t in tags {
+            b = b.tag(Tag::parse(t.iter().copied()).unwrap());
+        }
+        let e = b.finalize(keys).unwrap();
+        engine.store.ingest_own_event(&e.as_json()).unwrap();
+        e
+    }
+    fn voice(hz: Value) -> Value {
+        json!({"wave":"square","volume":0.15,"steps":[[hz,1]]})
+    }
+
+    #[test]
+    fn songs_are_requested_by_both_markers() {
+        assert_eq!(songs_filter(), json!({"kinds":[30078],"#t":["sfx-song","nokakoi-sfx"]}));
+        let engine = local_engine();
+        let keys = Keys::generate();
+        let only_nokakoi = song(&engine, &keys, "sfx-song/a", json!({"bpm":120,"tracks":[voice(json!(440))]}), &[&["t", "nokakoi-sfx"]]);
+        let only_old = song(&engine, &keys, "sfx-song/b", json!({"version":1,"title":"b","bpm":120,"tracks":[voice(json!("A4"))]}), &[&["t", "sfx-song"]]);
+        let pack = song(&engine, &keys, "sfx-pack/c", json!({"sounds":[]}), &[&["t", "nokakoi-sfx"]]);
+        let short = song(&engine, &keys, "sfx-song/", json!({"bpm":120,"tracks":[voice(json!(440))]}), &[&["t", "sfx-song"]]);
+        let ids = engine.score_ids();
+        for id in [&only_nokakoi.id, &only_old.id, &short.id] {
+            assert!(ids.contains(&id.to_hex()));
+        }
+        assert!(!ids.contains(&pack.id.to_hex()));
+    }
+
+    #[test]
+    fn nokakoi_and_old_songs_read_and_play() {
+        let engine = local_engine();
+        let keys = Keys::generate();
+        let nokakoi = song(&engine, &keys, "sfx-song/test-drive",
+            json!({"bpm":97.5,"loop":true,"tracks":[voice(json!(659.25)), {"wave":"noise","volume":0.2,"steps":[[1,0.5],[0,0.5]]}]}),
+            &[&["t", "nokakoi-sfx"]]);
+        let v = engine.score_history(nokakoi.id.to_hex()).pop().unwrap();
+        assert_eq!((v.title.as_str(), v.count, v.detached), ("test-drive", 2, false));
+        assert!(audition_score(v.score.clone()).is_some());
+        let info = engine.song_info(nokakoi.id.to_hex()).unwrap();
+        assert_eq!((info.bpm, info.tracks, info.looping), (97.5, 2, true));
+        let old = song(&engine, &keys, "sfx-song/old",
+            json!({"version":1,"title":"古い曲","bpm":120,"collab":true,"tracks":[voice(json!("C4"))]}), &[&["t", "sfx-song"]]);
+        let v = engine.score_history(old.id.to_hex()).pop().unwrap();
+        assert_eq!((v.title.as_str(), v.allowed), ("古い曲", true));
+        assert!(engine.song_info(old.id.to_hex()).unwrap().audio.is_some());
+    }
+
+    #[test]
+    fn forks_layer_over_parents_by_event_id() {
+        let engine = local_engine();
+        let (a, b, c) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let root = song(&engine, &a, "sfx-song/root",
+            json!({"version":1,"title":"root","bpm":97.5,"loop":true,"collab":true,"tracks":[voice(json!("A4"))]}), &[]);
+        let rid = root.id.to_hex();
+        let links = |up: &Event| vec![
+            vec!["e".to_string(), rid.clone(), String::new(), "root".into()],
+            vec!["e".to_string(), up.id.to_hex(), String::new(), "parent".into()],
+        ];
+        let fork = |keys: &Keys, d: &str, up: &Event, body: Value| {
+            let tags = links(up);
+            let tags: Vec<Vec<&str>> = tags.iter().map(|t| t.iter().map(String::as_str).collect()).collect();
+            let tags: Vec<&[&str]> = tags.iter().map(Vec::as_slice).collect();
+            song(&engine, keys, d, body, &tags)
+        };
+        // The fork's loop is ignored when it is layered; the root's bpm and loop play.
+        let first = fork(&b, "sfx-song/b", &root, json!({"bpm":97.5,"loop":false,"tracks":vec![voice(json!(220)); 4]}));
+        let second = fork(&c, "sfx-song/c", &first, json!({"bpm":97.5,"tracks":[voice(json!(110))]}));
+        let h = engine.score_history(second.id.to_hex());
+        assert_eq!(h.iter().map(|v| v.count).collect::<Vec<_>>(), [1, 5, 6]);
+        assert!(h[0].allowed && !h[2].detached);
+        let top: Value = serde_json::from_str(&h[2].score).unwrap();
+        assert_eq!((top["bpm"].clone(), top["loop"].clone()), (json!(97.5), json!(true)));
+        assert_eq!(top["tracks"][0]["steps"][0][0], "A4", "the root's values play as written");
+        let info = engine.song_info(second.id.to_hex()).unwrap();
+        assert_eq!((info.tracks, info.looping, info.bpm), (6, true, 97.5), "5+ layered tracks still play");
+        // A different bpm, a missing parent or a deleted parent: the fork plays alone with its own values.
+        let off = fork(&c, "sfx-song/off", &root, json!({"bpm":120,"loop":false,"tracks":[voice(json!(110))]}));
+        let alone = engine.score_history(off.id.to_hex());
+        assert_eq!((alone.len(), alone[0].count, alone[0].detached), (1, 1, true));
+        assert!(!engine.song_info(off.id.to_hex()).unwrap().looping);
+        let ghost = EventBuilder::new(Kind::Custom(KIND), "{}").finalize(&a).unwrap();
+        let lost = fork(&c, "sfx-song/lost", &ghost, json!({"bpm":97.5,"tracks":[voice(json!(110))]}));
+        assert!(engine.score_history(lost.id.to_hex())[0].detached);
+        let delete = EventBuilder::new(Kind::EventDeletion, "").tag(Tag::event(first.id)).finalize(&b).unwrap();
+        engine.store.ingest_own_event(&delete.as_json()).unwrap();
+        let after = engine.score_history(second.id.to_hex());
+        assert_eq!((after.len(), after[0].count, after[0].detached), (1, 1, true));
+        // A cycle stops instead of looping forever.
+        let x = EventBuilder::new(Kind::Custom(KIND), json!({"bpm":97.5,"tracks":[voice(json!(110))]}).to_string())
+            .tags([Tag::parse(["d", "sfx-song/x"]).unwrap(), Tag::parse(["e", &"0".repeat(64), "", "parent"]).unwrap()])
+            .finalize(&c).unwrap();
+        engine.store.ingest_own_event(&x.as_json()).unwrap();
+        assert!(engine.score_history(x.id.to_hex())[0].detached);
+    }
+
+    #[test]
+    fn layered_values_compare_as_written() {
+        assert!(same(&json!([440, 1]), &json!([440.0, 1.0])));
+        assert!(!same(&json!([440, 1]), &json!([440.001, 1])));
+        assert!(!same(&json!(["A4", 1]), &json!([440, 1])));
+        let parent = json!({"bpm":97.5,"tracks":[{"wave":"sine","volume":0.1,"steps":[["A4",1]]}]});
+        let mut child = parent.clone();
+        child["tracks"].as_array_mut().unwrap().push(json!({"wave":"sine","volume":0.1,"steps":[[440,1]]}));
+        assert!(extends(&parent, &child));
+        child["tracks"][0]["steps"][0][0] = json!(440);
+        assert!(!extends(&parent, &child), "a parent's note name must not become Hz");
     }
 }
 
@@ -527,9 +884,9 @@ impl Engine {
         let song = parts.last().ok_or_else(invalid)?;
         let now = self
             .confirmed_score(&root.owner, &root.identifier)
-            .and_then(chain)
             .ok_or_else(invalid)?;
-        if now.len() != 1 || now[0].1["collab"] != true {
+        let current: Value = serde_json::from_str(&now.content).map_err(|_| invalid())?;
+        if !readable(&now.content) || !is_root(&now, &current) {
             return Err(invalid());
         }
         Ok(link_tag(

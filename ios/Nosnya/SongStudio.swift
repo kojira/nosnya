@@ -22,9 +22,9 @@ struct StudioDetail: View {
                     if !scenes.isEmpty { MixPlayback(scenes: scenes, song: id) }
                     if join, !owner.isEmpty {
                         Button("この曲に絵を描く") { stop(); newDrawing = true }
-                        if song.count < 4 { Button("コラボに参加") { begin(true) } }
+                        if !song.detached { Button("コラボに参加") { begin(true) } }
                     }
-                    if song.owner == owner { Button("公開曲を編集") { begin(false) } }
+                    if song.owner == owner, !song.detached { Button("公開曲を編集") { begin(false) } }
                     if model.engine.signerKind() != "readonly", !owner.isEmpty {
                         Menu("公開版を共有") {
                             Button("タイムラインに投稿") { share(song.address, nil) }
@@ -35,6 +35,7 @@ struct StudioDetail: View {
                             }
                         }
                     }
+                    if song.detached { Text("元の曲が見つからないため、この曲のトラックだけを再生します").font(.caption).foregroundStyle(.secondary) }
                     if failed { Text("送信できませんでした") }
                 }
                 Section("コラボ履歴") {
@@ -101,7 +102,10 @@ struct StudioDetail: View {
     private func begin(_ fork: Bool) {
         stop()
         // A fork is a new song: it starts without the original's scenes, which stay pinned to that version.
-        guard var score = StudioScore.open(history, fork: fork) else { return }
+        guard var score = StudioScore.open(history, fork: fork) else {
+            model.toast = L("この曲はスタジオで扱えない音や長さを含むため、編集できません")
+            return
+        }
         if !fork { score.scenes = scenes.filter(\.available).map { StudioScene(art: $0.art, bar: Int($0.bar)) } }
         edit = StudioDraft(score: score)
     }

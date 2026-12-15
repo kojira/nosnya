@@ -12,6 +12,8 @@ echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
 echo "== photo crop (export geometry)"
 scripts/photo-crop-test.sh
+echo "== studio score (editable songs)"
+scripts/studio-score-test.sh
 echo "== xcframework (debug)"
 scripts/build-xcframework.sh debug >/dev/null
 echo "== iOS build (simulator)"
