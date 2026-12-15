@@ -15,10 +15,17 @@ struct StudioDetail: View {
     @State private var token = UUID().uuidString
     @ObservedObject private var player = SongPlayer.shared
     private var owner: String { model.engine.myPubkey() ?? "" }
+    @State private var chosen: String?
+    @EnvironmentObject private var settings: Settings
+    private var selected: StudioVersion? { history.first { $0.id == chosen } ?? history.last }
     var body: some View {
         List {
-            if let song = history.last {
-                Section(song.title) {
+            if let song = history.last, let shown = selected {
+                Section {
+                    SongDetailPanel(version: shown, origin: history.count > 1 && shown.id != history.first?.id ? history.first : nil, token: token)
+                    WorkReactions(id: song.id, author: song.owner)
+                }
+                Section {
                     if !scenes.isEmpty { MixPlayback(scenes: scenes, song: id) }
                     if join, !owner.isEmpty {
                         Button("この曲に絵を描く") { stop(); newDrawing = true }
@@ -40,31 +47,17 @@ struct StudioDetail: View {
                 }
                 Section("コラボ履歴") {
                     ForEach(history.indices, id: \.self) { i in
-                        let v = history[i]
-                        let start = i == 0 ? 1 : history[i - 1].count + 1
-                        // The row plays the version; only the author's name opens the profile.
-                        let playing = player.owner == token + v.id
-                        HStack {
-                            Image(systemName: playing ? "stop.circle" : "play.circle")
-                            VStack(alignment: .leading) {
-                                Text(v.title).contentShape(Rectangle()).zIndex(1)
-                                HStack(spacing: 4) {
-                                    AuthorName(v.author, pubkey: v.owner)
-                                    Text(L("· トラック %@〜%@", start, v.count))
-                                }.font(.caption)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(.tint)
-                        .contentShape(Rectangle())
-                        .onTapGesture { play(v) }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityAction(named: playing ? L("停止") : L("曲を再生")) { play(v) }
+                        historyRow(history[i], first: i == 0 ? 1 : history[i - 1].count + 1, chosen: history[i].id == shown.id)
                     }
                 }
             } else { Text("この曲は編集できません") }
         }
-        .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(history.last?.title ?? L("作曲")).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(history.last?.title ?? L("作曲")).font(.headline).lineLimit(1).truncationMode(.tail)
+            }
+        }
         .task(id: id) {
             model.engine.requestMixSources(ids: [id])
             history = model.engine.scoreHistory(id: id)
@@ -93,11 +86,26 @@ struct StudioDetail: View {
         join = model.engine.scoreOpen(owner: root.owner, identifier: root.identifier)
     }
     private func stop() { if player.owner?.hasPrefix(token) == true { player.stop() } }
-    private func play(_ version: StudioVersion) {
-        if player.owner == token + version.id { stop(); return }
-        guard let audio = auditionScore(score: version.score) else { return }
-        do { try player.play(audio, token: token + version.id) }
-        catch { model.toast = L("曲を再生できません：%@", error.localizedDescription) }
+    /// A version of the collab history; the row chooses it for the panel above
+    /// (only the author's name opens the profile).
+    private func historyRow(_ v: StudioVersion, first: UInt32, chosen isChosen: Bool) -> some View {
+        HStack {
+            Image(systemName: "checkmark").foregroundStyle(Theme.accent).opacity(isChosen ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(v.title)
+                HStack(spacing: 4) {
+                    AuthorName(name: v.author, pubkey: v.owner, tightTapArea: true) { Text(v.author) }
+                    Text(L("· トラック %@〜%@", first, v.count))
+                }.font(.caption)
+                Text(TimeFormat.absolute(v.createdAt, settings: settings)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { chosen = v.id }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isChosen ? [.isSelected, .isButton] : .isButton)
+        .accessibilityAction(named: L("この版を選ぶ")) { chosen = v.id }
     }
     private func begin(_ fork: Bool) {
         stop()
