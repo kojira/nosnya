@@ -68,11 +68,11 @@ extension SpectrumDraw {
             for ring in f.rings {
                 let fade = Double(max(0, 1 - ring.age / ring.life)), r = CGFloat(ring.radius) * reach
                 c.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)),
-                         with: .color(p.color(ring.hue, fade * Double(ring.strength))), lineWidth: 1 + 3 * CGFloat(ring.strength) * CGFloat(fade))
+                         with: .color(p.color(ring.hue, fade * Double(ring.strength))), lineWidth: 1.5 + 4 * CGFloat(ring.strength) * CGFloat(fade))
             }
         }
         // the current levels as a ring that breathes with the low notes
-        let n = f.levels.count, base = min(size.width, size.height) * (0.16 + 0.05 * CGFloat(f.bass))
+        let n = f.levels.count, base = min(size.width, size.height) * (0.2 + 0.06 * CGFloat(f.bass))
         func outline(_ values: [Float], scale: CGFloat) -> Path {
             let points = (0..<(2 * n)).map { i -> CGPoint in
                 let v = values[i < n ? i : 2 * n - 1 - i]
