@@ -138,7 +138,7 @@ struct WorkQueryBar: View {
     }
 }
 
-private struct GalleryWork: Identifiable {
+struct GalleryWork: Identifiable {
     let id: String
     let created: UInt64
     let drawing: DrawingRow?
@@ -179,6 +179,7 @@ private struct GalleryWork: Identifiable {
 private struct DrawingGallery: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.scenePhase) private var phase
     @Binding var path: NavigationPath
     @State private var section = DrawingSection.new
     @State private var filter = WorkFilter.all
@@ -192,7 +193,6 @@ private struct DrawingGallery: View {
     @State private var version: UInt64 = 0
     @State private var requested = false
     private var owner: String { model.engine.myPubkey() ?? "" }
-    private let grid = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -229,7 +229,10 @@ private struct DrawingGallery: View {
         .navigationDestination(for: DraftRoute.self) { r in DrawEditor(doc: DrawDocument.draft(r.id)) }
         .navigationDestination(for: AddRoute.self) { r in DrawEditor(doc: DrawDocument(addingTo: r.parent, base: r.base)).id(r.id) }
         .onAppear { MemLog.shared.mark("draw"); refresh() }
-        .onDisappear { model.engine.closeDrawings() }
+        // Pushed views take the stack's environment, not this content's; pass the action on.
+        .navigationDestination(for: StudioRoute.self) { r in StudioDetail(id: r.id).environment(\.openProfile, openProfile) }
+        .onDisappear { model.engine.closeDrawings(); stopGalleryPlayback() }
+        .onChange(of: phase) { _, p in if p != .active { stopGalleryPlayback() } }
         .onChange(of: owner) { _, _ in rows = []; refresh() }
         .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
         .task(id: "\(owner):\(version):\(requested)") {
@@ -241,6 +244,10 @@ private struct DrawingGallery: View {
             rows = result
             if request { requested = false }
         }
+    }
+
+    private func stopGalleryPlayback() {
+        if SongPlayer.shared.owner?.hasPrefix(galleryPlayPrefix) == true { SongPlayer.shared.stop() }
     }
 
     private func refresh() {
@@ -274,7 +281,7 @@ private struct DrawingGallery: View {
         let visible = scoped.filter { query.matches(title: $0.title, tags: $0.tags) }
         let shownDrafts = section == .mine ? mineDrafts.filter(draftMatches) : []
         return ScrollView {
-            LazyVGrid(columns: grid, spacing: 14) {
+            LazyVStack(spacing: 12) {
                 if section == .mine {
                     ForEach(shownDrafts) { item in
                         switch item {
@@ -299,35 +306,13 @@ private struct DrawingGallery: View {
                     }
                 }
                 ForEach(visible) { row in
-                    NavigationLink {
-                        // Pushed views take the stack's environment, not this content's; pass the action on.
-                        Group {
-                            if let drawing = row.drawing, row.id == drawing.id {
-                                DrawingView(pubkey: drawing.pubkey, identifier: drawing.identifier)
-                            } else { StudioDetail(id: row.id) }
-                        }.environment(\.openProfile, openProfile)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if let drawing = row.drawing {
-                                DrawingCell(row: drawing, showsAuthor: true).overlay(alignment: .topTrailing) {
-                                    if row.scenes > 1 {
-                                        Label(String(row.scenes), systemImage: "photo.stack").font(.caption2.bold())
-                                            .padding(.horizontal, 6).padding(.vertical, 3)
-                                            .background(.ultraThinMaterial, in: Capsule()).padding(6)
-                                            .accessibilityLabel(L("シーン %@ 枚", row.scenes))
-                                    }
-                                }
-                            }
-                            if let song = row.music {
-                                Label(song.title, systemImage: "music.note").font(.headline)
-                                    // keeps opening the work where the author's taller tap area reaches up
-                                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).zIndex(1)
-                                AuthorLine(name: song.author, pubkey: song.owner, picture: row.musicPicture).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain)
+                    GalleryCard(row: row) {
+                        if let drawing = row.drawing, row.id == drawing.id {
+                            path.append(DrawingRoute(pubkey: drawing.pubkey, identifier: drawing.identifier))
+                        } else { path.append(StudioRoute(id: row.id)) }
+                    }
                 }
-            }.padding(.horizontal, 14)
+            }.padding(16)
             if visible.isEmpty && shownDrafts.isEmpty {
                 Text("作品がありません").foregroundStyle(.secondary).padding()
             }
