@@ -7,8 +7,8 @@ struct StudioRoute: Hashable { let id: String }
 let galleryPlayPrefix = "gallery:"
 
 /// One work of the creative gallery as a full-width card. The card itself is the button
-/// that opens the work; only the play button and the author's name (its text, not a
-/// 44 pt area) sit above it and do something else.
+/// that opens the work; only the play button, the author's name (its text, not a
+/// 44 pt area) and the reaction chips and ＋ sit above it and do something else.
 struct GalleryCard: View {
     let row: GalleryWork
     let onOpen: () -> Void
@@ -23,6 +23,13 @@ struct GalleryCard: View {
         if opensDrawing, let d = row.drawing { return (d.author, d.pubkey, d.picture) }
         if let m = row.music { return (m.author, m.owner, row.musicPicture) }
         return ("", "", nil)
+    }
+
+    /// The version reactions go to: the work the card opens.
+    private var reactionTarget: (id: String, author: String) {
+        if opensDrawing, let d = row.drawing { return (d.id, d.pubkey) }
+        if let m = row.music { return (m.id, m.owner) }
+        return (row.id, "")
     }
 
     var body: some View {
@@ -61,6 +68,8 @@ struct GalleryCard: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .allowsHitTesting(false)
             }
+            // only the chips and ＋ react; the rest of the row still opens the work
+            WorkReactions(id: reactionTarget.id, author: reactionTarget.author, compact: true)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
