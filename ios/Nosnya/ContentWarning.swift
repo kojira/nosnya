@@ -57,7 +57,7 @@ struct ContentWarningSheet: View {
                     Text("見る人には、理由と「タップで表示」だけが出て、本文や画像は隠れます。")
                 }
             }
-            .navigationTitle("注意書きをつけて送る").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("注意書き").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -94,7 +94,7 @@ struct ContentWarningCover<Content: View>: View {
             Button { withAnimation { revealed.reveal(id) } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle")
-                    Text(title).lineLimit(2)
+                    Text(title).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
                     Text("タップで表示").foregroundStyle(.tertiary)
                 }
