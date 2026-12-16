@@ -122,7 +122,11 @@ struct ContentWarningCover<Content: View>: View {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         Text(title).lineLimit(1)
                         Spacer(minLength: 4)
-                        Label("隠す", systemImage: "eye.slash").foregroundStyle(Theme.accent).fixedSize()
+                        HStack(spacing: 3) {
+                            Image(systemName: "eye.slash")
+                            Text("隠す")
+                        }
+                        .foregroundStyle(Theme.accent).fixedSize()
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.leading, inset)
@@ -133,6 +137,7 @@ struct ContentWarningCover<Content: View>: View {
                 .accessibilityHint(Text("隠す"))
                 content()
             }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             content()
         }
