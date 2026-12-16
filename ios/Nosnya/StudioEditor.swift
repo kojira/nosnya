@@ -195,13 +195,20 @@ struct StudioEditor: View {
     }
 
     private var barControls: some View {
-        HStack {
-            Stepper("\(bar + 1)/\(score.bars)", value: $bar, in: 0...(score.bars - 1))
+        HStack(spacing: 8) {
+            // which bar is shown: arrows, so they are not mistaken for adding one
+            Button { bar -= 1 } label: { Image(systemName: "chevron.left").frame(minWidth: 32, minHeight: 32) }
+                .disabled(bar == 0).accessibilityLabel(L("前の小節"))
+            Text(L("%@/%@ 小節", String(bar + 1), String(score.bars))).lineLimit(1).fixedSize()
+            Button { bar += 1 } label: { Image(systemName: "chevron.right").frame(minWidth: 32, minHeight: 32) }
+                .disabled(bar >= score.bars - 1).accessibilityLabel(L("次の小節"))
             Menu {
                 Button("空の小節を追加") { appendBar(copy: false) }
                 Button("この小節を末尾にコピー") { appendBar(copy: true) }
-            } label: { Image(systemName: "plus.square.on.square") }.disabled(score.bars >= 64)
-            Stepper("C\(octave)", value: $octave, in: 1...8)
+            } label: { Label("小節", systemImage: "plus").lineLimit(1).fixedSize() }
+                .buttonStyle(.bordered).disabled(score.bars >= 64)
+            Spacer(minLength: 4)
+            Stepper("C\(octave)", value: $octave, in: 1...8).fixedSize()
         }.font(.subheadline.monospacedDigit())
     }
 

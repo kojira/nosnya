@@ -2857,6 +2857,74 @@
       }
     }
   },
+  "%@/%@ 小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "%@/%@ 小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bar %@/%@"
+        }
+      }
+    }
+  },
+  "前の小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "前の小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Previous bar"
+        }
+      }
+    }
+  },
+  "次の小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "次の小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Next bar"
+        }
+      }
+    }
+  },
+  "小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Bar"
+        }
+      }
+    }
+  },
   "空の小節を追加": {
     "extractionState": "manual",
     "localizations": {
