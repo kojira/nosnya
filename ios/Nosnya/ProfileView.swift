@@ -93,38 +93,42 @@ struct ImageViewerTarget: Identifiable {
 struct NavActions {
     let profile: OpenProfileAction
     let note: OpenNoteAction
+    let search: OpenSearchAction
     init(path: Binding<NavigationPath>) {
         profile = OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) }
         note = OpenNoteAction { id, destination in path.wrappedValue.appendNote(id, destination: destination) }
+        search = OpenSearchAction { q in path.wrappedValue.append(SearchRoute(initial: q)) }
     }
 }
 
 extension View {
     func navActions(_ a: NavActions) -> some View {
-        environment(\.openProfile, a.profile).environment(\.openNote, a.note)
+        environment(\.openProfile, a.profile).environment(\.openNote, a.note).environment(\.openSearch, a.search)
     }
 
     /// Make `openProfile` push onto this NavigationStack's path.
     func profileNavigation(path: Binding<NavigationPath>) -> some View {
         let openP = OpenProfileAction { pk in path.wrappedValue.append(ProfileRoute(pubkey: pk)) }
         let openN = OpenNoteAction { id, destination in path.wrappedValue.appendNote(id, destination: destination) }
+        let openS = OpenSearchAction { q in path.wrappedValue.append(SearchRoute(initial: q)) }
         // pushed screens do not reliably inherit environment values set here,
         // so every destination gets the same actions explicitly
         return self
             .environment(\.openProfile, openP)
             .environment(\.openNote, openN)
+            .environment(\.openSearch, openS)
             .modifier(PendingProfile(open: openP))
             .navigationDestination(for: ProfileRoute.self) { r in
-                ProfileView(pubkey: r.pubkey).environment(\.openProfile, openP).environment(\.openNote, openN)
+                ProfileView(pubkey: r.pubkey).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
             }
             .navigationDestination(for: NoteRoute.self) { r in
-                NoteView(id: r.id).environment(\.openProfile, openP).environment(\.openNote, openN.quoting(to: r.destination))
+                NoteView(id: r.id).environment(\.openProfile, openP).environment(\.openNote, openN.quoting(to: r.destination)).environment(\.openSearch, openS)
             }
             .navigationDestination(for: DrawingRoute.self) { r in
-                DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN)
+                DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
             }
             .navigationDestination(for: SearchRoute.self) { r in
-                SearchView(author: r.author, authorName: r.authorName).environment(\.openProfile, openP).environment(\.openNote, openN)
+                SearchView(author: r.author, authorName: r.authorName, initial: r.initial).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
             }
     }
 }

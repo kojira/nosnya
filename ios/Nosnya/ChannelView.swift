@@ -352,6 +352,7 @@ struct ClusterChip: View {
 /// Keeps the visible message in place when older messages are prepended.
 struct MessageList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openSearch) private var openSearch
     @Environment(\.blurImages) private var blurImages
     @Environment(\.openNote) private var openNote
     let channelId: String
@@ -400,6 +401,7 @@ struct MessageList: UIViewRepresentable {
                 MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
+                    .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
@@ -463,6 +465,7 @@ struct MessageList: UIViewRepresentable {
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
+        co.openSearch = openSearch
         co.openNote = openNote.quoting(to: .channel(channelId))
         co.blurImages = blurImages
         co.followsLatest = followsLatest
@@ -557,6 +560,7 @@ struct MessageList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
+        var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
         var blurImages = false
 
@@ -701,7 +705,7 @@ struct MessageRow: View {
                 }
                 .padding(.vertical, 2)
         }
-        ContentWarningCover(id: m.id, reason: m.contentWarning) {
+        ContentWarningCover(id: m.id, reason: m.contentWarning, onAccent: outgoing) {
             RichContent(segments: m.segments, fontSize: settings.bodySize,
                         foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)

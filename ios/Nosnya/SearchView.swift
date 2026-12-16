@@ -5,6 +5,8 @@ import SwiftUI
 struct SearchView: View {
     var author: String? = nil
     var authorName: String? = nil
+    /// search to run on opening (a tapped hashtag)
+    var initial: String? = nil
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.openProfile) private var openProfile
@@ -69,6 +71,7 @@ struct SearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
+            if let q = initial, token == nil { query = q; mode = "notes"; run() }
             // UI test hook
             if let q = UserDefaults.standard.string(forKey: "testSearch"), token == nil {
                 query = q
@@ -176,4 +179,22 @@ struct SearchView: View {
 struct SearchRoute: Hashable {
     var author: String? = nil
     var authorName: String? = nil
+    var initial: String? = nil
+}
+
+/// Opens the search screen with a query (a tapped hashtag).
+struct OpenSearchAction {
+    let open: (String) -> Void
+    func callAsFunction(_ query: String) { open(query) }
+}
+
+private struct OpenSearchKey: EnvironmentKey {
+    static let defaultValue = OpenSearchAction { _ in }
+}
+
+extension EnvironmentValues {
+    var openSearch: OpenSearchAction {
+        get { self[OpenSearchKey.self] }
+        set { self[OpenSearchKey.self] = newValue }
+    }
 }

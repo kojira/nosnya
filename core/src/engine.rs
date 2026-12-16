@@ -1883,7 +1883,10 @@ impl Engine {
         let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return NoteSearch { items: vec![], done: true, exhausted: true } };
         let mut ids = s.ids.clone();
         // local cache: nostrdb full-text search over what we already have
-        let mut local = serde_json::json!({"kinds": [1], "search": s.query});
+        let mut local = match hashtag_query(&s.query) {
+            Some(t) => serde_json::json!({"kinds": [1], "#t": [t]}),
+            None => serde_json::json!({"kinds": [1], "search": s.query}),
+        };
         if let Some(a) = s.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
             local["authors"] = serde_json::json!([a.to_hex()]);
         }
@@ -2855,6 +2858,13 @@ fn has_web_link(content: &str) -> bool {
     })
 }
 
+/// `#tag` alone (no spaces) searches posts by their `t` tag, lowercased as
+/// clients write it (NIP-24).
+fn hashtag_query(q: &str) -> Option<String> {
+    let t = q.strip_prefix('#')?.trim();
+    (!t.is_empty() && !t.contains(char::is_whitespace)).then(|| t.to_lowercase())
+}
+
 /// NIP-36 tag for a post: `["content-warning", reason]`, or without a reason when it is empty.
 fn content_warning_tag(reason: Option<&str>) -> Option<Tag> {
     let reason = reason?.trim();
@@ -3355,7 +3365,10 @@ impl Engine {
     fn run_search_page(&self, token: u64, until: Option<u64>) {
         let Some(st) = self.searches.lock().unwrap().get(&token).cloned() else { return };
         let kinds: Vec<u32> = if st.kind == "people" { vec![0] } else { vec![1] };
-        let mut f = serde_json::json!({"kinds": kinds, "search": st.query, "limit": 100});
+        let mut f = match hashtag_query(&st.query) {
+            Some(t) if st.kind != "people" => serde_json::json!({"kinds": kinds, "#t": [t], "limit": 100}),
+            _ => serde_json::json!({"kinds": kinds, "search": st.query, "limit": 100}),
+        };
         if let Some(a) = st.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
             f["authors"] = serde_json::json!([a.to_hex()]);
         }
@@ -5166,5 +5179,19 @@ mod channel_detail_tests {
         assert!(d.joined);
         assert_eq!(Nip19Event::from_bech32(&d.nevent).unwrap().relays.first().map(|r| r.to_string()), Some("wss://relay.two.test".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod hashtag_search_tests {
+    use super::hashtag_query;
+
+    #[test]
+    fn only_a_single_hashtag_searches_by_tag() {
+        assert_eq!(hashtag_query("#Nostr").as_deref(), Some("nostr"));
+        assert_eq!(hashtag_query("#のすにゃ").as_deref(), Some("のすにゃ"));
+        assert_eq!(hashtag_query("nostr"), None);
+        assert_eq!(hashtag_query("#a b"), None);
+        assert_eq!(hashtag_query("#"), None);
     }
 }

@@ -337,6 +337,7 @@ struct FeedView: View {
 
 struct FeedList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openSearch) private var openSearch
     @Environment(\.openNote) private var openNote
     let rows: [FeedRow]
     let settings: Settings
@@ -397,6 +398,7 @@ struct FeedList: UIViewRepresentable {
             cell.contentConfiguration = UIHostingConfiguration {
                 FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
+                    .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
@@ -437,6 +439,7 @@ struct FeedList: UIViewRepresentable {
         co.settings = settings
         co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
+        co.openSearch = openSearch
         co.openNote = openNote
         co.followsLatest = followsLatest
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
@@ -532,6 +535,7 @@ struct FeedList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
+        var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
 
         func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
@@ -685,7 +689,7 @@ struct FeedRowView: View {
                             .padding(.leading, 9)
                             .overlay(alignment: .leading) { Rectangle().fill(outgoing ? Color.white : Theme.accent).frame(width: 3) }
                     }
-                    ContentWarningCover(id: id, reason: original.map(\.contentWarning) ?? r.contentWarning) {
+                    ContentWarningCover(id: id, reason: original.map(\.contentWarning) ?? r.contentWarning, onAccent: outgoing) {
                         RichContent(segments: segments, fontSize: settings.bodySize,
                                     foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
                             .fixedSize(horizontal: false, vertical: true)
