@@ -75,6 +75,8 @@ struct StudioEditor: View {
             if let message { Text(message).font(.callout).lineLimit(2) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
+        // the BPM keyboard covers the roll instead of squeezing it
+        .ignoresSafeArea(.keyboard)
         .sheet(isPresented: $showSettings) { settings }
         .sheet(isPresented: $showLyrics) { LyricsEditor(lyrics: $draft.score.lyrics, score: score) }
         .sheet(item: Binding(get: { choosingScene.map(SceneTarget.init) }, set: { choosingScene = $0?.bar })) { target in
@@ -249,7 +251,7 @@ struct StudioEditor: View {
             Menu {
                 Button("空の小節を追加") { appendBar(copy: false) }
                 Button("この小節を末尾にコピー") { appendBar(copy: true) }
-            } label: { Image(systemName: "rectangle.badge.plus").frame(minHeight: 22) }
+            } label: { Image(systemName: "plus.rectangle").frame(minHeight: 22) }
                 .buttonStyle(.bordered).disabled(score.bars >= 64).accessibilityLabel(L("小節を追加"))
             Spacer(minLength: 4)
             HStack(spacing: 0) {
