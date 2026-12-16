@@ -316,11 +316,14 @@ impl Store {
     }
 
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
-    pub fn channel_head(&self, channel_id: &str, max: i32) -> (u64, usize) {
-        let Ok(f) = Filter::from_json(&format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{max}}}")) else { return (0, 0) };
-        let Ok(txn) = Transaction::new(&self.ndb) else { return (0, 0) };
-        let Ok(v) = self.ndb.query(&txn, &[f], max) else { return (0, 0) };
-        (v.iter().map(|r| r.note.created_at()).max().unwrap_or(0), v.len())
+    /// Newest time, count and a digest of the ids of the newest `max`
+    /// messages: the digest changes when a late message lands among them.
+    pub fn channel_head(&self, channel_id: &str, max: i32) -> (u64, usize, u64) {
+        let Ok(f) = Filter::from_json(&format!("{{\"kinds\":[{KIND_CHANNEL_MESSAGE}],\"#e\":[\"{channel_id}\"],\"limit\":{max}}}")) else { return (0, 0, 0) };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return (0, 0, 0) };
+        let Ok(v) = self.ndb.query(&txn, &[f], max) else { return (0, 0, 0) };
+        let digest = id_digest(v.iter().map(|r| r.note.id()));
+        (v.iter().map(|r| r.note.created_at()).max().unwrap_or(0), v.len(), digest)
     }
 
     /// Channel metadata: the kind 40 content, overridden by the newest kind 41
@@ -832,5 +835,27 @@ mod search_tests {
         assert_eq!(r.len(), 2);
         assert_eq!(s.search_profiles("ありす", 10).len(), 1);
         assert_eq!(s.search_profiles("zz", 10).len(), 0);
+    }
+}
+
+/// Order-free digest of event ids (XOR of their first 8 bytes).
+pub fn id_digest<'a>(ids: impl Iterator<Item = &'a [u8; 32]>) -> u64 {
+    ids.fold(0, |acc, id| acc ^ u64::from_le_bytes(id[..8].try_into().unwrap_or([0; 8])))
+}
+
+#[cfg(test)]
+mod id_digest_tests {
+    use super::id_digest;
+
+    #[test]
+    fn a_late_event_among_the_head_changes_the_digest() {
+        let id = |b: u8| [b; 32];
+        let head = [id(1), id(2), id(3)];
+        let before = id_digest(head.iter());
+        // same count, same newest: one row swapped for a late one
+        let after = id_digest([id(1), id(9), id(3)].iter());
+        assert_ne!(before, after);
+        // order does not matter
+        assert_eq!(before, id_digest([id(3), id(1), id(2)].iter()));
     }
 }
