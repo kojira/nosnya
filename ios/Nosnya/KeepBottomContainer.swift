@@ -94,6 +94,19 @@ extension UICollectionViewCompositionalLayout {
     }
 }
 
+extension UIScrollView {
+    /// a finger is on the list, or it is still gliding after one
+    var userScrolling: Bool { isTracking || isDragging || isDecelerating }
+
+    /// The row on screen moved by `dy` in the content (rows above it were
+    /// added or changed height): shift by the same amount. Only the shift is
+    /// added, so scrolling done meanwhile (by a finger) is kept, not undone.
+    func keepAnchor(movedBy dy: CGFloat) {
+        guard abs(dy) > 0.25 else { return }
+        contentOffset.y += dy
+    }
+}
+
 extension UICollectionView {
     /// scrollToItem that never raises: checks the index path against what the
     /// collection view has right now (the data may have changed since the call
