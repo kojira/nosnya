@@ -688,6 +688,12 @@ impl Engine {
         self.sign_publish_now(b, &signer)
     }
 }
+/// Lyrics of a score as a reader shows them (JP-08), for the song screen.
+#[uniffi::export]
+pub fn score_lyrics(score: String) -> Vec<crate::song::LyricLine> {
+    let v: Value = serde_json::from_str(&score).unwrap_or_default();
+    crate::song::lyrics(&v, crate::song::tracks_beats(v["tracks"].as_array().into_iter().flatten()))
+}
 #[uniffi::export]
 pub fn audition_score(score: String) -> Option<Arc<crate::song::SongAudio>> {
     crate::song::parse_tracks(&score, "", String::new(), false, MAX_LAYERED_TRACKS).audio

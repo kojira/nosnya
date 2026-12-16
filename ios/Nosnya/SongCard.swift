@@ -128,11 +128,19 @@ struct SongCard: View {
                     Text(info.title).font(.subheadline.bold()).lineLimit(2).contentShape(Rectangle()).zIndex(1)
                     if info.pubkey.isEmpty { Text(info.author).font(.caption).lineLimit(1) }
                     else { AuthorName(info.author, pubkey: info.pubkey).font(.caption).lineLimit(1) }
-                    if info.audio != nil {
+                    if let audio = info.audio {
                         HStack(spacing: 5) {
                             Text(L("%@ BPM · %@ · %@ トラック", info.bpm.formatted(), duration(info.seconds), info.tracks))
                             if info.looping { Image(systemName: "repeat").accessibilityLabel("ループ") }
                         }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        if playing {
+                            SongLyricsLine(lines: info.lyrics, bpm: info.bpm,
+                                           lyricist: info.lyricist != info.pubkey ? info.lyricistName : nil,
+                                           active: true) { player.position(frames: audio.frameCount()) }
+                        } else if !info.lyrics.isEmpty {
+                            Label(info.lyricist != info.pubkey && !info.lyricistName.isEmpty ? L("歌詞：%@", info.lyricistName) : L("歌詞つき"),
+                                  systemImage: "text.quote").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     } else {
                         Text(info.withdrawn ? L("取り下げられています") : L("再生できません")).font(.caption)
                     }
