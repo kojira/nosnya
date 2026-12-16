@@ -54,7 +54,7 @@ struct ContentWarningSheet: View {
                         }
                     }
                 } footer: {
-                    Text("見る人には、理由と「タップで表示」だけが出て、本文や画像は隠れます。")
+                    Text("注意書きをつけた投稿は、送ったあとも本文や画像が隠れます。見る人には注意書きと理由だけが出て、「タップで表示」を押すと読めます。")
                 }
             }
             .navigationTitle("注意書き").navigationBarTitleDisplayMode(.inline)
@@ -90,18 +90,22 @@ struct ContentWarningCover<Content: View>: View {
 
     var body: some View {
         if let reason, !settings.showContentWarnings, !revealed.ids.contains(id) {
-            let title = reason.isEmpty ? L("注意書きのある投稿") : L("注意：%@", reason)
+            let title = reason.isEmpty ? L("注意書きのある投稿") : L("注意書き：%@", reason)
             Button { withAnimation { revealed.reveal(id) } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle")
-                    Text(title).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(title).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text("タップで表示").foregroundStyle(.tertiary)
+                    Text("タップで表示").bold().foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.accent))
+                        .fixedSize()
                 }
-                .font(.footnote).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.tertiarySystemFill)))
+                .font(.subheadline)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.5)))
                 .padding(.leading, inset)
                 .contentShape(Rectangle())
             }

@@ -215,7 +215,7 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("投稿の表示")
             } footer: {
-                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書き（NIP-36）のある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。")
+                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。")
             }
             Section("時刻の表示") {
                 Picker("", selection: $settings.relativeTime) {
