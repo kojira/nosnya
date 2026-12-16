@@ -236,7 +236,7 @@ struct FeedView: View {
                 scrollToken &+= 1
             }
         }
-        if metaChanged { rows = refreshed(rows) }
+        if metaChanged || atLatest { rows = refreshed(rows) }
         // posts deleted by their authors (NIP-09) leave the list at once
         // (reactions / zaps on a deleted note go too; reposts stay, showing "削除された")
         let gone = Set(model.engine.deletedAmong(ids: rows.flatMap { [$0.id] + ($0.target.map { [$0] } ?? []) }))
@@ -248,12 +248,12 @@ struct FeedView: View {
         if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
-    /// Re-read the rows on screen (names, pictures, target text that arrived later).
+    /// Re-read the rows on screen (names, pictures, target text that arrived later),
+    /// adding rows that arrived dated inside the range shown.
     private func refreshed(_ list: [FeedRow]) -> [FeedRow] {
-        guard let first = list.first else { return list }
+        guard let first = list.first, let last = list.last else { return list }
         let fresh = model.engine.feedAfter(name: feed, after: first.createdAt > 0 ? first.createdAt - 1 : 0, limit: UInt32(list.count + 50))
-        let byId = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return list.map { byId[$0.id] ?? $0 }
+        return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
     }
 
     private func loadOlder() {

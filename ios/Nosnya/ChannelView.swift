@@ -251,12 +251,13 @@ struct ChannelView: View {
         if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
-    /// Re-read the visible range so names/pictures that arrived later are applied.
+    /// Re-read the visible range so names/pictures that arrived later are applied,
+    /// and messages that arrived dated inside it (e.g. a reply signed a moment
+    /// before our newest message) appear in place.
     private func refreshed(_ list: [Message42]) -> [Message42] {
-        guard let first = list.first else { return list }
+        guard let first = list.first, let last = list.last else { return list }
         let fresh = model.engine.messagesAfter(channelId: channelId, after: first.createdAt > 0 ? first.createdAt - 1 : 0, limit: UInt32(list.count + 50))
-        let byId = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return list.map { byId[$0.id] ?? $0 }
+        return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
     }
 
     /// Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays.
