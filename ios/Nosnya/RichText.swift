@@ -152,7 +152,8 @@ struct InlineText: View {
                     return .handled
                 }
                 if url.scheme == Self.hashtagScheme {
-                    let tag = url.host(percentEncoded: false) ?? ""
+                    // in the query: a host would turn non-ASCII tags into punycode
+                    let tag = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "t" }?.value ?? ""
                     if !tag.isEmpty { openSearch("#" + tag) }
                     return .handled
                 }
@@ -300,7 +301,8 @@ struct InlineText: View {
                 if showQuoteInline { t = t + Text("\(kind):\(identifier)").foregroundColor(linkColor) }
             case let .hashtag(tag):
                 var a = AttributedString("#\(tag)")
-                var c = URLComponents(); c.scheme = Self.hashtagScheme; c.host = tag
+                var c = URLComponents(); c.scheme = Self.hashtagScheme; c.host = "tag"
+                c.queryItems = [URLQueryItem(name: "t", value: tag)]
                 a.link = c.url
                 t = t + Text(a).foregroundColor(linkColor)
             }
