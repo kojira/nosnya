@@ -44,6 +44,10 @@ pub struct StudioVersion {
     /// A fork whose parent versions could not be fetched or verified: it plays
     /// only its own tracks, as a plain song (JP-04).
     pub detached: bool,
+    /// hex pubkey and name of whoever wrote the lyrics in `score` (JP-08);
+    /// empty when there are none
+    pub lyricist: String,
+    pub lyricist_name: String,
 }
 fn identifier(e: &Event) -> Option<String> {
     let d = event_d(e)?;
@@ -58,9 +62,16 @@ fn event_d(e: &Event) -> Option<String> {
             .flatten()
     })
 }
-/// A version a reader can play (JP-03's lenient reading).
+/// A version a reader can play (JP-03's lenient reading), or a fork that adds
+/// only lyrics (JP-08).
 fn readable(content: &str) -> bool {
-    crate::song::parse(content, "", String::new(), false).audio.is_some()
+    let info = crate::song::parse(content, "", String::new(), false);
+    info.audio.is_some() || (!info.withdrawn && lyrics_only(content))
+}
+/// No tracks, but lyrics (JP-08).
+fn lyrics_only(content: &str) -> bool {
+    let v: Value = serde_json::from_str(content).unwrap_or_default();
+    v["tracks"].as_array().is_some_and(Vec::is_empty) && !crate::song::lyrics(&v, f64::INFINITY).is_empty()
 }
 /// Strict JP-03 limits for a score about to be published. A fork's bpm is the
 /// root's value copied as written (JP-04), so it is not re-checked.
@@ -73,7 +84,8 @@ fn publishable(v: &Value, fork: bool) -> bool {
             !s.trim().is_empty() && s.chars().count() <= 64 && !s.chars().any(char::is_control)
         })
         && (fork || v["bpm"].as_f64().is_some_and(|n| (40.0..=300.0).contains(&n)))
-        && (1..=4).contains(&ts.len())
+        // a fork may add only lyrics (JP-08)
+        && ((1..=4).contains(&ts.len()) || (fork && ts.is_empty() && v["lyrics"].as_array().is_some_and(|l| !l.is_empty())))
         && ts.iter().all(publishable_track)
 }
 fn publishable_track(t: &Value) -> bool {
@@ -197,7 +209,7 @@ fn parent_id(e: &Event) -> Option<String> {
 }
 /// A song others may build on: `collab: true` and not itself a fork.
 fn is_root(e: &Event, body: &Value) -> bool {
-    body["collab"] == true && body.get("parent").is_none() && parent_id(e).is_none()
+    body["collab"] == true && body.get("parent").is_none() && parent_id(e).is_none() && body["tracks"].as_array().is_some_and(|t| !t.is_empty())
 }
 /// Tracks a version plays as written, up to the reader's limit per song.
 fn own_tracks(body: &Value) -> Vec<Value> {
@@ -323,6 +335,10 @@ impl Engine {
             return None;
         }
         let body: Value = serde_json::from_str(&e.content).ok()?;
+        // lyrics alone are only a fork (JP-08)
+        if lyrics_only(&e.content) && parent_id(&e).is_none() {
+            return None;
+        }
         if body.get("parent").is_some() {
             return Some(match embedded_chain(e.clone()) {
                 Some(parts) => Lineage {
@@ -414,6 +430,14 @@ impl Engine {
         body["bpm"] = lineage.bpm.clone();
         body["loop"] = json!(lineage.looping);
         body["tracks"] = json!(tracks);
+        // the lyrics of the nearest version from this one down to the root (JP-08)
+        let mut lyricist = String::new();
+        body.as_object_mut()?.remove("lyrics");
+        if let Some((e, v, _)) = lineage.parts[..=i].iter().rev().find(|(_, v, _)| !crate::song::lyrics(v, f64::INFINITY).is_empty()) {
+            body["lyrics"] = v["lyrics"].clone();
+            lyricist = e.pubkey.to_hex();
+        }
+        let lyricist_name = if lyricist.is_empty() { String::new() } else { self.name_of(&lyricist) };
         Some(StudioVersion {
             id: e.id.to_hex(),
             author: self.name_of(&pk),
@@ -428,6 +452,8 @@ impl Engine {
             address,
             tags: work_tags(&e.tags.iter().map(|t| t.as_slice().to_vec()).collect::<Vec<_>>(), &MARKERS),
             detached: lineage.detached,
+            lyricist,
+            lyricist_name,
         })
     }
 }
@@ -559,12 +585,17 @@ impl Engine {
             Some(_) => return Err(invalid()),
             None => None,
         };
+        let body_has_lyrics = body["lyrics"].as_array().is_some_and(|l| !l.is_empty());
+        if body.get("lyrics").is_some() && !body_has_lyrics {
+            body.as_object_mut().ok_or_else(invalid)?.remove("lyrics");
+        }
         if let Some(lineage) = &below {
             let layered = &lineage.parts.last().ok_or_else(invalid)?.2;
             let tempo = same(&body["bpm"], &lineage.bpm);
             let tracks = body["tracks"].as_array_mut().ok_or_else(invalid)?;
             if !tempo
-                || tracks.len() <= layered.len()
+                || tracks.len() < layered.len()
+                || (tracks.len() == layered.len() && !body_has_lyrics)
                 || !layered.iter().zip(tracks.iter()).all(|(p, c)| same(p, c))
             {
                 return Err(invalid());
@@ -582,7 +613,9 @@ impl Engine {
         if let Some(l) = &below {
             whole["tracks"] = json!(l.parts.last().map(|p| p.2.clone()).unwrap_or_default().into_iter().chain(body["tracks"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
         }
+        let whole_beats = crate::song::tracks_beats(whole["tracks"].as_array().into_iter().flatten());
         if !publishable(&body, below.is_some())
+            || !crate::song::publishable_lyrics(&body, whole_beats)
             || layered + body["tracks"].as_array().map_or(0, Vec::len) > MAX_LAYERED_TRACKS
             || scenes.last().is_some_and(|s| s.bar >= bars(&whole))
         {
@@ -797,6 +830,47 @@ mod tests {
         let v = engine.score_history(old.id.to_hex()).pop().unwrap();
         assert_eq!((v.title.as_str(), v.allowed), ("古い曲", true));
         assert!(engine.song_info(old.id.to_hex()).unwrap().audio.is_some());
+    }
+
+    #[test]
+    fn lyrics_come_from_the_nearest_version_down_to_the_root() {
+        let engine = local_engine();
+        let (a, b, c) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let root = song(&engine, &a, "sfx-song/root",
+            json!({"version":1,"title":"root","bpm":120,"collab":true,"tracks":[{"wave":"square","volume":0.1,"steps":[[440,16]]}],"lyrics":[[0,"root"]]}), &[]);
+        let rid = root.id.to_hex();
+        let fork = |keys: &Keys, d: &str, up: &Event, body: Value| {
+            let up = up.id.to_hex();
+            song(&engine, keys, d, body, &[&["e", &rid, "", "root"], &["e", &up, "", "parent"]])
+        };
+        // lyrics only: no tracks, not withdrawn, plays the root's tracks with B's lyrics
+        let words = fork(&b, "sfx-song/words", &root, json!({"version":1,"bpm":120,"tracks":[],"lyrics":[[0,"hello"],[12,"again"],[20,"too late"]]}));
+        let h = engine.score_history(words.id.to_hex());
+        assert_eq!((h.len(), h[1].count, h[1].lyricist.as_str()), (2, 1, b.public_key().to_hex().as_str()));
+        assert_eq!(h[0].lyricist, a.public_key().to_hex(), "the root shows its own lyrics");
+        let info = engine.song_info(words.id.to_hex()).unwrap();
+        assert!(!info.withdrawn && info.audio.is_some());
+        assert_eq!(info.lyrics.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["hello", "again"], "lines past the song are dropped");
+        assert_eq!(info.lyricist, b.public_key().to_hex());
+        // a track fork without lyrics shows the nearest lyrics below it
+        let more = fork(&c, "sfx-song/more", &words, json!({"version":1,"bpm":120,"tracks":[{"wave":"sine","volume":0.1,"steps":[[220,16]]}]}));
+        let info = engine.song_info(more.id.to_hex()).unwrap();
+        assert_eq!((info.lyrics[0].text.as_str(), info.lyricist.as_str(), info.tracks), ("hello", b.public_key().to_hex().as_str(), 2));
+        // lyrics alone without a parent are not a song
+        let lone = song(&engine, &c, "sfx-song/lone", json!({"version":1,"bpm":120,"tracks":[],"lyrics":[[0,"x"]]}), &[]);
+        assert!(engine.score_history(lone.id.to_hex()).is_empty());
+        let plain = engine.song_info(root.id.to_hex()).unwrap();
+        assert_eq!(plain.lyricist, a.public_key().to_hex());
+    }
+
+    #[test]
+    fn publishing_lyrics_only_forks() {
+        let tracks = json!([{"wave":"square","volume":0.1,"steps":[[440,8]]}]);
+        let score = |t: Value, l: Value| json!({"version":1,"title":"t","bpm":120,"tracks":t,"lyrics":l});
+        assert!(publishable(&score(json!([]), json!([[0, "a"]])), true), "a fork may add lyrics only");
+        assert!(!publishable(&score(json!([]), json!([[0, "a"]])), false), "a song needs tracks");
+        assert!(!publishable(&score(json!([]), json!([])), true), "nothing added");
+        assert!(publishable(&score(tracks, json!([[0, "a"]])), false));
     }
 
     #[test]
