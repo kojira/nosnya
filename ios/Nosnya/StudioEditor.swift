@@ -84,9 +84,12 @@ struct StudioEditor: View {
             Button(score.previous == nil ? L("公開") : L("公開版を更新")) { publish() }
         }
         .interactiveDismissDisabled(sending)
-        .onAppear {
-            track = min(score.locked, score.tracks.count - 1)
-            if startWithLyrics { showLyrics = true }
+        .onAppear { track = min(score.locked, score.tracks.count - 1) }
+        .task {
+            // a sheet cannot open while the editor itself is still being presented
+            guard startWithLyrics else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            showLyrics = true
         }
         .onChange(of: score) { _, _ in save() }
         .onChange(of: phase) { _, p in if p != .active { stop() } }

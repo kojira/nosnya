@@ -138,8 +138,10 @@ struct SongCard: View {
                                            lyricist: info.lyricist != info.pubkey ? info.lyricistName : nil,
                                            active: true) { player.position(frames: audio.frameCount()) }
                         } else if !info.lyrics.isEmpty {
-                            Label(info.lyricist != info.pubkey && !info.lyricistName.isEmpty ? L("歌詞：%@", info.lyricistName) : L("歌詞つき"),
-                                  systemImage: "text.quote").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(spacing: 3) {
+                                Image(systemName: "text.quote")
+                                Text(info.lyricist != info.pubkey && !info.lyricistName.isEmpty ? L("歌詞：%@", info.lyricistName) : L("歌詞つき"))
+                            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     } else {
                         Text(info.withdrawn ? L("取り下げられています") : L("再生できません")).font(.caption)
