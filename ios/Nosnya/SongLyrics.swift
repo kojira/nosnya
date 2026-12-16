@@ -18,12 +18,12 @@ struct SongLyricsLine: View {
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                TimelineView(.periodic(from: .now, by: active ? 0.1 : 1)) { _ in
-                    let beat = Double(frame()) / 44100 * bpm / 60
-                    Text(lyricLine(lines, at: beat).isEmpty ? " " : lyricLine(lines, at: beat))
+                // the resting position changes by seeking, which redraws this view anyway
+                SwiftUI.TimelineView(.animation(minimumInterval: 0.1, paused: !active)) { _ in
+                    let line = lyricLine(lines, at: Double(frame()) / 44100 * bpm / 60)
+                    Text(line.isEmpty ? " " : line)
                         .font(.callout.weight(.semibold)).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .animation(.easeOut(duration: 0.15), value: lyricLine(lines, at: beat))
                 }
                 if let lyricist, !lyricist.isEmpty {
                     Text(L("歌詞：%@", lyricist)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)

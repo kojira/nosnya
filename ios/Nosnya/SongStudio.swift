@@ -6,6 +6,7 @@ struct StudioDetail: View {
     @Environment(\.scenePhase) private var phase
     @State private var history: [StudioVersion] = []
     @State private var edit: StudioDraft?
+    @State private var lyricsFirst = false
     @State private var join = false
     @State private var scenes: [SongScene] = []
     @State private var newDrawing = false
@@ -69,7 +70,7 @@ struct StudioDetail: View {
         }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onDisappear { stop(); model.engine.closeSong(token: token) }
-        .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft) } }
+        .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft, startWithLyrics: lyricsFirst) } }
     }
     /// Icon buttons for what can be done with the song, then its reactions.
     private func actions(_ song: StudioVersion) -> some View {
@@ -77,6 +78,7 @@ struct StudioDetail: View {
             if join, !owner.isEmpty {
                 icon("paintbrush.pointed", L("この曲に絵を描く")) { stop(); newDrawing = true }
                 if !song.detached { icon("person.2.badge.plus", L("コラボに参加")) { begin(true) } }
+                if !song.detached, song.owner != owner { icon("text.bubble", L("歌詞を付ける")) { begin(true, lyrics: true) } }
             }
             if song.owner == owner, !song.detached { icon("pencil", L("公開曲を編集")) { begin(false) } }
             if model.engine.signerKind() != "readonly", !owner.isEmpty {
@@ -141,8 +143,9 @@ struct StudioDetail: View {
         .accessibilityAddTraits(isChosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(named: L("この版を選ぶ")) { chosen = v.id }
     }
-    private func begin(_ fork: Bool) {
+    private func begin(_ fork: Bool, lyrics: Bool = false) {
         stop()
+        lyricsFirst = lyrics
         // A fork is a new song: it starts without the original's scenes, which stay pinned to that version.
         guard var score = StudioScore.open(history, fork: fork) else {
             model.toast = L("この曲はスタジオで扱えない音や長さを含むため、編集できません")

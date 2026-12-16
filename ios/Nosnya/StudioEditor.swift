@@ -3,6 +3,8 @@ import SwiftUI
 struct StudioEditor: View {
     let owner: String
     @State var draft: StudioDraft
+    /// open the lyrics first (adding lyrics to someone else's song)
+    var startWithLyrics = false
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +25,7 @@ struct StudioEditor: View {
     @State private var message: String?
     @State private var showSettings = false
     @State private var confirm = false
+    @State private var showLyrics = false
     /// Bar whose scene is being chosen in the drawing picker.
     @State private var choosingScene: Int?
     private var score: StudioScore { draft.score }
@@ -31,7 +34,7 @@ struct StudioEditor: View {
     private var current: StudioTrack { score.tracks[track] }
     private var canPublish: Bool {
         !score.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && score.title.unicodeScalars.count <= 64 &&
-        score.tracks.dropFirst(score.locked).contains { !$0.notes.isEmpty } && model.engine.signerKind() != "readonly"
+        score.hasNewContent && score.lyricsPublishable && model.engine.signerKind() != "readonly"
     }
 
     var body: some View {
@@ -44,6 +47,9 @@ struct StudioEditor: View {
                     Label("設定", systemImage: "slider.horizontal.3")
                 }.frame(minHeight: 32).contentShape(Rectangle())
             }
+                Button { stop(); showLyrics = true } label: {
+                    Image(systemName: score.lyrics.isEmpty ? "text.bubble" : "text.bubble.fill").frame(minWidth: 32, minHeight: 32)
+                }.accessibilityLabel(L("歌詞"))
                 Picker("入力グリッド", selection: $triplets) {
                     Text("通常").tag(false)
                     Text("三連符").tag(true)
@@ -57,10 +63,12 @@ struct StudioEditor: View {
             PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
             Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
+            if !score.lyricsPublishable { Text("歌詞が曲より長いため公開できません。歌詞の時刻を直してください。").font(.caption).foregroundStyle(.red) }
             if let message { Text(message).font(.callout).lineLimit(2) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .sheet(isPresented: $showSettings) { settings }
+        .sheet(isPresented: $showLyrics) { LyricsEditor(lyrics: $draft.score.lyrics, score: score) }
         .sheet(item: Binding(get: { choosingScene.map(SceneTarget.init) }, set: { choosingScene = $0?.bar })) { target in
             ScenePicker(owner: owner) { art in choosingScene = nil; setScene(art, at: target.bar) }
         }
@@ -76,7 +84,10 @@ struct StudioEditor: View {
             Button(score.previous == nil ? L("公開") : L("公開版を更新")) { publish() }
         }
         .interactiveDismissDisabled(sending)
-        .onAppear { track = score.locked }
+        .onAppear {
+            track = min(score.locked, score.tracks.count - 1)
+            if startWithLyrics { showLyrics = true }
+        }
         .onChange(of: score) { _, _ in save() }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onDisappear { stop() }
