@@ -21,6 +21,68 @@ pub struct SongInfo {
     pub looping: bool,
     pub withdrawn: bool,
     pub audio: Option<Arc<SongAudio>>,
+    /// Timed lyrics shown while it plays (JP-08), in beats from the start.
+    pub lyrics: Vec<LyricLine>,
+    /// hex pubkey of whoever wrote the lyrics (empty when there are none)
+    pub lyricist: String,
+    pub lyricist_name: String,
+}
+
+/// One line of timed lyrics (JP-08): shown from `beat` until the next line.
+/// An empty `text` clears the lyrics.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct LyricLine {
+    pub beat: f64,
+    pub text: String,
+}
+
+/// JP-08 limits.
+pub(crate) const MAX_LYRICS: usize = 500;
+pub(crate) const MAX_LYRIC_CHARS: usize = 200;
+
+/// Lyrics read leniently (JP-08): malformed lines are skipped, control characters
+/// dropped, text cut at 200 characters, lines sorted by beat (the later of two
+/// on the same beat wins), the first 500 kept, and lines past `beats` dropped.
+pub(crate) fn lyrics(v: &Value, beats: f64) -> Vec<LyricLine> {
+    let mut lines: Vec<LyricLine> = v["lyrics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let a = l.as_array().filter(|a| a.len() == 2)?;
+            let beat = a[0].as_f64().filter(|b| b.is_finite() && *b >= 0.0)?;
+            let text = a[1].as_str()?.chars().filter(|c| !c.is_control()).take(MAX_LYRIC_CHARS).collect();
+            Some(LyricLine { beat, text })
+        })
+        .collect();
+    lines.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    let mut out: Vec<LyricLine> = vec![];
+    for l in lines {
+        match out.last_mut() {
+            Some(last) if last.beat == l.beat => *last = l,
+            _ => out.push(l),
+        }
+    }
+    out.truncate(MAX_LYRICS);
+    out.retain(|l| l.beat <= beats + 1e-9);
+    out
+}
+
+/// Lyrics a publisher may write (JP-08): absent, or at most 500 lines of
+/// `[beat, text]` with beats rising from 0 up to `beats` and text of at most
+/// 200 characters without control characters.
+pub(crate) fn publishable_lyrics(v: &Value, beats: f64) -> bool {
+    let Some(lines) = v.get("lyrics") else { return true };
+    let Some(lines) = lines.as_array() else { return false };
+    let mut last = -1.0;
+    lines.len() <= MAX_LYRICS
+        && lines.iter().all(|l| {
+            let Some(a) = l.as_array().filter(|a| a.len() == 2) else { return false };
+            let (Some(beat), Some(text)) = (a[0].as_f64(), a[1].as_str()) else { return false };
+            let rising = beat > last;
+            last = beat;
+            rising && beat >= 0.0 && beat <= beats + 1e-9 && text.chars().count() <= MAX_LYRIC_CHARS && !text.chars().any(char::is_control)
+        })
 }
 
 #[derive(uniffi::Object)]
@@ -130,14 +192,12 @@ pub(crate) fn display_title(v: &Value, slug: &str) -> String {
 
 /// Beats of the longest track, read the same lenient way as playback.
 pub(crate) fn longest_beats(v: &Value) -> f64 {
-    v["tracks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(MAX_TRACKS)
-        .filter_map(|t| track(t, 120.0))
-        .map(|t| t.beats)
-        .fold(0.0, f64::max)
+    tracks_beats(v["tracks"].as_array().into_iter().flatten().take(MAX_TRACKS))
+}
+
+/// Beats of the longest of `tracks` (all of them, e.g. a layered fork).
+pub(crate) fn tracks_beats<'a>(tracks: impl IntoIterator<Item = &'a Value>) -> f64 {
+    tracks.into_iter().filter_map(|t| track(t, 120.0)).map(|t| t.beats).fold(0.0, f64::max)
 }
 
 fn track(v: &Value, bpm: f64) -> Option<Track> {
@@ -195,7 +255,9 @@ pub(crate) fn parse_tracks(content: &str, slug: &str, author: String, deleted: b
     let title = display_title(&v, slug);
     let bpm = v["bpm"].as_f64().unwrap_or(120.0).clamp(40.0, 300.0);
     let looping = v["loop"] == true;
-    let withdrawn = deleted || v["tracks"].as_array().is_some_and(Vec::is_empty);
+    // A fork with no tracks but lyrics adds only lyrics; it is not withdrawn (JP-08).
+    let lyrics_only = !lyrics(&v, f64::INFINITY).is_empty();
+    let withdrawn = deleted || (v["tracks"].as_array().is_some_and(Vec::is_empty) && !lyrics_only);
     let mut info = SongInfo {
         title,
         author,
@@ -206,6 +268,9 @@ pub(crate) fn parse_tracks(content: &str, slug: &str, author: String, deleted: b
         tracks: 0,
         seconds: 0.0,
         audio: None,
+        lyrics: vec![],
+        lyricist: String::new(),
+        lyricist_name: String::new(),
     };
     if withdrawn || v.get("version").is_some_and(|n| n != 1) {
         return info;
@@ -224,6 +289,7 @@ pub(crate) fn parse_tracks(content: &str, slug: &str, author: String, deleted: b
     {
         info.tracks = tracks.len() as u32;
         info.seconds = frames as f64 / RATE;
+        info.lyrics = lyrics(&v, tracks.iter().map(|t| t.beats).fold(0.0, f64::max));
         info.audio = Some(Arc::new(SongAudio(Mutex::new(Mixer {
             tracks,
             frames,
@@ -370,6 +436,40 @@ mod tests {
         // Readers play more than 4 tracks, up to 8.
         assert_eq!((s.bpm, s.tracks, s.seconds), (40.0, 8, 7200.0));
         assert!(s.audio.unwrap().next_chunk().iter().all(|x| x.abs() <= 1.0));
+    }
+
+    #[test]
+    fn lyrics_read_leniently() {
+        let v = serde_json::json!({"lyrics": [
+            [4, "b"], [0, "a\u{7}x"], [4, "b2"], ["1", "bad"], [-1, "neg"], [2], [3, 5],
+            [6, "y".repeat(300)], [9, "past the end"]
+        ]});
+        let l = lyrics(&v, 8.0);
+        assert_eq!(l.iter().map(|l| l.beat).collect::<Vec<_>>(), [0.0, 4.0, 6.0]);
+        assert_eq!((l[0].text.as_str(), l[1].text.as_str(), l[2].text.chars().count()), ("ax", "b2", 200));
+        let many = serde_json::json!({"lyrics": (0..600).map(|i| serde_json::json!([i, "x"])).collect::<Vec<_>>()});
+        assert_eq!(lyrics(&many, 1e9).len(), 500);
+        assert!(lyrics(&serde_json::json!({"lyrics": "no"}), 8.0).is_empty());
+        // a song with tracks shows its lyrics while playing
+        let s = parse(r#"{"bpm":120,"tracks":[{"steps":[[440,8]]}],"lyrics":[[0,"la"],[8,""],[9,"gone"]]}"#, "", String::new(), false);
+        assert_eq!(s.lyrics.len(), 2);
+        // no tracks but lyrics: a lyrics-only fork, not withdrawn (JP-08)
+        let only = parse(r#"{"tracks":[],"lyrics":[[0,"la"]]}"#, "", String::new(), false);
+        assert!(!only.withdrawn && only.audio.is_none());
+    }
+
+    #[test]
+    fn publishers_keep_lyrics_in_range() {
+        let ok = |l: serde_json::Value| publishable_lyrics(&serde_json::json!({"lyrics": l}), 8.0);
+        assert!(publishable_lyrics(&serde_json::json!({}), 8.0));
+        assert!(ok(serde_json::json!([[0, "a"], [4.5, ""], [8, "end"]])));
+        assert!(!ok(serde_json::json!([[4, "a"], [0, "b"]])), "beats must rise");
+        assert!(!ok(serde_json::json!([[0, "a"], [0, "b"]])), "one line per beat");
+        assert!(!ok(serde_json::json!([[9, "a"]])), "past the song");
+        assert!(!ok(serde_json::json!([[0, "a\nb"]])), "no line breaks");
+        assert!(!ok(serde_json::json!([[0, "y".repeat(201)]])));
+        assert!(!ok(serde_json::json!([[0, "a", 1]])));
+        assert!(!ok(serde_json::json!((0..501).map(|i| serde_json::json!([i as f64 / 100.0, "x"])).collect::<Vec<_>>())));
     }
 
     #[test]

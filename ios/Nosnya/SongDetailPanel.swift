@@ -15,6 +15,7 @@ struct SongDetailPanel: View {
     @State private var audio: SongAudio?
     @State private var roll = SongRollNotes(score: "")
     @State private var resting: UInt64 = 0
+    @State private var lyrics: [LyricLine] = []
     private var playing: Bool { player.owner == token }
     private var frames: UInt64 { audio?.frameCount() ?? 0 }
 
@@ -33,14 +34,17 @@ struct SongDetailPanel: View {
                 }
             }
             SongTransport(frames: frames, playing: playing, resting: resting, seek: seek, toggle: toggle)
+            SongLyricsLine(lines: lyrics, bpm: roll.bpm,
+                           lyricist: version.lyricist != version.owner ? version.lyricistName : nil,
+                           active: playing) { playing ? player.position(frames: frames) : resting }
             facts
         }
         .task(id: version.id) {
             let score = version.score
-            let loaded = await Task.detached { (auditionScore(score: score), SongRollNotes(score: score)) }.value
+            let loaded = await Task.detached { (auditionScore(score: score), SongRollNotes(score: score), scoreLyrics(score: score)) }.value
             guard !Task.isCancelled else { return }
             let at = playing ? player.position(frames: frames) : resting
-            audio = loaded.0; roll = loaded.1
+            audio = loaded.0; roll = loaded.1; lyrics = loaded.2
             resting = frames > 0 ? at % frames : 0
             // another version chosen while playing: carry on with it from the same place
             if playing { start(from: resting) }

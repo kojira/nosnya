@@ -1897,7 +1897,7 @@ fn studio_roundtrip_on_local_relay() {
     let c = new_client("c");
     std::thread::sleep(Duration::from_secs(2));
     let track = |pitch: &str| json!({"wave":"triangle","volume":0.15,"steps":[[pitch,1],[0,3]]});
-    let mut body = json!({"version":1,"bpm":120,"title":"作曲","collab":true,"tracks":[track("A4")]});
+    let mut body = json!({"version":1,"bpm":120,"title":"作曲","collab":true,"tracks":[track("A4")],"lyrics":[[0,"もと"]]});
     body["tracks"][0]["steps"] = json!([["A4",0.25],[0,1./12.],["B4",1./3.],["C4",1./3.],[0,3]]);
     let root = a.my_pubkey().unwrap();
     let publish = |e: &Engine, name: &str, old: Option<String>, song: &serde_json::Value, parent: Option<&str>| {
@@ -1948,6 +1948,17 @@ fn studio_roundtrip_on_local_relay() {
     c.request_scores();
     std::thread::sleep(Duration::from_millis(700));
     let branch = publish(&c, "third", None, &next, Some(&second.signed)).unwrap();
+    // JP-08: a fork may add lyrics only; the studio sends the parent's tracks and the lyrics.
+    let mut words = body.clone();
+    words["tracks"] = serde_json::from_str::<serde_json::Value>(&first.score).unwrap()["tracks"].clone();
+    words["collab"] = json!(false);
+    words["lyrics"] = json!([[0, "ひかり"], [2.25, "うた"]]);
+    let lyric = publish(&c, "words", None, &words, Some(&first.signed)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let lyric = c.score_history(lyric).pop().unwrap();
+    let own: serde_json::Value = serde_json::from_str(serde_json::from_str::<serde_json::Value>(&lyric.signed).unwrap()["content"].as_str().unwrap()).unwrap();
+    assert_eq!((own["tracks"].clone(), own["lyrics"].clone()), (json!([]), json!([[0, "ひかり"], [2.25, "うた"]])));
+    assert_eq!((lyric.lyricist.as_str(), lyric.count, c.score_history(lyric.id.clone()).len()), (c.my_pubkey().unwrap().as_str(), 1, 2));
     let history = c.score_history(branch.clone());
     assert_eq!(history.len(), 3);
     assert_eq!(history[0].id, id);

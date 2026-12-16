@@ -2637,9 +2637,18 @@ impl Engine {
         let deleted = self.is_deleted(&id, &n.pubkey);
         let layered = if deleted { None } else { self.score_history(id.clone()).pop().filter(|v| v.id == id) };
         let mut info = match layered {
-            Some(v) => crate::song::parse_tracks(&v.score, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), false, studio::MAX_LAYERED_TRACKS),
+            Some(v) => {
+                let mut info = crate::song::parse_tracks(&v.score, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), false, studio::MAX_LAYERED_TRACKS);
+                (info.lyricist, info.lyricist_name) = (v.lyricist, v.lyricist_name);
+                info
+            }
             None => crate::song::parse(&n.content, d.strip_prefix("sfx-song/")?, self.name_of(&n.pubkey), deleted),
         };
+        if info.lyrics.is_empty() {
+            (info.lyricist, info.lyricist_name) = (String::new(), String::new());
+        } else if info.lyricist.is_empty() {
+            (info.lyricist, info.lyricist_name) = (n.pubkey.clone(), self.name_of(&n.pubkey));
+        }
         info.pubkey = n.pubkey;
         Some(info)
     }

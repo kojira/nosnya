@@ -10,7 +10,7 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
 struct StudioVersion {
     var score: String
     var id = "id", owner = "owner", identifier = "sfx-song/x", title = "t"
-    var signed = "{}", count: UInt32 = 1, allowed = true, detached = false, tags: [String] = []
+    var signed = "{}", count: UInt32 = 1, allowed = true, detached = false, tags: [String] = [], lyricist = "owner"
 }
 /// Same rule as the core: equal-temperament Hz to 0.01 that names the same note again.
 func studioPitchName(hz: Double) -> String? {
@@ -40,6 +40,25 @@ check(fork?.tracks.count == 5 && fork?.locked == 4, "a 4-track song can be forke
 var lost = song(#"[[440,1]]"#)
 lost[0].detached = true
 check(StudioScore.open(lost, fork: true) == nil, "an unverified fork cannot be forked")
+
+var sung = song(#"[[440,4]]"#)
+sung[0].score = sung[0].score.replacingOccurrences(of: #""tracks":"#, with: #""lyrics":[[0,"la"],[2.5,""]],"tracks":"#)
+check(StudioScore.open(sung, fork: false)?.lyrics == [StudioLyric(beat: 0, text: "la"), StudioLyric(beat: 2.5, text: "")], "own lyrics open for editing")
+sung[0].lyricist = "someone else"
+check(StudioScore.open(sung, fork: false)?.lyrics.isEmpty == true, "lyrics shown from a version below are not copied")
+check(StudioScore.open(sung, fork: true)?.lyrics.isEmpty == true, "a fork starts without lyrics")
+var words = StudioScore.open(song(#"[[440,4]]"#), fork: true)!
+check(!words.hasNewContent, "an empty fork has nothing to publish")
+words.lyrics = [StudioLyric(beat: 0, text: "hello")]
+check(words.hasNewContent && words.lyricsPublishable, "a fork may publish lyrics alone")
+let wire = words.wire().flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+check((wire?["tracks"] as? [Any])?.count == 1 && (wire?["lyrics"] as? [[Any]])?.count == 1, "the empty added track is left out; lyrics are sent")
+words.lyrics = [StudioLyric(beat: 2, text: "a"), StudioLyric(beat: 1, text: "b")]
+check(!words.lyricsPublishable, "beats must rise")
+words.lyrics = [StudioLyric(beat: 5, text: "a")]
+check(!words.lyricsPublishable, "not past the song")
+words.lyrics = [StudioLyric(beat: 0, text: "a\nb")]
+check(!words.lyricsPublishable, "no line breaks")
 
 if failures > 0 { print("\(failures) failure(s)"); exit(1) }
 print("studio score: ok")

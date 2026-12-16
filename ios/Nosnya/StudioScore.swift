@@ -79,8 +79,16 @@ struct StudioScene: Codable, Equatable {
     var bar: Int
 }
 
+/// One timed lyrics line (JP-08): shown from `beat` until the next line; empty text clears.
+struct StudioLyric: Codable, Equatable {
+    var beat: Double
+    var text: String
+}
+
 struct StudioScore: Codable, Equatable, Identifiable {
     static let maxScenes = 8
+    static let maxLyrics = 500
+    static let maxLyricCharacters = 200
     var id = "sfx-song/" + UUID().uuidString.lowercased()
     var previous: String?
     var parent: String?
@@ -95,7 +103,19 @@ struct StudioScore: Codable, Equatable, Identifiable {
     var scenes: [StudioScene] = []
     /// Space-separated tag input; normalized to `t` tags when publishing.
     var tagText = ""
+    /// Timed lyrics, beats rising from 0 (JP-08).
+    var lyrics: [StudioLyric] = []
     var locked: Int { tracks.prefix { $0.lockedJSON != nil }.count }
+    /// A fork may publish lyrics alone, without a track of its own (JP-08).
+    var hasNewContent: Bool {
+        tracks.dropFirst(locked).contains { !$0.notes.isEmpty } || (parent != nil && !lyrics.isEmpty)
+    }
+    /// The lyrics are within JP-08's limits for this score's length.
+    var lyricsPublishable: Bool {
+        lyrics.count <= Self.maxLyrics && zip(lyrics, lyrics.dropFirst()).allSatisfy { $0.beat < $1.beat }
+            && lyrics.allSatisfy { $0.beat >= 0 && $0.beat <= Double(bars * 4) && $0.text.count <= Self.maxLyricCharacters
+                && !$0.text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
+    }
 
     /// The studio can show and edit a song only when every note is a studio pitch
     /// (C1...B8, equal temperament) on the 1/12-beat grid. Other songs still play.
@@ -107,7 +127,16 @@ struct StudioScore: Codable, Equatable, Identifiable {
         guard source.count - Int(base?.count ?? 0) <= (fork ? 0 : 4) else { return nil }
         var score = StudioScore(parent: base?.signed, title: last.title, bpm: bpm, collab: !fork && last.allowed,
                                 looping: body["loop"] as? Bool ?? false, tracks: [])
-        if !fork { score.id = last.identifier; score.previous = last.id; score.tagText = last.tags.joined(separator: " ") }
+        if !fork {
+            score.id = last.identifier; score.previous = last.id; score.tagText = last.tags.joined(separator: " ")
+            // only this version's own lyrics; lyrics shown from a version below stay there
+            if last.lyricist == last.owner, let lines = body["lyrics"] as? [[Any]] {
+                score.lyrics = lines.compactMap { l in
+                    guard l.count == 2, let beat = l[0] as? Double, let text = l[1] as? String else { return nil }
+                    return StudioLyric(beat: beat, text: text)
+                }
+            }
+        }
         for (index, row) in source.enumerated() {
             guard let wave = row["wave"] as? String, let volume = row["volume"] as? Double,
                   let steps = row["steps"] as? [[Any]] else { return nil }
@@ -133,17 +162,21 @@ struct StudioScore: Codable, Equatable, Identifiable {
             if index < Int(base?.count ?? 0) { track.lockedJSON = try? JSONSerialization.data(withJSONObject: row) }
             score.tracks.append(track)
         }
-        if fork { score.tracks.append(StudioTrack()) }
+        // a fork, or a lyrics-only fork being edited, gets a track to write into
+        if fork || score.locked == score.tracks.count { score.tracks.append(StudioTrack()) }
         return score
     }
 
     func wire(preview: Range<Int>? = nil, muted: Set<Int> = [], repeatSelection: Bool = false) -> String? {
         let rows = tracks.enumerated().compactMap { i, track -> [String: Any]? in
             if preview != nil && muted.contains(i) { return nil }
+            // a fork does not publish an added track left empty (lyrics only)
+            if preview == nil && parent != nil && track.lockedJSON == nil && track.notes.isEmpty { return nil }
             return track.wire(preview ?? 0..<(bars * StudioTime.bar), preview: preview != nil)
         }
-        let body: [String: Any] = ["version": 1, "title": title, "bpm": bpm, "loop": preview == nil ? looping : repeatSelection,
+        var body: [String: Any] = ["version": 1, "title": title, "bpm": bpm, "loop": preview == nil ? looping : repeatSelection,
                                     "collab": collab, "tracks": rows]
+        if !lyrics.isEmpty { body["lyrics"] = lyrics.map { [$0.beat, $0.text] as [Any] } }
         guard !rows.isEmpty, let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -155,9 +188,9 @@ private func studioRange(_ name: String) -> Bool {
 }
 
 extension StudioScore {
-    private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes, tagText }
+    private enum CodingKeys: String, CodingKey { case id, previous, parent, title, bpm, collab, looping, tracks, bars, scenes, tagText, lyrics }
 
-    // Drafts saved before scenes or tags have no "scenes" or "tagText" key.
+    // Drafts saved before scenes, tags or lyrics have no "scenes", "tagText" or "lyrics" key.
     init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
@@ -172,6 +205,7 @@ extension StudioScore {
         bars = try data.decode(Int.self, forKey: .bars)
         scenes = try data.decodeIfPresent([StudioScene].self, forKey: .scenes) ?? []
         tagText = try data.decodeIfPresent(String.self, forKey: .tagText) ?? ""
+        lyrics = try data.decodeIfPresent([StudioLyric].self, forKey: .lyrics) ?? []
     }
 }
 
