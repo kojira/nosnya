@@ -379,7 +379,7 @@ struct MessageList: UIViewRepresentable {
         cfg.backgroundColor = .systemBackground
         cfg.headerMode = .supplementary
         // no swipe actions on messages: reply and reactions are in the row and the long-press menu
-        let layout = UICollectionViewCompositionalLayout.list(using: cfg)
+        let layout = UICollectionViewCompositionalLayout.unpinnedList(using: cfg)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         // late cards (link preview, quote) resize their row instead of overlapping
         cv.selfSizingInvalidation = .enabledIncludingConstraints
