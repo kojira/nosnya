@@ -80,6 +80,20 @@ final class KeepBottomContainer: UIView {
     func pinToBottom() { pinned = true }
 }
 
+extension UICollectionViewCompositionalLayout {
+    /// A list whose header / footer scrolls with the rows. A plain list pins
+    /// them to the visible edge; scrolling up into rows that are not measured
+    /// yet (estimated heights, late link cards) then makes the collection view
+    /// put the offset back on every layout, so the list shakes and stops.
+    static func unpinnedList(using cfg: UICollectionLayoutListConfiguration) -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout { _, env in
+            let section = NSCollectionLayoutSection.list(using: cfg, layoutEnvironment: env)
+            section.boundarySupplementaryItems.forEach { $0.pinToVisibleBounds = false }
+            return section
+        }
+    }
+}
+
 extension UICollectionView {
     /// scrollToItem that never raises: checks the index path against what the
     /// collection view has right now (the data may have changed since the call

@@ -368,7 +368,7 @@ struct FeedList: UIViewRepresentable {
         cfg.backgroundColor = .systemBackground
         // the "older history" row sits where older posts are: top, or bottom when newest is first
         if top { cfg.footerMode = .supplementary } else { cfg.headerMode = .supplementary }
-        let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: cfg))
+        let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.unpinnedList(using: cfg))
         // cards that load later (link preview, quote, drawing) change a row's height:
         // let the cell grow / shrink instead of overlapping the next row
         cv.selfSizingInvalidation = .enabledIncludingConstraints
