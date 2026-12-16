@@ -2908,36 +2908,36 @@
       }
     }
   },
-  "オクターブを下げる": {
+  "半音下げる": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "オクターブを下げる"
+          "value": "半音下げる"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Octave down"
+          "value": "Down a semitone"
         }
       }
     }
   },
-  "オクターブを上げる": {
+  "半音上げる": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "オクターブを上げる"
+          "value": "半音上げる"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Octave up"
+          "value": "Up a semitone"
         }
       }
     }
