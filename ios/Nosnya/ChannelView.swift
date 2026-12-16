@@ -680,6 +680,7 @@ struct MessageRow: View {
                     if !showHeader {
                         Spacer()
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
+                            .lineLimit(1).fixedSize()
                     }
                 }
                 .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 1)
