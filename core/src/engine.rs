@@ -1429,6 +1429,7 @@ impl Engine {
         tags.extend(self.quote_tags(&content));
         let mentions = mention_tags(&content, &tags);
         tags.extend(mentions);
+        tags.extend(hashtag_tags(&content));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
@@ -1561,6 +1562,7 @@ impl Engine {
         }
         tags.extend(self.quote_tags(&content));
         tags.extend(mention_tags(&content, &tags));
+        tags.extend(hashtag_tags(&content));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(self.imeta_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
@@ -1883,19 +1885,23 @@ impl Engine {
         let Some(s) = self.searches.lock().unwrap().get(&token).cloned() else { return NoteSearch { items: vec![], done: true, exhausted: true } };
         let mut ids = s.ids.clone();
         // local cache: nostrdb full-text search over what we already have
-        let mut local = match hashtag_query(&s.query) {
-            Some(t) => serde_json::json!({"kinds": [1], "#t": [t]}),
-            None => serde_json::json!({"kinds": [1], "search": s.query}),
-        };
-        if let Some(a) = s.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
-            local["authors"] = serde_json::json!([a.to_hex()]);
-        }
-        for n in self.store.feed(&local, 100, None).unwrap_or_default() {
-            if !ids.contains(&n.id) {
-                ids.push(n.id);
+        let tag = hashtag_query(&s.query);
+        let author = s.author.as_ref().and_then(|a| PublicKey::parse(a).ok()).map(|a| a.to_hex());
+        for mut local in search_filters(&s.query, tag.as_deref()) {
+            if let Some(a) = &author {
+                local["authors"] = serde_json::json!([a]);
+            }
+            for n in self.store.feed(&local, 100, None).unwrap_or_default() {
+                if !ids.contains(&n.id) {
+                    ids.push(n.id);
+                }
             }
         }
         let mut rows = if ids.is_empty() { vec![] } else { self.store.feed(&serde_json::json!({"ids": ids}), ids.len() as u32, None).unwrap_or_default() };
+        // a text match for the word alone is not the hashtag
+        if let Some(t) = &tag {
+            rows.retain(|n| has_hashtag(n, t));
+        }
         rows.sort_by_key(|x| std::cmp::Reverse(x.created_at));
         NoteSearch { items: self.feed_rows(rows), done: s.done, exhausted: s.exhausted }
     }
@@ -2865,6 +2871,23 @@ fn hashtag_query(q: &str) -> Option<String> {
     (!t.is_empty() && !t.contains(char::is_whitespace)).then(|| t.to_lowercase())
 }
 
+/// Note filters for a search. A hashtag asks both for the `t` tag and for the
+/// word in the text: many clients write `#tag` in the text without the tag.
+fn search_filters(query: &str, tag: Option<&str>) -> Vec<serde_json::Value> {
+    match tag {
+        Some(t) => vec![serde_json::json!({"kinds": [1], "#t": [t]}), serde_json::json!({"kinds": [1], "search": query.trim_start_matches('#')})],
+        None => vec![serde_json::json!({"kinds": [1], "search": query})],
+    }
+}
+
+/// The note carries `tag` (lowercase) as a `t` tag or writes it as `#tag` in its text.
+fn has_hashtag(n: &crate::store::FeedNote, tag: &str) -> bool {
+    n.tags.iter().any(|t| t.first().is_some_and(|k| k == "t") && t.get(1).is_some_and(|v| v.to_lowercase() == tag))
+        || crate::content::parse(&n.content, &n.tags)
+            .iter()
+            .any(|s| matches!(s, crate::content::Segment::Hashtag { tag: h } if h.to_lowercase() == tag))
+}
+
 /// NIP-36 tag for a post: `["content-warning", reason]`, or without a reason when it is empty.
 fn content_warning_tag(reason: Option<&str>) -> Option<Tag> {
     let reason = reason?.trim();
@@ -2903,6 +2926,21 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
         }
     }
     out
+}
+
+/// NIP-24 `t` tags for the `#tag`s written in the text: lowercased, unique,
+/// in the order written (the same words the timeline shows as hashtags).
+fn hashtag_tags(content: &str) -> Vec<Tag> {
+    let mut seen = std::collections::HashSet::new();
+    crate::content::parse(content, &[])
+        .into_iter()
+        .filter_map(|s| match s {
+            crate::content::Segment::Hashtag { tag } => Some(tag.to_lowercase()),
+            _ => None,
+        })
+        .filter(|t| seen.insert(t.clone()))
+        .filter_map(|t| Tag::parse(["t", t.as_str()]).ok())
+        .collect()
 }
 
 fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
@@ -3365,26 +3403,33 @@ impl Engine {
     fn run_search_page(&self, token: u64, until: Option<u64>) {
         let Some(st) = self.searches.lock().unwrap().get(&token).cloned() else { return };
         let kinds: Vec<u32> = if st.kind == "people" { vec![0] } else { vec![1] };
-        let mut f = match hashtag_query(&st.query) {
-            Some(t) if st.kind != "people" => serde_json::json!({"kinds": kinds, "#t": [t], "limit": 100}),
-            _ => serde_json::json!({"kinds": kinds, "search": st.query, "limit": 100}),
-        };
-        if let Some(a) = st.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
-            f["authors"] = serde_json::json!([a.to_hex()]);
-        }
-        if let Some(u) = until {
-            f["until"] = u.into();
+        let tag = if st.kind == "people" { None } else { hashtag_query(&st.query) };
+        let mut fs = search_filters(&st.query, tag.as_deref());
+        for f in &mut fs {
+            f["kinds"] = serde_json::json!(kinds);
+            f["limit"] = 100.into();
+            if let Some(a) = st.author.as_ref().and_then(|a| PublicKey::parse(a).ok()) {
+                f["authors"] = serde_json::json!([a.to_hex()]);
+            }
+            if let Some(u) = until {
+                f["until"] = u.into();
+            }
         }
         let before = st.ids.len();
         let searches = self.searches.clone();
         let store = self.store.clone();
         let dirty = self.dirty.clone();
-        let filter = f.to_string();
-        let relays: Vec<String> = SEARCH_RELAYS.iter().map(|s| s.to_string()).collect();
+        // one REQ per filter: some search relays reject a filter without `search`
+        let mut reqs: Vec<(String, String)> = vec![];
+        for url in SEARCH_RELAYS {
+            for f in &fs {
+                reqs.push((url.to_string(), f.to_string()));
+            }
+        }
         self.rt.spawn(async move {
             let mut tasks = vec![];
-            for url in relays {
-                let (searches, store, dirty, filter) = (searches.clone(), store.clone(), dirty.clone(), filter.clone());
+            for (url, filter) in reqs {
+                let (searches, store, dirty) = (searches.clone(), store.clone(), dirty.clone());
                 tasks.push(tokio::spawn(async move {
                     let _ = search_relay(&url, &filter, &store, |id| {
                         if let Some(s) = searches.lock().unwrap().get_mut(&token) {
@@ -5193,5 +5238,22 @@ mod hashtag_search_tests {
         assert_eq!(hashtag_query("nostr"), None);
         assert_eq!(hashtag_query("#a b"), None);
         assert_eq!(hashtag_query("#"), None);
+    }
+
+    #[test]
+    fn hashtag_written_only_in_the_text_matches() {
+        use super::has_hashtag;
+        use crate::store::FeedNote;
+        let note = |content: &str, tags: Vec<Vec<String>>| FeedNote { id: String::new(), pubkey: String::new(), created_at: 0, kind: 1, content: content.into(), tags };
+        let tag = hashtag_query("#NIさんはいつもハッピー").unwrap();
+        assert!(has_hashtag(&note("第1〜3話\n#NIさんはいつもハッピー #四コマ漫画", vec![]), &tag));
+        assert!(has_hashtag(&note("no text tag", vec![vec!["t".into(), "niさんはいつもハッピー".into()]]), &tag));
+        assert!(!has_hashtag(&note("「NIさんはいつもハッピー！」の話", vec![]), &tag));
+    }
+
+    #[test]
+    fn posts_tag_the_hashtags_they_write() {
+        let t: Vec<Vec<String>> = super::hashtag_tags("#NIさんはいつもハッピー #四コマ漫画 #nostr #Nostr see https://x.y/#frag and #123").into_iter().map(|t| t.as_slice().to_vec()).collect();
+        assert_eq!(t, vec![vec!["t".to_string(), "niさんはいつもハッピー".into()], vec!["t".into(), "四コマ漫画".into()], vec!["t".into(), "nostr".into()]]);
     }
 }
