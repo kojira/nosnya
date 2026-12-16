@@ -120,6 +120,23 @@
         }
       }
     },
+    "隠す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隠す"
+          }
+        }
+      }
+    },
     "注意書きのある投稿": {
       "extractionState": "manual",
       "localizations": {
