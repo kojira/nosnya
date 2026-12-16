@@ -57,8 +57,9 @@ actor ImageLoader {
         return URLSession(configuration: c)
     }()
 
-    nonisolated func cached(_ url: String, px: Int) -> UIImage? {
-        memory.object(forKey: "\(px)|\(Self.cacheID(url))" as NSString)
+    /// `animated`: the key `image(_:px:animated:)` was called with
+    nonisolated func cached(_ url: String, px: Int, animated: Bool = false) -> UIImage? {
+        memory.object(forKey: "\(animated ? "a" : "")\(px)|\(Self.cacheID(url))" as NSString)
     }
 
     /// Memory, else the small already-resized file on disk (decoded now, on the

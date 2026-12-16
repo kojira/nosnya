@@ -1350,13 +1350,13 @@ impl Engine {
 
     /// Change token for a channel: differs whenever its newest messages change.
     pub fn channel_version(&self, channel_id: String, limit: u32) -> String {
-        let (t, n) = self.store.channel_head(&channel_id, limit as i32);
+        let (t, n, ids) = self.store.channel_head(&channel_id, limit as i32);
         let g = self.meta_gen.load(std::sync::atomic::Ordering::Acquire);
         // deletions (kind 5) and reactions arrive as notes
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         let r = self.rx_gen.load(std::sync::atomic::Ordering::Acquire);
         let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
-        format!("{t}:{n}:{g}:{d}:{r}:{m}")
+        format!("{t}:{n}:{ids:x}:{g}:{d}:{r}:{m}")
     }
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
@@ -1469,7 +1469,9 @@ impl Engine {
         let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
         let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
         let w = if name == "notifications" { self.watch_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
-        format!("{}:{}:{g}:{d}:{r}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        // a late note among the newest 50 changes the digest, not the time or count
+        let ids = head.iter().fold(0u64, |acc, n| acc ^ u64::from_str_radix(n.id.get(..16).unwrap_or("0"), 16).unwrap_or(0));
+        format!("{}:{}:{ids:x}:{g}:{d}:{r}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).

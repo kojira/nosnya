@@ -351,8 +351,12 @@ struct InlineImage: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
+        // A row that scrolls back on screen can get a fresh view whose state has no
+        // picture yet: take it from the memory cache, so the row is never measured
+        // with the placeholder (taller or shorter than the picture). Otherwise the
+        // list jumps by the difference each time the row crosses the edge.
         Group {
-            if let image {
+            if let image = image ?? ImageLoader.shared.cached(url, px: Int(240 * scale), animated: true) {
                 Group {
                     if image.images != nil {
                         // animated GIF / WebP / APNG: fixed box with the image's shape

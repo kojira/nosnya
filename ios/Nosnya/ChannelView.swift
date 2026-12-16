@@ -500,14 +500,15 @@ struct MessageList: UIViewRepresentable {
         }
         let style = settings.fontStep * 2 + (settings.chatBubbles ? 1 : 0)
         guard ids != co.ids || co.fontStep != style || !changedRows.isEmpty else { return }
-        let atBottom = cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
+        // a finger on the list wins: no jump to the bottom while it scrolls
+        let atBottom = !cv.userScrolling && cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
         let first = co.ids.isEmpty || forceBottom
         let changedLayout = co.fontStep != style
         // anchor: keep the first visible message at the same screen position
-        let anchor: (id: String, offset: CGFloat)? = {
+        let anchor: (id: String, minY: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count,
                   let attr = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], attr.frame.minY - cv.contentOffset.y)
+            return (co.ids[ip.item], attr.frame.minY)
         }()
         let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
         co.rows = rows
@@ -531,7 +532,7 @@ struct MessageList: UIViewRepresentable {
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
                 if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
-                    cv.contentOffset.y = attr.frame.minY - a.offset
+                    cv.keepAnchor(movedBy: attr.frame.minY - a.minY)
                 }
             }
             co.updateJump()

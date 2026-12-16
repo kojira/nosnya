@@ -476,14 +476,15 @@ struct FeedList: UIViewRepresentable {
         }
         guard ids != co.ids || relayout || !changed.isEmpty else { return }
         // "at the latest edge": the bottom, or the top when newest is first
-        let atBottom = top
+        // a finger on the list wins: no jump to the latest edge while it scrolls
+        let atBottom = !cv.userScrolling && (top
             ? cv.contentOffset.y + cv.adjustedContentInset.top <= 80
-            : cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80
+            : cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80)
         let first = co.ids.isEmpty || forceBottom
         co.bubbles = bubbles
-        let anchor: (id: String, offset: CGFloat)? = {
+        let anchor: (id: String, minY: CGFloat)? = {
             guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], a.frame.minY - cv.contentOffset.y)
+            return (co.ids[ip.item], a.frame.minY)
         }()
         // older history arrived at the far end from the latest edge
         let prepended = top ? false : (!first && co.ids.first != ids.first && ids.contains(co.ids.first ?? ""))
@@ -506,7 +507,7 @@ struct FeedList: UIViewRepresentable {
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
-                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.contentOffset.y = attr.frame.minY - a.offset }
+                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - a.minY) }
             }
             co.updateJump()
         }
