@@ -21,7 +21,7 @@ struct StudioEditor: View {
     /// the BPM typed in, while the number is being edited
     @State private var bpmText: String?
     @FocusState private var bpmFocused: Bool
-    @State private var playingRange: (ticks: Range<Int>, frames: UInt64)?
+    @State private var playingRange: (ticks: Range<Int>, frames: UInt64, loops: Bool)?
     @State private var undo: [StudioScore] = []
     @State private var redo: [StudioScore] = []
     @State private var muted: Set<Int> = []
@@ -276,7 +276,8 @@ struct StudioEditor: View {
                     }
                 }
                 .onChange(of: Int(playheadTick(range)) / StudioTime.bar) { _, shown in
-                    if following, shown != bar, shown < score.bars { bar = shown }
+                    // the player's position wraps at the end; only a loop goes back to its start
+                    if following, shown < score.bars, shown > bar || (range.loops && shown != bar) { bar = shown }
                 }
             }
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -284,7 +285,7 @@ struct StudioEditor: View {
     }
 
     /// Score tick being heard: the player's frame within one pass of the range.
-    private func playheadTick(_ range: (ticks: Range<Int>, frames: UInt64)) -> Double {
+    private func playheadTick(_ range: (ticks: Range<Int>, frames: UInt64, loops: Bool)) -> Double {
         let frame = player.position(frames: range.frames)
         return Double(range.ticks.lowerBound) + Double(frame) / Double(max(1, range.frames)) * Double(range.ticks.count)
     }
@@ -360,7 +361,7 @@ struct StudioEditor: View {
         guard let wire = score.wire(preview: range, muted: silent, repeatSelection: loop && note == nil), let audio = auditionScore(score: wire) else { return }
         do {
             try player.play(audio, token: token, mixWithOthers: true)
-            playingRange = note == nil ? (range, audio.frameCount()) : nil
+            playingRange = note == nil ? (range, audio.frameCount(), loop) : nil
             following = true
         } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
     }
