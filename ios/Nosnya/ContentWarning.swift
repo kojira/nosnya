@@ -75,6 +75,7 @@ final class RevealedWarnings: ObservableObject {
     static let shared = RevealedWarnings()
     @Published private(set) var ids: Set<String> = []
     func reveal(_ id: String) { ids.insert(id) }
+    func hide(_ id: String) { ids.remove(id) }
 }
 
 /// Covers the body of a post with a NIP-36 content warning until tapped
@@ -112,6 +113,26 @@ struct ContentWarningCover<Content: View>: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(Text(title))
             .accessibilityHint(Text("タップで表示"))
+        } else if let reason, !settings.showContentWarnings {
+            // Opened: a small bar above the post hides it again.
+            let title = reason.isEmpty ? L("注意書きのある投稿") : L("注意書き：%@", reason)
+            VStack(alignment: .leading, spacing: 6) {
+                Button { withAnimation { revealed.hide(id) } } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(title).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Label("隠す", systemImage: "eye.slash").foregroundStyle(Theme.accent).fixedSize()
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, inset)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(title))
+                .accessibilityHint(Text("隠す"))
+                content()
+            }
         } else {
             content()
         }
