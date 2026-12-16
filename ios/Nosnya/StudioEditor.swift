@@ -95,7 +95,7 @@ struct StudioEditor: View {
             Button(score.previous == nil ? L("公開") : L("公開版を更新")) { publish() }
         }
         .interactiveDismissDisabled(sending)
-        .onAppear { track = min(score.locked, score.tracks.count - 1) }
+        .onAppear { track = min(score.locked, score.tracks.count - 1); StudioDraft.markOpen(owner, id: draft.id) }
         .task {
             // a sheet cannot open while the editor itself is still being presented
             guard startWithLyrics else { return }
@@ -103,8 +103,9 @@ struct StudioEditor: View {
             showLyrics = true
         }
         .onChange(of: score) { _, _ in save() }
-        .onChange(of: phase) { _, p in if p != .active { stop() } }
-        .onDisappear { stop() }
+        // leaving the app: save now, the system may end it while away
+        .onChange(of: phase) { _, p in if p != .active { stop(); save() } }
+        .onDisappear { stop(); StudioDraft.markOpen(owner, id: nil) }
     }
 
     private var settings: some View {
@@ -372,7 +373,7 @@ struct StudioEditor: View {
     }
     private func save() {
         draft.modified = Date()
-        do { try draft.save(owner) } catch { message = L("下書きを保存できませんでした") }
+        do { try draft.save(owner) } catch { message = L("下書きを保存できませんでした：%@", error.localizedDescription) }
     }
     private func publish() {
         guard !sending, canPublish, let wire = score.wire() else { return }

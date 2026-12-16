@@ -2602,19 +2602,19 @@
       }
     }
   },
-  "下書きを保存できませんでした": {
+  "下書きを保存できませんでした：%@": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "下書きを保存できませんでした"
+          "value": "下書きを保存できませんでした：%@"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Could not save draft"
+          "value": "Could not save draft: %@"
         }
       }
     }

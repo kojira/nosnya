@@ -35,6 +35,8 @@ struct RootView: View {
     @AppStorage("termsAccepted") private var termsAccepted = 0
     @State private var holdingTimeline = false
     @State private var notificationPath = NavigationPath()
+    /// a score that was open in the studio when the system ended the app
+    @State private var reopenedScore: StudioDraft?
 
     private var notificationListVisible: Bool {
         phase == .active && tab == 2 && notificationPath.isEmpty && push.pending == nil && termsAccepted >= Terms.version
@@ -73,7 +75,13 @@ struct RootView: View {
             }
         }
         .onChange(of: model.tick) { _, _ in refreshUnread() }
-        .onChange(of: model.npub, initial: true) { _, _ in refreshUnread(); refreshPush() }
+        .onChange(of: model.npub, initial: true) { _, _ in
+            refreshUnread(); refreshPush()
+            if reopenedScore == nil { reopenedScore = StudioDraft.reopened(model.engine.myPubkey() ?? "") }
+        }
+        .fullScreenCover(item: $reopenedScore) { draft in
+            NavigationStack { StudioEditor(owner: model.engine.myPubkey() ?? "", draft: draft) }
+        }
         // A read-only account can gain a signer without its public key changing.
         .onChange(of: PushNotifications.service == nil ? nil : model.engine.signerKind()) { _, _ in refreshPush() }
         .onChange(of: settings.language) { _, _ in refreshPush() }
