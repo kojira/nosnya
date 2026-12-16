@@ -2857,23 +2857,6 @@
       }
     }
   },
-  "%@/%@ 小節": {
-    "extractionState": "manual",
-    "localizations": {
-      "ja": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "%@/%@ 小節"
-        }
-      },
-      "en": {
-        "stringUnit": {
-          "state": "translated",
-          "value": "Bar %@/%@"
-        }
-      }
-    }
-  },
   "前の小節": {
     "extractionState": "manual",
     "localizations": {
@@ -2908,19 +2891,104 @@
       }
     }
   },
-  "小節": {
+  "小節を追加": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "小節"
+          "value": "小節を追加"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Bar"
+          "value": "Add bar"
+        }
+      }
+    }
+  },
+  "オクターブを下げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "オクターブを下げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Octave down"
+        }
+      }
+    }
+  },
+  "オクターブを上げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "オクターブを上げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Octave up"
+        }
+      }
+    }
+  },
+  "テンポを下げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポを下げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Slower"
+        }
+      }
+    }
+  },
+  "テンポを上げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポを上げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Faster"
+        }
+      }
+    }
+  },
+  "テンポ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tempo"
         }
       }
     }

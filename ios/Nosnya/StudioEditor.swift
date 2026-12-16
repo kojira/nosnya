@@ -15,6 +15,13 @@ struct StudioEditor: View {
     @State private var triplets = false
     private var step: Int { StudioTime.beat / (triplets ? 3 : 4) }
     @State private var octave = 4
+    /// while playing, the shown bar follows the playhead until the user picks a bar
+    @State private var following = true
+    /// what is playing: ticks of the score, and the frames of one pass of them
+    /// the BPM typed in, while the number is being edited
+    @State private var bpmText: String?
+    @FocusState private var bpmFocused: Bool
+    @State private var playingRange: (ticks: Range<Int>, frames: UInt64)?
     @State private var undo: [StudioScore] = []
     @State private var redo: [StudioScore] = []
     @State private var muted: Set<Int> = []
@@ -58,9 +65,10 @@ struct StudioEditor: View {
             transport
             trackControls
             barControls
-            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { bar = $0 },
+            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { following = false; bar = $0 },
                        choose: { choosingScene = $0 }, move: moveScene, remove: removeScene)
             PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
+                .overlay { playhead }
             Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
             if !score.lyricsPublishable { Text("歌詞が曲より長いため公開できません。歌詞の時刻を直してください。").font(.caption).foregroundStyle(.red) }
@@ -127,8 +135,44 @@ struct StudioEditor: View {
             Button { if let old = undo.popLast() { redo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.backward") }.disabled(undo.isEmpty)
             Button { if let old = redo.popLast() { undo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.forward") }.disabled(redo.isEmpty)
             Spacer()
-            Stepper("\(score.bpm.formatted()) BPM", value: $draft.score.bpm, in: 40...300).disabled(score.parent != nil)
+            tempo.disabled(score.parent != nil)
         }
+    }
+
+    /// − 120 ＋: the number can be typed in; the buttons repeat while held.
+    private var tempo: some View {
+        HStack(spacing: 0) {
+            iconButton("minus", L("テンポを下げる")) { draft.score.bpm = max(40, (score.bpm - 1).rounded()) }
+                .disabled(score.bpm <= 40).buttonRepeatBehavior(.enabled)
+            VStack(spacing: 0) {
+                if bpmText != nil {
+                    TextField("", text: Binding(get: { bpmText ?? "" }, set: { bpmText = $0 }))
+                        .keyboardType(.numberPad).multilineTextAlignment(.center).focused($bpmFocused)
+                        .frame(width: 44).onSubmit(commitBPM)
+                } else {
+                    Button { bpmText = score.bpm.formatted(); bpmFocused = true } label: {
+                        Text(score.bpm.formatted()).frame(minWidth: 44)
+                    }.accessibilityLabel(L("テンポ")).accessibilityValue("\(score.bpm.formatted()) BPM")
+                }
+                Text(verbatim: "BPM").font(.caption2).foregroundStyle(.secondary)
+            }.font(.body.monospacedDigit())
+            iconButton("plus", L("テンポを上げる")) { draft.score.bpm = min(300, (score.bpm + 1).rounded()) }
+                .disabled(score.bpm >= 300).buttonRepeatBehavior(.enabled)
+        }
+        .groupBox()
+        .onChange(of: bpmFocused) { _, focused in if !focused { commitBPM() } }
+        .toolbar {
+            if bpmText != nil {
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完了") { bpmFocused = false } }
+            }
+        }
+    }
+
+    /// The typed BPM, kept within 40...300; anything not a number leaves it as it was.
+    private func commitBPM() {
+        guard let text = bpmText else { return }
+        bpmText = nil
+        if let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite { draft.score.bpm = min(300, max(40, value.rounded())) }
     }
 
     private var trackControls: some View {
@@ -197,19 +241,55 @@ struct StudioEditor: View {
     private var barControls: some View {
         HStack(spacing: 8) {
             // which bar is shown: arrows, so they are not mistaken for adding one
-            Button { bar -= 1 } label: { Image(systemName: "chevron.left").frame(minWidth: 32, minHeight: 32) }
-                .disabled(bar == 0).accessibilityLabel(L("前の小節"))
-            Text(L("%@/%@ 小節", String(bar + 1), String(score.bars))).lineLimit(1).fixedSize()
-            Button { bar += 1 } label: { Image(systemName: "chevron.right").frame(minWidth: 32, minHeight: 32) }
-                .disabled(bar >= score.bars - 1).accessibilityLabel(L("次の小節"))
+            HStack(spacing: 0) {
+                iconButton("chevron.left", L("前の小節")) { following = false; bar -= 1 }.disabled(bar == 0)
+                Text("\(bar + 1)/\(score.bars)").lineLimit(1).fixedSize()
+                iconButton("chevron.right", L("次の小節")) { following = false; bar += 1 }.disabled(bar >= score.bars - 1)
+            }.groupBox()
             Menu {
                 Button("空の小節を追加") { appendBar(copy: false) }
                 Button("この小節を末尾にコピー") { appendBar(copy: true) }
-            } label: { Label("小節", systemImage: "plus").lineLimit(1).fixedSize() }
-                .buttonStyle(.bordered).disabled(score.bars >= 64)
+            } label: { Image(systemName: "rectangle.badge.plus").frame(minHeight: 22) }
+                .buttonStyle(.bordered).disabled(score.bars >= 64).accessibilityLabel(L("小節を追加"))
             Spacer(minLength: 4)
-            Stepper("C\(octave)", value: $octave, in: 1...8).fixedSize()
+            HStack(spacing: 0) {
+                iconButton("chevron.down", L("オクターブを下げる")) { octave -= 1 }.disabled(octave <= 1)
+                Text("C\(octave)").lineLimit(1).fixedSize()
+                iconButton("chevron.up", L("オクターブを上げる")) { octave += 1 }.disabled(octave >= 8)
+            }.groupBox()
         }.font(.subheadline.monospacedDigit())
+    }
+
+    /// The playing position as a thin line over the piano roll; the shown bar
+    /// follows it until the user picks a bar by hand.
+    @ViewBuilder private var playhead: some View {
+        if playing, let range = playingRange {
+            SwiftUI.TimelineView(.animation) { _ in
+                GeometryReader { geo in
+                    let tick = playheadTick(range)
+                    let width = max(1, (geo.size.width - 30) / CGFloat(StudioTime.bar))
+                    if Int(tick) / StudioTime.bar == bar {
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
+                            .offset(x: 30 + CGFloat(tick - Double(bar * StudioTime.bar)) * width - 1)
+                    }
+                }
+                .onChange(of: Int(playheadTick(range)) / StudioTime.bar) { _, shown in
+                    if following, shown != bar, shown < score.bars { bar = shown }
+                }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    /// Score tick being heard: the player's frame within one pass of the range.
+    private func playheadTick(_ range: (ticks: Range<Int>, frames: UInt64)) -> Double {
+        let frame = player.position(frames: range.frames)
+        return Double(range.ticks.lowerBound) + Double(frame) / Double(max(1, range.frames)) * Double(range.ticks.count)
+    }
+
+    private func iconButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(minWidth: 32, minHeight: 32) }
+            .accessibilityLabel(label)
     }
 
     private func checkpoint() {
@@ -276,7 +356,11 @@ struct StudioEditor: View {
         let range = note.map { $0..<($0 + step) } ?? (loop ? (bar * StudioTime.bar)..<((max(bar, through) + 1) * StudioTime.bar) : 0..<(score.bars * StudioTime.bar))
         let silent = note == nil ? muted : Set(score.tracks.indices.filter { $0 != track })
         guard let wire = score.wire(preview: range, muted: silent, repeatSelection: loop && note == nil), let audio = auditionScore(score: wire) else { return }
-        do { try player.play(audio, token: token, mixWithOthers: true) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
+        do {
+            try player.play(audio, token: token, mixWithOthers: true)
+            playingRange = note == nil ? (range, audio.frameCount()) : nil
+            following = true
+        } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
     }
     private func save() {
         draft.modified = Date()
@@ -493,5 +577,12 @@ private struct PianoRoll: View {
         let x = (point.x - 30) / width, y = point.y / height
         guard (0..<CGFloat(StudioTime.bar)).contains(x), (0..<CGFloat(names.count)).contains(y) else { return nil }
         return (bar * StudioTime.bar + Int(x), names[Int(y)] + String(octave))
+    }
+}
+
+private extension View {
+    /// a light rounded box that shows which controls belong together
+    func groupBox() -> some View {
+        padding(.horizontal, 2).background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
