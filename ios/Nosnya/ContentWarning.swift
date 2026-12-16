@@ -85,6 +85,8 @@ struct ContentWarningCover<Content: View>: View {
     let id: String
     let reason: String?
     var inset: CGFloat = 0
+    /// drawn on the accent-coloured bubble of one's own message
+    var onAccent = false
     @ViewBuilder let content: () -> Content
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var revealed = RevealedWarnings.shared
@@ -94,19 +96,20 @@ struct ContentWarningCover<Content: View>: View {
             let title = reason.isEmpty ? L("注意書きのある投稿") : L("注意書き：%@", reason)
             Button { withAnimation { revealed.reveal(id) } } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text(title).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(onAccent ? .white : .orange)
+                    Text(title).foregroundStyle(onAccent ? Color.white : Color.primary)
+                        .lineLimit(3).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text("タップで表示").bold().foregroundStyle(.white)
+                    Text("タップで表示").bold().foregroundStyle(onAccent ? Theme.accent : .white)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.accent))
+                        .background(Capsule().fill(onAccent ? Color.white : Theme.accent))
                         .fixedSize()
                 }
                 .font(.subheadline)
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.5)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(onAccent ? Color.black.opacity(0.18) : Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(onAccent ? Color.white.opacity(0.5) : Color.orange.opacity(0.5)))
                 .padding(.leading, inset)
                 .contentShape(Rectangle())
             }
@@ -119,16 +122,16 @@ struct ContentWarningCover<Content: View>: View {
             VStack(alignment: .leading, spacing: 6) {
                 Button { withAnimation { revealed.hide(id) } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(onAccent ? .white : .orange)
                         Text(title).lineLimit(1)
                         Spacer(minLength: 4)
                         HStack(spacing: 3) {
                             Image(systemName: "eye.slash")
                             Text("隠す")
                         }
-                        .foregroundStyle(Theme.accent).fixedSize()
+                        .foregroundStyle(onAccent ? Color.white : Theme.accent).bold(onAccent).fixedSize()
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(onAccent ? Color.white.opacity(0.85) : Color.secondary)
                     .padding(.leading, inset)
                     .contentShape(Rectangle())
                 }

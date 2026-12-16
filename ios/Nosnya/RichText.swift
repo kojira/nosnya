@@ -103,9 +103,11 @@ struct InlineText: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSearch) private var openSearch
 
     /// mention links use this scheme; tapping one opens the profile in the app
     static let mentionScheme = "nosnya-profile"
+    static let hashtagScheme = "nosnya-hashtag"
 
     var body: some View {
         content
@@ -147,6 +149,11 @@ struct InlineText: View {
             .environment(\.openURL, OpenURLAction { url in
                 if url.scheme == Self.mentionScheme, let pk = url.host(), !pk.isEmpty {
                     openProfile(pk)
+                    return .handled
+                }
+                if url.scheme == Self.hashtagScheme {
+                    let tag = url.host(percentEncoded: false) ?? ""
+                    if !tag.isEmpty { openSearch("#" + tag) }
                     return .handled
                 }
                 openURL(url)
@@ -292,7 +299,10 @@ struct InlineText: View {
             case let .addr(kind, _, identifier, _):
                 if showQuoteInline { t = t + Text("\(kind):\(identifier)").foregroundColor(linkColor) }
             case let .hashtag(tag):
-                t = t + Text("#\(tag)").foregroundColor(linkColor)
+                var a = AttributedString("#\(tag)")
+                var c = URLComponents(); c.scheme = Self.hashtagScheme; c.host = tag
+                a.link = c.url
+                t = t + Text(a).foregroundColor(linkColor)
             }
         }
         return t
