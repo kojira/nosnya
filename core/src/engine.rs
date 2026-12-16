@@ -1429,6 +1429,7 @@ impl Engine {
         tags.extend(self.quote_tags(&content));
         let mentions = mention_tags(&content, &tags);
         tags.extend(mentions);
+        tags.extend(hashtag_tags(&content));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
@@ -1561,6 +1562,7 @@ impl Engine {
         }
         tags.extend(self.quote_tags(&content));
         tags.extend(mention_tags(&content, &tags));
+        tags.extend(hashtag_tags(&content));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(self.imeta_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
@@ -2924,6 +2926,21 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
         }
     }
     out
+}
+
+/// NIP-24 `t` tags for the `#tag`s written in the text: lowercased, unique,
+/// in the order written (the same words the timeline shows as hashtags).
+fn hashtag_tags(content: &str) -> Vec<Tag> {
+    let mut seen = std::collections::HashSet::new();
+    crate::content::parse(content, &[])
+        .into_iter()
+        .filter_map(|s| match s {
+            crate::content::Segment::Hashtag { tag } => Some(tag.to_lowercase()),
+            _ => None,
+        })
+        .filter(|t| seen.insert(t.clone()))
+        .filter_map(|t| Tag::parse(["t", t.as_str()]).ok())
+        .collect()
 }
 
 fn check_report_type(t: &str) -> Result<&'static str, NosnyaError> {
@@ -5232,5 +5249,11 @@ mod hashtag_search_tests {
         assert!(has_hashtag(&note("第1〜3話\n#NIさんはいつもハッピー #四コマ漫画", vec![]), &tag));
         assert!(has_hashtag(&note("no text tag", vec![vec!["t".into(), "niさんはいつもハッピー".into()]]), &tag));
         assert!(!has_hashtag(&note("「NIさんはいつもハッピー！」の話", vec![]), &tag));
+    }
+
+    #[test]
+    fn posts_tag_the_hashtags_they_write() {
+        let t: Vec<Vec<String>> = super::hashtag_tags("#NIさんはいつもハッピー #四コマ漫画 #nostr #Nostr see https://x.y/#frag and #123").into_iter().map(|t| t.as_slice().to_vec()).collect();
+        assert_eq!(t, vec![vec!["t".to_string(), "niさんはいつもハッピー".into()], vec!["t".into(), "四コマ漫画".into()], vec!["t".into(), "nostr".into()]]);
     }
 }
