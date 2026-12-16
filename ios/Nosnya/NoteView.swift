@@ -143,7 +143,9 @@ struct NoteView: View {
                     if settings.showVia, let c = n.client { Text("via \(c)").font(.caption2).foregroundStyle(.tertiary) }
                 }
             }
-            RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
+            ContentWarningCover(id: n.id, reason: n.contentWarning) {
+                RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
+            }
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
@@ -254,8 +256,10 @@ struct NoteView: View {
                     Spacer()
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1)
-                    .lineLimit(8)
+                ContentWarningCover(id: r.id, reason: r.contentWarning) {
+                    RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1)
+                        .lineLimit(8)
+                }
                 ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey)
             }
         }
@@ -276,11 +280,8 @@ struct NoteView: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
-                }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil)
+                SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
+                           send: { send() }, sendWarned: { send(warning: $0) })
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -290,25 +291,26 @@ struct NoteView: View {
         .background(.bar)
     }
 
-    private func send() {
+    /// `warning`: NIP-36 reason ("" = none) when sent with a content warning.
+    private func send(warning: String? = nil) {
         let submitted = text
         // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
         focused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted else { return }
-            publish()
+            publish(warning: warning)
         }
     }
 
-    private func publish() {
+    private func publish(warning: String?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a kind 42 channel message is answered in its channel (kind 42), notes with kind 1
             if note?.kind == 42, let ch = model.engine.channelOf(id: id) {
-                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id)
+                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id, contentWarning: warning)
             } else {
-                _ = try model.engine.postNote(content: body, replyTo: id)
+                _ = try model.engine.postNote(content: body, replyTo: id, contentWarning: warning)
             }
             text = ""; tray.clear(); error = nil
         } catch { self.error = error.message; focused = true }

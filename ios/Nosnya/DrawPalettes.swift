@@ -276,8 +276,8 @@ private struct PaletteShare: View {
         let text = "nostr:" + palette.naddr
         guard model.engine.myPubkey() == owner else { failed = true; return }
         do {
-            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil) }
-            else { _ = try model.engine.postNote(content: text, replyTo: nil) }
+            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil, contentWarning: nil) }
+            else { _ = try model.engine.postNote(content: text, replyTo: nil, contentWarning: nil) }
             dismiss()
         } catch { failed = true }
     }

@@ -52,7 +52,7 @@ fn post_message_reaches_relay() {
     e.clone().start();
     std::thread::sleep(Duration::from_secs(2));
 
-    let sent = e.post_message(cid.clone(), "こんにちは nosnya".into(), None).unwrap();
+    let sent = e.post_message(cid.clone(), "こんにちは nosnya".into(), None, None).unwrap();
     println!("sent to {sent:?}");
     assert_eq!(sent, vec![url.clone()]);
     std::thread::sleep(Duration::from_millis(500));
@@ -74,7 +74,7 @@ fn post_message_reaches_relay() {
 
     // client tag can be turned off
     e.set_send_client_tag(false);
-    e.post_message(cid.clone(), "via なし".into(), None).unwrap();
+    e.post_message(cid.clone(), "via なし".into(), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let q = Command::new(nak()).args(["req", "-k", "42", "-e", &cid, &url]).output().unwrap();
     let line = String::from_utf8_lossy(&q.stdout).lines().find(|l| l.contains("via なし")).unwrap().to_string();
@@ -83,7 +83,7 @@ fn post_message_reaches_relay() {
 
     // reply carries both markers
     let reply_to = mine[0].id.clone();
-    e.post_message(cid.clone(), "返信".into(), Some(reply_to.clone())).unwrap();
+    e.post_message(cid.clone(), "返信".into(), Some(reply_to.clone()), None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let msgs = e.messages(cid.clone(), 10, None);
     let reply = msgs.iter().find(|m| m.content == "返信").unwrap();
@@ -102,7 +102,7 @@ fn post_message_reaches_relay() {
     // offline: the relay goes away, a post waits in the outbox and goes out on reconnect
     drop(relay);
     std::thread::sleep(Duration::from_millis(800));
-    let sent = e.post_message(cid.clone(), "オフライン中の投稿".into(), None).unwrap();
+    let sent = e.post_message(cid.clone(), "オフライン中の投稿".into(), None, None).unwrap();
     println!("offline sent to {sent:?}, unsent={}", e.unsent_count());
     assert_eq!(e.unsent_count(), 1);
     let _relay2 = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
@@ -275,11 +275,11 @@ fn thread_reply_tags_and_replies() {
     }
     assert!(e.note(rid.clone()).is_some());
     // reply to root, then reply to the reply
-    e.post_note("reply 1".into(), Some(rid.clone())).unwrap();
+    e.post_note("reply 1".into(), Some(rid.clone()), None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let r1 = e.replies(rid.clone(), 50);
     assert_eq!(r1.len(), 1);
-    e.post_note("reply 2".into(), Some(r1[0].id.clone())).unwrap();
+    e.post_note("reply 2".into(), Some(r1[0].id.clone()), None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     // reply 2 is not a direct reply to root
     assert_eq!(e.replies(rid.clone(), 50).len(), 1);
@@ -416,7 +416,7 @@ fn cluster_off_uses_nip65() {
     assert!(info.status.contains("NIP-65"));
     // posts go to the NIP-65 relay
     std::thread::sleep(Duration::from_secs(1));
-    let sent = e.post_note("nip65 test".into(), None).unwrap();
+    let sent = e.post_note("nip65 test".into(), None, None).unwrap();
     assert!(sent.contains(&ub), "{sent:?}");
 }
 
@@ -442,7 +442,7 @@ fn backoff_give_up_and_late_delivery() {
     assert_eq!(state(&uc), "gaveup", "dns failure gives up");
     std::thread::sleep(Duration::from_secs(1));
     // post while B is down: A gets it now
-    let sent = e.post_note("B が落ちている間の投稿".into(), None).unwrap();
+    let sent = e.post_note("B が落ちている間の投稿".into(), None, None).unwrap();
     assert_eq!(sent, vec![ua.clone()]);
     // B: refused, retried with 1s/2s/4s backoff, then gives up (~7s plus connect attempts)
     let t = std::time::Instant::now();
@@ -469,7 +469,7 @@ fn event_json_roundtrip() {
     e.configure_cluster(false);
     e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
     e.generate_key().unwrap();
-    e.post_note("json \"quote\" テスト\nline2".into(), None).unwrap();
+    e.post_note("json \"quote\" テスト\nline2".into(), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let me = e.my_pubkey().unwrap();
     let id = e.feed(format!("user:{me}"), 1, None)[0].id.clone();
@@ -520,7 +520,7 @@ fn seen_on_relays() {
     println!("theirs: {seen:?}");
     assert_eq!(seen.len(), 2, "received from both relays");
     // our own post: relays that accepted it
-    e.post_note("mine".into(), None).unwrap();
+    e.post_note("mine".into(), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(800));
     let me = e.my_pubkey().unwrap();
     let mine = e.feed(format!("user:{me}"), 1, None)[0].id.clone();
@@ -723,7 +723,7 @@ fn repost_and_quote() {
     }
     // a plain post that mentions a note also gets a q tag (NIP-18)
     let note1 = nostr::nips::nip19::ToBech32::to_bech32(&orig.id).unwrap();
-    e.post_note(format!("見て nostr:{note1}"), None).unwrap();
+    e.post_note(format!("見て nostr:{note1}"), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     let q2 = Command::new(nak()).args(["req", "-k", "1", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
     let mentioned = String::from_utf8_lossy(&q2.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).find(|v| v["content"].as_str().unwrap().starts_with("見て")).unwrap();
@@ -1159,10 +1159,10 @@ fn mentions_and_reply_from_notifications() {
     assert!(e.mention_candidates("zzz".into(), vec![], 10).is_empty());
     // a post with nostr:npub gets a p tag
     let npub = nostr::nips::nip19::ToBech32::to_bech32(&bob.public_key()).unwrap();
-    e.post_note(format!("こんにちは nostr:{npub} さん"), None).unwrap();
+    e.post_note(format!("こんにちは nostr:{npub} さん"), None, None).unwrap();
     // reply from the notifications: note -> kind 1, channel message -> kind 42 in that channel
-    e.reply_to_event(note.id.to_hex(), "返信です".into()).unwrap();
-    e.reply_to_event(msg.id.to_hex(), "チャンネルで返信".into()).unwrap();
+    e.reply_to_event(note.id.to_hex(), "返信です".into(), None).unwrap();
+    e.reply_to_event(msg.id.to_hex(), "チャンネルで返信".into(), None).unwrap();
     std::thread::sleep(Duration::from_millis(800));
     let q = Command::new(nak()).args(["req", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
     let evs: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -1176,6 +1176,54 @@ fn mentions_and_reply_from_notifications() {
     assert_eq!(r2["kind"], 42, "a channel message is answered in the channel");
     assert!(has_tag(r2, "e", &ch.id.to_hex()) && has_tag(r2, "e", &msg.id.to_hex()));
     assert!(has_tag(r2, "p", &alice.public_key().to_hex()), "the author is notified");
+}
+
+/// NIP-36: a content warning chosen when posting becomes a `content-warning` tag
+/// (with or without a reason), and rows read it back for the cover.
+#[test]
+#[ignore]
+fn content_warning_on_post_and_rows() {
+    let port = 12340 + (std::process::id() % 40) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let owner = Keys::generate();
+    let create = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"cw"}"#).finalize(&owner).unwrap();
+    let mut c = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    { use std::io::Write; c.stdin.take().unwrap().write_all(create.as_json().as_bytes()).unwrap(); }
+    c.wait().unwrap();
+    let cid = create.id.to_hex();
+    let dir = std::env::temp_dir().join(format!("nosnya-cw-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.generate_key().unwrap();
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(1));
+    let me = e.my_pubkey().unwrap();
+    e.post_note("ネタバレあり".into(), None, Some(" ネタバレ ".into())).unwrap();
+    e.post_note("理由なし".into(), None, Some(String::new())).unwrap();
+    e.post_note("ふつう".into(), None, None).unwrap();
+    e.post_message(cid.clone(), "チャットの注意".into(), None, Some("NSFW".into())).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let q = Command::new(nak()).args(["req", "-a", &me, &url]).output().unwrap();
+    let evs: Vec<serde_json::Value> = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let cw = |content: &str| -> Option<Vec<String>> {
+        let v = evs.iter().find(|v| v["content"] == content).unwrap();
+        v["tags"].as_array().unwrap().iter().find(|t| t[0] == "content-warning")
+            .map(|t| t.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_owned()).collect())
+    };
+    assert_eq!(cw("ネタバレあり"), Some(vec!["content-warning".into(), "ネタバレ".into()]));
+    assert_eq!(cw("理由なし"), Some(vec!["content-warning".into()]));
+    assert_eq!(cw("ふつう"), None);
+    assert_eq!(cw("チャットの注意"), Some(vec!["content-warning".into(), "NSFW".into()]));
+    // rows carry the reason ("" when there is none)
+    let note = |content: &str| evs.iter().find(|v| v["content"] == content).unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(e.note(note("ネタバレあり")).unwrap().content_warning.as_deref(), Some("ネタバレ"));
+    assert_eq!(e.note(note("理由なし")).unwrap().content_warning.as_deref(), Some(""));
+    assert_eq!(e.note(note("ふつう")).unwrap().content_warning, None);
+    let msgs = e.messages(cid, 10, None);
+    assert_eq!(msgs.iter().find(|m| m.content == "チャットの注意").unwrap().content_warning.as_deref(), Some("NSFW"));
 }
 
 /// Custom emoji typed as :shortcode: (palette) get NIP-30 emoji tags when posting.
@@ -1206,7 +1254,7 @@ fn custom_emoji_tags_on_post() {
         std::thread::sleep(Duration::from_millis(250));
     }
     assert_eq!(e.my_emojis().len(), 2);
-    e.post_note(":nyan::nyan::kani: 🐯 :unknown:".into(), None).unwrap();
+    e.post_note(":nyan::nyan::kani: 🐯 :unknown:".into(), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(700));
     let q = Command::new(nak()).args(["req", "-k", "1", "-a", &me.public_key().to_hex(), &url]).output().unwrap();
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&q.stdout).lines().next().unwrap()).unwrap();
@@ -1512,8 +1560,8 @@ fn relay_list_edit_read_write() {
     }
     assert_eq!(e.connected_relays(), 2);
     let channel = "a1".repeat(32);
-    assert_eq!(e.post_note("writer only".into(), None).unwrap(), vec![ub.clone()]);
-    assert_eq!(e.post_message(channel, "writer chat".into(), None).unwrap(), vec![ub.clone()]);
+    assert_eq!(e.post_note("writer only".into(), None, None).unwrap(), vec![ub.clone()]);
+    assert_eq!(e.post_message(channel, "writer chat".into(), None, None).unwrap(), vec![ub.clone()]);
     for u in [&ub, &ua] {
         let mut contents = String::new();
         for _ in 0..20 {
@@ -1555,8 +1603,8 @@ fn delete_own_note_and_message() {
     let cid = ch.id.to_hex();
     e.open_channel(cid.clone());
     std::thread::sleep(Duration::from_millis(800));
-    e.post_message(cid.clone(), "消すメッセージ".into(), None).unwrap();
-    e.post_note("消すノート".into(), None).unwrap();
+    e.post_message(cid.clone(), "消すメッセージ".into(), None, None).unwrap();
+    e.post_note("消すノート".into(), None, None).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let msg = e.messages(cid.clone(), 50, None).into_iter().find(|m| m.content == "消すメッセージ").unwrap();
     let note = e.feed("global".into(), 50, None).into_iter().find(|r| r.content == "消すノート").expect("note in global");
@@ -1671,7 +1719,7 @@ fn own_post_shows_at_once() {
     e.login(me.secret_key().to_bech32().unwrap()).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let v0 = e.feed_version("home".into());
-    e.post_note("いま投稿した".into(), None).unwrap();
+    e.post_note("いま投稿した".into(), None, None).unwrap();
     // right after the call returns
     let now = e.feed("home".into(), 50, None).iter().any(|r| r.content == "いま投稿した");
     let v1 = e.feed_version("home".into());
@@ -1808,8 +1856,8 @@ fn palette_roundtrip_on_local_relay() {
     assert_eq!(p.name, "海");
     let text = format!("nostr:{}", p.naddr);
     let cid = EventId::from_byte_array([47; 32]).to_hex();
-    writer.post_note(text.clone(), None).unwrap();
-    writer.post_message(cid.clone(), text.clone(), None).unwrap();
+    writer.post_note(text.clone(), None, None).unwrap();
+    writer.post_message(cid.clone(), text.clone(), None, None).unwrap();
     let messages = writer.messages(cid, 5, None);
     assert_eq!(messages[0].content, text);
     assert_eq!(writer.feed("global".into(), 5, None)[0].segments, messages[0].segments);
@@ -1907,8 +1955,8 @@ fn studio_roundtrip_on_local_relay() {
     assert_eq!(history[2].count, 3);
     let text = format!("nostr:{}", history[2].address);
     let cid = EventId::from_byte_array([46;32]).to_hex();
-    c.post_note(text.clone(), None).unwrap();
-    c.post_message(cid.clone(), text.clone(), None).unwrap();
+    c.post_note(text.clone(), None, None).unwrap();
+    c.post_message(cid.clone(), text.clone(), None, None).unwrap();
     assert_eq!(c.messages(cid, 5, None)[0].content, text);
     assert_eq!(c.feed("global".into(), 5, None)[0].content, text);
     // Mixed works pin the other signed version, never the latest at the address.

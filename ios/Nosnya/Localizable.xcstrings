@@ -1,6 +1,176 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "注意書き": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Content warning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意書き"
+          }
+        }
+      }
+    },
+    "注意書きをつけて送る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send with a content warning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意書きをつけて送る"
+          }
+        }
+      }
+    },
+    "長押しで注意書きをつけて送る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long press to send with a content warning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長押しで注意書きをつけて送る"
+          }
+        }
+      }
+    },
+    "ネタバレ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spoiler"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネタバレ"
+          }
+        }
+      }
+    },
+    "センシティブ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sensitive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "センシティブ"
+          }
+        }
+      }
+    },
+    "理由（なくてもよい）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason (optional)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "理由（なくてもよい）"
+          }
+        }
+      }
+    },
+    "見る人には、理由と「タップで表示」だけが出て、本文や画像は隠れます。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Readers see only the reason and \"Tap to reveal\"; the text and images stay hidden."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "見る人には、理由と「タップで表示」だけが出て、本文や画像は隠れます。"
+          }
+        }
+      }
+    },
+    "注意書きのある投稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Post with a content warning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意書きのある投稿"
+          }
+        }
+      }
+    },
+    "注意：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意：%@"
+          }
+        }
+      }
+    },
+    "注意書きのある投稿を最初から表示する": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show posts with content warnings right away"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "注意書きのある投稿を最初から表示する"
+          }
+        }
+      }
+    },
     "公開曲を共有": {
       "extractionState": "manual",
       "localizations": {
@@ -8637,19 +8807,19 @@
         }
       }
     },
-    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。": {
+    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書き（NIP-36）のある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previews fetch the title and image from the linked page. Via uses the client tag (NIP-89)."
+            "value": "Previews fetch the title and image from the linked page. Via uses the client tag (NIP-89). Posts with a content warning (NIP-36) stay hidden until tapped. Long-press the send button to send with a content warning."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。"
+            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書き（NIP-36）のある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。"
           }
         }
       }
