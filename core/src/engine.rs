@@ -1117,6 +1117,40 @@ impl Engine {
         Ok(id)
     }
 
+    /// Edit our own channel (NIP-28 kind 41): the current metadata with name,
+    /// about and picture replaced; relays and keys we do not know are kept.
+    /// Only the channel's creator may do this. Returns the kind 41 id.
+    pub fn update_channel(&self, channel_id: String, name: String, about: String, picture: String) -> Result<String, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err(NosnyaError::Msg("チャンネル名を入れてください".into()));
+        }
+        let current = self.store.channel_content(&channel_id)?.ok_or_else(|| NosnyaError::Msg("チャンネルが見つかりません".into()))?;
+        if current.creator != signer.pubkey().to_hex() {
+            return Err(NosnyaError::Msg("自分が作ったチャンネルだけ編集できます".into()));
+        }
+        let mut meta = current.content;
+        meta.insert("name".into(), name.into());
+        meta.insert("about".into(), about.trim().into());
+        meta.insert("picture".into(), picture.trim().into());
+        if !meta.get("relays").is_some_and(|r| r.is_array()) {
+            meta.insert("relays".into(), self.pool.urls().into());
+        }
+        let mut tags = vec![Tag::parse(["e", channel_id.as_str(), self.hint_relay(&channel_id).as_str(), "root"])?];
+        if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
+            tags.push(Tag::parse(["client", CLIENT_NAME])?);
+        }
+        // a second edit within the same second must still be the newest
+        let at = Timestamp::now().as_secs().max(current.updated_at.unwrap_or(0) + 1);
+        let b = EventBuilder::new(Kind::ChannelMetadata, serde_json::Value::Object(meta).to_string()).tags(tags).custom_created_at(Timestamp::from(at));
+        let id = self.sign_publish_now(b, &signer)?;
+        self.chan_meta.lock().unwrap().remove(&channel_id);
+        self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        Ok(id)
+    }
+
     /// Newly created channels (kind 40 in the last `days` days), newest first.
     /// Adult-labelled ones only with `include_adult`; curator-reported illegal ones never.
     pub fn new_channels(&self, days: u32, limit: u32, include_adult: bool) -> Vec<ChannelRow> {
@@ -5226,14 +5260,69 @@ mod channel_detail_tests {
 
         let d = e.channel_detail(cid.clone()).unwrap();
         assert_eq!(d.name, "猫と犬の部屋");
-        assert_eq!(d.about, "猫の話 :neko:", "an empty field keeps the kind 40 value");
-        assert_eq!(d.picture, "https://example.test/cat.png");
+        assert_eq!(d.about, "", "a key in the kind 41 wins even when empty");
+        assert_eq!(d.picture, "https://example.test/cat.png", "a key the kind 41 lacks keeps the kind 40 value");
         assert_eq!(d.updated_at, Some(1_700_000_500));
         assert_eq!(d.relays, ["wss://relay.two.test"]);
         assert_eq!(d.message_count, 3);
         assert!(!d.message_count_more);
         assert!(d.joined);
         assert_eq!(Nip19Event::from_bech32(&d.nevent).unwrap().relays.first().map(|r| r.to_string()), Some("wss://relay.two.test".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod update_channel_tests {
+    use super::*;
+
+    #[test]
+    fn creator_edits_channel_and_others_are_refused() {
+        let me = Keys::generate();
+        let other = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-update-channel-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let meta = serde_json::json!({"name": "旧名", "about": "旧説明", "picture": "https://example.test/old.png", "relays": ["wss://relay.one.test"], "x-extra": 7});
+        let create = EventBuilder::new(Kind::ChannelCreation, meta.to_string()).custom_created_at(Timestamp::from(1_700_000_000)).finalize(&me).unwrap();
+        e.store.ingest_own_event(&create.as_json()).unwrap();
+        let cid = create.id.to_hex();
+        let theirs = EventBuilder::new(Kind::ChannelCreation, r#"{"name":"他人の部屋"}"#).finalize(&other).unwrap();
+        e.store.ingest_own_event(&theirs.as_json()).unwrap();
+        e.set_joined(cid.clone(), true).unwrap();
+        // the list caches the old name first
+        assert_eq!(e.joined_channels().iter().find(|r| r.id == cid).map(|r| r.name.clone()).as_deref(), Some("旧名"));
+
+        assert!(e.update_channel(theirs.id.to_hex(), "乗っ取り".into(), "".into(), "".into()).is_err(), "not the creator");
+        assert!(e.update_channel(cid.clone(), "  ".into(), "".into(), "".into()).is_err(), "empty name");
+
+        let id = e.update_channel(cid.clone(), " 新名 ".into(), "".into(), "https://example.test/new.png".into()).unwrap();
+        let ev: serde_json::Value = serde_json::from_str(&e.store.event_json(&id).unwrap()).unwrap();
+        assert_eq!(ev["kind"], 41);
+        assert_eq!(ev["pubkey"], me.public_key().to_hex());
+        let tags = ev["tags"].as_array().unwrap();
+        assert!(tags.iter().any(|t| t[0] == "e" && t[1] == cid && t[3] == "root"));
+        assert!(tags.iter().any(|t| t[0] == "client"));
+        let content: serde_json::Value = serde_json::from_str(ev["content"].as_str().unwrap()).unwrap();
+        assert_eq!(content, serde_json::json!({"name": "新名", "about": "", "picture": "https://example.test/new.png", "relays": ["wss://relay.one.test"], "x-extra": 7}));
+
+        let d = e.channel_detail(cid.clone()).unwrap();
+        assert_eq!(d.name, "新名");
+        assert_eq!(d.about, "", "cleared");
+        assert_eq!(d.picture, "https://example.test/new.png");
+        assert_eq!(d.relays, ["wss://relay.one.test"]);
+        assert!(d.updated_at.is_some());
+        let row = e.joined_channels().into_iter().find(|r| r.id == cid).unwrap();
+        assert_eq!((row.name.as_str(), row.picture.as_str()), ("新名", "https://example.test/new.png"));
+
+        // a second edit in the same second is still the newest, and keeps the first one's keys
+        e.update_channel(cid.clone(), "三番目".into(), "説明".into(), "https://example.test/new.png".into()).unwrap();
+        let d = e.channel_detail(cid.clone()).unwrap();
+        assert_eq!((d.name.as_str(), d.about.as_str()), ("三番目", "説明"));
+        let c = e.store.channel_content(&cid).unwrap().unwrap();
+        assert_eq!(c.content.get("x-extra"), Some(&serde_json::json!(7)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
