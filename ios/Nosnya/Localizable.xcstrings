@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "全体表示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全体表示"
+          }
+        }
+      }
+    },
+    "タップした場所を表示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a place to show it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップした場所を表示"
+          }
+        }
+      }
+    },
     "歌詞": {
       "extractionState": "manual",
       "localizations": {
@@ -2602,19 +2636,19 @@
       }
     }
   },
-  "下書きを保存できませんでした": {
+  "下書きを保存できませんでした：%@": {
     "extractionState": "manual",
     "localizations": {
       "ja": {
         "stringUnit": {
           "state": "translated",
-          "value": "下書きを保存できませんでした"
+          "value": "下書きを保存できませんでした：%@"
         }
       },
       "en": {
         "stringUnit": {
           "state": "translated",
-          "value": "Could not save draft"
+          "value": "Could not save draft: %@"
         }
       }
     }
@@ -2853,6 +2887,142 @@
         "stringUnit": {
           "state": "translated",
           "value": "Square"
+        }
+      }
+    }
+  },
+  "前の小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "前の小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Previous bar"
+        }
+      }
+    }
+  },
+  "次の小節": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "次の小節"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Next bar"
+        }
+      }
+    }
+  },
+  "小節を追加": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "小節を追加"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Add bar"
+        }
+      }
+    }
+  },
+  "半音下げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "半音下げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Down a semitone"
+        }
+      }
+    }
+  },
+  "半音上げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "半音上げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Up a semitone"
+        }
+      }
+    }
+  },
+  "テンポを下げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポを下げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Slower"
+        }
+      }
+    }
+  },
+  "テンポを上げる": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポを上げる"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Faster"
+        }
+      }
+    }
+  },
+  "テンポ": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "テンポ"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Tempo"
         }
       }
     }

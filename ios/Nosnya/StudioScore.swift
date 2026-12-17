@@ -220,7 +220,26 @@ struct StudioDraft: Codable, Identifiable {
     func save(_ owner: String) throws {
         let dir = Self.folder(owner)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: dir.appending(path: id.uuidString), options: [.atomic, .completeFileProtection])
+        // readable again after the first unlock: saving in the background must not fail on a locked phone
+        try JSONEncoder().encode(self).write(to: dir.appending(path: id.uuidString), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    static func load(_ owner: String, id: UUID) -> Self? {
+        try? JSONDecoder().decode(Self.self, from: Data(contentsOf: folder(owner).appending(path: id.uuidString)))
+    }
+
+    /// The draft open in the editor, so that it opens again when the system
+    /// ended the app in the background: "<owner>/<id>", cleared when the editor closes.
+    private static let openKey = "studioOpenDraft"
+    static func markOpen(_ owner: String, id: UUID?) {
+        if let id { UserDefaults.standard.set("\(owner)/\(id.uuidString)", forKey: openKey) }
+        else { UserDefaults.standard.removeObject(forKey: openKey) }
+    }
+    /// The draft that was open when the app last ended, for this account.
+    static func reopened(_ owner: String) -> Self? {
+        guard !owner.isEmpty, let mark = UserDefaults.standard.string(forKey: openKey) else { return nil }
+        let parts = mark.split(separator: "/")
+        guard parts.count == 2, parts[0] == owner, let id = UUID(uuidString: String(parts[1])) else { return nil }
+        return load(owner, id: id)
     }
     static func load(_ owner: String) -> [Self] {
         let files = try? FileManager.default.contentsOfDirectory(at: folder(owner), includingPropertiesForKeys: nil)

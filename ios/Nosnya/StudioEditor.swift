@@ -11,10 +11,23 @@ struct StudioEditor: View {
     @ObservedObject private var player = SongPlayer.shared
     @State private var token = UUID().uuidString
     @State private var track = 0
-    @State private var bar = 0
+    /// tick at the roll's left edge; the view is one bar wide and can straddle two
+    @State private var start = 0
+    /// the bar at the roll's left edge
+    private var bar: Int { start / StudioTime.bar }
+    /// the whole song shrunk into the roll's place, instead of the roll
+    @State private var overview = false
     @State private var triplets = false
     private var step: Int { StudioTime.beat / (triplets ? 3 : 4) }
-    @State private var octave = 4
+    /// the piano roll's lowest row, in semitones from C0 (48 = C4)
+    @State private var lowest = PianoRoll.defaultLowest
+    /// while playing, the shown bar follows the playhead until the user picks a bar or scrolls
+    @State private var following = true
+    /// what is playing: ticks of the score, and the frames of one pass of them
+    /// the BPM typed in, while the number is being edited
+    @State private var bpmText: String?
+    @FocusState private var bpmFocused: Bool
+    @State private var playingRange: (ticks: Range<Int>, frames: UInt64, loops: Bool)?
     @State private var undo: [StudioScore] = []
     @State private var redo: [StudioScore] = []
     @State private var muted: Set<Int> = []
@@ -58,15 +71,31 @@ struct StudioEditor: View {
             transport
             trackControls
             barControls
-            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { bar = $0 },
+            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { following = false; show(bar: $0) },
                        choose: { choosingScene = $0 }, move: moveScene, remove: removeScene)
-            PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, octave: octave, tap: tap, stretch: stretch)
-            Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
+            Group {
+                if overview {
+                    SongOverview(tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars) { tick, semitone in
+                        // back to the roll around the tapped place
+                        following = false
+                        start = min((score.bars - 1) * StudioTime.bar, max(0, (tick - StudioTime.bar / 2) / step * step))
+                        lowest = min(PianoRoll.lowestRange.upperBound, max(PianoRoll.lowestRange.lowerBound, semitone - PianoRoll.rows / 2))
+                        overview = false
+                    }
+                } else {
+                    PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars,
+                              start: Binding(get: { start }, set: { following = false; start = $0 }), lowest: $lowest, tap: tap, stretch: stretch)
+                }
+            }
+            .overlay { playhead }
+            Text(overview ? L("タップした場所を表示") : hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
             if !score.lyricsPublishable { Text("歌詞が曲より長いため公開できません。歌詞の時刻を直してください。").font(.caption).foregroundStyle(.red) }
             if let message { Text(message).font(.callout).lineLimit(2) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
+        // the BPM keyboard covers the roll instead of squeezing it
+        .ignoresSafeArea(.keyboard)
         .sheet(isPresented: $showSettings) { settings }
         .sheet(isPresented: $showLyrics) { LyricsEditor(lyrics: $draft.score.lyrics, score: score) }
         .sheet(item: Binding(get: { choosingScene.map(SceneTarget.init) }, set: { choosingScene = $0?.bar })) { target in
@@ -84,7 +113,7 @@ struct StudioEditor: View {
             Button(score.previous == nil ? L("公開") : L("公開版を更新")) { publish() }
         }
         .interactiveDismissDisabled(sending)
-        .onAppear { track = min(score.locked, score.tracks.count - 1) }
+        .onAppear { track = min(score.locked, score.tracks.count - 1); StudioDraft.markOpen(owner, id: draft.id) }
         .task {
             // a sheet cannot open while the editor itself is still being presented
             guard startWithLyrics else { return }
@@ -92,8 +121,9 @@ struct StudioEditor: View {
             showLyrics = true
         }
         .onChange(of: score) { _, _ in save() }
-        .onChange(of: phase) { _, p in if p != .active { stop() } }
-        .onDisappear { stop() }
+        // leaving the app: save now, the system may end it while away
+        .onChange(of: phase) { _, p in if p != .active { stop(); save() } }
+        .onDisappear { stop(); StudioDraft.markOpen(owner, id: nil) }
     }
 
     private var settings: some View {
@@ -127,8 +157,44 @@ struct StudioEditor: View {
             Button { if let old = undo.popLast() { redo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.backward") }.disabled(undo.isEmpty)
             Button { if let old = redo.popLast() { undo.append(score); restore(old) } } label: { Image(systemName: "arrow.uturn.forward") }.disabled(redo.isEmpty)
             Spacer()
-            Stepper("\(score.bpm.formatted()) BPM", value: $draft.score.bpm, in: 40...300).disabled(score.parent != nil)
+            tempo.disabled(score.parent != nil)
         }
+    }
+
+    /// − 120 ＋: the number can be typed in; the buttons repeat while held.
+    private var tempo: some View {
+        HStack(spacing: 0) {
+            iconButton("minus", L("テンポを下げる")) { draft.score.bpm = max(40, (score.bpm - 1).rounded()) }
+                .disabled(score.bpm <= 40).buttonRepeatBehavior(.enabled)
+            VStack(spacing: 0) {
+                if bpmText != nil {
+                    TextField("", text: Binding(get: { bpmText ?? "" }, set: { bpmText = $0 }))
+                        .keyboardType(.numberPad).multilineTextAlignment(.center).focused($bpmFocused)
+                        .frame(width: 44).onSubmit(commitBPM)
+                } else {
+                    Button { bpmText = score.bpm.formatted(); bpmFocused = true } label: {
+                        Text(score.bpm.formatted()).frame(minWidth: 44)
+                    }.accessibilityLabel(L("テンポ")).accessibilityValue("\(score.bpm.formatted()) BPM")
+                }
+                Text(verbatim: "BPM").font(.caption2).foregroundStyle(.secondary)
+            }.font(.body.monospacedDigit())
+            iconButton("plus", L("テンポを上げる")) { draft.score.bpm = min(300, (score.bpm + 1).rounded()) }
+                .disabled(score.bpm >= 300).buttonRepeatBehavior(.enabled)
+        }
+        .groupBox()
+        .onChange(of: bpmFocused) { _, focused in if !focused { commitBPM() } }
+        .toolbar {
+            if bpmText != nil {
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完了") { bpmFocused = false } }
+            }
+        }
+    }
+
+    /// The typed BPM, kept within 40...300; anything not a number leaves it as it was.
+    private func commitBPM() {
+        guard let text = bpmText else { return }
+        bpmText = nil
+        if let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite { draft.score.bpm = min(300, max(40, value.rounded())) }
     }
 
     private var trackControls: some View {
@@ -195,21 +261,81 @@ struct StudioEditor: View {
     }
 
     private var barControls: some View {
-        HStack {
-            Stepper("\(bar + 1)/\(score.bars)", value: $bar, in: 0...(score.bars - 1))
+        HStack(spacing: 8) {
+            // which bar is shown: arrows, so they are not mistaken for adding one
+            HStack(spacing: 0) {
+                // to the head of the bar at the left edge, or of the one before it
+                iconButton("chevron.left", L("前の小節")) {
+                    following = false; show(bar: start % StudioTime.bar == 0 ? bar - 1 : bar)
+                }.disabled(start == 0)
+                Text("\(bar + 1)/\(score.bars)").lineLimit(1).fixedSize()
+                iconButton("chevron.right", L("次の小節")) { following = false; show(bar: bar + 1) }.disabled(bar >= score.bars - 1)
+            }.groupBox()
             Menu {
                 Button("空の小節を追加") { appendBar(copy: false) }
                 Button("この小節を末尾にコピー") { appendBar(copy: true) }
-            } label: { Image(systemName: "plus.square.on.square") }.disabled(score.bars >= 64)
-            Stepper("C\(octave)", value: $octave, in: 1...8)
+            } label: { Image(systemName: "plus.rectangle").frame(minHeight: 22) }
+                .buttonStyle(.bordered).disabled(score.bars >= 64).accessibilityLabel(L("小節を追加"))
+            Button { overview.toggle() } label: {
+                Image(systemName: overview ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward").frame(minWidth: 32, minHeight: 32)
+            }.accessibilityLabel(L("全体表示")).accessibilityAddTraits(overview ? .isSelected : [])
+            Spacer(minLength: 4)
+            HStack(spacing: 0) {
+                // one semitone per press, repeating while held
+                iconButton("chevron.down", L("半音下げる")) { lowest -= 1 }
+                    .disabled(lowest <= PianoRoll.lowestRange.lowerBound).buttonRepeatBehavior(.enabled)
+                Text(verbatim: "\(pianoNoteName(lowest))–\(pianoNoteName(lowest + PianoRoll.rows - 1))")
+                    .lineLimit(1).fixedSize()
+                iconButton("chevron.up", L("半音上げる")) { lowest += 1 }
+                    .disabled(lowest >= PianoRoll.lowestRange.upperBound).buttonRepeatBehavior(.enabled)
+            }.groupBox()
         }.font(.subheadline.monospacedDigit())
     }
+
+    /// The playing position as a thin line over the piano roll (or the whole song);
+    /// the roll shows the playing bar until the user picks a bar or scrolls.
+    @ViewBuilder private var playhead: some View {
+        if playing, let range = playingRange {
+            SwiftUI.TimelineView(.animation) { _ in
+                GeometryReader { geo in
+                    let tick = playheadTick(range)
+                    if overview {
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
+                            .offset(x: CGFloat(tick / Double(score.bars * StudioTime.bar)) * geo.size.width - 1)
+                    } else if tick >= Double(start), tick < Double(start + StudioTime.bar) {
+                        let width = max(1, (geo.size.width - PianoRoll.labelWidth) / CGFloat(StudioTime.bar))
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
+                            .offset(x: PianoRoll.labelWidth + CGFloat(tick - Double(start)) * width - 1)
+                    }
+                }
+                .onChange(of: Int(playheadTick(range)) / StudioTime.bar) { _, shown in
+                    // the player's position wraps at the end; only a loop goes back to its start
+                    if following, shown < score.bars, shown > bar || (range.loops && shown != bar) { show(bar: shown) }
+                }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    /// Score tick being heard: the player's frame within one pass of the range.
+    private func playheadTick(_ range: (ticks: Range<Int>, frames: UInt64, loops: Bool)) -> Double {
+        let frame = player.position(frames: range.frames)
+        return Double(range.ticks.lowerBound) + Double(frame) / Double(max(1, range.frames)) * Double(range.ticks.count)
+    }
+
+    private func iconButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(minWidth: 32, minHeight: 32) }
+            .accessibilityLabel(label)
+    }
+
+    /// the roll from the head of `bar`
+    private func show(bar: Int) { start = min(max(0, score.bars - 1), max(0, bar)) * StudioTime.bar }
 
     private func checkpoint() {
         stop(); undo.append(score); if undo.count > 40 { undo.removeFirst() }; redo.removeAll()
     }
     private func restore(_ old: StudioScore) {
-        stop(); track = min(track, old.tracks.count - 1); bar = min(bar, old.bars - 1)
+        stop(); track = min(track, old.tracks.count - 1); start = min(start, (old.bars - 1) * StudioTime.bar)
         through = min(through, old.bars - 1); draft.score = old
         hidden = hidden.filter { $0 < old.tracks.count }
         muted = muted.filter { $0 < old.tracks.count }
@@ -225,7 +351,7 @@ struct StudioEditor: View {
                 draft.score.tracks[i].notes.append(contentsOf: copied)
             }
         }
-        draft.score.bars += 1; bar = score.bars - 1
+        draft.score.bars += 1; show(bar: score.bars - 1)
     }
     private func setScene(_ art: String, at bar: Int) {
         checkpoint()
@@ -241,7 +367,7 @@ struct StudioEditor: View {
         checkpoint()
         draft.score.scenes[i].bar = target
         draft.score.scenes.sort { $0.bar < $1.bar }
-        self.bar = target
+        show(bar: target)
     }
     private func removeScene(at bar: Int) {
         checkpoint()
@@ -269,11 +395,15 @@ struct StudioEditor: View {
         let range = note.map { $0..<($0 + step) } ?? (loop ? (bar * StudioTime.bar)..<((max(bar, through) + 1) * StudioTime.bar) : 0..<(score.bars * StudioTime.bar))
         let silent = note == nil ? muted : Set(score.tracks.indices.filter { $0 != track })
         guard let wire = score.wire(preview: range, muted: silent, repeatSelection: loop && note == nil), let audio = auditionScore(score: wire) else { return }
-        do { try player.play(audio, token: token, mixWithOthers: true) } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
+        do {
+            try player.play(audio, token: token, mixWithOthers: true)
+            playingRange = note == nil ? (range, audio.frameCount(), loop) : nil
+            following = true
+        } catch { message = L("曲を再生できません：%@", error.localizedDescription) }
     }
     private func save() {
         draft.modified = Date()
-        do { try draft.save(owner) } catch { message = L("下書きを保存できませんでした") }
+        do { try draft.save(owner) } catch { message = L("下書きを保存できませんでした：%@", error.localizedDescription) }
     }
     private func publish() {
         guard !sending, canPublish, let wire = score.wire() else { return }
@@ -293,7 +423,7 @@ struct StudioEditor: View {
     }
 }
 
-private let layerColors: [Color] = [.blue, .orange, .green, .purple]
+let layerColors: [Color] = [.blue, .orange, .green, .purple]
 
 private struct SceneTarget: Identifiable { let bar: Int; var id: Int { bar } }
 
@@ -393,98 +523,9 @@ private struct ScenePicker: View {
     }
 }
 
-private struct PianoRoll: View {
-    let step: Int
-    let tracks: [StudioTrack]
-    let selected: Int
-    let hidden: Set<Int>
-    let bars: Int
-    @GestureState private var preview: StudioNote?
-    private var track: StudioTrack { tracks[selected] }
-    let bar: Int
-    let octave: Int
-    let tap: (Int, String) -> Void
-    let stretch: (StudioNote) -> Void
-    private let names = ["B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C"]
-    var body: some View {
-        GeometryReader { geo in
-            let height = geo.size.height / CGFloat(names.count)
-            let width = max(1, (geo.size.width - 30) / CGFloat(StudioTime.bar))
-            let first = bar * StudioTime.bar
-            ZStack(alignment: .topLeading) {
-                ForEach(names.indices, id: \.self) { row in
-                    HStack(spacing: 0) {
-                        Text(names[row]).font(.caption.monospaced()).frame(width: 30)
-                        ForEach(0..<(StudioTime.bar / step), id: \.self) { col in
-                            Rectangle().fill(Color.secondary.opacity(col * step % StudioTime.beat == 0 ? 0.24 : 0.09))
-                                .border(Color.secondary.opacity(0.16)).frame(width: width * CGFloat(step), height: height)
-                        }
-                    }.offset(y: CGFloat(row) * height)
-                }
-                Canvas { context, _ in
-                    // Give simultaneous voices stable bands, even when a note spans several ticks.
-                    let visible = tracks.indices.filter { !hidden.contains($0) }
-                    let notes = visible.map { i in
-                        var voice = tracks[i]
-                        if i == selected, let preview { voice.replace(preview.start..<preview.end, with: [preview]) }
-                        return voice.notes.filter { $0.start < first + StudioTime.bar && $0.end > first }
-                    }
-                    for (lane, i) in visible.enumerated() {
-                        for n in notes[lane] {
-                            guard let row = names.firstIndex(where: { $0 + String(octave) == n.pitch }) else { continue }
-                            let overlaps = notes.indices.contains { other in
-                                other != lane && notes[other].contains { $0.pitch == n.pitch && $0.start < n.end && $0.end > n.start }
-                            }
-                            let band = height / CGFloat(overlaps ? visible.count : 1)
-                            let rect = CGRect(x: 30 + CGFloat(max(0, n.start - first)) * width,
-                                              y: CGFloat(row) * height + (overlaps ? CGFloat(lane) * band : 0) + 0.5,
-                                              width: CGFloat(min(n.end, first + StudioTime.bar) - max(first, n.start)) * width - 1,
-                                              height: max(1, band - 1))
-                            let color = layerColors[i % layerColors.count].opacity(selected == i ? 1 : 0.5)
-                            context.fill(Path(roundedRect: rect, cornerRadius: min(4, band / 3)), with: .color(color))
-                            if selected == i && n.end <= first + StudioTime.bar {
-                                let h = min(12, rect.height * 0.65)
-                                context.fill(Path(CGRect(x: rect.maxX - 5, y: rect.midY - h / 2, width: 2, height: h)), with: .color(.white))
-                            }
-                        }
-                    }
-                }
-            }
-            // Offsets move the rows visually without increasing the stack's hit area.
-            .frame(width: geo.size.width, height: height * CGFloat(names.count), alignment: .topLeading)
-            .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0)
-                .updating($preview) { gesture, state, _ in
-                    state = resized(gesture, width: width, height: height)
-                }
-                .onEnded { gesture in
-                    guard !hidden.contains(selected), track.lockedJSON == nil else { return }
-                    if let note = resized(gesture, width: width, height: height) {
-                        stretch(note)
-                    } else if abs(gesture.translation.width) < 10, abs(gesture.translation.height) < 10,
-                              let (tick, pitch) = cell(at: gesture.startLocation, width: width, height: height) {
-                        tap(tick, pitch)
-                    }
-                })
-        }
-    }
-
-    // Preview and commit use the same snapped end. Gesture cancellation drops only the preview.
-    private func resized(_ gesture: DragGesture.Value, width: CGFloat, height: CGFloat) -> StudioNote? {
-        let dx = abs(gesture.translation.width)
-        guard !hidden.contains(selected), track.lockedJSON == nil, dx >= 10, dx > abs(gesture.translation.height),
-              let (tick, pitch) = cell(at: gesture.startLocation, width: width, height: height),
-              var note = track.notes.first(where: { $0.pitch == pitch && tick >= max($0.start, $0.end - step) && tick < $0.end }) else { return nil }
-        let end = bar * StudioTime.bar + Int(((gesture.location.x - 30) / (width * CGFloat(step))).rounded()) * step
-        let length = max(step - note.start % step, min(end - note.start, bars * StudioTime.bar - note.start, StudioTime.maxStep))
-        guard length != note.length else { return nil }
-        note.length = length
-        return note
-    }
-
-    private func cell(at point: CGPoint, width: CGFloat, height: CGFloat) -> (Int, String)? {
-        let x = (point.x - 30) / width, y = point.y / height
-        guard (0..<CGFloat(StudioTime.bar)).contains(x), (0..<CGFloat(names.count)).contains(y) else { return nil }
-        return (bar * StudioTime.bar + Int(x), names[Int(y)] + String(octave))
+private extension View {
+    /// a light rounded box that shows which controls belong together
+    func groupBox() -> some View {
+        padding(.horizontal, 2).background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
