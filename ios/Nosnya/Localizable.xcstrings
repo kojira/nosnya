@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "チャンネルを編集": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit channel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャンネルを編集"
+          }
+        }
+      }
+    },
+    "チャンネルが見つかりません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Channel not found"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャンネルが見つかりません"
+          }
+        }
+      }
+    },
+    "自分が作ったチャンネルだけ編集できます": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can only edit channels you created"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分が作ったチャンネルだけ編集できます"
+          }
+        }
+      }
+    },
     "全体表示": {
       "extractionState": "manual",
       "localizations": {

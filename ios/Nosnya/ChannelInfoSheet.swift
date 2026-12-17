@@ -18,6 +18,7 @@ struct ChannelInfoSheet: View {
     @Environment(\.openProfile) private var openProfile
     @State private var detail: ChannelDetail?
     @State private var copied: String?
+    @State private var editing: ChannelDetail?
 
     var body: some View {
         NavigationStack {
@@ -28,6 +29,19 @@ struct ChannelInfoSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button(L("閉じる")) { dismiss() } }
+                // only the creator may publish a kind 41
+                if canAct, let d = detail, d.creator == model.engine.myPubkey() {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { editing = d } label: { Image(systemName: "pencil") }
+                            .accessibilityLabel(L("チャンネルを編集"))
+                    }
+                }
+            }
+            .sheet(item: $editing, onDismiss: reload) { d in
+                NewChannelView(editing: d)
+                    .environmentObject(model)
+                    .environmentObject(settings)
+                    .environment(\.locale, settings.language.locale)
             }
             .overlay(alignment: .bottom) {
                 if let c = copied {
@@ -171,3 +185,5 @@ struct ChannelInfoSheet: View {
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 }
+
+extension ChannelDetail: Identifiable {}
