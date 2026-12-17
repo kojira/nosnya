@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "全体表示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overview"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全体表示"
+          }
+        }
+      }
+    },
+    "タップした場所を表示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a place to show it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップした場所を表示"
+          }
+        }
+      }
+    },
     "歌詞": {
       "extractionState": "manual",
       "localizations": {

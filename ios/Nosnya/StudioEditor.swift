@@ -15,6 +15,8 @@ struct StudioEditor: View {
     @State private var start = 0
     /// the bar at the roll's left edge
     private var bar: Int { start / StudioTime.bar }
+    /// the whole song shrunk into the roll's place, instead of the roll
+    @State private var overview = false
     @State private var triplets = false
     private var step: Int { StudioTime.beat / (triplets ? 3 : 4) }
     /// the piano roll's lowest row, in semitones from C0 (48 = C4)
@@ -71,10 +73,22 @@ struct StudioEditor: View {
             barControls
             SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { following = false; show(bar: $0) },
                        choose: { choosingScene = $0 }, move: moveScene, remove: removeScene)
-            PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars,
-                      start: Binding(get: { start }, set: { following = false; start = $0 }), lowest: $lowest, tap: tap, stretch: stretch)
-                .overlay { playhead }
-            Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
+            Group {
+                if overview {
+                    SongOverview(tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars) { tick, semitone in
+                        // back to the roll around the tapped place
+                        following = false
+                        start = min((score.bars - 1) * StudioTime.bar, max(0, (tick - StudioTime.bar / 2) / step * step))
+                        lowest = min(PianoRoll.lowestRange.upperBound, max(PianoRoll.lowestRange.lowerBound, semitone - PianoRoll.rows / 2))
+                        overview = false
+                    }
+                } else {
+                    PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars,
+                              start: Binding(get: { start }, set: { following = false; start = $0 }), lowest: $lowest, tap: tap, stretch: stretch)
+                }
+            }
+            .overlay { playhead }
+            Text(overview ? L("タップした場所を表示") : hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
             if !score.lyricsPublishable { Text("歌詞が曲より長いため公開できません。歌詞の時刻を直してください。").font(.caption).foregroundStyle(.red) }
             if let message { Text(message).font(.callout).lineLimit(2) }
@@ -262,6 +276,9 @@ struct StudioEditor: View {
                 Button("この小節を末尾にコピー") { appendBar(copy: true) }
             } label: { Image(systemName: "plus.rectangle").frame(minHeight: 22) }
                 .buttonStyle(.bordered).disabled(score.bars >= 64).accessibilityLabel(L("小節を追加"))
+            Button { overview.toggle() } label: {
+                Image(systemName: overview ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward").frame(minWidth: 32, minHeight: 32)
+            }.accessibilityLabel(L("全体表示")).accessibilityAddTraits(overview ? .isSelected : [])
             Spacer(minLength: 4)
             HStack(spacing: 0) {
                 // one semitone per press, repeating while held
@@ -275,14 +292,17 @@ struct StudioEditor: View {
         }.font(.subheadline.monospacedDigit())
     }
 
-    /// The playing position as a thin line over the piano roll;
+    /// The playing position as a thin line over the piano roll (or the whole song);
     /// the roll shows the playing bar until the user picks a bar or scrolls.
     @ViewBuilder private var playhead: some View {
         if playing, let range = playingRange {
             SwiftUI.TimelineView(.animation) { _ in
                 GeometryReader { geo in
                     let tick = playheadTick(range)
-                    if tick >= Double(start), tick < Double(start + StudioTime.bar) {
+                    if overview {
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
+                            .offset(x: CGFloat(tick / Double(score.bars * StudioTime.bar)) * geo.size.width - 1)
+                    } else if tick >= Double(start), tick < Double(start + StudioTime.bar) {
                         let width = max(1, (geo.size.width - PianoRoll.labelWidth) / CGFloat(StudioTime.bar))
                         Rectangle().fill(Color.accentColor).frame(width: 2)
                             .offset(x: PianoRoll.labelWidth + CGFloat(tick - Double(start)) * width - 1)
