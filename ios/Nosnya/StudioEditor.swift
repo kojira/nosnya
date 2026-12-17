@@ -11,12 +11,15 @@ struct StudioEditor: View {
     @ObservedObject private var player = SongPlayer.shared
     @State private var token = UUID().uuidString
     @State private var track = 0
-    @State private var bar = 0
+    /// tick at the roll's left edge; the view is one bar wide and can straddle two
+    @State private var start = 0
+    /// the bar at the roll's left edge
+    private var bar: Int { start / StudioTime.bar }
     @State private var triplets = false
     private var step: Int { StudioTime.beat / (triplets ? 3 : 4) }
     /// the piano roll's lowest row, in semitones from C0 (48 = C4)
     @State private var lowest = PianoRoll.defaultLowest
-    /// while playing, the shown bar follows the playhead until the user picks a bar
+    /// while playing, the shown bar follows the playhead until the user picks a bar or scrolls
     @State private var following = true
     /// what is playing: ticks of the score, and the frames of one pass of them
     /// the BPM typed in, while the number is being edited
@@ -66,9 +69,10 @@ struct StudioEditor: View {
             transport
             trackControls
             barControls
-            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { following = false; bar = $0 },
+            SceneStrip(scenes: score.scenes, bars: score.bars, bar: bar, select: { following = false; show(bar: $0) },
                        choose: { choosingScene = $0 }, move: moveScene, remove: removeScene)
-            PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars, bar: bar, lowest: $lowest, tap: tap, stretch: stretch)
+            PianoRoll(step: step, tracks: score.tracks, selected: track, hidden: hidden, bars: score.bars,
+                      start: Binding(get: { start }, set: { following = false; start = $0 }), lowest: $lowest, tap: tap, stretch: stretch)
                 .overlay { playhead }
             Text(hidden.contains(track) ? L("非表示のトラックです") : locked ? L("元のトラックは試聴のみです") : L("タップで入力・削除、右端をドラッグで長さを変更"))
                 .font(.caption).foregroundStyle(.secondary)
@@ -246,9 +250,12 @@ struct StudioEditor: View {
         HStack(spacing: 8) {
             // which bar is shown: arrows, so they are not mistaken for adding one
             HStack(spacing: 0) {
-                iconButton("chevron.left", L("前の小節")) { following = false; bar -= 1 }.disabled(bar == 0)
+                // to the head of the bar at the left edge, or of the one before it
+                iconButton("chevron.left", L("前の小節")) {
+                    following = false; show(bar: start % StudioTime.bar == 0 ? bar - 1 : bar)
+                }.disabled(start == 0)
                 Text("\(bar + 1)/\(score.bars)").lineLimit(1).fixedSize()
-                iconButton("chevron.right", L("次の小節")) { following = false; bar += 1 }.disabled(bar >= score.bars - 1)
+                iconButton("chevron.right", L("次の小節")) { following = false; show(bar: bar + 1) }.disabled(bar >= score.bars - 1)
             }.groupBox()
             Menu {
                 Button("空の小節を追加") { appendBar(copy: false) }
@@ -268,22 +275,22 @@ struct StudioEditor: View {
         }.font(.subheadline.monospacedDigit())
     }
 
-    /// The playing position as a thin line over the piano roll; the shown bar
-    /// follows it until the user picks a bar by hand.
+    /// The playing position as a thin line over the piano roll;
+    /// the roll shows the playing bar until the user picks a bar or scrolls.
     @ViewBuilder private var playhead: some View {
         if playing, let range = playingRange {
             SwiftUI.TimelineView(.animation) { _ in
                 GeometryReader { geo in
                     let tick = playheadTick(range)
-                    let width = max(1, (geo.size.width - 30) / CGFloat(StudioTime.bar))
-                    if Int(tick) / StudioTime.bar == bar {
+                    if tick >= Double(start), tick < Double(start + StudioTime.bar) {
+                        let width = max(1, (geo.size.width - PianoRoll.labelWidth) / CGFloat(StudioTime.bar))
                         Rectangle().fill(Color.accentColor).frame(width: 2)
-                            .offset(x: 30 + CGFloat(tick - Double(bar * StudioTime.bar)) * width - 1)
+                            .offset(x: PianoRoll.labelWidth + CGFloat(tick - Double(start)) * width - 1)
                     }
                 }
                 .onChange(of: Int(playheadTick(range)) / StudioTime.bar) { _, shown in
                     // the player's position wraps at the end; only a loop goes back to its start
-                    if following, shown < score.bars, shown > bar || (range.loops && shown != bar) { bar = shown }
+                    if following, shown < score.bars, shown > bar || (range.loops && shown != bar) { show(bar: shown) }
                 }
             }
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -301,11 +308,14 @@ struct StudioEditor: View {
             .accessibilityLabel(label)
     }
 
+    /// the roll from the head of `bar`
+    private func show(bar: Int) { start = min(max(0, score.bars - 1), max(0, bar)) * StudioTime.bar }
+
     private func checkpoint() {
         stop(); undo.append(score); if undo.count > 40 { undo.removeFirst() }; redo.removeAll()
     }
     private func restore(_ old: StudioScore) {
-        stop(); track = min(track, old.tracks.count - 1); bar = min(bar, old.bars - 1)
+        stop(); track = min(track, old.tracks.count - 1); start = min(start, (old.bars - 1) * StudioTime.bar)
         through = min(through, old.bars - 1); draft.score = old
         hidden = hidden.filter { $0 < old.tracks.count }
         muted = muted.filter { $0 < old.tracks.count }
@@ -321,7 +331,7 @@ struct StudioEditor: View {
                 draft.score.tracks[i].notes.append(contentsOf: copied)
             }
         }
-        draft.score.bars += 1; bar = score.bars - 1
+        draft.score.bars += 1; show(bar: score.bars - 1)
     }
     private func setScene(_ art: String, at bar: Int) {
         checkpoint()
@@ -337,7 +347,7 @@ struct StudioEditor: View {
         checkpoint()
         draft.score.scenes[i].bar = target
         draft.score.scenes.sort { $0.bar < $1.bar }
-        self.bar = target
+        show(bar: target)
     }
     private func removeScene(at bar: Int) {
         checkpoint()
