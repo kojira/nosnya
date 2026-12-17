@@ -625,11 +625,14 @@ private struct PianoRoll: View {
     @ViewBuilder private func rowLabel(_ row: Int, note: Int, outside: (above: Int?, below: Int?)) -> some View {
         let mark = row == 0 && outside.above != nil ? "chevron.up" : row == Self.rows - 1 && outside.below != nil ? "chevron.down" : nil
         VStack(spacing: 0) {
-            if let mark, row == 0 { Image(systemName: mark).font(.caption2.bold()).foregroundStyle(Color.accentColor) }
-            Text(verbatim: pianoNoteName(note)).font(.caption2.monospaced().weight(note % 12 == 0 ? .bold : .regular))
+            if let mark, row == 0 { Image(systemName: mark).font(.caption2.weight(.heavy)) }
+            Text(verbatim: pianoNoteName(note)).font(.caption2.monospaced().weight(note % 12 == 0 || mark != nil ? .bold : .regular))
                 .lineLimit(1).minimumScaleFactor(0.6)
-            if let mark, row != 0 { Image(systemName: mark).font(.caption2.bold()).foregroundStyle(Color.accentColor) }
+            if let mark, row != 0 { Image(systemName: mark).font(.caption2.weight(.heavy)) }
         }
+        .foregroundStyle(mark != nil ? Color.white : Color.primary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(mark != nil ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 4))
     }
 }
 
