@@ -64,6 +64,7 @@ fun plainText(segments: List<Segment>): String = segments.joinToString("") {
 fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     val o = r.reposted
     when {
+        r.isYo -> YoRow(r, settings)
         (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onQuote)
         r.kind == 6u || r.kind == 16u -> RepostLine(r, settings, missing = true)
         else -> Single(r, settings, onReply, onQuote)

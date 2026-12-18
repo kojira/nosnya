@@ -40,12 +40,14 @@ import uniffi.nosnya_core.FeedRow
 fun FeedList(
     window: FeedWindow, state: LazyListState, settings: Settings, newestFirst: Boolean, modifier: Modifier,
     onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit,
-    header: (@Composable () -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null, grouped: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val actions = LocalRichTextActions.current
     val rows = window.rows
-    val newestFirstRows = remember(rows) { rows.asReversed() }
+    val newestFirstRows = remember(rows, grouped) {
+        (if (grouped) groupNotifications(rows) else rows.map { FeedItem(it, listOf(it), grouped = false) }).asReversed()
+    }
     val newestId = rows.lastOrNull()?.id
     // the first rows would otherwise keep the "history" item (the old end) in view
     var placed by remember(window) { mutableStateOf(false) }
@@ -67,9 +69,11 @@ fun FeedList(
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), state = state, reverseLayout = !newestFirst) {
             if (header != null && newestFirst) item(key = "header", contentType = "header") { header() }
-            items(newestFirstRows, key = { it.id }, contentType = { contentTypeOf(it) }) { r ->
-                Column(Modifier.fillMaxWidth().clickable { openTarget(r)?.let(actions.openNote) }) {
-                    Box(Modifier.padding(vertical = 8.dp)) { FeedRowView(r, settings, onReply, onQuote) }
+            items(newestFirstRows, key = { it.key }, contentType = { contentTypeOf(it) }) { item ->
+                Column(Modifier.fillMaxWidth().clickable { openTarget(item.head)?.let(actions.openNote) }) {
+                    Box(Modifier.padding(vertical = 8.dp)) {
+                        if (item.grouped) GroupedNotification(item.members, settings) else FeedRowView(item.head, settings, onReply, onQuote)
+                    }
                     HorizontalDivider(thickness = 0.5.dp)
                 }
             }
@@ -85,9 +89,11 @@ fun FeedList(
     }
 }
 
-private fun contentTypeOf(r: FeedRow): String = when {
-    r.reposted != null -> "repost"
-    r.kind == 1u -> "note"
+private fun contentTypeOf(item: FeedItem): String = when {
+    item.grouped -> "group"
+    item.head.isYo -> "yo"
+    item.head.reposted != null -> "repost"
+    item.head.kind == 1u -> "note"
     else -> "other"
 }
 

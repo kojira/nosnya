@@ -13,6 +13,8 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -49,9 +51,11 @@ fun RootScreen(model: AppModel) {
     val tabBarShown = when (tab) {
         Tab.Chat.tag -> model.chatStack.top == null
         Tab.Timeline.tag -> model.timelineStack.top == null
+        Tab.Notifications.tag -> model.notificationStack.top == null
         Tab.Me.tag -> model.npub == null || model.profileStack.top == null
         else -> true
     }
+    val unread = rememberUnreadNotifications(model, listVisible = tab == Tab.Notifications.tag && model.notificationStack.top == null)
     val settings = model.settings
     val traveling = settings.tabReselect == 1
     val haptic = LocalHapticFeedback.current
@@ -77,7 +81,12 @@ fun RootScreen(model: AppModel) {
                                 if (tab == t.tag) model.reselectTab(t.tag)
                                 tab = t.tag
                             },
-                            icon = { Icon(if (timeline && traveling) Icons.Outlined.Schedule else t.icon, contentDescription = label) },
+                            icon = {
+                                val badge = if (t == Tab.Notifications) badgeText(unread) else null
+                                BadgedBox(badge = { if (badge != null) Badge { Text(badge) } }) {
+                                    Icon(if (timeline && traveling) Icons.Outlined.Schedule else t.icon, contentDescription = label)
+                                }
+                            },
                             modifier = if (timeline) Modifier.timelineTabPress(haptic) { toggleTravel() } else Modifier,
                             alwaysShowLabel = false,
                         )
@@ -90,7 +99,7 @@ fun RootScreen(model: AppModel) {
                 when (tab) {
                     Tab.Chat.tag -> ChatTab(model)
                     Tab.Timeline.tag -> PostStackHost(model, model.timelineStack) { TimelineTab(model) }
-                    Tab.Notifications.tag -> EmptyTab(R.string.notifications)
+                    Tab.Notifications.tag -> NotificationsTab(model)
                     Tab.Creative.tag -> EmptyTab(R.string.creative)
                     else -> MeTab(model)
                 }

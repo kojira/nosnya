@@ -281,4 +281,14 @@
         <item quantity="one">%1$d petname</item>
         <item quantity="other">%1$d petnames</item>
     </plurals>
+    <string name="names_two">%1$s and %2$s</string>
+    <plurals name="names_more">
+        <item quantity="one">%1$s, %2$s and %3$d more</item>
+        <item quantity="other">%1$s, %2$s and %3$d more</item>
+    </plurals>
+    <string name="notif_reposted">%1$s reposted your post</string>
+    <string name="notif_zapped">%1$s zapped your post</string>
+    <string name="notif_reacted">%1$s reacted to your post</string>
+    <string name="yo_from">Yo! from %1$s</string>
+    <string name="yo_back">Yo! back</string>
 </resources>

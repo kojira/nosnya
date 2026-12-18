@@ -45,6 +45,7 @@ class AppModel(context: Context) {
     /** back stacks of the tabs; kept here so they survive tab switches and rotation */
     val chatStack = NavStack<ChatRoute>()
     val timelineStack = NavStack<PostRoute>()
+    val notificationStack = NavStack<PostRoute>()
     val meStack = NavStack<MeRoute>()
     /** screens pushed over our own profile in the 自分 tab */
     val profileStack = NavStack<PostRoute>()

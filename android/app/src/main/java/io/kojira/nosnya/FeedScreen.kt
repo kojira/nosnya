@@ -88,7 +88,7 @@ fun FeedScreen(
                 window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
                 onReply = { replyTo = it; status = null },
                 onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
-                header = header,
+                header = header, grouped = feed == "notifications",
             )
             val t = window.travelUntil
             if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }

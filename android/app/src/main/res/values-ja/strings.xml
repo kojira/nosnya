@@ -272,4 +272,13 @@
     <plurals name="petname_count">
         <item quantity="other">呼び名 %1$d 件</item>
     </plurals>
+    <string name="names_two">%1$s と %2$s</string>
+    <plurals name="names_more">
+        <item quantity="other">%1$s、%2$s ほか %3$d 人</item>
+    </plurals>
+    <string name="notif_reposted">%1$sがあなたの投稿をリポストしました</string>
+    <string name="notif_zapped">%1$sがあなたの投稿に Zap しました</string>
+    <string name="notif_reacted">%1$sがあなたの投稿にリアクションしました</string>
+    <string name="yo_from">%1$s から Yo!</string>
+    <string name="yo_back">Yo! を返す</string>
 </resources>
