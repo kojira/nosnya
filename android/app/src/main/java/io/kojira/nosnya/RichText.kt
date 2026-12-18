@@ -20,6 +20,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -86,7 +87,7 @@ private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
 
 /** One Text from inline segments; custom emoji are inline images at 1.3× the text size. */
 @Composable
-fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean = false) {
+fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
     val actions = LocalRichTextActions.current
     val linkStyle = TextLinkStyles(SpanStyle(color = linkColor))
     val text = remember(segments, linkColor, showQuoteInline) {
@@ -118,7 +119,7 @@ fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, link
             }
         }
     }
-    Text(text, color = foreground, inlineContent = inline, style = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize.sp))
+    Text(text, color = foreground, inlineContent = inline, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize.sp))
 }
 
 private fun onlyMediaAfter(i: Int, segments: List<Segment>): Boolean {

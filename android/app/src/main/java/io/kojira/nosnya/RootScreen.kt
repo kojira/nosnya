@@ -49,6 +49,7 @@ fun RootScreen(model: AppModel) {
     val tabBarShown = when (tab) {
         Tab.Chat.tag -> model.chatStack.top == null
         Tab.Timeline.tag -> model.timelineStack.top == null
+        Tab.Me.tag -> model.npub == null || model.profileStack.top == null
         else -> true
     }
     val settings = model.settings

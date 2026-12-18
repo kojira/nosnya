@@ -62,6 +62,17 @@ class AttachmentTray {
     }
 
     /**
+     * One image that uploads as soon as it is picked (profile icon / banner, iOS
+     * AttachmentTray.replace): the previous one is dropped.
+     */
+    suspend fun replace(uri: Uri, model: AppModel, resolver: ContentResolver, labels: UploadLabels, couldNotLoad: String) {
+        if (sending) return
+        clear()
+        add(listOf(uri), resolver, couldNotLoad)
+        submit(model, resolver, labels) {}
+    }
+
+    /**
      * Uploads what is not uploaded yet, in order, then calls `post`. Stops if the
      * account changes meanwhile; on failure the message is in `uploadError`.
      */

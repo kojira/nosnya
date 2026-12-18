@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
 /**
- * A tab whose root can push notes (iOS profileNavigation): taps on names,
+ * A tab whose root can push notes and profiles (iOS profileNavigation): taps on names,
  * mentions, quotes and rows push onto `stack`; back pops. The root stays
  * composed under pushed screens (like a NavigationStack), so a feed keeps its
  * window and position; it is hidden from accessibility while covered. Pushed
@@ -21,7 +21,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
  */
 @Composable
 fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable () -> Unit) {
-    val actions = remember(stack) { RichTextActions(openNote = { stack.push(PostRoute.Note(it)) }) }
+    val actions = remember(stack) { RichTextActions(openProfile = { stack.push(PostRoute.Profile(it)) }, openNote = { stack.push(PostRoute.Note(it)) }) }
     val saved = rememberSaveableStateHolder()
     val top = stack.top
     CompositionLocalProvider(LocalRichTextActions provides actions) {
@@ -43,5 +43,9 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
 private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostRoute>) {
     when (r) {
         is PostRoute.Note -> NoteScreen(model, r.id) { stack.pop() }
+        is PostRoute.Profile -> ProfileScreen(model, r.pubkey, stack, onBack = { stack.pop() })
+        is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
+        is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
+        PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
     }
 }

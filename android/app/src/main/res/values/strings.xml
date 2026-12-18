@@ -206,4 +206,79 @@
         <item quantity="one">%1$d quote</item>
         <item quantity="other">%1$d quotes</item>
     </plurals>
+    <string name="follows_you">Follows you</string>
+    <string name="follow">Follow</string>
+    <string name="following">Following</string>
+    <string name="awaiting_approval">Awaiting approval</string>
+    <string name="followers">Followers</string>
+    <string name="copy_npub">Copy npub</string>
+    <string name="copy_hex">Copy public key (hex)</string>
+    <string name="view_profile_json">View profile JSON</string>
+    <string name="edit_profile">Edit profile</string>
+    <string name="read_more">Read more</string>
+    <string name="birthday_today">%1$s (Birthday today! 🎉)</string>
+    <string name="following_title">Following</string>
+    <string name="followed_order">Followed order</string>
+    <string name="by_name">By name</string>
+    <string name="not_following_anyone">Not following anyone yet</string>
+    <string name="discard_changes">Discard</string>
+    <string name="save_follow_list">Save the follow list?</string>
+    <string name="save_anyway">Save anyway</string>
+    <string name="large_drop_title">Many follows will be removed</string>
+    <string name="large_drop_body">People you did not choose would be removed from your latest follow list. Changes from another device may not have arrived yet.</string>
+    <string name="undo_last_change">Undo the last change?</string>
+    <string name="undo">Undo</string>
+    <string name="follow_saved">Saved (%1$d → %2$d)</string>
+    <string name="follow_undone">Undone (%1$d → %2$d)</string>
+    <string name="filter_people">Filter by name, npub or hex</string>
+    <string name="no_followers">No followers found</string>
+    <string name="load_more">Load more</string>
+    <string name="petname">Petname</string>
+    <string name="petname_footer">A name only you use. It is shown instead of their name in the timeline and chat. It is saved in your follow list; leave it empty to remove it.</string>
+    <string name="done_label">Done</string>
+    <string name="loading_profile">Loading profile</string>
+    <string name="banner">Banner</string>
+    <string name="profile_icon">Icon</string>
+    <string name="uploading_image">Uploading image</string>
+    <string name="profile_name">Name</string>
+    <string name="display_name">Display name</string>
+    <string name="username">Username</string>
+    <string name="about">About</string>
+    <string name="links">Links</string>
+    <string name="website">Website</string>
+    <string name="nip05_hint">NIP-05 (name@example.com)</string>
+    <string name="lud16_hint">Lightning (lud16)</string>
+    <string name="month">Month</string>
+    <string name="day">Day</string>
+    <string name="birth_year">Year (optional)</string>
+    <string name="birthday">Birthday</string>
+    <string name="birthday_footer">Enter a month and day for a cat on your profile on your birthday.</string>
+    <plurals name="following_count">
+        <item quantity="one">%1$d following</item>
+        <item quantity="other">%1$d following</item>
+    </plurals>
+    <plurals name="people_count">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+    <plurals name="people_loading">
+        <item quantity="one">%1$d person (loading…)</item>
+        <item quantity="other">%1$d people (loading…)</item>
+    </plurals>
+    <plurals name="people_at_least">
+        <item quantity="one">%1$d+ person</item>
+        <item quantity="other">%1$d+ people</item>
+    </plurals>
+    <plurals name="unfollow_count">
+        <item quantity="one">Unfollow %1$d</item>
+        <item quantity="other">Unfollow %1$d</item>
+    </plurals>
+    <plurals name="refollow_count">
+        <item quantity="one">Follow %1$d again</item>
+        <item quantity="other">Follow %1$d again</item>
+    </plurals>
+    <plurals name="petname_count">
+        <item quantity="one">%1$d petname</item>
+        <item quantity="other">%1$d petnames</item>
+    </plurals>
 </resources>

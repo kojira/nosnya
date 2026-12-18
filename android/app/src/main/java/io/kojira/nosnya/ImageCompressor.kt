@@ -32,13 +32,32 @@ object ImageCompressor {
         if (mime == "image/gif") return resolver.openInputStream(uri)?.use { it.readBytes() }?.let { it to "image/gif" }
         val bitmap = decode(resolver, uri, level.maxPixel, unpremultiplied = true) ?: return null
         try {
-            val buf = ByteBuffer.allocate(bitmap.byteCount)
-            bitmap.copyPixelsToBuffer(buf)
-            val webp = encodeWebp(buf.array(), bitmap.width.toUInt(), bitmap.height.toUInt(), level.quality, ByteArray(0))
+            val webp = encodeWebp(rgba(bitmap), bitmap.width.toUInt(), bitmap.height.toUInt(), level.quality, ByteArray(0))
             return webp to "image/webp"
         } finally {
             bitmap.recycle()
         }
+    }
+
+    /** Unpremultiplied RGBA bytes (what the WebP encoder takes). */
+    private fun rgba(b: Bitmap): ByteArray {
+        if (!b.isPremultiplied || !b.hasAlpha()) {
+            val buf = ByteBuffer.allocate(b.byteCount)
+            b.copyPixelsToBuffer(buf)
+            return buf.array()
+        }
+        // getPixels gives unpremultiplied ARGB ints
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        val out = ByteArray(px.size * 4)
+        for (i in px.indices) {
+            val c = px[i]
+            out[i * 4] = (c shr 16).toByte()
+            out[i * 4 + 1] = (c shr 8).toByte()
+            out[i * 4 + 2] = c.toByte()
+            out[i * 4 + 3] = (c ushr 24).toByte()
+        }
+        return out
     }
 
     /**
@@ -55,7 +74,8 @@ object ImageCompressor {
                 decoder.setTargetSize(max(1, (w * s).roundToInt()), max(1, (h * s).roundToInt()))
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.isUnpremultipliedRequired = unpremultiplied
+            // the decoder cannot scale unpremultiplied pixels: a scaled image is un-premultiplied by rgba()
+            decoder.isUnpremultipliedRequired = unpremultiplied && !(maxPixel != null && long > maxPixel)
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
     }.getOrNull()?.let { b ->

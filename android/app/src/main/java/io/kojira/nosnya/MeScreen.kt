@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -30,30 +32,54 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
-/** "自分" tab. Not logged in: the ways to set up a key (iOS MeView); logged in: the account. */
+/**
+ * "自分" tab (iOS MyProfileTab). Logged in: our own profile with ⚙️ (the settings)
+ * at the top left; not logged in: the ways to set up a key (iOS MeView).
+ */
 @Composable
 fun MeTab(model: AppModel) {
     val stack = model.meStack
+    val npub = model.npub
+    if (npub != null) {
+        val me = remember(npub) { model.engine.myPubkey() ?: npub }
+        PostStackHost(model, model.profileStack) {
+            if (stack.top == MeRoute.Settings) {
+                BackHandler { stack.pop() }
+                MeScreen(model, onBack = { stack.pop() }, onEditProfile = { model.profileStack.push(PostRoute.EditProfile) }) {}
+            } else {
+                key(npub) { ProfileScreen(model, me, model.profileStack, onSettings = { stack.push(MeRoute.Settings) }) }
+            }
+        }
+        return
+    }
     when (stack.top) {
         MeRoute.RemoteLogin -> {
             BackHandler { stack.pop() }
             RemoteLoginScreen(model) { stack.pop() }
         }
-        null -> MeScreen(model) { stack.push(MeRoute.RemoteLogin) }
+        else -> MeScreen(model) { stack.push(MeRoute.RemoteLogin) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MeScreen(model: AppModel, openRemote: () -> Unit) {
+private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfile: () -> Unit = {}, openRemote: () -> Unit) {
     // the nsec of a key just made here, shown until logout (it is not kept anywhere else)
     var newNsec by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.settings)) }) }) { inner ->
+    Scaffold(topBar = {
+        if (onBack != null) BackTopBar(stringResource(R.string.settings), onBack)
+        else CenterAlignedTopAppBar(title = { Text(stringResource(R.string.settings)) })
+    }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState())) {
             val npub = model.npub
             if (npub != null) {
-                AccountSection(model, npub, newNsec) { model.logout(); newNsec = null }
+                AccountSection(model, npub, newNsec, onEditProfile) {
+                    model.logout()
+                    newNsec = null
+                    model.meStack.routes.clear()
+                    model.profileStack.routes.clear()
+                }
             } else {
                 LoginSections(model, error, onError = { error = it }, onCreated = { newNsec = it }, openRemote = openRemote)
             }
@@ -66,7 +92,7 @@ private fun MeScreen(model: AppModel, openRemote: () -> Unit) {
 }
 
 @Composable
-private fun AccountSection(model: AppModel, npub: String, newNsec: String?, logout: () -> Unit) {
+private fun AccountSection(model: AppModel, npub: String, newNsec: String?, onEditProfile: () -> Unit, logout: () -> Unit) {
     val kind = when (model.engine.signerKind()) {
         "remote" -> stringResource(R.string.signer_remote)
         "readonly" -> stringResource(R.string.signer_readonly)
@@ -79,6 +105,7 @@ private fun AccountSection(model: AppModel, npub: String, newNsec: String?, logo
             Text(stringResource(R.string.backup_private_key), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
             SelectionContainer { Text(newNsec, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
         }
+        if (model.canPost) TextButton(onClick = onEditProfile) { Text(stringResource(R.string.edit_profile)) }
         TextButton(onClick = logout) { Text(stringResource(R.string.log_out), color = MaterialTheme.colorScheme.error) }
     }
 }

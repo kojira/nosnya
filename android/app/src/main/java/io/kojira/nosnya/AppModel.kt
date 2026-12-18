@@ -46,6 +46,8 @@ class AppModel(context: Context) {
     val chatStack = NavStack<ChatRoute>()
     val timelineStack = NavStack<PostRoute>()
     val meStack = NavStack<MeRoute>()
+    /** screens pushed over our own profile in the 自分 tab */
+    val profileStack = NavStack<PostRoute>()
 
     init {
         val main = Handler(Looper.getMainLooper())

@@ -204,4 +204,72 @@
     <plurals name="quotes_count">
         <item quantity="other">引用 %1$d 件</item>
     </plurals>
+    <string name="follows_you">フォローされています</string>
+    <string name="follow">フォローする</string>
+    <string name="following">フォロー中</string>
+    <string name="awaiting_approval">承認待ち</string>
+    <string name="followers">フォロワー</string>
+    <string name="copy_npub">npub をコピー</string>
+    <string name="copy_hex">公開鍵（hex）をコピー</string>
+    <string name="view_profile_json">プロフィールの JSON を表示</string>
+    <string name="edit_profile">プロフィールを編集</string>
+    <string name="read_more">続きを読む</string>
+    <string name="birthday_today">%1$s（今日が誕生日！🎉）</string>
+    <string name="following_title">フォロー</string>
+    <string name="followed_order">フォローした順</string>
+    <string name="by_name">名前順</string>
+    <string name="not_following_anyone">まだ誰もフォローしていません</string>
+    <string name="discard_changes">変更を破棄</string>
+    <string name="save_follow_list">フォローリストを保存しますか？</string>
+    <string name="save_anyway">このまま保存</string>
+    <string name="large_drop_title">フォローが大きく減ります</string>
+    <string name="large_drop_body">最新のフォローリストから、外すつもりのない人まで減ります。別の端末での変更が届いていない可能性があります。</string>
+    <string name="undo_last_change">直前の変更を元に戻しますか？</string>
+    <string name="undo">元に戻す</string>
+    <string name="follow_saved">保存しました（%1$d 人 → %2$d 人）</string>
+    <string name="follow_undone">元に戻しました（%1$d 人 → %2$d 人）</string>
+    <string name="filter_people">名前・npub・hex で絞り込み</string>
+    <string name="no_followers">フォロワーは見つかりませんでした</string>
+    <string name="load_more">続きを読み込む</string>
+    <string name="petname">呼び名</string>
+    <string name="petname_footer">自分だけの呼び名です。タイムラインやチャットで名前の代わりに表示されます。フォローリストに保存され、空にすると消えます。</string>
+    <string name="done_label">完了</string>
+    <string name="loading_profile">いまのプロフィールを読み込み中</string>
+    <string name="banner">バナー</string>
+    <string name="profile_icon">アイコン</string>
+    <string name="uploading_image">画像をアップロード中</string>
+    <string name="profile_name">名前</string>
+    <string name="display_name">表示名</string>
+    <string name="username">ユーザー名（name）</string>
+    <string name="about">自己紹介</string>
+    <string name="links">リンク</string>
+    <string name="website">ウェブサイト</string>
+    <string name="nip05_hint">NIP-05（name@example.com）</string>
+    <string name="lud16_hint">ライトニング（lud16）</string>
+    <string name="month">月</string>
+    <string name="day">日</string>
+    <string name="birth_year">年（なくてもよい）</string>
+    <string name="birthday">誕生日</string>
+    <string name="birthday_footer">月と日を入れると、その日にプロフィールに猫が出ます。</string>
+    <plurals name="following_count">
+        <item quantity="other">%1$d フォロー</item>
+    </plurals>
+    <plurals name="people_count">
+        <item quantity="other">%1$d 人</item>
+    </plurals>
+    <plurals name="people_loading">
+        <item quantity="other">%1$d 人（取得中…）</item>
+    </plurals>
+    <plurals name="people_at_least">
+        <item quantity="other">%1$d 人以上</item>
+    </plurals>
+    <plurals name="unfollow_count">
+        <item quantity="other">%1$d 人を外す</item>
+    </plurals>
+    <plurals name="refollow_count">
+        <item quantity="other">%1$d 人をフォローし直す</item>
+    </plurals>
+    <plurals name="petname_count">
+        <item quantity="other">呼び名 %1$d 件</item>
+    </plurals>
 </resources>
