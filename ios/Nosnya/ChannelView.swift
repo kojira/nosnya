@@ -27,6 +27,9 @@ struct ChannelView: View {
     @State private var olderState: OlderState = .idle
     @State private var version = ""
     @State private var showInfo = false
+    /// name and icon from the stored metadata (after an edit), else the ones we were opened with
+    @State private var shown: (name: String, picture: String?)?
+    private var title: String { shown?.name ?? name }
 
     enum OlderState { case idle, fetching, none }
 
@@ -59,16 +62,16 @@ struct ChannelView: View {
             ToolbarItem(placement: .principal) {
                 Button { showInfo = true } label: {
                     HStack(spacing: 8) {
-                        RemoteImage(url: picture, size: 28) {
+                        RemoteImage(url: shown.map(\.picture) ?? picture, size: 28) {
                             Theme.color(for: channelId).opacity(0.22)
-                                .overlay(Text(String(name.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.color(for: channelId)))
+                                .overlay(Text(String(title.prefix(1))).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.color(for: channelId)))
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                        Text(name).font(.headline).lineLimit(1).foregroundStyle(.primary)
+                        Text(title).font(.headline).lineLimit(1).foregroundStyle(.primary)
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L("%@ の詳細", name))
+                .accessibilityLabel(L("%@ の詳細", title))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -144,7 +147,7 @@ struct ChannelView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", name), text: $text, axis: .vertical)
+                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", title), text: $text, axis: .vertical)
                     .focused($composerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: settings.bodySize))
@@ -163,7 +166,10 @@ struct ChannelView: View {
     }
 
     private func refreshMeta() {
-        let row = model.engine.searchChannels(query: name, limit: 50).first { $0.id == channelId }
+        if let d = model.engine.channelDetail(channelId: channelId), !d.name.isEmpty {
+            shown = (d.name, d.picture.isEmpty ? nil : d.picture)
+        }
+        let row = model.engine.searchChannels(query: title, limit: 50).first { $0.id == channelId }
         joined = model.engine.joinedChannels().contains { $0.id == channelId }
         myCategory = model.engine.myChannelCategory(channelId: channelId)
         categoryShown = row?.category

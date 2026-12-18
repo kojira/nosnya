@@ -53,6 +53,19 @@ pub struct ChannelInfo {
     pub tags: Vec<Vec<String>>,
 }
 
+/// A channel's metadata as published: see `Store::channel_content`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChannelContent {
+    pub id: String,
+    pub creator: String,
+    pub created_at: u64,
+    /// created_at of the newest kind 41 from the creator, if any
+    pub updated_at: Option<u64>,
+    pub content: serde_json::Map<String, serde_json::Value>,
+    /// tags of the newest kind 41, else of the kind 40
+    pub tags: Vec<Vec<String>>,
+}
+
 /// nostrdb drops events whose JSON has `\uXXXX` escapes (it checks the id on
 /// the text as written), but relays written in Go escape `&`, `<`, `>` and
 /// others that way. Re-serialize such messages the NIP-01 way (serde writes
@@ -329,9 +342,34 @@ impl Store {
     /// Channel metadata: the kind 40 content, overridden by the newest kind 41
     /// from the same author (NIP-28).
     pub fn channel_info(&self, channel_id: &str) -> Result<Option<ChannelInfo>, StoreError> {
+        let Some(c) = self.channel_content(channel_id)? else { return Ok(None) };
+        let s = |k: &str| c.content.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let relays = c
+            .content
+            .get("relays")
+            .and_then(|r| r.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| x.starts_with("ws")).take(20).collect())
+            .unwrap_or_default();
+        Ok(Some(ChannelInfo {
+            id: c.id,
+            creator: c.creator,
+            created_at: c.created_at,
+            name: s("name"),
+            about: s("about"),
+            picture: s("picture"),
+            updated_at: c.updated_at,
+            relays,
+            tags: c.tags,
+        }))
+    }
+
+    /// The kind 40 content object with every key of the newest kind 41 from the
+    /// same author laid over it (a key there wins even when empty; keys it lacks
+    /// keep the kind 40 value). Unknown keys are kept.
+    pub fn channel_content(&self, channel_id: &str) -> Result<Option<ChannelContent>, StoreError> {
         let created = self.query_json(&format!("{{\"ids\":[\"{channel_id}\"],\"kinds\":[{KIND_CHANNEL_CREATE}]}}"), 1)?;
         let Some(c) = created.into_iter().next() else { return Ok(None) };
-        let mut meta = parse_channel_meta(&c.content);
+        let mut content = content_object(&c.content);
         let mut tags = c.tags;
         let mut updated_at = None;
         let updates = self.query_json(
@@ -339,29 +377,11 @@ impl Store {
             1,
         )?;
         if let Some(u) = updates.into_iter().last() {
-            let m = parse_channel_meta(&u.content);
-            for (dst, src) in [(&mut meta.0, m.0), (&mut meta.1, m.1), (&mut meta.2, m.2)] {
-                if !src.is_empty() {
-                    *dst = src;
-                }
-            }
-            if !m.3.is_empty() {
-                meta.3 = m.3;
-            }
+            content.extend(content_object(&u.content));
             updated_at = Some(u.created_at);
             tags = u.tags;
         }
-        Ok(Some(ChannelInfo {
-            id: c.id,
-            creator: c.pubkey,
-            created_at: c.created_at,
-            name: meta.0,
-            about: meta.1,
-            picture: meta.2,
-            updated_at,
-            relays: meta.3,
-            tags,
-        }))
+        Ok(Some(ChannelContent { id: c.id, creator: c.pubkey, created_at: c.created_at, updated_at, content, tags }))
     }
 
     /// Channels that have recent messages, newest activity first.
@@ -660,16 +680,12 @@ fn root_channel(n: &Note<'_>) -> Option<String> {
     first
 }
 
-/// (name, about, picture, relays) of a kind 40 / 41 content.
-fn parse_channel_meta(content: &str) -> (String, String, String, Vec<String>) {
-    let v: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
-    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let relays = v
-        .get("relays")
-        .and_then(|r| r.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| x.starts_with("ws")).take(20).collect())
-        .unwrap_or_default();
-    (s("name"), s("about"), s("picture"), relays)
+/// A kind 40 / 41 content as a JSON object (empty when it is not one).
+fn content_object(content: &str) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::from_str(content) {
+        Ok(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    }
 }
 
 struct OwnedNote {

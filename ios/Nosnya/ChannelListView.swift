@@ -17,6 +17,8 @@ struct ChannelListView: View {
     @State private var searchedAt: UInt64 = 0
     @State private var mode = 0       // 0 参加中, 2 新着, 1 見つける
     @State private var creating = false
+    /// the channel just created: opened once its sheet has gone
+    @State private var created: String?
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -82,12 +84,16 @@ struct ChannelListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
-            .sheet(isPresented: $creating) {
-                NewChannelView { id, _ in
+            // pushing while the sheet is still closing builds the chat screen without
+            // the environment objects (a crash with the keyboard up), so wait for it
+            .sheet(isPresented: $creating, onDismiss: openCreated) {
+                NewChannelView(engine: model.engine, close: { creating = false }) { id, _ in
                     mode = 0
                     reload(force: true)
-                    path.append(id)
+                    created = id
                 }
+                .environmentObject(model)
+                .environmentObject(settings)
             }
         }
         .onAppear { MemLog.shared.mark("chat-list"); reload(force: true) }
@@ -124,6 +130,12 @@ struct ChannelListView: View {
 
     private func row(_ ch: ChannelRow) -> some View {
         NavigationLink(value: ch.id) { ChannelRowView(ch: ch) }.listRowBackground(Color.clear)
+    }
+
+    private func openCreated() {
+        guard let id = created else { return }
+        created = nil
+        path.append(id)
     }
 
     /// Adult channels only when allowed in settings.

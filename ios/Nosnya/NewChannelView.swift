@@ -1,33 +1,54 @@
-import PhotosUI
 import SwiftUI
 
-/// Create a public chat channel (NIP-28). The chosen category is labelled
-/// (NIP-32) so it shows under 見つける, and the channel is joined.
+/// Create a public chat channel (NIP-28), or edit our own (`editing`: kind 41).
+/// The chosen category is labelled (NIP-32) so it shows under 見つける; a new
+/// channel is joined.
+/// Takes the engine and a close action instead of observing AppModel or the
+/// environment, and picks the icon with `PhotoPicker` (UIKit), so model ticks
+/// redrawing this form cannot reset an open photo picker.
 struct NewChannelView: View {
+    let engine: Engine
+    /// the channel to edit (we created it); nil creates a new one
+    let editing: ChannelDetail?
+    let close: () -> Void
     let onCreated: (String, String) -> Void
-    @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var about = ""
-    @State private var category = ""
+    @State private var name: String
+    @State private var about: String
+    @State private var category: String
     @StateObject private var icon = AttachmentTray()
-    @State private var picked: PhotosPickerItem?
     @State private var busy = false
     @State private var error: String?
+
+    init(engine: Engine, editing: ChannelDetail? = nil, close: @escaping () -> Void, onCreated: @escaping (String, String) -> Void = { _, _ in }) {
+        self.engine = engine
+        self.editing = editing
+        self.close = close
+        self.onCreated = onCreated
+        // taken once when the screen opens; later updates of the channel do not overwrite the typing
+        _name = State(initialValue: editing?.name ?? "")
+        _about = State(initialValue: editing?.about ?? "")
+        _category = State(initialValue: editing?.myCategory ?? "")
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                // a remote signer: approve here, or see why it was not signed (the screen stays open)
+                if busy && engine.signerKind() == "remote" {
+                    Section { SigningBanner().listRowInsets(EdgeInsets()) }
+                }
                 Section {
                     HStack(spacing: 14) {
-                        // read on the main actor; the picker's label closure is not isolated
                         let last = icon.items.last.map { (preview: $0.preview, busy: $0.uploading) }
-                        PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
+                        let current = editing?.picture ?? ""
+                        Button(action: pickIcon) {
                             ZStack {
                                 if let a = last {
                                     Image(uiImage: a.preview).resizable().scaledToFill()
                                     if a.busy { ProgressView() }
+                                } else if !current.isEmpty {
+                                    RemoteImage(url: current, size: 64) { Theme.accent.opacity(0.15) }
                                 } else {
                                     Theme.accent.opacity(0.15)
                                     Image(systemName: "photo.badge.plus").foregroundStyle(Theme.accent)
@@ -36,6 +57,7 @@ struct NewChannelView: View {
                             .frame(width: 64, height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: 16))
                         }
+                        .buttonStyle(.plain)
                         TextField("チャンネル名", text: $name)
                             .font(.headline)
                     }
@@ -44,43 +66,56 @@ struct NewChannelView: View {
                 Section {
                     Picker("カテゴリ", selection: $category) {
                         Text("選ばない").tag("")
-                        ForEach(model.engine.categoriesList(), id: \.self) { Text(L($0)).tag($0) }
+                        ForEach(engine.categoriesList(), id: \.self) { Text(L($0)).tag($0) }
                     }
                 } footer: {
                     Text("カテゴリを選ぶと「見つける」に並びます。どのチャンネルも「新着」と検索には出ます。")
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
-            .navigationTitle("チャンネルを作る")
+            .navigationTitle(editing == nil ? L("チャンネルを作る") : L("チャンネルを編集"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("やめる", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() } else {
-                        Button("作る", action: create)
+                        Button(editing == nil ? L("作る") : L("保存"), action: save)
                             .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || icon.items.contains { $0.url == nil && $0.error == nil })
                     }
                 }
             }
-            .onChange(of: picked) { _, item in
-                guard let item else { return }
-                icon.clear()
-                icon.add([item], engine: model.engine, settings: settings)
-            }
         }
     }
 
-    private func create() {
+    private func pickIcon() {
+        let (icon, engine, settings) = (icon, engine, settings)
+        PhotoPicker.pickImage { raw, type in icon.replace(with: raw, type: type, engine: engine, settings: settings) }
+    }
+
+    private func save() {
         busy = true
         error = nil
-        let (n, a, p, c) = (name, about, icon.urls.last ?? "", category.isEmpty ? nil : category)
-        let engine = model.engine
+        let p = icon.urls.last ?? editing?.picture ?? ""
+        let (n, a, c) = (name, about, category.isEmpty ? nil : category)
+        let edit = editing.map { (id: $0.id, category: $0.myCategory) }
+        let engine = engine
         Task.detached {
             do {
-                let id = try engine.createChannel(name: n, about: a, picture: p, category: c)
-                await MainActor.run { busy = false; dismiss(); onCreated(id, n) }
+                if let edit {
+                    _ = try engine.updateChannel(channelId: edit.id, name: n, about: a, picture: p)
+                    if c != edit.category { _ = try engine.setChannelCategory(channelId: edit.id, category: c) }
+                    await MainActor.run { busy = false; close() }
+                } else {
+                    let id = try engine.createChannel(name: n, about: a, picture: p, category: c)
+                    await MainActor.run { busy = false; close(); onCreated(id, n) }
+                }
             } catch {
-                await MainActor.run { busy = false; self.error = error.message }
+                // a remote signer refused or did not answer: say it was not signed
+                let refused = engine.signerKind() == "remote" && engine.signingStatus().lastError != nil
+                await MainActor.run {
+                    busy = false
+                    self.error = refused ? L("署名できませんでした: %@", error.message) : error.message
+                }
             }
         }
     }
