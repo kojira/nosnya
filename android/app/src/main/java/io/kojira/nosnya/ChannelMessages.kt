@@ -41,6 +41,16 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
 
     fun reload() = run { reloadNow() }
 
+    private fun pageOf(limit: UInt, before: ULong?) = readable(engine.messages(channelId, limit, before))
+    private fun pageAfter(after: ULong, limit: UInt) = readable(engine.messagesAfter(channelId, after, limit))
+
+    /** reply lines name the people mentioned instead of showing nostr:npub… */
+    private fun readable(list: List<Message42>): List<Message42> = list.map { m ->
+        val preview = m.replyPreview ?: return@map m
+        val shown = MentionNames.readable(preview, engine)
+        if (shown == preview) m else m.copy(replyPreview = shown)
+    }
+
     private fun reloadNow() {
         // cheap check first; only copy messages across the FFI when something changed
         val v = engine.channelVersion(channelId, PAGE_SIZE)
@@ -50,14 +60,14 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         version = v
         if (messages.isEmpty() || mutesChanged) {
             val before = if (atLatest) null else messages.lastOrNull()?.let { it.createdAt + 1u }
-            messages = engine.messages(channelId, maxOf(PAGE_SIZE, messages.size.toUInt()), before)
+            messages = pageOf(maxOf(PAGE_SIZE, messages.size.toUInt()), before)
             return
         }
         if (atLatest) {
             // append what is new after the last message we show; refresh names / pictures
             val last = messages.lastOrNull()?.createdAt ?: 0u
             val seen = messages.mapTo(HashSet()) { it.id }
-            val add = engine.messagesAfter(channelId, if (last > 0u) last - 1u else 0u, 500u).filter { seen.add(it.id) }
+            val add = pageAfter(if (last > 0u) last - 1u else 0u, 500u).filter { seen.add(it.id) }
             var next = messages + add
             if (next.size > WINDOW) { next = next.drop(next.size - WINDOW); olderState = OlderState.IDLE }
             messages = refreshed(next)
@@ -78,7 +88,7 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     private fun refreshed(list: List<Message42>): List<Message42> {
         val first = list.firstOrNull() ?: return list
         val last = list.last().createdAt
-        val fresh = engine.messagesAfter(channelId, if (first.createdAt > 0u) first.createdAt - 1u else 0u, (list.size + 50).toUInt())
+        val fresh = pageAfter(if (first.createdAt > 0u) first.createdAt - 1u else 0u, (list.size + 50).toUInt())
         val byId = fresh.associateBy { it.id }
         val rows = list.map { byId[it.id] ?: it }
         val seen = rows.mapTo(HashSet()) { it.id }
@@ -93,9 +103,9 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     private fun loadOlderNow() {
         if (olderState == OlderState.NONE) return
         val first = messages.firstOrNull() ?: return
-        val older = engine.messages(channelId, PAGE_SIZE, first.createdAt)
+        val older = pageOf(PAGE_SIZE, first.createdAt)
         // same-second messages: before is exclusive, so pick up the rest of that second
-        val sameSecond = engine.messagesAfter(channelId, first.createdAt - 1u, 200u).filter { it.createdAt == first.createdAt }
+        val sameSecond = pageAfter(first.createdAt - 1u, 200u).filter { it.createdAt == first.createdAt }
         val seen = messages.mapTo(HashSet()) { it.id }
         val add = (older + sameSecond).filter { seen.add(it.id) }
         if (add.isEmpty()) {
@@ -125,8 +135,8 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     fun loadNewer() = run {
         if (atLatest) return@run
         val last = messages.lastOrNull() ?: return@run
-        val newer = engine.messagesAfter(channelId, last.createdAt, PAGE_SIZE)
-        val same = engine.messagesAfter(channelId, last.createdAt - 1u, 200u).filter { it.createdAt == last.createdAt }
+        val newer = pageAfter(last.createdAt, PAGE_SIZE)
+        val same = pageAfter(last.createdAt - 1u, 200u).filter { it.createdAt == last.createdAt }
         val seen = messages.mapTo(HashSet()) { it.id }
         val add = (same + newer).filter { seen.add(it.id) }
         if (add.isEmpty() || newer.size < PAGE_SIZE.toInt()) atLatest = true
@@ -143,7 +153,7 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         awaitingMine = awaitMine
         atLatest = true
         olderState = OlderState.IDLE
-        messages = engine.messages(channelId, PAGE_SIZE, null)
+        messages = pageOf(PAGE_SIZE, null)
         scrollToken += 1
     }
 
