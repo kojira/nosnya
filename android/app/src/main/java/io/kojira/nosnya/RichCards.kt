@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,7 +68,7 @@ fun InlineImage(url: String) {
     var full by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val request = remember(url, attempt) {
-        ImageRequest.Builder(context).data(url).memoryCacheKeyExtra("attempt", attempt.toString()).allowHardware(false).build()
+        ImageRequest.Builder(context).data(url).memoryCacheKeyExtra("attempt", attempt.toString()).build()
     }
     SubcomposeAsyncImage(
         model = request,
@@ -76,7 +77,8 @@ fun InlineImage(url: String) {
         modifier = Modifier.widthIn(max = 240.dp).heightIn(max = 240.dp),
     ) {
         val scope = this
-        when (val st = painter.state.value) {
+        val state by painter.state.collectAsState()
+        when (val st = state) {
             is AsyncImagePainter.State.Success -> Box(
                 Modifier.clip(ThumbnailShape).clickable { if (blur && !revealed) revealed = true else full = true },
                 contentAlignment = Alignment.Center,

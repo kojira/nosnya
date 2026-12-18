@@ -3,6 +3,7 @@ package io.kojira.nosnya
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -64,7 +65,7 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
     }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxWidth(), state = state, reverseLayout = true) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, reverseLayout = true) {
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
                 MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (showHeader) 8.dp else 2.dp))
