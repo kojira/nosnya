@@ -10796,6 +10796,23 @@
         }
       }
     },
+    "引用 %@ 件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ quotes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引用 %@ 件"
+          }
+        }
+      }
+    },
     "引用を読み込み中": {
       "extractionState": "manual",
       "localizations": {

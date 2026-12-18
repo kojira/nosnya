@@ -50,8 +50,10 @@ struct RichContent: View {
                 // the id resets the card's state when a reused row shows another post
                 LinkCard(url: first).id(first)
             }
-            ForEach(Array(quotes.prefix(2).enumerated()), id: \.offset) { _, q in
+            if quotes.count == 1, let q = quotes.first {
                 QuoteCard(id: q.0, relays: q.1, depth: depth)
+            } else if quotes.count > 1 {
+                QuoteStrip(quotes: quotes, depth: depth)
             }
             ForEach(Array(addrs.prefix(2).enumerated()), id: \.offset) { _, a in
                 if a.0 == 30078 && a.2.hasPrefix("sfx-song/") {
@@ -872,6 +874,36 @@ struct MutedFold<Content: View>: View {
         } else {
             content()
         }
+    }
+}
+
+/// Several quoted notes side by side: swipe sideways to see every one.
+struct QuoteStrip: View {
+    let quotes: [(String, [String])]
+    let depth: Int
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 8) {
+                ForEach(Array(quotes.enumerated()), id: \.offset) { i, q in
+                    QuoteCard(id: q.0, relays: q.1, depth: depth)
+                        .containerRelativeFrame(.horizontal) { w, _ in w * 0.86 }
+                        .overlay(alignment: .topTrailing) {
+                            Text("\(i + 1)/\(quotes.count)")
+                                .font(.caption2.monospacedDigit())
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(.ultraThinMaterial))
+                                .offset(x: -6, y: -8)
+                                .accessibilityHidden(true)
+                        }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.top, 8)
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(L("引用 %@ 件", quotes.count)))
     }
 }
 
