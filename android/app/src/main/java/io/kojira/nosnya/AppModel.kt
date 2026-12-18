@@ -72,6 +72,9 @@ class AppModel(context: Context) {
         engine.start()
     }
 
+    /** Reads from the core off the main thread; screens assign the result (an equal value does not redraw). */
+    suspend fun <T> read(block: (Engine) -> T): T = withContext(Dispatchers.IO) { block(engine) }
+
     fun reselectTab(tab: Int) {
         tabReselect = tab to tabReselect.second + 1
     }

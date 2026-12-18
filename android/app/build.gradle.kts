@@ -23,7 +23,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: smaller and faster code; keep rules for JNA / UniFFI in proguard-rules.pro.
+            // A Baseline Profile (profileinstaller) comes in a later phase.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
@@ -43,6 +47,10 @@ android {
         // the core is built for arm64 phones only (Pixel 7a / 9 and arm64 emulators)
         disable += "ChromeOsAbiSupport"
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("app/compose-stability.conf"))
 }
 
 kotlin {

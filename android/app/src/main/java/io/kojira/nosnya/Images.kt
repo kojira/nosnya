@@ -23,19 +23,31 @@ import coil3.compose.SubcomposeAsyncImage
 import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /**
  * The app's Coil loader (iOS ImageLoader): memory and disk caches, and animated
  * GIF / WebP / APNG decoded by ImageDecoder (API 28+, our minSdk is 29).
+ * Images decode at the size they are laid out at, into hardware bitmaps (Coil defaults).
  */
 fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
-    .components { add(AnimatedImageDecoder.Factory()) }
+    .components {
+        add(AnimatedImageDecoder.Factory())
+        // some image hosts (Wikimedia) refuse OkHttp's default User-Agent
+        add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().addInterceptor(userAgent).build() }))
+    }
     .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
     .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
     .crossfade(false)
     .build()
+
+private val userAgent = Interceptor { chain ->
+    chain.proceed(chain.request().newBuilder().header("User-Agent", "nosnya/${BuildConfig.VERSION_NAME} (Android)").build())
+}
 
 /** Fixed-size square image cut to `shape`; the placeholder shows until (or unless) it loads (iOS RemoteImage). */
 @Composable

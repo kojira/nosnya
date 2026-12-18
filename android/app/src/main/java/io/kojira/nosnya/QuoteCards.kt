@@ -63,7 +63,7 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
     var note by remember(id) { mutableStateOf<FeedRow?>(null) }
     var waited by remember(id) { mutableStateOf(false) }
     LaunchedEffect(id, model.tick) {
-        if (note == null || note?.muted == true) model.engine.quotedNote(id, relays)?.let { note = it }
+        if (note == null || note?.muted == true) model.read { it.quotedNote(id, relays) }?.let { note = it }
     }
     LaunchedEffect(id) { delay(10_000); if (note == null) waited = true }
     Box(modifier.fillMaxWidth().card().clickable { actions.openNote(id) }.padding(10.dp)) {

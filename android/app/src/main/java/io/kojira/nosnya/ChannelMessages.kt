@@ -4,6 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.Message42
 
@@ -14,8 +18,10 @@ enum class OlderState { IDLE, FETCHING, NONE }
  * The window of messages a channel screen shows and its paging (iOS ChannelView
  * reload / loadOlder / loadNewer / jumpToLatest): at most [WINDOW] messages, pages
  * of [PAGE_SIZE] from nostrdb, relays asked when nostrdb has nothing older.
+ * Every read runs on one IO thread at a time, in call order; the screen only
+ * observes the results.
  */
-class ChannelMessages(private val engine: Engine, private val channelId: String) {
+class ChannelMessages(private val engine: Engine, private val channelId: String, private val scope: CoroutineScope) {
     var messages by mutableStateOf(emptyList<Message42>())
         private set
     /** true while the window ends at the newest message (new messages are appended) */
@@ -26,10 +32,16 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
     var scrollToken by mutableIntStateOf(0)
         private set
     /** after posting: scroll to our message when it shows up */
-    var awaitingMine = false
+    private var awaitingMine = false
     private var version = ""
 
-    fun reload() {
+    private fun run(work: () -> Unit) {
+        scope.launch(SERIAL) { work() }
+    }
+
+    fun reload() = run { reloadNow() }
+
+    private fun reloadNow() {
         // cheap check first; only copy messages across the FFI when something changed
         val v = engine.channelVersion(channelId, PAGE_SIZE)
         if (v == version) return
@@ -59,7 +71,7 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
         // messages deleted by their authors (NIP-09) leave the list at once
         val gone = engine.deletedAmong(messages.map { it.id }).toSet()
         if (gone.isNotEmpty()) messages = messages.filter { it.id !in gone }
-        if (olderState == OlderState.FETCHING) { olderState = OlderState.IDLE; loadOlder() }
+        if (olderState == OlderState.FETCHING) { olderState = OlderState.IDLE; loadOlderNow() }
     }
 
     /** Re-read the visible range so late names / pictures and messages dated inside it appear. */
@@ -75,10 +87,12 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
         return if (added.isEmpty()) rows else (rows + added).sortedBy { it.createdAt }
     }
 
-    /** Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays. Returns true when relays are asked. */
-    fun loadOlder(): Boolean {
-        if (olderState == OlderState.NONE) return false
-        val first = messages.firstOrNull() ?: return false
+    /** Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays. */
+    fun loadOlder() = run { loadOlderNow() }
+
+    private fun loadOlderNow() {
+        if (olderState == OlderState.NONE) return
+        val first = messages.firstOrNull() ?: return
         val older = engine.messages(channelId, PAGE_SIZE, first.createdAt)
         // same-second messages: before is exclusive, so pick up the rest of that second
         val sameSecond = engine.messagesAfter(channelId, first.createdAt - 1u, 200u).filter { it.createdAt == first.createdAt }
@@ -87,9 +101,8 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
         if (add.isEmpty()) {
             if (olderState == OlderState.IDLE) {
                 olderState = if (engine.loadOlderMessages(channelId, first.createdAt)) OlderState.FETCHING else OlderState.NONE
-                return olderState == OlderState.FETCHING
             }
-            return false
+            return
         }
         var next = add.sortedBy { it.createdAt } + messages
         if (next.size > WINDOW) {
@@ -97,12 +110,11 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
             atLatest = false
         }
         messages = next
-        return false
     }
 
     /** Relays answered with nothing new: stop asking (called after a timeout). */
-    fun olderTimedOut() {
-        if (olderState != OlderState.FETCHING) return
+    fun olderTimedOut() = run {
+        if (olderState != OlderState.FETCHING) return@run
         val first = messages.firstOrNull()?.createdAt ?: 0u
         if (engine.messages(channelId, 1u, first).isEmpty()) {
             olderState = if (engine.loadOlderMessages(channelId, first)) OlderState.IDLE else OlderState.NONE
@@ -110,9 +122,9 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
     }
 
     /** Append a newer page when the window does not reach the latest message. */
-    fun loadNewer() {
-        if (atLatest) return
-        val last = messages.lastOrNull() ?: return
+    fun loadNewer() = run {
+        if (atLatest) return@run
+        val last = messages.lastOrNull() ?: return@run
         val newer = engine.messagesAfter(channelId, last.createdAt, PAGE_SIZE)
         val same = engine.messagesAfter(channelId, last.createdAt - 1u, 200u).filter { it.createdAt == last.createdAt }
         val seen = messages.mapTo(HashSet()) { it.id }
@@ -126,7 +138,9 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
         messages = next
     }
 
-    fun jumpToLatest() {
+    /** `awaitMine`: after posting, scroll again when our message arrives. */
+    fun jumpToLatest(awaitMine: Boolean = false) = run {
+        awaitingMine = awaitMine
         atLatest = true
         olderState = OlderState.IDLE
         messages = engine.messages(channelId, PAGE_SIZE, null)
@@ -137,5 +151,7 @@ class ChannelMessages(private val engine: Engine, private val channelId: String)
         /** messages kept on screen at most; older / newer pages are dropped from the other end */
         const val WINDOW = 600
         val PAGE_SIZE = 100u
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val SERIAL = Dispatchers.IO.limitedParallelism(1)
     }
 }

@@ -12,11 +12,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import uniffi.nosnya_core.CustomEmoji
 
 /** iOS EmojiPicker.frequent */
 private val FREQUENT = listOf("❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶")
@@ -29,7 +34,8 @@ private val FREQUENT = listOf("❤️", "👍", "😂", "🤣", "😊", "🥰", 
 @Composable
 fun ReactionPicker(onDismiss: () -> Unit, onPick: (content: String, url: String?) -> Unit) {
     val model = LocalAppModel.current
-    val custom = remember(model.tick) { model.engine.myEmojis() }
+    var custom by remember { mutableStateOf(emptyList<CustomEmoji>()) }
+    LaunchedEffect(model.tick) { custom = model.read { it.myEmojis() } }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyVerticalGrid(
             GridCells.Adaptive(44.dp),

@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +50,8 @@ import uniffi.nosnya_core.Message42
 fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit) {
     val id = route.id
     val engine = model.engine
-    val list = remember(id) { ChannelMessages(engine, id) }
+    val scope = rememberCoroutineScope()
+    val list = remember(id) { ChannelMessages(engine, id, scope) }
     var shown by remember(id) { mutableStateOf(route.name to route.picture) }
     var joined by remember(id) { mutableStateOf(false) }
     var nsfw by remember(id) { mutableStateOf(false) }
@@ -137,8 +139,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                     .onSuccess { sentTo ->
                         replyTo = null
                         // like the timeline: back to the latest, then follow our message in
-                        list.jumpToLatest()
-                        list.awaitingMine = true
+                        list.jumpToLatest(awaitMine = true)
                         status = null
                         if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) status = noRelays
                     }

@@ -1,5 +1,6 @@
 package io.kojira.nosnya
 
+import uniffi.nosnya_core.LinkPreview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -123,22 +125,24 @@ private fun PlayBadge(modifier: Modifier) {
 @Composable
 fun LinkCard(url: String) {
     val model = LocalAppModel.current
-    val preview = remember(url, model.tick) { model.engine.linkPreview(url) } ?: return
+    var preview by remember(url) { mutableStateOf<LinkPreview?>(null) }
+    LaunchedEffect(url, model.tick) { model.read { it.linkPreview(url) }?.let { preview = it } }
+    val card = preview ?: return
     val uri = LocalUriHandler.current
     Column(
         Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-            .clickable { runCatching { uri.openUri(preview.url) } },
+            .clickable { runCatching { uri.openUri(card.url) } },
     ) {
-        preview.image?.let { img ->
+        card.image?.let { img ->
             AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(130.dp))
         }
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(preview.post?.name ?: preview.site, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            val title = preview.post?.text ?: preview.title
+            Text(card.post?.name ?: card.site, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            val title = card.post?.text ?: card.title
             if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 2)
-            if (preview.description.isNotEmpty()) Text(preview.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            if (card.description.isNotEmpty()) Text(card.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
         }
     }
 }
