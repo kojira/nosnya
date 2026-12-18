@@ -87,7 +87,7 @@ struct ChannelListView: View {
             // pushing while the sheet is still closing builds the chat screen without
             // the environment objects (a crash with the keyboard up), so wait for it
             .sheet(isPresented: $creating, onDismiss: openCreated) {
-                NewChannelView { id, _ in
+                NewChannelView(engine: model.engine) { id, _ in
                     mode = 0
                     reload(force: true)
                     created = id
