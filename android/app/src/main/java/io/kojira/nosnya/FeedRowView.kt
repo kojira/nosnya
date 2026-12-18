@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.nosnya_core.FeedRow
@@ -126,16 +127,16 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
     }
 }
 
-/** Icon, then name / time / via over the body (shared by notes and reposted originals). */
+/** Icon, then name / time / via over the body (feed rows, reposted originals, thread rows). */
 @Composable
-private fun NoteLayout(
+fun NoteLayout(
     pubkey: String, author: String, picture: String?, createdAt: ULong, client: String?, settings: Settings,
-    badge: @Composable () -> Unit = {}, body: @Composable () -> Unit,
+    avatar: Dp = 40.dp, badge: @Composable () -> Unit = {}, body: @Composable () -> Unit,
 ) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Box(Modifier.clickable { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, 40.dp, isSystemInDarkTheme()) }
+        Box(Modifier.clickable { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, avatar, isSystemInDarkTheme()) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

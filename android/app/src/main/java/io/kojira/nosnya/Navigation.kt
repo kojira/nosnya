@@ -16,6 +16,11 @@ sealed interface ChatRoute {
     data class Channel(val id: String, val name: String, val picture: String?) : ChatRoute
 }
 
+/** Screens any tab can push from a post (iOS profileNavigation): a note with its thread. */
+sealed interface PostRoute {
+    data class Note(val id: String) : PostRoute
+}
+
 /** Screens pushed in the "自分" tab. */
 sealed interface MeRoute {
     data object RemoteLogin : MeRoute

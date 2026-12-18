@@ -1,0 +1,140 @@
+package io.kojira.nosnya
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** One photo waiting to be posted (iOS Attachment). It stays on the device until the post is sent. */
+class Attachment(val uri: Uri, val mime: String?) {
+    var preview by mutableStateOf<Bitmap?>(null)
+    var url by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+    /** what it is doing now (アップロード中 / 確認中) */
+    var status by mutableStateOf<String?>(null)
+    val busy: Boolean get() = status != null
+}
+
+/**
+ * Photos for one composer (iOS AttachmentTray): picked in order, shown as
+ * thumbnails, compressed and uploaded only when the post is sent, in the order
+ * picked. A post never goes out with part of its photos.
+ */
+class AttachmentTray {
+    val items = mutableStateListOf<Attachment>()
+    var sending by mutableStateOf(false)
+        private set
+    var uploadError by mutableStateOf<String?>(null)
+    val hasFailed: Boolean get() = items.any { it.error != null }
+    val busy: Boolean get() = sending || items.any { it.busy }
+
+    fun remove(a: Attachment) {
+        if (sending) return
+        uploadError = null
+        items.remove(a)
+    }
+
+    fun clear() {
+        items.clear()
+        uploadError = null
+    }
+
+    /** The text to post: what was typed, then the photo URLs, one per line. */
+    fun compose(text: String): String = (listOf(text.trim()) + items.mapNotNull { it.url }).filter { it.isNotEmpty() }.joinToString("\n")
+
+    /** Adds picked photos (up to 4 in all) and makes their thumbnails off the main thread. */
+    suspend fun add(uris: List<Uri>, resolver: ContentResolver, couldNotLoad: String) {
+        if (sending) return
+        val added = uris.take(MAX - items.size).map { Attachment(it, resolver.getType(it)) }
+        items.addAll(added)
+        for (a in added) {
+            val thumb = withContext(Dispatchers.IO) { ImageCompressor.decode(resolver, a.uri, THUMB_PX) }
+            if (thumb == null) a.error = couldNotLoad else a.preview = thumb
+        }
+    }
+
+    /**
+     * Uploads what is not uploaded yet, in order, then calls `post`. Stops if the
+     * account changes meanwhile; on failure the message is in `uploadError`.
+     */
+    suspend fun submit(model: AppModel, resolver: ContentResolver, labels: UploadLabels, post: () -> Unit) {
+        if (busy || hasFailed) return
+        val owner = model.engine.myPubkey()
+        sending = true
+        uploadError = null
+        try {
+            for (a in items.toList()) {
+                if (a.url != null) continue
+                if (owner != model.engine.myPubkey()) return
+                upload(a, model, resolver, labels)
+            }
+            if (owner == model.engine.myPubkey() && items.all { !it.url.isNullOrEmpty() }) post()
+        } catch (e: Exception) {
+            uploadError = coreMessage(e)
+        } finally {
+            sending = false
+        }
+    }
+
+    private suspend fun upload(a: Attachment, model: AppModel, resolver: ContentResolver, labels: UploadLabels) {
+        val settings = model.settings
+        val level = Compression.of(settings.imageCompression)
+        val server = model.blossomServer
+        a.status = labels.uploading
+        try {
+            val url = withContext(Dispatchers.IO) {
+                val (data, mime) = ImageCompressor.compress(resolver, a.uri, a.mime, level) ?: throw UploadException(labels.conversionFailed)
+                model.engine.uploadMedia(data, mime, server).url
+            }
+            a.status = labels.checking
+            waitUntilServed(url)
+            a.url = url
+        } catch (e: Exception) {
+            a.error = coreMessage(e)
+            throw e
+        } finally {
+            a.status = null
+        }
+    }
+
+    private class UploadException(message: String) : Exception(message)
+
+    companion object {
+        const val MAX = 4
+        private const val THUMB_PX = 240
+
+        /**
+         * Some servers answer the upload before the file can be fetched: HEAD it
+         * until it is there (at most 20 s), as iOS ImageLoader.waitUntilServed.
+         */
+        suspend fun waitUntilServed(url: String, seconds: Int = 20): Boolean = withContext(Dispatchers.IO) {
+            val end = System.currentTimeMillis() + seconds * 1000L
+            var wait = 500L
+            while (System.currentTimeMillis() < end) {
+                val ok = runCatching {
+                    val c = URL(url).openConnection() as HttpURLConnection
+                    c.requestMethod = "HEAD"
+                    c.useCaches = false
+                    c.connectTimeout = 5000
+                    c.readTimeout = 5000
+                    try { c.responseCode in 200..299 } finally { c.disconnect() }
+                }.getOrDefault(false)
+                if (ok) return@withContext true
+                delay(wait)
+                wait = minOf(wait * 2, 4000L)
+            }
+            false
+        }
+    }
+}
+
+/** Localized status lines for the tray (resolved in composition). */
+class UploadLabels(val uploading: String, val checking: String, val conversionFailed: String)

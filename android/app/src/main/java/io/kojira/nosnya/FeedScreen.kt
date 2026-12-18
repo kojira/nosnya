@@ -96,7 +96,10 @@ fun FeedScreen(
         // notifications have no composer; replying opens one under the list
         if (composer || replyTo != null) {
             val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
-            Composer(model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status) { text, warning ->
+            Composer(
+                model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
+                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true,
+            ) { text, warning ->
                 val target = replyTo
                 runCatching { if (target != null) engine.replyToEvent(target.id, text, warning) else engine.postNote(text, null, warning) }
                     .onSuccess { sentTo ->

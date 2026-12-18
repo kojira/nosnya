@@ -33,6 +33,8 @@ class Settings(context: Context) {
     /** default reaction: content ("+" = ♥) and the custom emoji URL ("" = none) */
     var defaultReaction by pref("defaultReaction", "+")
     var defaultReactionUrl by pref("defaultReactionUrl", "")
+    /** recently used reactions, JSON [{content, url}] (RecentReactions) */
+    var recentReactions by pref("recentReactions", "[]")
     /** timeline: the input bar under the list (false = a floating + opens a compose sheet) */
     var chatComposer by pref("chatComposer", true)
     /** show reaction counts under posts in timelines */
@@ -45,6 +47,10 @@ class Settings(context: Context) {
     var tabReselect by pref("tabReselect", 0)
     /** how far one "go back" step goes, in minutes */
     var timeTravelMinutes by pref("timeTravelMinutes", 60)
+    /** where photos are uploaded (Blossom) */
+    var blossomServer by pref("blossomServer", "https://share.yabu.me")
+    /** photo compression preset: 0 low, 1 medium, 2 high, 3 original size (Compression) */
+    var imageCompression by pref("imageCompression", 1)
 
     /** body text size in sp, as Settings.sizes on iOS */
     val bodySize: Float get() = SIZES[fontStep.coerceIn(0, 4)]

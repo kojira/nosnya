@@ -45,8 +45,12 @@ private enum class Tab(val tag: Int, @StringRes val label: Int, val icon: ImageV
 @Composable
 fun RootScreen(model: AppModel) {
     var tab by rememberSaveable { mutableIntStateOf(Tab.Chat.tag) }
-    // pushed chat screens hide the tab bar, as on iOS
-    val tabBarShown = !(tab == Tab.Chat.tag && model.chatStack.top != null)
+    // pushed chat / note screens hide the tab bar, as on iOS
+    val tabBarShown = when (tab) {
+        Tab.Chat.tag -> model.chatStack.top == null
+        Tab.Timeline.tag -> model.timelineStack.top == null
+        else -> true
+    }
     val settings = model.settings
     val traveling = settings.tabReselect == 1
     val haptic = LocalHapticFeedback.current
@@ -84,13 +88,14 @@ fun RootScreen(model: AppModel) {
             Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding()).consumeWindowInsets(PaddingValues(bottom = inner.calculateBottomPadding()))) {
                 when (tab) {
                     Tab.Chat.tag -> ChatTab(model)
-                    Tab.Timeline.tag -> TimelineTab(model)
+                    Tab.Timeline.tag -> PostStackHost(model, model.timelineStack) { TimelineTab(model) }
                     Tab.Notifications.tag -> EmptyTab(R.string.notifications)
                     Tab.Creative.tag -> EmptyTab(R.string.creative)
                     else -> MeTab(model)
                 }
             }
         }
+        ReactionPickerHost(model)
     }
 }
 

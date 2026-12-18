@@ -36,8 +36,15 @@ class AppModel(context: Context) {
     var tabReselect by mutableStateOf(-1 to 0)
         private set
 
+    /**
+     * The note the root emoji picker reacts to (iOS reactionTarget): presented from the
+     * root, so a list row being recycled while the keyboard or list moves cannot close it.
+     */
+    var reactionTarget by mutableStateOf<ReactionTarget?>(null)
+
     /** back stacks of the tabs; kept here so they survive tab switches and rotation */
     val chatStack = NavStack<ChatRoute>()
+    val timelineStack = NavStack<PostRoute>()
     val meStack = NavStack<MeRoute>()
 
     init {
@@ -50,6 +57,12 @@ class AppModel(context: Context) {
     }
 
     /** Applies the debug hooks, restores the account and connects. Runs once per process. */
+    /** debug launch hook: upload here instead of the setting, for this run only */
+    private var testBlossom: String? = null
+
+    /** where photos are uploaded (the Blossom server setting) */
+    val blossomServer: String get() = testBlossom ?: settings.blossomServer
+
     fun start(hooks: TestHooks) {
         if (started) return
         started = true
@@ -57,6 +70,7 @@ class AppModel(context: Context) {
             engine.setFallbackRelays(it)
             engine.configureCluster(false)
         }
+        testBlossom = hooks.blossom
         if (hooks.resetLogin) {
             secrets.delete()
             secrets.delete(SecretStore.NIP46)

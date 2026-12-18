@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,36 +44,61 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 /**
  * The input bar of a channel or the timeline: the line being replied to ("name: text"),
  * a text field (up to 5 lines) and the send button; long press sends with a content
- * warning (iOS composer). `hint` is shown in the empty field when a key is set.
+ * warning (iOS composer). `hint` is shown in the empty field when a key is set,
+ * `loggedOutHint` when not; a new `focusKey` puts the cursor in the field.
+ * `mentionContext`: people in this conversation, suggested first for `@`;
+ * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
  * `send` returns true when the post went out (the text is then cleared).
  */
 @Composable
-fun Composer(model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?, send: (String, String?) -> Boolean) {
-    var text by rememberSaveable { mutableStateOf("") }
+fun Composer(
+    model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
+    loggedOutHint: String = stringResource(R.string.post_needs_key), focusKey: Int = 0,
+    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, send: (String, String?) -> Boolean,
+) {
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val text = field.text
     var asking by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
     // choosing a post to reply to puts the cursor in the field (iOS composerFocused)
     LaunchedEffect(replyLine) { if (replyLine != null && model.npub != null) fieldFocus.requestFocus() }
+    // the reply button of a thread (iOS focused = true)
+    LaunchedEffect(focusKey) { if (focusKey != 0 && model.npub != null) fieldFocus.requestFocus() }
     val settings = model.settings
     val loggedIn = model.npub != null
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val tray = remember { AttachmentTray() }
+    val scope = rememberCoroutineScope()
+    val resolver = LocalContext.current.contentResolver
+    val labels = uploadLabels()
+    // photos are uploaded first, in order; the post goes out only with all of them (iOS tray.submit)
     fun submit(warning: String?) {
-        if (text.isBlank()) return
-        if (send(text, warning)) { text = ""; focus.clearFocus() }
+        if (text.isBlank() && tray.items.isEmpty()) return
+        val submitted = text
+        focus.clearFocus()
+        scope.launch {
+            tray.submit(model, resolver, labels) {
+                if (field.text == submitted && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
+            }
+        }
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -84,12 +110,16 @@ fun Composer(model: AppModel, hint: String, replyLine: String?, onCancelReply: (
                     IconButton(onClick = onCancelReply, Modifier.size(22.dp)) { Icon(Icons.Filled.Cancel, stringResource(R.string.cancel), tint = secondary) }
                 }
             }
+            AttachmentStrip(tray)
+            MentionSuggestions(model, text, mentionContext) { field = TextFieldValue(it, TextRange(it.length)) }
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val shownHint = if (loggedIn) hint else stringResource(R.string.post_needs_key)
+                AttachButton(model, tray)
+                if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
+                val shownHint = if (loggedIn) hint else loggedOutHint
                 BasicTextField(
-                    text, { text = it },
+                    field, { field = it },
                     Modifier.weight(1f).heightIn(min = 38.dp).focusRequester(fieldFocus).semantics { contentDescription = shownHint },
-                    enabled = loggedIn,
+                    enabled = loggedIn && !tray.sending,
                     maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = settings.bodySize.sp, color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -103,7 +133,7 @@ fun Composer(model: AppModel, hint: String, replyLine: String?, onCancelReply: (
                         }
                     },
                 )
-                SendButton(enabled = loggedIn && text.isNotBlank(), send = { submit(null) }, askWarning = { asking = true })
+                SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true })
             }
             if (error != null) Text(error, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
@@ -150,3 +180,8 @@ private fun ContentWarningSheet(onDismiss: () -> Unit, confirm: (String) -> Unit
         }
     }
 }
+
+/** The tray's status lines in the current language. */
+@Composable
+fun uploadLabels(): UploadLabels =
+    UploadLabels(stringResource(R.string.uploading), stringResource(R.string.checking), stringResource(R.string.image_conversion_failed))

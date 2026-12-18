@@ -1,0 +1,47 @@
+package io.kojira.nosnya
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
+/**
+ * A tab whose root can push notes (iOS profileNavigation): taps on names,
+ * mentions, quotes and rows push onto `stack`; back pops. The root stays
+ * composed under pushed screens (like a NavigationStack), so a feed keeps its
+ * window and position; it is hidden from accessibility while covered. Pushed
+ * screens below the top keep their saveable state. The tab bar is hidden while
+ * something is pushed (iOS .toolbar(.hidden, for: .tabBar)).
+ */
+@Composable
+fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable () -> Unit) {
+    val actions = remember(stack) { RichTextActions(openNote = { stack.push(PostRoute.Note(it)) }) }
+    val saved = rememberSaveableStateHolder()
+    val top = stack.top
+    CompositionLocalProvider(LocalRichTextActions provides actions) {
+        Box(Modifier.fillMaxSize()) {
+            Box(if (top == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) { root() }
+            if (top != null) {
+                BackHandler { stack.pop() }
+                // an opaque Surface: touches do not reach the root underneath
+                Surface(Modifier.fillMaxSize()) {
+                    // keyed by depth too: the same note twice in the stack keeps two states
+                    saved.SaveableStateProvider("${stack.routes.size}:$top") { PostRouteScreen(model, top, stack) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostRoute>) {
+    when (r) {
+        is PostRoute.Note -> NoteScreen(model, r.id) { stack.pop() }
+    }
+}

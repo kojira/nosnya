@@ -134,6 +134,8 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
             }
             Composer(
                 model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.content}" }, onCancelReply = { replyTo = null }, error = status,
+                mentionContext = { listOfNotNull(replyTo?.pubkey) + list.messages.takeLast(80).asReversed().map { it.pubkey } },
+                emojiPalette = true,
             ) { text, warning ->
                 runCatching { engine.postMessage(id, text, replyTo?.id, warning) }
                     .onSuccess { sentTo ->

@@ -54,7 +54,6 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
             if (showHeader) Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) else Spacer(Modifier.width(40.dp))
@@ -88,16 +87,10 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                     menu = false
                     runCatching { model.engine.reactWith(m.id, m.pubkey, settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null }) }
                 }, leadingIcon = { Icon(Icons.Outlined.FavoriteBorder, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { menu = false; picking = true }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { menu = false; model.reactionTarget = ReactionTarget(m.id, m.pubkey) }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
                 DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { menu = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
             }
             DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { menu = false; copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
-        }
-    }
-    if (picking) {
-        ReactionPicker(onDismiss = { picking = false }) { content, url ->
-            runCatching { model.engine.reactWith(m.id, m.pubkey, content, url) }
-            picking = false
         }
     }
 }

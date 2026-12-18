@@ -102,38 +102,26 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String) {
 @Composable
 fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: Settings) {
     val model = LocalAppModel.current
-    var sent by remember(noteId) { mutableStateOf<Pair<String, String?>?>(null) }
-    var picking by remember { mutableStateOf(false) }
+    var sent by remember(noteId) { mutableStateOf<ReactionChoice?>(null) }
     val enabled = model.canPost
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
-            val c = settings.defaultReaction to settings.defaultReactionUrl.ifEmpty { null }
-            if (runCatching { model.engine.reactWith(noteId, author, c.first, c.second) }.isSuccess) sent = c
+            val c = ReactionChoice(settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null })
+            if (runCatching { model.engine.reactWith(noteId, author, c.content, c.url) }.isSuccess) {
+                sent = c
+                RecentReactions.noteUsed(settings, c)
+            }
         }, enabled = enabled, modifier = Modifier.size(32.dp)) {
             val s = sent
             when {
-                s != null && s.first != "+" && s.first != "❤️" -> ReactionContent(s.first, s.second, 18.dp)
+                s != null && s.content != "+" && s.content != "❤️" -> ReactionContent(s.content, s.url, 18.dp)
                 s != null || reacted -> Icon(Icons.Filled.Favorite, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = Theme.pink)
                 else -> Icon(Icons.Outlined.FavoriteBorder, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
             }
         }
-        IconButton(onClick = { picking = true }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Outlined.EmojiEmotions, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
         }
-    }
-    if (picking) {
-        ReactionPicker(onDismiss = { picking = false }) { content, url ->
-            if (runCatching { model.engine.reactWith(noteId, author, content, url) }.isSuccess) sent = content to url
-            picking = false
-        }
-    }
-}
-
-/** A tappable reaction glyph in the picker grid. */
-@Composable
-fun PickerCell(content: String, url: String?, onPick: () -> Unit) {
-    Box(Modifier.size(44.dp).clickable(onClick = onPick), contentAlignment = Alignment.Center) {
-        ReactionContent(content, url, 28.dp)
     }
 }
