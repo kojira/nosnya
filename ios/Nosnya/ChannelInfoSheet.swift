@@ -55,7 +55,8 @@ struct ChannelInfoSheet: View {
             }
         }
         .onAppear(perform: reload)
-        .onChange(of: model.tick) { _, _ in reload() }
+        // not while the edit screen is open: it keeps the values it was opened with
+        .onChange(of: model.tick) { _, _ in if editing == nil { reload() } }
     }
 
     private func reload() {

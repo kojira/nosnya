@@ -6,19 +6,27 @@ import SwiftUI
 /// channel is joined.
 struct NewChannelView: View {
     /// the channel to edit (we created it); nil creates a new one
-    var editing: ChannelDetail? = nil
-    var onCreated: (String, String) -> Void = { _, _ in }
+    let editing: ChannelDetail?
+    let onCreated: (String, String) -> Void
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var about = ""
-    @State private var category = ""
-    @State private var loaded = false
+    @State private var name: String
+    @State private var about: String
+    @State private var category: String
     @StateObject private var icon = AttachmentTray()
     @State private var picked: PhotosPickerItem?
     @State private var busy = false
     @State private var error: String?
+
+    init(editing: ChannelDetail? = nil, onCreated: @escaping (String, String) -> Void = { _, _ in }) {
+        self.editing = editing
+        self.onCreated = onCreated
+        // taken once when the screen opens; later updates of the channel do not overwrite the typing
+        _name = State(initialValue: editing?.name ?? "")
+        _about = State(initialValue: editing?.about ?? "")
+        _category = State(initialValue: editing?.myCategory ?? "")
+    }
 
     var body: some View {
         NavigationStack {
@@ -72,11 +80,6 @@ struct NewChannelView: View {
                             .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || icon.items.contains { $0.url == nil && $0.error == nil })
                     }
                 }
-            }
-            .onAppear {
-                guard let d = editing, !loaded else { return }
-                loaded = true
-                (name, about, category) = (d.name, d.about, d.myCategory ?? "")
             }
             .onChange(of: picked) { _, item in
                 guard let item else { return }
