@@ -32,7 +32,12 @@ pub struct SocialPost {
 
 const MAX_BYTES: u64 = 256 * 1024;
 const CACHE_MAX: usize = 1500;
-/// fetches at the same time
+/// fetches at the same time. Android checks revocation of each HTTPS certificate
+/// in Java (the platform verifier downloads and parses CRLs, megabytes of native
+/// memory per handshake until the GC runs), so it fetches fewer at once.
+#[cfg(target_os = "android")]
+const PARALLEL: usize = 2;
+#[cfg(not(target_os = "android"))]
 const PARALLEL: usize = 8;
 /// disk cache: keep results this long (failures for a shorter time)
 const DISK_TTL: u64 = 7 * 86400;
