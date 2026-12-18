@@ -75,9 +75,10 @@ struct RichContent: View {
         var out = segments.filter {
             switch $0 { case .quote, .addr: return false; default: return true }
         }
-        if case let .text(t)? = out.last {
+        // several quotes leave one line break each behind
+        while case let .text(t)? = out.last {
             let tt = t.trimmingCharacters(in: .whitespacesAndNewlines)
-            if tt.isEmpty { out.removeLast() } else { out[out.count - 1] = .text(text: tt) }
+            if tt.isEmpty { out.removeLast() } else { out[out.count - 1] = .text(text: tt); break }
         }
         return out
     }
@@ -881,12 +882,14 @@ struct MutedFold<Content: View>: View {
 struct QuoteStrip: View {
     let quotes: [(String, [String])]
     let depth: Int
+    /// every card is this tall; longer notes fade out at the bottom and open in full on tap
+    static let cardHeight: CGFloat = 260
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 ForEach(Array(quotes.enumerated()), id: \.offset) { i, q in
-                    QuoteCard(id: q.0, relays: q.1, depth: depth)
+                    QuoteCard(id: q.0, relays: q.1, depth: depth, height: Self.cardHeight)
                         .containerRelativeFrame(.horizontal) { w, _ in w * 0.86 }
                         .overlay(alignment: .topTrailing) {
                             Text("\(i + 1)/\(quotes.count)")
@@ -901,6 +904,7 @@ struct QuoteStrip: View {
             .scrollTargetLayout()
             .padding(.top, 8)
         }
+        .frame(height: Self.cardHeight + 8)
         .scrollTargetBehavior(.viewAligned)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L("引用 %@ 件", quotes.count)))
@@ -912,6 +916,8 @@ struct QuoteCard: View {
     let id: String
     let relays: [String]
     let depth: Int
+    /// fixed card height (the sideways strip): longer notes are cut and fade out; tap opens the whole note
+    var height: CGFloat? = nil
     @EnvironmentObject var model: AppModel
     @ObservedObject private var settings = Settings.shared
     @Environment(\.openProfile) private var openProfile
@@ -935,6 +941,7 @@ struct QuoteCard: View {
                 }
             }
         }
+        .modifier(CutToHeight(height: height.map { $0 - 20 }))
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground).opacity(0.6)))
@@ -970,6 +977,23 @@ struct QuoteCard: View {
 
     private func load() {
         if let n = model.engine.quotedNote(id: id, relays: relays) { note = n }
+    }
+}
+
+/// Lays the content out at its own height, then shows only the top `height` points, fading the bottom edge.
+private struct CutToHeight: ViewModifier {
+    let height: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let height {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+                .clipped()
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 1 - 28 / height), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        } else {
+            content
+        }
     }
 }
 
