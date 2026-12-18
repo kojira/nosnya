@@ -38,7 +38,7 @@ struct ChannelInfoSheet: View {
                 }
             }
             .sheet(item: $editing, onDismiss: reload) { d in
-                NewChannelView(engine: model.engine, editing: d)
+                NewChannelView(engine: model.engine, editing: d, close: { editing = nil })
                     .environmentObject(model)
                     .environmentObject(settings)
                     .environment(\.locale, settings.language.locale)

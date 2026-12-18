@@ -1,24 +1,20 @@
-import PhotosUI
 import SwiftUI
 
 /// Edit our kind 0. Fields not shown here (pronouns etc.) are kept as they are.
-/// Takes the engine instead of observing AppModel: every model tick would
-/// rebuild this form and reset an open photo picker.
+/// Takes the engine and a close action instead of observing AppModel or the
+/// environment, and picks images with `PhotoPicker` (UIKit), so model ticks
+/// redrawing this form cannot reset an open photo picker.
 struct ProfileEditView: View {
     let engine: Engine
+    let close: () -> Void
     var onSaved: () -> Void = {}
     @EnvironmentObject var settings: Settings
-    @Environment(\.dismiss) private var dismiss
     @State private var p = EditableProfile(name: "", displayName: "", about: "", picture: "", banner: "", website: "", nip05: "", lud16: "", birthYear: 0, birthMonth: 0, birthDay: 0)
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
     @StateObject private var iconTray = AttachmentTray()
     @StateObject private var bannerTray = AttachmentTray()
-    @State private var iconPick: PhotosPickerItem?
-    @State private var bannerPick: PhotosPickerItem?
-    @State private var choosingIcon = false
-    @State private var choosingBanner = false
 
     private var uploading: Bool {
         (iconTray.items + bannerTray.items).contains { $0.url == nil && $0.error == nil }
@@ -41,7 +37,7 @@ struct ProfileEditView: View {
                         let bannerPreview = bannerTray.items.last?.preview
                         let iconPreview = iconTray.items.last?.preview
                         ZStack(alignment: .bottomLeading) {
-                            Button { choosingBanner = true } label: {
+                            Button { pick(into: bannerTray) } label: {
                                 Group {
                                     if let preview = bannerPreview {
                                         Image(uiImage: preview).resizable().scaledToFill()
@@ -54,7 +50,7 @@ struct ProfileEditView: View {
                                 .frame(height: 110).frame(maxWidth: .infinity).clipped()
                             }
                             .buttonStyle(.plain)
-                            Button { choosingIcon = true } label: {
+                            Button { pick(into: iconTray) } label: {
                                 Group {
                                     if let preview = iconPreview {
                                         Image(uiImage: preview).resizable().scaledToFill()
@@ -108,13 +104,11 @@ struct ProfileEditView: View {
             .navigationTitle("プロフィールを編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("やめる", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() } else { Button("保存", action: save).disabled(!loaded || uploading) }
                 }
             }
-            .photosPicker(isPresented: $choosingIcon, selection: $iconPick, matching: .images, photoLibrary: .shared())
-            .photosPicker(isPresented: $choosingBanner, selection: $bannerPick, matching: .images, photoLibrary: .shared())
             .task {
                 let engine = engine
                 let r = await Task.detached { Result { try engine.myProfileFields() } }.value
@@ -124,17 +118,12 @@ struct ProfileEditView: View {
                 }
                 loaded = true
             }
-            .onChange(of: iconPick) { _, item in
-                guard let item else { return }
-                iconTray.clear()
-                iconTray.add([item], engine: engine, settings: settings)
-            }
-            .onChange(of: bannerPick) { _, item in
-                guard let item else { return }
-                bannerTray.clear()
-                bannerTray.add([item], engine: engine, settings: settings)
-            }
         }
+    }
+
+    private func pick(into tray: AttachmentTray) {
+        let (engine, settings) = (engine, settings)
+        PhotoPicker.pickImage { raw, type in tray.replace(with: raw, type: type, engine: engine, settings: settings) }
     }
 
     private func save() {
@@ -148,7 +137,7 @@ struct ProfileEditView: View {
         Task.detached {
             do {
                 _ = try engine.updateProfile(p: q)
-                await MainActor.run { busy = false; onSaved(); dismiss() }
+                await MainActor.run { busy = false; onSaved(); close() }
             } catch {
                 // a remote signer refused or did not answer: say it was not signed
                 let refused = engine.signerKind() == "remote" && engine.signingStatus().lastError != nil

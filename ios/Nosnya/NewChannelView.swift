@@ -1,30 +1,29 @@
-import PhotosUI
 import SwiftUI
 
 /// Create a public chat channel (NIP-28), or edit our own (`editing`: kind 41).
 /// The chosen category is labelled (NIP-32) so it shows under 見つける; a new
 /// channel is joined.
-/// Takes the engine instead of observing AppModel: every model tick would
-/// rebuild this form and reset an open photo picker.
+/// Takes the engine and a close action instead of observing AppModel or the
+/// environment, and picks the icon with `PhotoPicker` (UIKit), so model ticks
+/// redrawing this form cannot reset an open photo picker.
 struct NewChannelView: View {
     let engine: Engine
     /// the channel to edit (we created it); nil creates a new one
     let editing: ChannelDetail?
+    let close: () -> Void
     let onCreated: (String, String) -> Void
     @EnvironmentObject var settings: Settings
-    @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var about: String
     @State private var category: String
     @StateObject private var icon = AttachmentTray()
-    @State private var picked: PhotosPickerItem?
-    @State private var choosingIcon = false
     @State private var busy = false
     @State private var error: String?
 
-    init(engine: Engine, editing: ChannelDetail? = nil, onCreated: @escaping (String, String) -> Void = { _, _ in }) {
+    init(engine: Engine, editing: ChannelDetail? = nil, close: @escaping () -> Void, onCreated: @escaping (String, String) -> Void = { _, _ in }) {
         self.engine = engine
         self.editing = editing
+        self.close = close
         self.onCreated = onCreated
         // taken once when the screen opens; later updates of the channel do not overwrite the typing
         _name = State(initialValue: editing?.name ?? "")
@@ -43,7 +42,7 @@ struct NewChannelView: View {
                     HStack(spacing: 14) {
                         let last = icon.items.last.map { (preview: $0.preview, busy: $0.uploading) }
                         let current = editing?.picture ?? ""
-                        Button { choosingIcon = true } label: {
+                        Button(action: pickIcon) {
                             ZStack {
                                 if let a = last {
                                     Image(uiImage: a.preview).resizable().scaledToFill()
@@ -77,7 +76,7 @@ struct NewChannelView: View {
             .navigationTitle(editing == nil ? L("チャンネルを作る") : L("チャンネルを編集"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("やめる", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() } else {
                         Button(editing == nil ? L("作る") : L("保存"), action: save)
@@ -85,13 +84,12 @@ struct NewChannelView: View {
                     }
                 }
             }
-            .photosPicker(isPresented: $choosingIcon, selection: $picked, matching: .images, photoLibrary: .shared())
-            .onChange(of: picked) { _, item in
-                guard let item else { return }
-                icon.clear()
-                icon.add([item], engine: engine, settings: settings)
-            }
         }
+    }
+
+    private func pickIcon() {
+        let (icon, engine, settings) = (icon, engine, settings)
+        PhotoPicker.pickImage { raw, type in icon.replace(with: raw, type: type, engine: engine, settings: settings) }
     }
 
     private func save() {
@@ -106,10 +104,10 @@ struct NewChannelView: View {
                 if let edit {
                     _ = try engine.updateChannel(channelId: edit.id, name: n, about: a, picture: p)
                     if c != edit.category { _ = try engine.setChannelCategory(channelId: edit.id, category: c) }
-                    await MainActor.run { busy = false; dismiss() }
+                    await MainActor.run { busy = false; close() }
                 } else {
                     let id = try engine.createChannel(name: n, about: a, picture: p, category: c)
-                    await MainActor.run { busy = false; dismiss(); onCreated(id, n) }
+                    await MainActor.run { busy = false; close(); onCreated(id, n) }
                 }
             } catch {
                 // a remote signer refused or did not answer: say it was not signed

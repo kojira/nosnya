@@ -152,6 +152,16 @@ final class AttachmentTray: ObservableObject {
         }
     }
 
+    /// Replace the tray with one photo from `PhotoPicker` (nil data: it could not be read).
+    func replace(with raw: Data?, type: UTType?, engine: Engine, settings: Settings) {
+        guard !sending else { return }
+        clear()
+        let a = Attachment(preview: UIImage(systemName: "photo")!)
+        items.append(a)
+        guard let raw else { a.error = L("読み込めませんでした"); objectWillChange.send(); return }
+        Task { await prepare(a, raw: raw, type: type, engine: engine, settings: settings, forPost: false) }
+    }
+
     nonisolated static func isVideo(_ item: PhotosPickerItem) -> Bool {
         item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
     }
