@@ -1,0 +1,139 @@
+package io.kojira.nosnya
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.nosnya_core.Message42
+
+/**
+ * One message in the post style (the iOS default): icon, name, time, via, the body,
+ * reactions and the action buttons. Long press opens reply / react / quote / copy.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
+    val model = LocalAppModel.current
+    val dark = isSystemInDarkTheme()
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
+            if (showHeader) Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) else Spacer(Modifier.width(40.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showHeader) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.author, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, color = Theme.colorFor(m.pubkey, dark), maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.weight(1f).width(4.dp))
+                        Text(TimeFormat.string(m.createdAt, settings), fontSize = 12.sp, color = secondary)
+                    }
+                    if (settings.showVia) m.client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }
+                }
+                MessageBody(m, settings)
+                ReactionRow(m.reactions, m.id, m.pubkey)
+                Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
+                    RepostButton(m, onQuote)
+                    ReactionButtons(m.id, m.pubkey, m.reactions.any { it.mine }, settings)
+                    if (!showHeader) {
+                        Spacer(Modifier.weight(1f))
+                        Text(TimeFormat.string(m.createdAt, settings), fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1)
+                    }
+                }
+            }
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { menu = false; onReply() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, null) })
+            if (model.canPost) {
+                DropdownMenuItem({ Text(stringResource(R.string.react_default, settings.defaultReactionLabel)) }, {
+                    menu = false
+                    runCatching { model.engine.reactWith(m.id, m.pubkey, settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null }) }
+                }, leadingIcon = { Icon(Icons.Outlined.FavoriteBorder, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { menu = false; picking = true }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { menu = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
+            }
+            DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { menu = false; copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+        }
+    }
+    if (picking) {
+        ReactionPicker(onDismiss = { picking = false }) { content, url ->
+            runCatching { model.engine.reactWith(m.id, m.pubkey, content, url) }
+            picking = false
+        }
+    }
+}
+
+/** Reply preview with an accent bar, then the body behind its content warning. */
+@Composable
+private fun MessageBody(m: Message42, settings: Settings) {
+    m.replyPreview?.let { preview ->
+        Row(Modifier.height(IntrinsicSize.Min).padding(vertical = 2.dp)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+            Text(preview, Modifier.padding(start = 6.dp), fontSize = (settings.bodySize - 3).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+    }
+    ContentWarningCover(m.id, m.contentWarning, settings) {
+        RichContent(m.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
+    }
+}
+
+/** 🔁: リポスト or 引用 (iOS RepostButton). */
+@Composable
+private fun RepostButton(m: Message42, onQuote: () -> Unit) {
+    val model = LocalAppModel.current
+    var open by remember { mutableStateOf(false) }
+    var done by remember(m.id) { mutableStateOf(false) }
+    val dark = isSystemInDarkTheme()
+    Box {
+        IconButton(onClick = { open = true }, enabled = model.canPost, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Outlined.Repeat, stringResource(R.string.repost), Modifier.size(18.dp), tint = if (done) Theme.ok(dark) else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.repost)) }, {
+                open = false
+                if (runCatching { model.engine.repost(m.id) }.isSuccess) done = true
+            }, leadingIcon = { Icon(Icons.Outlined.Repeat, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { open = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
+        }
+    }
+}

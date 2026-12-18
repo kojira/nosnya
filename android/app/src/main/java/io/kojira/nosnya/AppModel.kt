@@ -1,10 +1,14 @@
 package io.kojira.nosnya
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.Observer
 
@@ -13,17 +17,127 @@ class ChangeRelay(private val onChange: () -> Unit) : Observer {
     override fun changed() = onChange()
 }
 
-/** The single app model: one engine for the process, read without a login. */
-class AppModel(dataDir: String) {
-    val engine = Engine(dataDir)
+/** The single app model: one engine for the process, the account and the tab stacks (iOS AppModel). */
+class AppModel(context: Context) {
+    val engine = Engine(context.filesDir.absolutePath)
+    val settings = Settings(context)
+    private val secrets = SecretStore(context)
+    private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
+    private var started = false
 
     /** bumped on every change notification; screens reload when it moves */
     var tick by mutableIntStateOf(0)
         private set
 
+    var npub by mutableStateOf<String?>(null)
+        private set
+
+    /** the reselected tab and a counter, so the same tab reselected twice is seen twice */
+    var tabReselect by mutableStateOf(-1 to 0)
+        private set
+
+    /** back stacks of the tabs; kept here so they survive tab switches and rotation */
+    val chatStack = NavStack<ChatRoute>()
+    val meStack = NavStack<MeRoute>()
+
     init {
         val main = Handler(Looper.getMainLooper())
         engine.setObserver(ChangeRelay { main.post { tick += 1 } })
+        engine.setSendClientTag(settings.sendVia)
+        engine.setLinkPreviews(settings.linkPreviews)
+    }
+
+    /** Applies the debug hooks, restores the account and connects. Runs once per process. */
+    fun start(hooks: TestHooks) {
+        if (started) return
+        started = true
+        hooks.relays?.let {
+            engine.setFallbackRelays(it)
+            engine.configureCluster(false)
+        }
+        if (hooks.resetLogin) {
+            secrets.delete()
+            secrets.delete(SecretStore.NIP46)
+            prefs.edit().remove(READONLY).apply()
+        }
+        val nsec = secrets.load()
+        val session = secrets.load(SecretStore.NIP46)
+        val readonly = prefs.getString(READONLY, null)
+        npub = when {
+            nsec != null -> runCatching { engine.login(nsec) }.getOrNull()
+            session != null -> runCatching { engine.restoreRemote(session) }.getOrNull()
+            readonly != null -> runCatching { engine.loginReadonly(readonly) }.getOrNull()
+            else -> null
+        }
         engine.start()
+    }
+
+    fun reselectTab(tab: Int) {
+        tabReselect = tab to tabReselect.second + 1
+    }
+
+    /** can sign: a key on this device or a remote signer (not read only, not logged out) */
+    val canPost: Boolean
+        get() = npub != null && engine.signerKind() != "readonly"
+
+    fun login(secret: String) {
+        val n = engine.login(secret)
+        prefs.edit().remove(READONLY).apply()
+        secrets.delete(SecretStore.NIP46)
+        secrets.save(secret.trim())
+        npub = n
+    }
+
+    /** Creates a key, logs in with it and returns the nsec to show once. */
+    fun createKey(): String {
+        val nsec = engine.generateKey()
+        prefs.edit().remove(READONLY).apply()
+        secrets.delete(SecretStore.NIP46)
+        secrets.save(nsec)
+        npub = engine.login(nsec)
+        return nsec
+    }
+
+    /** npub only (no posting). */
+    fun loginReadonly(value: String) {
+        val n = engine.loginReadonly(value)
+        secrets.delete()
+        secrets.delete(SecretStore.NIP46)
+        prefs.edit().putString(READONLY, n).apply()
+        npub = n
+    }
+
+    /** NIP-46 with a bunker:// URI (network round trip; off the main thread). */
+    suspend fun loginBunker(uri: String) {
+        val session = withContext(Dispatchers.IO) { engine.loginBunker(uri.trim()) }
+        keepRemote(session)
+    }
+
+    /** NIP-46 client-initiated: the nostrconnect:// URI to show. */
+    fun beginNostrConnect(): String = engine.beginNostrconnect(emptyList())
+
+    suspend fun waitNostrConnect() {
+        val session = withContext(Dispatchers.IO) { engine.waitNostrconnect() }
+        keepRemote(session)
+    }
+
+    private fun keepRemote(session: String) {
+        secrets.delete()
+        prefs.edit().remove(READONLY).apply()
+        secrets.save(session, SecretStore.NIP46)
+        npub = engine.npub()
+    }
+
+    fun logout() {
+        prefs.edit().remove(READONLY).apply()
+        engine.cancelNostrconnect()
+        engine.logout()
+        secrets.delete()
+        secrets.delete(SecretStore.NIP46)
+        npub = null
+    }
+
+    private companion object {
+        const val READONLY = "readonlyNpub"
     }
 }

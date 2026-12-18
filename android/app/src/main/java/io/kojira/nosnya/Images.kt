@@ -1,0 +1,85 @@
+package io.kojira.nosnya
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.ImageLoader
+import coil3.compose.SubcomposeAsyncImage
+import coil3.disk.DiskCache
+import coil3.gif.AnimatedImageDecoder
+import coil3.memory.MemoryCache
+import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
+
+/**
+ * The app's Coil loader (iOS ImageLoader): memory and disk caches, and animated
+ * GIF / WebP / APNG decoded by ImageDecoder (API 28+, our minSdk is 29).
+ */
+fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
+    .components { add(AnimatedImageDecoder.Factory()) }
+    .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
+    .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
+    .crossfade(false)
+    .build()
+
+/** Fixed-size square image cut to `shape`; the placeholder shows until (or unless) it loads (iOS RemoteImage). */
+@Composable
+fun RemoteImage(url: String?, size: Dp, shape: Shape, placeholder: @Composable () -> Unit) {
+    Box(Modifier.size(size).clip(shape), contentAlignment = Alignment.Center) {
+        if (url.isNullOrEmpty()) {
+            placeholder()
+        } else {
+            SubcomposeAsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size),
+                loading = { placeholder() },
+                error = { placeholder() },
+            )
+        }
+    }
+}
+
+/** Initial on a tinted square: the placeholder of channel icons. */
+@Composable
+fun InitialTile(name: String, tint: Color, size: Dp, alpha: Float = 0.22f) {
+    Box(Modifier.size(size).background(tint.copy(alpha = alpha)), contentAlignment = Alignment.Center) {
+        Text(name.take(1), color = tint, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** A person's round icon; the initial on their colour while it loads. */
+@Composable
+fun Avatar(url: String?, key: String, name: String, size: Dp, dark: Boolean) {
+    RemoteImage(url, size, CircleShape) {
+        Box(Modifier.size(size).background(Theme.colorFor(key, dark)), contentAlignment = Alignment.Center) {
+            Text(name.take(1), color = Color.White, fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Channel icon (rounded square), initial and colour when it has none. */
+@Composable
+fun ChannelIcon(url: String?, id: String, name: String, size: Dp, dark: Boolean) {
+    RemoteImage(url, size, RoundedCornerShape(size * 0.29f)) {
+        InitialTile(name, Theme.colorFor(id, dark), size)
+    }
+}
+
+val ThumbnailShape = RoundedCornerShape(10.dp)

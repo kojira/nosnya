@@ -14,6 +14,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = (application as NosnyaApplication).model
+        model.start(TestHooks.from(intent))
         setContent {
             val scheme = if (isSystemInDarkTheme()) {
                 darkColorScheme(primary = Theme.accentDark)
@@ -21,8 +22,14 @@ class MainActivity : ComponentActivity() {
                 lightColorScheme(primary = Theme.accentLight)
             }
             MaterialTheme(colorScheme = scheme) {
-                ChannelListScreen(model)
+                RootScreen(model)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // back in the foreground: retry relays that gave up while we were away
+        (application as NosnyaApplication).model.engine.retryRelays()
     }
 }

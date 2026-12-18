@@ -1,0 +1,139 @@
+package io.kojira.nosnya
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import uniffi.nosnya_core.ReactionCount
+
+/** A reaction's emoji: custom image, or the character ("+" is ♥, "-" is 👎). */
+@Composable
+fun ReactionContent(content: String, url: String?, size: Dp = 15.dp) {
+    when {
+        url != null -> AsyncImage(model = url, contentDescription = content, modifier = Modifier.size(size))
+        content == "+" || content.isEmpty() -> Icon(Icons.Filled.Favorite, null, Modifier.size(size * 0.8f), tint = Theme.pink)
+        content == "-" -> Icon(Icons.Filled.ThumbDown, null, Modifier.size(size * 0.8f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> Text(content, fontSize = size.value.sp, maxLines = 1)
+    }
+}
+
+/** The reaction chips under a message or post; tap to add the same reaction or take mine back (iOS ReactionRow). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, modifier: Modifier = Modifier, trailing: Boolean = false) {
+    if (reactions.isEmpty()) return
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, if (trailing) Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        reactions.forEach { ReactionChip(it, noteId, author) }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReactionChip(r: ReactionCount, noteId: String, author: String) {
+    val model = LocalAppModel.current
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val haptic = LocalHapticFeedback.current
+    val accent = MaterialTheme.colorScheme.primary
+    val label = (if (r.content == "+") stringResource(R.string.like) else r.content) + " " + r.count
+    Row(
+        Modifier
+            .background(if (r.mine) Theme.accentBg(dark) else MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+            .border(if (r.mine) 1.dp else 0.5.dp, if (r.mine) accent else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .combinedClickable(onClick = {
+                if (!model.canPost || noteId.isEmpty()) return@combinedClickable
+                runCatching {
+                    if (r.mine) model.engine.unreact(noteId, r.content, r.url) else model.engine.reactWith(noteId, author, r.content, r.url)
+                }
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            })
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ReactionContent(r.content, r.url, 15.dp)
+        Text("${r.count}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (r.mine) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * ♡ sends the default reaction and turns into what was sent; 😊 opens the picker
+ * (iOS ReactionButtons). Disabled without a key that can sign.
+ */
+@Composable
+fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: Settings) {
+    val model = LocalAppModel.current
+    var sent by remember(noteId) { mutableStateOf<Pair<String, String?>?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    val enabled = model.canPost
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = {
+            val c = settings.defaultReaction to settings.defaultReactionUrl.ifEmpty { null }
+            if (runCatching { model.engine.reactWith(noteId, author, c.first, c.second) }.isSuccess) sent = c
+        }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+            val s = sent
+            when {
+                s != null && s.first != "+" && s.first != "❤️" -> ReactionContent(s.first, s.second, 18.dp)
+                s != null || reacted -> Icon(Icons.Filled.Favorite, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = Theme.pink)
+                else -> Icon(Icons.Outlined.FavoriteBorder, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
+            }
+        }
+        IconButton(onClick = { picking = true }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Outlined.EmojiEmotions, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
+        }
+    }
+    if (picking) {
+        ReactionPicker(onDismiss = { picking = false }) { content, url ->
+            if (runCatching { model.engine.reactWith(noteId, author, content, url) }.isSuccess) sent = content to url
+            picking = false
+        }
+    }
+}
+
+/** A tappable reaction glyph in the picker grid. */
+@Composable
+fun PickerCell(content: String, url: String?, onPick: () -> Unit) {
+    Box(Modifier.size(44.dp).clickable(onClick = onPick), contentAlignment = Alignment.Center) {
+        ReactionContent(content, url, 28.dp)
+    }
+}

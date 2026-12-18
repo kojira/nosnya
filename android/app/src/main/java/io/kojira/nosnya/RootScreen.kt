@@ -1,0 +1,84 @@
+package io.kojira.nosnya
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+
+/** The five tabs, in the iOS order (the tags match iOS: 創作 is 4, 自分 is 3). */
+private enum class Tab(val tag: Int, @StringRes val label: Int, val icon: ImageVector) {
+    Chat(0, R.string.chat, Icons.Outlined.Forum),
+    Timeline(1, R.string.timeline, Icons.Outlined.Home),
+    Notifications(2, R.string.notifications, Icons.Outlined.Notifications),
+    Creative(4, R.string.creative, Icons.Outlined.Brush),
+    Me(3, R.string.me, Icons.Outlined.AccountCircle),
+}
+
+/** Bottom tabs, icons only with spoken labels (iOS RootView). Tapping the shown tab again goes to its top. */
+@Composable
+fun RootScreen(model: AppModel) {
+    var tab by rememberSaveable { mutableIntStateOf(Tab.Chat.tag) }
+    // pushed chat screens hide the tab bar, as on iOS
+    val tabBarShown = !(tab == Tab.Chat.tag && model.chatStack.top != null)
+    CompositionLocalProvider(LocalAppModel provides model) {
+        Scaffold(
+            bottomBar = {
+                if (tabBarShown) NavigationBar {
+                    Tab.entries.forEach { t ->
+                        val label = stringResource(t.label)
+                        NavigationBarItem(
+                            selected = tab == t.tag,
+                            onClick = {
+                                if (tab == t.tag) model.reselectTab(t.tag)
+                                tab = t.tag
+                            },
+                            icon = { Icon(t.icon, contentDescription = label) },
+                            alwaysShowLabel = false,
+                        )
+                    }
+                }
+            },
+        ) { inner ->
+            Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding())) {
+                when (tab) {
+                    Tab.Chat.tag -> ChatTab(model)
+                    Tab.Timeline.tag -> EmptyTab(R.string.timeline)
+                    Tab.Notifications.tag -> EmptyTab(R.string.notifications)
+                    Tab.Creative.tag -> EmptyTab(R.string.creative)
+                    else -> MeTab(model)
+                }
+            }
+        }
+    }
+}
+
+/** A tab whose screen is not ported yet: its title only. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EmptyTab(@StringRes title: Int) {
+    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(title)) }) }) { inner ->
+        Box(Modifier.fillMaxSize().padding(inner))
+    }
+}

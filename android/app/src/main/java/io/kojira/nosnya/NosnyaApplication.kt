@@ -1,14 +1,19 @@
 package io.kojira.nosnya
 
 import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 
-class NosnyaApplication : Application() {
+class NosnyaApplication : Application(), SingletonImageLoader.Factory {
     lateinit var model: AppModel
         private set
 
     override fun onCreate() {
         super.onCreate()
         NativeInit.initTls(this)
-        model = AppModel(filesDir.absolutePath)
+        model = AppModel(this)
     }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader(context)
 }

@@ -30,7 +30,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        // BuildConfig.DEBUG gates the test hooks (TestHooks.kt)
+        buildConfig = true
+    }
     lint {
         warningsAsErrors = true
         abortOnError = true
@@ -88,8 +92,15 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
+    // images: Coil with animated GIF / WebP (AnimatedImageDecoder)
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+    implementation("io.coil-kt.coil3:coil-gif:3.0.4")
+    // QR code of the NIP-46 nostrconnect:// URI
+    implementation("com.google.zxing:core:3.5.3")
     // UniFFI calls the core through JNA
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("org.rustls:rustls-platform-verifier:latest.release")

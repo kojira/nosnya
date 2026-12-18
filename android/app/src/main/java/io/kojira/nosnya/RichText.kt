@@ -1,0 +1,131 @@
+package io.kojira.nosnya
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import uniffi.nosnya_core.Segment
+
+/** Where taps in post text go; screens that can open profiles / searches / notes provide these. */
+class RichTextActions(
+    val openProfile: (String) -> Unit = {},
+    val openHashtag: (String) -> Unit = {},
+    val openNote: (String) -> Unit = {},
+)
+
+val LocalRichTextActions = compositionLocalOf { RichTextActions() }
+
+/**
+ * The body of a post from the core's segments (iOS RichContent): text with links,
+ * mentions, hashtags and custom emoji in one Text, then image thumbnails, a link
+ * card and the quoted notes (one card, or several side by side).
+ * Shared by chat and (later) the timeline.
+ */
+@Composable
+fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, depth: Int = 0, settings: Settings) {
+    val quotes = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Quote>()
+    val images = segments.filterIsInstance<Segment.Image>().map { it.url }
+    val videos = segments.filterIsInstance<Segment.Video>()
+    val links = segments.filterIsInstance<Segment.Link>().map { it.url }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (hasText(segments, depth)) {
+            InlineText(trimmedForQuotes(segments, depth), fontSize, foreground, linkColor, showQuoteInline = depth > 0)
+        }
+        images.take(6).forEach { InlineImage(it) }
+        // one card for the first link, like most clients
+        if (settings.linkPreviews && images.isEmpty() && videos.isEmpty()) links.firstOrNull()?.let { LinkCard(it) }
+        when {
+            quotes.size == 1 -> QuoteCard(quotes[0].id, quotes[0].relays, depth, settings)
+            quotes.size > 1 -> QuoteStrip(quotes, depth, settings)
+        }
+    }
+}
+
+/** drop quotes (shown as cards) and the line break that only separated the text from them */
+private fun trimmedForQuotes(segments: List<Segment>, depth: Int): List<Segment> {
+    if (depth > 0 || segments.none { it is Segment.Quote }) return segments
+    val out = segments.filter { it !is Segment.Quote }.toMutableList()
+    while (true) {
+        val last = out.lastOrNull() as? Segment.Text ?: break
+        val t = last.text.trim()
+        if (t.isEmpty()) out.removeAt(out.lastIndex) else { out[out.lastIndex] = Segment.Text(t); break }
+    }
+    return out
+}
+
+private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
+    when (it) {
+        is Segment.Image, is Segment.Song -> false
+        is Segment.Quote -> depth > 0
+        is Segment.Text -> it.text.isNotBlank()
+        else -> true
+    }
+}
+
+/** One Text from inline segments; custom emoji are inline images at 1.3× the text size. */
+@Composable
+fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean = false) {
+    val actions = LocalRichTextActions.current
+    val linkStyle = TextLinkStyles(SpanStyle(color = linkColor))
+    val text = remember(segments, linkColor, showQuoteInline) {
+        buildAnnotatedString {
+            segments.forEachIndexed { i, s ->
+                when (s) {
+                    // drop the newline right before trailing images
+                    is Segment.Text -> append(if (onlyMediaAfter(i, segments)) s.text.trim() else s.text)
+                    is Segment.Link -> withLink(LinkAnnotation.Url(s.url, linkStyle)) { append(shortUrl(s.url)) }
+                    // videos are not played yet: a link to the file
+                    is Segment.Video -> withLink(LinkAnnotation.Url(s.url, linkStyle)) { append(shortUrl(s.url)) }
+                    is Segment.Emoji -> appendInlineContent(s.url, ":${s.shortcode}:")
+                    is Segment.Mention -> withLink(LinkAnnotation.Clickable("p:${s.pubkey}", linkStyle) { actions.openProfile(s.pubkey) }) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("@${s.label}") }
+                    }
+                    is Segment.Hashtag -> withLink(LinkAnnotation.Clickable("t:${s.tag}", linkStyle) { actions.openHashtag(s.tag) }) { append("#${s.tag}") }
+                    is Segment.Quote -> if (showQuoteInline) {
+                        withLink(LinkAnnotation.Clickable("e:${s.id}", linkStyle) { actions.openNote(s.id) }) { append("note:${s.id.take(8)}…") }
+                    }
+                    is Segment.Addr -> withStyle(SpanStyle(color = linkColor)) { append("${s.kind}:${s.identifier}") }
+                    is Segment.Image, is Segment.Song -> {}
+                }
+            }
+        }
+    }
+    val emoji = segments.filterIsInstance<Segment.Emoji>()
+    val inline = remember(emoji) {
+        emoji.associate { e ->
+            e.url to InlineTextContent(Placeholder(1.3.em, 1.3.em, PlaceholderVerticalAlign.TextCenter)) {
+                AsyncImage(model = e.url, contentDescription = ":${e.shortcode}:")
+            }
+        }
+    }
+    Text(text, color = foreground, inlineContent = inline, style = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize.sp))
+}
+
+private fun onlyMediaAfter(i: Int, segments: List<Segment>): Boolean {
+    val rest = segments.drop(i + 1)
+    return rest.isNotEmpty() && rest.all { it is Segment.Image }
+}
+
+private fun shortUrl(url: String): String {
+    val s = url.removePrefix("https://").removePrefix("http://")
+    return if (s.length > 40) s.take(38) + "…" else s
+}
