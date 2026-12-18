@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +48,7 @@ fun FeedList(
     val newestFirstRows = remember(rows, grouped) {
         (if (grouped) groupNotifications(rows) else rows.map { FeedItem(it, listOf(it), grouped = false) }).asReversed()
     }
+    val shownRows = rememberUpdatedState(newestFirstRows)
     val newestId = rows.lastOrNull()?.id
     // the first rows would otherwise keep the "history" item (the old end) in view
     var placed by remember(window) { mutableStateOf(false) }
@@ -69,7 +70,14 @@ fun FeedList(
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), state = state, reverseLayout = !newestFirst) {
             if (header != null && newestFirst) item(key = "header", contentType = "header") { header() }
-            items(newestFirstRows, key = { it.key }, contentType = { contentTypeOf(it) }) { item ->
+            // the lambdas read the list through `shownRows`, not by capturing it: Compose keeps
+            // item lambdas of earlier compositions, and each kept a whole old list (thousands of rows)
+            items(
+                newestFirstRows.size,
+                key = { shownRows.value.getOrNull(it)?.key ?: it },
+                contentType = { shownRows.value.getOrNull(it)?.let(::contentTypeOf) },
+            ) { index ->
+                val item = shownRows.value.getOrNull(index) ?: return@items
                 Column(Modifier.fillMaxWidth().clickable { openTarget(item.head)?.let(actions.openNote) }) {
                     Box(Modifier.padding(vertical = 8.dp)) {
                         if (item.grouped) GroupedNotification(item.members, settings) else FeedRowView(item.head, settings, onReply, onQuote)
