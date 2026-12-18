@@ -98,7 +98,7 @@ struct MeView: View {
                 }
             }
             .navigationDestination(isPresented: $openRemote) { RemoteLoginView() }
-            .sheet(isPresented: $editingProfile) { ProfileEditView() }
+            .sheet(isPresented: $editingProfile) { ProfileEditView(engine: model.engine) }
             .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { SignalButton() } } }
             .navigationTitle("設定")
             .onAppear { MemLog.shared.mark("settings") }

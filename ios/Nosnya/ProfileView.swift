@@ -231,7 +231,7 @@ struct ProfileView: View {
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
-        .sheet(isPresented: $editing) { ProfileEditView { reload() } }
+        .sheet(isPresented: $editing) { ProfileEditView(engine: model.engine) { reload() } }
         .navigationDestination(isPresented: $showingFollows) {
             FollowListView(pubkey: pubkey).environment(\.openProfile, openProfile)
         }
