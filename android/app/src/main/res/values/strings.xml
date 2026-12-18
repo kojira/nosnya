@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nosnya</string>
+    <string name="chat">Chat</string>
+    <string name="mode_joined">Joined</string>
+    <string name="mode_new">New</string>
+    <string name="mode_discover">Discover</string>
+    <string name="categories">Categories</string>
+    <string name="adult">Adult</string>
+    <string name="no_joined_title">You haven’t joined any channels yet</string>
+    <string name="no_joined_hint">Pick a category in Discover and join a channel you like.</string>
+    <string name="finding_new">Finding new channels…</string>
+    <string name="new_count">Channels created in the past 30 days: %1$d</string>
+    <string name="loading_categories">Loading categories</string>
+    <string name="loading">Loading</string>
+    <string name="no_messages_yet">No messages yet</string>
+    <string name="back">Back</string>
+    <string name="cat_general">General</string>
+    <string name="cat_nostr">Nostr</string>
+    <string name="cat_tech">Technology &amp; development</string>
+    <string name="cat_ai">AI &amp; bots</string>
+    <string name="cat_games">Games</string>
+    <string name="cat_anime">Anime &amp; manga</string>
+    <string name="cat_sports">Sports &amp; commentary</string>
+    <string name="cat_hobbies">Hobbies</string>
+    <string name="cat_creative">Creative work</string>
+    <string name="cat_local">Local</string>
+    <string name="cat_news">News &amp; information</string>
+    <string name="cat_finance">Finance &amp; crypto</string>
+    <string name="cat_international">International</string>
+    <string name="cat_other">Other</string>
+</resources>

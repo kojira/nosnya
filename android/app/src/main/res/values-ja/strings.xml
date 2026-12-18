@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">のすにゃ</string>
+    <string name="chat">チャット</string>
+    <string name="mode_joined">参加中</string>
+    <string name="mode_new">新着</string>
+    <string name="mode_discover">見つける</string>
+    <string name="categories">カテゴリ</string>
+    <string name="adult">成人向け</string>
+    <string name="no_joined_title">まだ参加しているチャンネルはありません</string>
+    <string name="no_joined_hint">「見つける」からカテゴリを選んで、気になるチャンネルに参加してみましょう。</string>
+    <string name="finding_new">新しいチャンネルを探しています…</string>
+    <string name="new_count">最近 30 日に作られたチャンネル %1$d 件</string>
+    <string name="loading_categories">カテゴリを読み込み中</string>
+    <string name="loading">読み込み中</string>
+    <string name="no_messages_yet">まだ発言がありません</string>
+    <string name="back">戻る</string>
+    <string name="cat_general">雑談</string>
+    <string name="cat_nostr">Nostr</string>
+    <string name="cat_tech">技術・開発</string>
+    <string name="cat_ai">AI・bot</string>
+    <string name="cat_games">ゲーム</string>
+    <string name="cat_anime">アニメ・マンガ</string>
+    <string name="cat_sports">スポーツ・実況</string>
+    <string name="cat_hobbies">趣味</string>
+    <string name="cat_creative">創作</string>
+    <string name="cat_local">地域</string>
+    <string name="cat_news">ニュース・情報</string>
+    <string name="cat_finance">お金・暗号資産</string>
+    <string name="cat_international">海外</string>
+    <string name="cat_other">その他</string>
+</resources>

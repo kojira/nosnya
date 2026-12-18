@@ -16,5 +16,5 @@ KT=android/app/src/generated/kotlin
 SO=core/target/aarch64-linux-android/$PROFILE/libnosnya_core.so
 rm -rf "$KT" && mkdir -p "$KT"
 (cd core && cargo run -q --features bindgen-cli --bin uniffi-bindgen -- \
-  generate --library "../$SO" --language kotlin --no-format --out-dir "../$KT")
+  generate --library "../$SO" --config ../android/uniffi.toml --language kotlin --no-format --out-dir "../$KT")
 echo "built $JNI/arm64-v8a/libnosnya_core.so and $KT ($PROFILE)"
