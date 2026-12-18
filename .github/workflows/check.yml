@@ -64,6 +64,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
+        with:
+          # the default also installs the retired "tools" package, which current cmdline-tools no longer has
+          packages: 'platform-tools'
       - name: Android SDK and NDK
         run: |
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
