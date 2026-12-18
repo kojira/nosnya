@@ -25,6 +25,8 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -33,8 +35,12 @@ import okio.Path.Companion.toOkioPath
  * The app's Coil loader (iOS ImageLoader): memory and disk caches, and animated
  * GIF / WebP / APNG decoded by ImageDecoder (API 28+, our minSdk is 29).
  * Images decode at the size they are laid out at, into hardware bitmaps (Coil defaults).
+ * Decoding runs on [DECODE_THREADS] threads of its own, not on Dispatchers.IO: every thread
+ * that uploads a hardware bitmap keeps its own GL connection buffers (megabytes each, never
+ * freed), so a scroll that decodes on dozens of IO threads grew the native heap by tens of MB.
  */
 fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
+    .decoderCoroutineContext(decodeDispatcher)
     .components {
         add(AnimatedImageDecoder.Factory())
         // some image hosts (Wikimedia) refuse OkHttp's default User-Agent
@@ -44,6 +50,9 @@ fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
     .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
     .crossfade(false)
     .build()
+
+private const val DECODE_THREADS = 2
+private val decodeDispatcher = Executors.newFixedThreadPool(DECODE_THREADS) { r -> Thread(r, "image-decode") }.asCoroutineDispatcher()
 
 private val userAgent = Interceptor { chain ->
     chain.proceed(chain.request().newBuilder().header("User-Agent", "nosnya/${BuildConfig.VERSION_NAME} (Android)").build())
