@@ -33,6 +33,18 @@ class Settings(context: Context) {
     /** default reaction: content ("+" = ♥) and the custom emoji URL ("" = none) */
     var defaultReaction by pref("defaultReaction", "+")
     var defaultReactionUrl by pref("defaultReactionUrl", "")
+    /** timeline: the input bar under the list (false = a floating + opens a compose sheet) */
+    var chatComposer by pref("chatComposer", true)
+    /** show reaction counts under posts in timelines */
+    var feedReactions by pref("feedReactions", true)
+    /** hide replies / mentions with links from people we do not follow (spam) */
+    var hideStrangerLinks by pref("hideStrangerLinks", true)
+    /** timelines: newest posts at the top instead of the bottom */
+    var feedNewestFirst by pref("feedNewestFirst", false)
+    /** tapping the timeline tab again: 0 = jump to latest, 1 = go back in time */
+    var tabReselect by pref("tabReselect", 0)
+    /** how far one "go back" step goes, in minutes */
+    var timeTravelMinutes by pref("timeTravelMinutes", 60)
 
     /** body text size in sp, as Settings.sizes on iOS */
     val bodySize: Float get() = SIZES[fontStep.coerceIn(0, 4)]

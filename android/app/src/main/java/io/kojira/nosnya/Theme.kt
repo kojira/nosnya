@@ -13,6 +13,8 @@ object Theme {
     /** SwiftUI .orange */
     val warning = Color(0xFFFF9500)
     fun ok(dark: Boolean) = if (dark) Color(0xFF3DD68C) else Color(0xFF07683D)
+    /** zap amber */
+    fun zap(dark: Boolean) = if (dark) Color(0xFFFFB648) else Color(0xFF884700)
     fun accentBg(dark: Boolean) = if (dark) Color(0xFF2A2550) else Color(0xFFEBE8FF)
     /** my chat bubbles */
     val mine = Color(0xFF5B4BE0)
@@ -39,9 +41,12 @@ object Theme {
 
 /** Absolute time with seconds by default; relative is optional (iOS TimeFormat). */
 object TimeFormat {
-    fun string(ts: ULong, settings: Settings, now: Date = Date()): String {
+    fun string(ts: ULong, settings: Settings, now: Date = Date()): String =
+        if (settings.relativeTime) relative(Date(ts.toLong() * 1000), now) else absolute(ts, settings, now)
+
+    /** Always the clock time (time travel shows where it is). */
+    fun absolute(ts: ULong, settings: Settings, now: Date = Date()): String {
         val d = Date(ts.toLong() * 1000)
-        if (settings.relativeTime) return relative(d, now)
         val a = Calendar.getInstance().apply { time = d }
         val b = Calendar.getInstance().apply { time = now }
         val sameYear = a.get(Calendar.YEAR) == b.get(Calendar.YEAR)

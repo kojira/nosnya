@@ -107,6 +107,9 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
     implementation("io.coil-kt.coil3:coil-gif:3.0.4")
+    // videos in posts: ExoPlayer, created only while a video plays
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-ui:1.5.0")
     // QR code of the NIP-46 nostrconnect:// URI
     implementation("com.google.zxing:core:3.5.3")
     // UniFFI calls the core through JNA

@@ -133,7 +133,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                 )
             }
             Composer(
-                model, title, replyTo, onCancelReply = { replyTo = null }, error = status,
+                model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.content}" }, onCancelReply = { replyTo = null }, error = status,
             ) { text, warning ->
                 runCatching { engine.postMessage(id, text, replyTo?.id, warning) }
                     .onSuccess { sentTo ->
@@ -152,6 +152,6 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
         ChannelInfoSheet(model, id, status, onToggleJoin = { toggleJoin() }) { showInfo = false; refreshMeta() }
     }
     quoting?.let { m ->
-        QuoteSheet(model, channelId = id, target = m) { quoting = null }
+        QuoteSheet(model, QuoteTarget(id, m.id, m.author, m.content)) { quoting = null }
     }
 }

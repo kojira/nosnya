@@ -38,7 +38,7 @@ val LocalRichTextActions = compositionLocalOf { RichTextActions() }
  * The body of a post from the core's segments (iOS RichContent): text with links,
  * mentions, hashtags and custom emoji in one Text, then image thumbnails, a link
  * card and the quoted notes (one card, or several side by side).
- * Shared by chat and (later) the timeline.
+ * Shared by chat and the timeline.
  */
 @Composable
 fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, depth: Int = 0, settings: Settings) {
@@ -50,7 +50,10 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
         if (hasText(segments, depth)) {
             InlineText(trimmedForQuotes(segments, depth), fontSize, foreground, linkColor, showQuoteInline = depth > 0)
         }
-        images.take(6).forEach { InlineImage(it) }
+        // images and videos in the order the post has them
+        segments.filter { it is Segment.Image || it is Segment.Video }.take(6).forEach {
+            if (it is Segment.Video) InlineVideo(it.url) else if (it is Segment.Image) InlineImage(it.url)
+        }
         // one card for the first link, like most clients
         if (settings.linkPreviews && images.isEmpty() && videos.isEmpty()) links.firstOrNull()?.let { LinkCard(it) }
         when {
@@ -74,7 +77,7 @@ private fun trimmedForQuotes(segments: List<Segment>, depth: Int): List<Segment>
 
 private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
     when (it) {
-        is Segment.Image, is Segment.Song -> false
+        is Segment.Image, is Segment.Video, is Segment.Song -> false
         is Segment.Quote -> depth > 0
         is Segment.Text -> it.text.isNotBlank()
         else -> true
@@ -93,8 +96,6 @@ fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, link
                     // drop the newline right before trailing images
                     is Segment.Text -> append(if (onlyMediaAfter(i, segments)) s.text.trim() else s.text)
                     is Segment.Link -> withLink(LinkAnnotation.Url(s.url, linkStyle)) { append(shortUrl(s.url)) }
-                    // videos are not played yet: a link to the file
-                    is Segment.Video -> withLink(LinkAnnotation.Url(s.url, linkStyle)) { append(shortUrl(s.url)) }
                     is Segment.Emoji -> appendInlineContent(s.url, ":${s.shortcode}:")
                     is Segment.Mention -> withLink(LinkAnnotation.Clickable("p:${s.pubkey}", linkStyle) { actions.openProfile(s.pubkey) }) {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("@${s.label}") }
@@ -104,7 +105,7 @@ fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, link
                         withLink(LinkAnnotation.Clickable("e:${s.id}", linkStyle) { actions.openNote(s.id) }) { append("note:${s.id.take(8)}…") }
                     }
                     is Segment.Addr -> withStyle(SpanStyle(color = linkColor)) { append("${s.kind}:${s.identifier}") }
-                    is Segment.Image, is Segment.Song -> {}
+                    is Segment.Image, is Segment.Video, is Segment.Song -> {}
                 }
             }
         }
@@ -122,7 +123,7 @@ fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, link
 
 private fun onlyMediaAfter(i: Int, segments: List<Segment>): Boolean {
     val rest = segments.drop(i + 1)
-    return rest.isNotEmpty() && rest.all { it is Segment.Image }
+    return rest.isNotEmpty() && rest.all { it is Segment.Image || it is Segment.Video }
 }
 
 private fun shortUrl(url: String): String {

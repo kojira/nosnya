@@ -84,8 +84,9 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
     }
 }
 
+/** Older history at the far end of a list (shared with feeds, as on iOS): nothing, fetching, or the start. */
 @Composable
-private fun HistoryHeader(state: OlderState) {
+fun HistoryHeader(state: OlderState) {
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         when (state) {
             OlderState.NONE -> Text(stringResource(R.string.channel_start), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

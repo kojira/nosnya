@@ -2,6 +2,8 @@ package io.kojira.nosnya
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -10,6 +12,7 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -25,6 +28,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 
 /** The five tabs, in the iOS order (the tags match iOS: 創作 is 4, 自分 is 3). */
@@ -42,29 +47,44 @@ fun RootScreen(model: AppModel) {
     var tab by rememberSaveable { mutableIntStateOf(Tab.Chat.tag) }
     // pushed chat screens hide the tab bar, as on iOS
     val tabBarShown = !(tab == Tab.Chat.tag && model.chatStack.top != null)
+    val settings = model.settings
+    val traveling = settings.tabReselect == 1
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val travelLabel = stringResource(R.string.timeline_travel)
+    val timelineLabel = stringResource(R.string.timeline)
+    // reads the setting at call time: the tab's press handler keeps its first lambda
+    fun toggleTravel() {
+        val nowTraveling = settings.tabReselect != 1
+        settings.tabReselect = if (nowTraveling) 1 else 0
+        view.announceForAccessibility(if (nowTraveling) travelLabel else timelineLabel)
+    }
     CompositionLocalProvider(LocalAppModel provides model) {
         Scaffold(
             bottomBar = {
                 if (tabBarShown) NavigationBar {
                     Tab.entries.forEach { t ->
-                        val label = stringResource(t.label)
+                        val timeline = t == Tab.Timeline
+                        val label = stringResource(if (timeline && traveling) R.string.timeline_travel else t.label)
                         NavigationBarItem(
                             selected = tab == t.tag,
                             onClick = {
                                 if (tab == t.tag) model.reselectTab(t.tag)
                                 tab = t.tag
                             },
-                            icon = { Icon(t.icon, contentDescription = label) },
+                            icon = { Icon(if (timeline && traveling) Icons.Outlined.Schedule else t.icon, contentDescription = label) },
+                            modifier = if (timeline) Modifier.timelineTabPress(haptic) { toggleTravel() } else Modifier,
                             alwaysShowLabel = false,
                         )
                     }
                 }
             },
         ) { inner ->
-            Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding())) {
+            // consumed: screens with imePadding add only what the keyboard covers beyond the tab bar
+            Box(Modifier.fillMaxSize().padding(bottom = inner.calculateBottomPadding()).consumeWindowInsets(PaddingValues(bottom = inner.calculateBottomPadding()))) {
                 when (tab) {
                     Tab.Chat.tag -> ChatTab(model)
-                    Tab.Timeline.tag -> EmptyTab(R.string.timeline)
+                    Tab.Timeline.tag -> TimelineTab(model)
                     Tab.Notifications.tag -> EmptyTab(R.string.notifications)
                     Tab.Creative.tag -> EmptyTab(R.string.creative)
                     else -> MeTab(model)

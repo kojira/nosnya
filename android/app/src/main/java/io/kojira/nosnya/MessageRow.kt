@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,7 +72,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 ReactionRow(m.reactions, m.id, m.pubkey)
                 Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
-                    RepostButton(m, onQuote)
+                    RepostButton(m.id, onQuote)
                     ReactionButtons(m.id, m.pubkey, m.reactions.any { it.mine }, settings)
                     if (!showHeader) {
                         Spacer(Modifier.weight(1f))
@@ -114,26 +113,5 @@ private fun MessageBody(m: Message42, settings: Settings) {
     }
     ContentWarningCover(m.id, m.contentWarning, settings) {
         RichContent(m.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
-    }
-}
-
-/** 🔁: リポスト or 引用 (iOS RepostButton). */
-@Composable
-private fun RepostButton(m: Message42, onQuote: () -> Unit) {
-    val model = LocalAppModel.current
-    var open by remember { mutableStateOf(false) }
-    var done by remember(m.id) { mutableStateOf(false) }
-    val dark = isSystemInDarkTheme()
-    Box {
-        IconButton(onClick = { open = true }, enabled = model.canPost, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Outlined.Repeat, stringResource(R.string.repost), Modifier.size(18.dp), tint = if (done) Theme.ok(dark) else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text(stringResource(R.string.repost)) }, {
-                open = false
-                if (runCatching { model.engine.repost(m.id) }.isSuccess) done = true
-            }, leadingIcon = { Icon(Icons.Outlined.Repeat, null) })
-            DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { open = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
-        }
     }
 }

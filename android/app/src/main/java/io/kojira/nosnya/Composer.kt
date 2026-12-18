@@ -31,14 +31,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -48,18 +52,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import uniffi.nosnya_core.Message42
 
 /**
- * The channel's input bar: the message being replied to, a text field (up to 5
- * lines) and the send button; long press sends with a content warning (iOS composer).
- * `send` returns true when the message went out (the text is then cleared).
+ * The input bar of a channel or the timeline: the line being replied to ("name: text"),
+ * a text field (up to 5 lines) and the send button; long press sends with a content
+ * warning (iOS composer). `hint` is shown in the empty field when a key is set.
+ * `send` returns true when the post went out (the text is then cleared).
  */
 @Composable
-fun Composer(model: AppModel, title: String, replyTo: Message42?, onCancelReply: () -> Unit, error: String?, send: (String, String?) -> Boolean) {
+fun Composer(model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?, send: (String, String?) -> Boolean) {
     var text by rememberSaveable { mutableStateOf("") }
     var asking by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
+    // choosing a post to reply to puts the cursor in the field (iOS composerFocused)
+    LaunchedEffect(replyLine) { if (replyLine != null && model.npub != null) fieldFocus.requestFocus() }
     val settings = model.settings
     val loggedIn = model.npub != null
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -70,18 +77,18 @@ fun Composer(model: AppModel, title: String, replyTo: Message42?, onCancelReply:
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HorizontalDivider(Modifier.padding(bottom = 2.dp), thickness = 0.5.dp)
-            replyTo?.let { r ->
+            replyLine?.let { line ->
                 Row(Modifier.height(22.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(22.dp).background(MaterialTheme.colorScheme.primary))
-                    Text("${r.author}: ${r.content}", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1)
+                    Text(line, Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1)
                     IconButton(onClick = onCancelReply, Modifier.size(22.dp)) { Icon(Icons.Filled.Cancel, stringResource(R.string.cancel), tint = secondary) }
                 }
             }
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val hint = if (loggedIn) stringResource(R.string.message_to, title) else stringResource(R.string.post_needs_key)
+                val shownHint = if (loggedIn) hint else stringResource(R.string.post_needs_key)
                 BasicTextField(
                     text, { text = it },
-                    Modifier.weight(1f).heightIn(min = 38.dp).semantics { contentDescription = hint },
+                    Modifier.weight(1f).heightIn(min = 38.dp).focusRequester(fieldFocus).semantics { contentDescription = shownHint },
                     enabled = loggedIn,
                     maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = settings.bodySize.sp, color = MaterialTheme.colorScheme.onSurface),
@@ -91,7 +98,7 @@ fun Composer(model: AppModel, title: String, replyTo: Message42?, onCancelReply:
                             Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            if (text.isEmpty()) Text(hint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
+                            if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
                             inner()
                         }
                     },

@@ -45,6 +45,8 @@ class AppModel(context: Context) {
         engine.setObserver(ChangeRelay { main.post { tick += 1 } })
         engine.setSendClientTag(settings.sendVia)
         engine.setLinkPreviews(settings.linkPreviews)
+        engine.setFeedReactions(settings.feedReactions)
+        engine.setHideStrangerLinks(settings.hideStrangerLinks)
     }
 
     /** Applies the debug hooks, restores the account and connects. Runs once per process. */
