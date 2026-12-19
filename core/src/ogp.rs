@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct LinkPreview {
@@ -210,7 +209,7 @@ pub fn x_status_id(url: &str) -> Option<String> {
 /// X's page carries no post text (and an almost empty picture), so read the
 /// public embed data the X embed widget uses.
 fn fetch_x(url: &str, id: &str) -> Option<LinkPreview> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
+    let agent = crate::tls::x_embed_agent();
     // the token is any short value; the endpoint only checks that one is given
     let token = embed_token(id);
     let mut resp = agent.get(&format!("https://cdn.syndication.twimg.com/tweet-result?id={id}&token={token}&lang=ja")).call().ok()?;
@@ -302,12 +301,7 @@ fn fetch(url: &str) -> Option<LinkPreview> {
             return Some(p);
         }
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
-        .timeout_global(Some(Duration::from_secs(8)))
-        // many sites (YouTube, X) only put OG tags in the page for link-preview crawlers
-        .user_agent("facebookexternalhit/1.1 (compatible; nosnya)")
-        .build()
-        .into();
+    let agent = crate::tls::preview_agent();
     let mut resp = agent.get(url).header("Accept", "text/html,application/xhtml+xml").call().ok()?;
     let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     if !ct.is_empty() && !ct.contains("html") {
