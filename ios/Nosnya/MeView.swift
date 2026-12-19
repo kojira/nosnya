@@ -89,6 +89,7 @@ struct MeView: View {
                     NavigationLink { MuteSettingsView() } label: { Label("ミュート", systemImage: "speaker.slash") }
                     NavigationLink { RelayListEditor() } label: { Label("リレー", systemImage: "antenna.radiowaves.left.and.right") }
                     NavigationLink("クラスタ") { ClusterView() }
+                    NavigationLink { CacheSettingsView() } label: { Label("キャッシュ", systemImage: "internaldrive") }
                 }
                 Section {
                     NavigationLink("利用規約とプライバシー") { TermsView() }

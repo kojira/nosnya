@@ -2,6 +2,7 @@
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
 mod followers;
+mod cache;
 mod follows;
 mod private_mutes;
 mod push;
@@ -543,6 +544,8 @@ pub struct Engine {
     followers: followers::FollowerSessions,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
+    /// app container directory (nostrdb, link cards, small JSON files)
+    data_dir: String,
 }
 
 /// Mutes kept only on this device (not sent to relays).
@@ -610,6 +613,7 @@ impl Engine {
     pub fn new(data_dir: String) -> Result<Arc<Self>, NosnyaError> {
         install_crypto();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        cache::apply_database_reset(std::path::Path::new(&data_dir));
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), DEFAULT_MAPSIZE)?);
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
@@ -696,7 +700,13 @@ impl Engine {
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
+            data_dir: data_dir.clone(),
         });
+        // link cards on disk: drop expired and over-limit files, off the startup path
+        {
+            let ogp = engine.ogp.clone();
+            engine.rt.spawn_blocking(move || ogp.trim_disk());
+        }
         // channel index from what nostrdb already has (all channels, not only recent)
         {
             let mut ix = engine.index.lock().unwrap();
@@ -2545,6 +2555,7 @@ impl Engine {
                 self.with_since(serde_json::json!({"kinds": [5], "authors": [pubkey], "limit": 100})),
             ],
         );
+        self.ask_profile_write_relays(&pubkey);
     }
 
     pub fn close_profile(&self, pubkey: String) {
@@ -3167,7 +3178,38 @@ fn state_str(s: ConnState) -> &'static str {
     }
 }
 
+/// Write relays (NIP-65) of someone that we are not connected to, at most `max`.
+fn outside_write_relays(list: &[(String, bool, bool)], ours: &[String], max: usize) -> Vec<String> {
+    list.iter().filter(|(_, _, w)| *w).map(|(u, _, _)| u.clone()).filter(|u| !ours.contains(u)).take(max).collect()
+}
+
+/// Relays from someone's NIP-65 list asked once for their profile and follow list.
+const PROFILE_WRITE_RELAYS: usize = 4;
+
 impl Engine {
+    /// Opening a profile: their profile and follow list also from their own
+    /// write relays (once). Without their relay list, ask our relays for it.
+    fn ask_profile_write_relays(&self, pubkey: &str) {
+        let Some(list) = self.store.relay_list(pubkey) else {
+            let f = serde_json::json!({"kinds": [10002], "authors": [pubkey], "limit": 1}).to_string();
+            self.pool.request_once("prof-relays", &[f]);
+            return;
+        };
+        let extra = outside_write_relays(&list, &self.pool.urls(), PROFILE_WRITE_RELAYS);
+        if extra.is_empty() {
+            return;
+        }
+        let f = serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string();
+        // side by side: one slow relay does not hold up the others
+        for url in extra {
+            let (f, store, dirty) = (f.clone(), self.store.clone(), self.dirty.clone());
+            self.rt.spawn(async move {
+                let _ = fetch_once(&url, &f, &store).await;
+                dirty.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
+    }
+
     fn fetch_address_hints(&self, pubkey: &str, relays: Vec<String>, fs: String) {
         let ours = self.pool.urls();
         let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
@@ -5007,6 +5049,32 @@ impl PipeReactions for Vec<FeedRow> {
     }
 }
 
+
+#[cfg(test)]
+mod profile_relay_tests {
+    use super::*;
+
+    #[test]
+    fn outside_write_relays_skips_read_only_and_connected_and_caps() {
+        let list: Vec<(String, bool, bool)> = [
+            ("wss://read.example/", true, false),
+            ("wss://ours.example/", true, true),
+            ("wss://a.example/", false, true),
+            ("wss://b.example/", true, true),
+            ("wss://c.example/", false, true),
+            ("wss://d.example/", false, true),
+            ("wss://e.example/", false, true),
+        ]
+        .into_iter()
+        .map(|(u, r, w)| (u.to_string(), r, w))
+        .collect();
+        let ours = vec!["wss://ours.example/".to_string()];
+        assert_eq!(
+            outside_write_relays(&list, &ours, PROFILE_WRITE_RELAYS),
+            ["wss://a.example/", "wss://b.example/", "wss://c.example/", "wss://d.example/"]
+        );
+    }
+}
 
 #[cfg(test)]
 mod quote_media_tests {
