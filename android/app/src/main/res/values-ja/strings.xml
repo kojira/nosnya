@@ -509,4 +509,11 @@
     <string name="reactors_none">まだリアクションはありません</string>
     <string name="reactors_all">すべて %1$d</string>
     <string name="reactor_me">%1$s（自分）</string>
+    <string name="set_category">カテゴリを付ける</string>
+    <string name="remove_my_category">自分のカテゴリを外す</string>
+    <string name="report_adult">成人向けとして報告</string>
+    <string name="reported_adult">成人向けとして報告しました</string>
+    <string name="reported_illegal">通報しました（NIP-56）。キュレーターが確認します</string>
+    <string name="category_shown">カテゴリ：%1$s</string>
+    <string name="report_channel_illegal">違法なものとして通報</string>
 </resources>

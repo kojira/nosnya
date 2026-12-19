@@ -54,6 +54,8 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     var shown by remember(id) { mutableStateOf(route.name to route.picture) }
     var joined by remember(id) { mutableStateOf(false) }
     var nsfw by remember(id) { mutableStateOf(false) }
+    var myCategory by remember(id) { mutableStateOf<String?>(null) }
+    var category by remember(id) { mutableStateOf<String?>(null) }
     var showInfo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var replyTo by remember(id) { mutableStateOf<Message42?>(null) }
@@ -68,6 +70,8 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
             if (d.name.isNotEmpty()) shown = d.name to d.picture.ifEmpty { null }
             joined = d.joined
             nsfw = d.nsfw
+            myCategory = d.myCategory
+            category = d.category
         }
     }
     fun toggleJoin() {
@@ -118,7 +122,9 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                             leadingIcon = { Icon(if (joined) Icons.Outlined.RemoveCircleOutline else Icons.Outlined.AddCircleOutline, null) },
                             onClick = { menu = false; toggleJoin() },
                         )
+                        ChannelCurationItems(model, id, myCategory, onStatus = { status = it }) { menu = false; refreshMeta() }
                     }
+                    category?.let { DropdownMenuItem(text = { Text(stringResource(R.string.category_shown, categoryLabel(it))) }, onClick = {}, enabled = false) }
                 }
             },
         )

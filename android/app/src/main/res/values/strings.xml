@@ -520,4 +520,11 @@
     <string name="reactors_none">No reactions yet</string>
     <string name="reactors_all">All %1$d</string>
     <string name="reactor_me">%1$s (you)</string>
+    <string name="set_category">Set category</string>
+    <string name="remove_my_category">Remove my category</string>
+    <string name="report_adult">Report as adult</string>
+    <string name="reported_adult">Reported as adult</string>
+    <string name="reported_illegal">Reported (NIP-56). A curator will review it</string>
+    <string name="category_shown">Category: %1$s</string>
+    <string name="report_channel_illegal">Report as illegal</string>
 </resources>

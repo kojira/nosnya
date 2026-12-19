@@ -38,6 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +61,8 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
     var detail by remember { mutableStateOf<ChannelDetail?>(null) }
     var editing by remember { mutableStateOf<ChannelDetail?>(null) }
     var copied by remember { mutableStateOf<String?>(null) }
+    var curation by remember { mutableStateOf(false) }
+    var curationStatus by remember { mutableStateOf<String?>(null) }
     // not while the edit screen is open: it keeps the values it was opened with
     LaunchedEffect(model.tick, editing) { if (editing == null) detail = model.read { it.channelDetail(channelId) } }
     LaunchedEffect(copied) { if (copied != null) { kotlinx.coroutines.delay(2000); copied = null } }
@@ -88,11 +93,20 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
                 }
                 IdSection(d) { copied = it }
                 if (canAct) {
-                    FormSection(header = stringResource(R.string.actions), footer = status) {
+                    FormSection(header = stringResource(R.string.actions), footer = curationStatus ?: status) {
                         ActionRow(
                             if (d.joined) Icons.Outlined.RemoveCircleOutline else Icons.Outlined.AddCircleOutline,
                             stringResource(if (d.joined) R.string.leave_channel else R.string.join_channel),
                         ) { onToggleJoin(); detail = model.engine.channelDetail(channelId) }
+                        Box {
+                            ActionRow(Icons.AutoMirrored.Outlined.Label, stringResource(R.string.set_category) + " / " + stringResource(R.string.report)) { curation = true }
+                            DropdownMenu(curation, { curation = false }) {
+                                ChannelCurationItems(model, channelId, d.myCategory, onStatus = { curationStatus = it }) {
+                                    curation = false
+                                    detail = model.engine.channelDetail(channelId)
+                                }
+                            }
+                        }
                     }
                 }
             }
