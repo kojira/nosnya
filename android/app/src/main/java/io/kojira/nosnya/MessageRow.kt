@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.CellTower
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -53,6 +57,8 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
     Box(modifier) {
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
             if (showHeader) Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) else Spacer(Modifier.width(40.dp))
@@ -90,6 +96,18 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { menu = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
             }
             DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { menu = false; copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+            if (model.engine.canBroadcast(m.id)) {
+                DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { menu = false; broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Icons.Outlined.CellTower, null) })
+            }
+            if (m.mine) {
+                DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { menu = false; confirmDelete = true },
+                    leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
+            } else {
+                DropdownMenuItem({ Text(stringResource(R.string.mute_on_device, m.author)) }, { menu = false; runCatching { model.engine.setMutedLocal(m.pubkey, true) } },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.report), color = MaterialTheme.colorScheme.error) }, { menu = false; model.reportTarget = ReportTarget(m.pubkey, m.author, m.id) },
+                    leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) })
+            }
         }
     }
 }

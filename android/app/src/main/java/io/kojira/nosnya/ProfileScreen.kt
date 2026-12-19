@@ -1,16 +1,12 @@
 package io.kojira.nosnya
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,7 +23,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
@@ -85,7 +80,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
             },
             actions = {
                 if (onSettings != null) SignalButton(model)
-                p?.let { ProfileMenu(it) { id -> showJson = id } }
+                p?.let { ProfileMenu(model, it) { id -> showJson = id } }
             },
         )
     }) { inner ->
@@ -109,19 +104,3 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
 }
 
 /** ⋮: copy npub / hex, the profile JSON, share (iOS ProfileView toolbar menu). */
-@Composable
-private fun ProfileMenu(p: Profile, showJson: (String) -> Unit) {
-    val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
-    val share = stringResource(R.string.share)
-    IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-    DropdownMenu(open, { open = false }) {
-        DropdownMenuItem({ Text(stringResource(R.string.copy_npub)) }, { open = false; copyText(context, p.npub) })
-        DropdownMenuItem({ Text(stringResource(R.string.copy_hex)) }, { open = false; copyText(context, p.pubkey) })
-        p.eventId?.let { id -> DropdownMenuItem({ Text(stringResource(R.string.view_profile_json)) }, { open = false; showJson(id) }) }
-        DropdownMenuItem({ Text(share) }, {
-            open = false
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "nostr:" + p.npub), share))
-        })
-    }
-}

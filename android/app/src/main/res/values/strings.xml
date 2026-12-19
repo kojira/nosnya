@@ -427,4 +427,36 @@
     <string name="unmute">Unmute</string>
     <string name="none_items">None</string>
     <string name="hide_stranger_links">Hide replies with links from people you don\'t follow</string>
+    <string name="report_spam">Spam / advertising</string>
+    <string name="report_profanity">Harassment / discrimination / abuse</string>
+    <string name="report_nudity">Sexual content</string>
+    <string name="report_illegal">Illegal content</string>
+    <string name="report_impersonation">Impersonation</string>
+    <string name="report_malware">Scam / malware</string>
+    <string name="report_other">Other</string>
+    <string name="reported">Reported</string>
+    <string name="reported_footer">The report is sent as a Nostr report event (NIP-56) that relay operators and other apps can see. Illegal content is reviewed by curators.</string>
+    <string name="report_reason">Reason</string>
+    <string name="report_details">Details (optional)</string>
+    <string name="also_mute">Mute %1$s</string>
+    <string name="mute_destination">Mute saved to</string>
+    <string name="also_mute_footer">Muting hides this person\'s posts, messages and in-app notifications. Undo in ⚙️ → Mute.</string>
+    <string name="report_person_title">Report %1$s</string>
+    <string name="report_post_title">Report post</string>
+    <string name="report_person">Report this person</string>
+    <string name="report_post">Report this post</string>
+    <string name="report">Report</string>
+    <string name="mute_person">Mute %1$s</string>
+    <string name="mute_device_only">Mute on this device only</string>
+    <string name="mute_encrypted">Mute encrypted</string>
+    <string name="unmute_device">Unmute on this device</string>
+    <string name="remove_from_mute_list">Remove from mute list</string>
+    <string name="broadcast">Broadcast</string>
+    <string name="broadcast_none">No relays connected</string>
+    <string name="delete_message">Delete this message</string>
+    <string name="delete_failed">Could not delete: %1$s</string>
+    <plurals name="broadcast_sent">
+        <item quantity="one">Asked %1$d relay to send it</item>
+        <item quantity="other">Asked %1$d relays to send it</item>
+    </plurals>
 </resources>

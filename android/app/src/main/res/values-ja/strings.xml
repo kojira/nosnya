@@ -417,4 +417,35 @@
     <string name="unmute">解除</string>
     <string name="none_items">ありません</string>
     <string name="hide_stranger_links">フォロー外からのリンク付きリプライを隠す</string>
+    <string name="report_spam">スパム・宣伝</string>
+    <string name="report_profanity">嫌がらせ・差別・暴言</string>
+    <string name="report_nudity">性的な内容</string>
+    <string name="report_illegal">違法な内容</string>
+    <string name="report_impersonation">なりすまし</string>
+    <string name="report_malware">詐欺・マルウェア</string>
+    <string name="report_other">その他</string>
+    <string name="reported">通報しました</string>
+    <string name="reported_footer">通報は Nostr の通報イベント（NIP-56）として送られ、リレーの運営者やほかのアプリが見られます。違法な内容はキュレーターが確認します。</string>
+    <string name="report_reason">理由</string>
+    <string name="report_details">くわしく（なくてもよい）</string>
+    <string name="also_mute">%1$s さんをミュートする</string>
+    <string name="mute_destination">ミュートの保存先</string>
+    <string name="also_mute_footer">ミュートすると、この人の投稿・メッセージ・アプリ内通知が見えなくなります。⚙️ →「ミュート」で戻せます。</string>
+    <string name="report_person_title">%1$s さんを通報</string>
+    <string name="report_post_title">投稿を通報</string>
+    <string name="report_person">この人を通報</string>
+    <string name="report_post">この投稿を通報</string>
+    <string name="report">通報</string>
+    <string name="mute_person">%1$s さんをミュート</string>
+    <string name="mute_device_only">この端末だけでミュート</string>
+    <string name="mute_encrypted">暗号化してミュート</string>
+    <string name="unmute_device">この端末のミュートを解除</string>
+    <string name="remove_from_mute_list">ミュートリストから外す</string>
+    <string name="broadcast">ブロードキャスト</string>
+    <string name="broadcast_none">接続中のリレーがありません</string>
+    <string name="delete_message">このメッセージを消す</string>
+    <string name="delete_failed">消せませんでした：%1$s</string>
+    <plurals name="broadcast_sent">
+        <item quantity="other">%1$d 件のリレーに送信を依頼しました</item>
+    </plurals>
 </resources>

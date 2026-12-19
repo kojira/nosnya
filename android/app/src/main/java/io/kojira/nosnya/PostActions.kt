@@ -73,51 +73,7 @@ fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, re
         IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
         RepostButton(noteId, onQuote)
         ReactionButtons(noteId, pubkey, reacted, settings)
-        NoteMoreMenu(noteId, pubkey, author, text)
-    }
-}
-
-@Composable
-private fun NoteMoreMenu(noteId: String, pubkey: String, author: String, text: String) {
-    val model = LocalAppModel.current
-    val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    val mine = pubkey == model.engine.myPubkey()
-    Box {
-        IconButton(onClick = { open = true }, Modifier.size(32.dp)) {
-            Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.more), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(open, { open = false }) {
-            if (text.isNotEmpty()) {
-                DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { open = false; copyText(context, text) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
-            }
-            if (!mine) {
-                DropdownMenuItem({ Text(stringResource(R.string.mute_on_device, author)) }, {
-                    open = false
-                    runCatching { model.engine.setMutedLocal(pubkey, true) }
-                }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
-            }
-            if (mine && model.canPost) {
-                DropdownMenuItem({ Text(stringResource(R.string.delete_post), color = MaterialTheme.colorScheme.error) }, {
-                    open = false
-                    confirmDelete = true
-                }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
-            }
-        }
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.delete_post)) },
-            text = { Text(stringResource(R.string.delete_note_footer)) },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; runCatching { model.engine.deleteEvent(noteId) } }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-        )
+        ModerationMenu(pubkey, author, noteId, text)
     }
 }
 

@@ -42,6 +42,9 @@ class AppModel(context: Context) {
      */
     var reactionTarget by mutableStateOf<ReactionTarget?>(null)
 
+    /** the report sheet, presented from the root (iOS reportTarget) */
+    var reportTarget by mutableStateOf<ReportTarget?>(null)
+
     /** the relay connection sheet, opened from the signal button of any tab */
     var showRelaySheet by mutableStateOf(false)
 
