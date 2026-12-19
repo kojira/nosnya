@@ -26,12 +26,14 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Profile
 
-/** ⋮ on a profile: copy keys, JSON, mute / unmute, report and share (iOS ProfileView toolbar menu). */
+/** ⋮ on a profile: copy keys, JSON, petname, mute / unmute, report and share (iOS ProfileView toolbar menu). */
 @Composable
 fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val messages = followMessages()
     val share = stringResource(R.string.share)
     fun editSynced(mute: Boolean) {
         scope.launch {
@@ -44,6 +46,9 @@ fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
         DropdownMenuItem({ Text(stringResource(R.string.copy_npub)) }, { open = false; copyText(context, p.npub) })
         DropdownMenuItem({ Text(stringResource(R.string.copy_hex)) }, { open = false; copyText(context, p.pubkey) })
         p.eventId?.let { id -> DropdownMenuItem({ Text(stringResource(R.string.view_profile_json)) }, { open = false; showJson(id) }) }
+        if (!p.isMe && p.followedByMe && model.canPost) {
+            DropdownMenuItem({ Text(stringResource(R.string.petname)) }, { open = false; naming = true })
+        }
         if (!p.isMe) {
             HorizontalDivider()
             val state = remember(model.tick, open) { model.engine.muteState(p.pubkey) }
@@ -73,5 +78,15 @@ fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
             open = false
             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "nostr:" + p.npub), share))
         })
+    }
+    if (naming) {
+        PetnameDialog(p.profileName.ifEmpty { p.name }, p.petname ?: "", onDismiss = { naming = false }) { name ->
+            naming = false
+            scope.launch {
+                runCatching { model.read { it.setPetname(p.pubkey, name) } }
+                    .onFailure { Toast.makeText(context, messages.of(model.engine, it), Toast.LENGTH_SHORT).show() }
+                model.bump()
+            }
+        }
     }
 }
