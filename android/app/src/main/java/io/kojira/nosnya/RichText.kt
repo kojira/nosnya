@@ -102,9 +102,31 @@ private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
     }
 }
 
-/** One Text from inline segments; custom emoji are inline images at 1.3× the text size. */
+/**
+ * Inline segments as text; custom emoji are inline images at 1.3× the text size.
+ * Runs of emoji-only lines are drawn as tiles with no gap between lines (iOS InlineText).
+ */
 @Composable
 fun InlineText(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
+    val blocks = remember(segments) {
+        val lines = EmojiLines.splitLines(segments)
+        if (lines.any(EmojiLines::isEmojiOnly)) EmojiLines.blocks(lines) else null
+    }
+    if (blocks == null || maxLines != Int.MAX_VALUE) {
+        InlineRun(segments, fontSize, foreground, linkColor, showQuoteInline, maxLines)
+        return
+    }
+    Column {
+        blocks.forEach { b ->
+            if (b.emoji) EmojiRows(b.lines, fontSize)
+            else InlineRun(EmojiLines.join(b.lines), fontSize, foreground, linkColor, showQuoteInline, maxLines)
+        }
+    }
+}
+
+/** One Text from inline segments. */
+@Composable
+private fun InlineRun(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean, maxLines: Int) {
     val actions = LocalRichTextActions.current
     val linkStyle = TextLinkStyles(SpanStyle(color = linkColor))
     val text = remember(segments, linkColor, showQuoteInline) {
