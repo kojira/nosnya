@@ -64,17 +64,17 @@ fun RepostButton(noteId: String, onQuote: () -> Unit) {
 
 /**
  * The buttons under a note: reply, 🔁, ♡ / 😊, ⚡ (others' notes with a lightning address) and "…" (copy, mute on this device,
- * delete my own note) (iOS FeedRowView buttons and ModerationMenu). Notes without ⚡ keep its slot empty,
- * so "…" stays at the same place on every row.
+ * delete my own note) (iOS FeedRowView buttons and ModerationMenu). The icons are 28 dp apart, as on iOS
+ * (18 dp icons in 32 dp buttons: 14 dp between the buttons).
  */
 @Composable
 fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, reacted: Boolean, zappable: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
         RepostButton(noteId, onQuote)
         ReactionButtons(noteId, pubkey, reacted, settings)
-        if (zappable) ZapButton(pubkey, noteId, author) else Spacer(Modifier.width(ZapButtonWidth))
+        if (zappable) ZapButton(pubkey, noteId, author)
         ModerationMenu(pubkey, author, noteId, text)
     }
 }

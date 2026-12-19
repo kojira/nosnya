@@ -101,7 +101,7 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
 
 /**
  * ♡ sends the default reaction and turns into what was sent; 😊 opens the picker
- * (iOS ReactionButtons). Disabled without a key that can sign.
+ * (iOS ReactionButtons). Disabled without a key that can sign. The two icons are 22 dp apart, as on iOS.
  */
 @Composable
 fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: Settings) {
@@ -109,7 +109,7 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
     var sent by remember(noteId) { mutableStateOf<ReactionChoice?>(null) }
     val enabled = model.canPost
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
             val c = ReactionChoice(settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null })
             if (runCatching { model.engine.reactWith(noteId, author, c.content, c.url) }.isSuccess) {
