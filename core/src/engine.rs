@@ -697,6 +697,11 @@ impl Engine {
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
         });
+        // link cards on disk: drop expired and over-limit files, off the startup path
+        {
+            let ogp = engine.ogp.clone();
+            engine.rt.spawn_blocking(move || ogp.trim_disk());
+        }
         // channel index from what nostrdb already has (all channels, not only recent)
         {
             let mut ix = engine.index.lock().unwrap();

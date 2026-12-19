@@ -37,6 +37,11 @@ const PARALLEL: usize = 8;
 /// disk cache: keep results this long (failures for a shorter time)
 const DISK_TTL: u64 = 7 * 86400;
 const DISK_TTL_MISS: u64 = 6 * 3600;
+/// disk cache size: over 20 MB, the oldest files go until 16 MB remain
+const DISK_MAX: u64 = 20 * 1024 * 1024;
+const DISK_TARGET: u64 = 16 * 1024 * 1024;
+/// check the disk cache size after this many writes
+const TRIM_EVERY: u64 = 200;
 
 #[derive(Clone)]
 enum Entry {
@@ -62,6 +67,7 @@ pub struct Ogp {
     queue: Arc<Mutex<Vec<(String, Done)>>>,
     running: Arc<std::sync::atomic::AtomicUsize>,
     tick: Arc<std::sync::atomic::AtomicU64>,
+    writes: Arc<std::sync::atomic::AtomicU64>,
     dir: Option<std::path::PathBuf>,
 }
 
@@ -85,6 +91,45 @@ impl Ogp {
         let d = std::path::PathBuf::from(dir);
         let _ = std::fs::create_dir_all(&d);
         Self { dir: Some(d), ..Self::default() }
+    }
+
+    /// The disk cache directory, if any.
+    pub fn dir(&self) -> Option<&std::path::Path> {
+        self.dir.as_deref()
+    }
+
+    /// Bytes used by the disk cache.
+    pub fn disk_bytes(&self) -> u64 {
+        self.dir.as_deref().map(crate::disk_cache::dir_bytes).unwrap_or(0)
+    }
+
+    /// Drop expired files (results after 7 days, failures after 6 hours), then
+    /// the oldest ones while the cache is over 20 MB (down to 16 MB).
+    /// Returns the bytes removed.
+    pub fn trim_disk(&self) -> u64 {
+        let Some(dir) = self.dir.as_deref() else { return 0 };
+        let mut removed = 0;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let t = now();
+            for e in rd.flatten() {
+                let path = e.path();
+                let Ok(bytes) = std::fs::read(&path) else { continue };
+                let expired = match serde_json::from_slice::<Disk>(&bytes) {
+                    Ok(d) => t.saturating_sub(d.at) > if d.p.is_some() { DISK_TTL } else { DISK_TTL_MISS },
+                    Err(_) => true,
+                };
+                if expired && std::fs::remove_file(&path).is_ok() {
+                    removed += bytes.len() as u64;
+                }
+            }
+        }
+        removed + crate::disk_cache::trim_oldest(dir, DISK_MAX, DISK_TARGET)
+    }
+
+    /// Delete the whole disk cache and forget what is in memory.
+    pub fn clear_disk(&self) -> u64 {
+        self.cache.lock().unwrap().retain(|_, (e, _)| matches!(e, Entry::Loading));
+        self.dir.as_deref().map(crate::disk_cache::clear).unwrap_or(0)
     }
 
     fn touch(&self) -> u64 {
@@ -183,6 +228,10 @@ impl Ogp {
                 let r = tokio::task::spawn_blocking(move || fetch(&u)).await.ok().flatten();
                 if let Some(dir) = &me.dir {
                     let _ = std::fs::write(key_file(dir, &url), serde_json::to_vec(&Disk { at: now(), p: r.clone() }).unwrap_or_default());
+                    if me.writes.fetch_add(1, Ordering::Relaxed) % TRIM_EVERY == TRIM_EVERY - 1 {
+                        let o = me.clone();
+                        let _ = tokio::task::spawn_blocking(move || o.trim_disk()).await;
+                    }
                 }
                 me.insert(&url, Entry::Done(r.map(Box::new)));
                 me.running.fetch_sub(1, Ordering::AcqRel);
@@ -658,6 +707,41 @@ mod tests {
         let page = "https://example.com/a";
         save(page, Some(card(None)));
         assert!(o.get(page).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disk_trim_drops_expired_then_oldest_over_limit() {
+        let dir = crate::disk_cache::tests::temp_dir("ogp-trim");
+        let o = Ogp::with_dir(dir.to_str().unwrap());
+        let write = |url: &str, at: u64, p: Option<LinkPreview>| std::fs::write(key_file(&dir, url), serde_json::to_vec(&Disk { at, p }).unwrap()).unwrap();
+        let card = LinkPreview { url: String::new(), title: "t".into(), description: String::new(), image: None, site: String::new(), post: None };
+        write("https://a.example/fresh", now(), Some(card.clone()));
+        write("https://a.example/old", now() - DISK_TTL - 10, Some(card.clone()));
+        write("https://a.example/miss-fresh", now(), None);
+        write("https://a.example/miss-old", now() - DISK_TTL_MISS - 10, None);
+        std::fs::write(dir.join("broken.json"), b"not json").unwrap();
+        o.trim_disk();
+        assert!(key_file(&dir, "https://a.example/fresh").exists());
+        assert!(key_file(&dir, "https://a.example/miss-fresh").exists());
+        assert!(!key_file(&dir, "https://a.example/old").exists());
+        assert!(!key_file(&dir, "https://a.example/miss-old").exists());
+        assert!(!dir.join("broken.json").exists());
+        // over 20 MB: the oldest files go first, down to 16 MB
+        let pad = "x".repeat(1024 * 1024);
+        for i in 0..22u64 {
+            let p = LinkPreview { description: pad.clone(), ..card.clone() };
+            let url = format!("https://b.example/{i}");
+            write(&url, now(), Some(p));
+            let f = std::fs::File::options().write(true).open(key_file(&dir, &url)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(1000 - i)).unwrap();
+        }
+        o.trim_disk();
+        assert!(o.disk_bytes() <= DISK_TARGET);
+        assert!(!key_file(&dir, "https://b.example/0").exists());
+        assert!(key_file(&dir, "https://b.example/21").exists());
+        assert!(o.clear_disk() > 0);
+        assert_eq!(o.disk_bytes(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

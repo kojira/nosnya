@@ -5,7 +5,7 @@ import UIKit
 
 /// Small image pipeline (design: no external libraries).
 /// - decodes with ImageIO straight to the display size (no full-size bitmaps)
-/// - memory cache capped at ~30 MB, disk cache in Caches/img
+/// - memory cache capped at ~30 MB, disk cache in Caches/img (at most 300 MB)
 /// - one in-flight request per URL
 actor ImageLoader {
     static let shared = ImageLoader()
@@ -14,6 +14,8 @@ actor ImageLoader {
     nonisolated private let memory = ImageMemory()
 
     private init() {
+        // keep the disk cache under its limit (core: over 300 MB, oldest files go down to 250 MB)
+        trimDisk()
         // drop decoded bitmaps when iOS is short on memory or we go to the background
         let purge: @Sendable (Notification) -> Void = { _ in Task { await ImageLoader.shared.purge() } }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil, using: purge)
@@ -21,6 +23,17 @@ actor ImageLoader {
     }
 
     func purge() { memory.removeAllObjects() }
+
+    /// Files written since the last size check.
+    private var writes = 0
+    private func wrote() {
+        writes += 1
+        if writes >= 200 { writes = 0; trimDisk() }
+    }
+    nonisolated private func trimDisk() {
+        let path = diskDir.path
+        Task.detached(priority: .background) { _ = trimImageCache(path: path) }
+    }
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     /// callers still waiting per key (0 = everyone went away, e.g. scrolled past)
     private var waiting: [String: Int] = [:]
@@ -129,6 +142,7 @@ actor ImageLoader {
             } else if let jpg = img.jpegData(compressionQuality: 0.85) {
                 try? jpg.write(to: file, options: .atomic)
             }
+            await ImageLoader.shared.wrote()
             return img
         }
         inflight[key] = t
