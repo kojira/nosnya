@@ -1,0 +1,166 @@
+import SwiftUI
+
+/// A poll (NIP-88, kind 1068) under its question: option buttons until we vote
+/// or it ends, then bars with each option's share and count.
+struct PollCard: View {
+    let id: String
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var settings = Settings.shared
+    @State private var poll: Poll?
+    /// multiplechoice: options ticked before "vote"
+    @State private var picked: Set<String> = []
+    @State private var sending = false
+
+    init(id: String) {
+        self.id = id
+        _poll = State(initialValue: AppModel.shared?.engine.poll(id: id))
+    }
+
+    var body: some View {
+        Group {
+            if let p = poll {
+                VStack(alignment: .leading, spacing: 6) {
+                    if showResults(p) {
+                        ForEach(p.options, id: \.id) { o in result(o, total: p.total) }
+                    } else {
+                        ForEach(p.options, id: \.id) { o in choice(o, poll: p) }
+                        if p.multiple { voteButton(p) }
+                    }
+                    footer(p)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.tick) { _, _ in load() }
+    }
+
+    private func load() {
+        if let p = model.engine.poll(id: id), p != poll { poll = p }
+    }
+
+    private var canVote: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
+
+    private func showResults(_ p: Poll) -> Bool { p.ended || !p.mine.isEmpty || !canVote }
+
+    private func percent(_ votes: UInt32, _ total: UInt32) -> Int {
+        total == 0 ? 0 : Int((Double(votes) / Double(total) * 100).rounded())
+    }
+
+    private func choice(_ o: PollOption, poll p: Poll) -> some View {
+        let on = picked.contains(o.id)
+        return Button {
+            if p.multiple {
+                if on { picked.remove(o.id) } else { picked.insert(o.id) }
+            } else {
+                vote([o.id])
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if p.multiple {
+                    Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(Theme.accent)
+                }
+                Text(o.label).font(.system(size: settings.bodySize - 1)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.accentBg : Color(.secondarySystemBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Theme.accent : Color(.separator), lineWidth: on ? 1.5 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .disabled(sending)
+        .accessibilityLabel(o.label)
+        .accessibilityHint(p.multiple ? L("選ぶ") : L("投票する"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func voteButton(_ p: Poll) -> some View {
+        Button { vote(p.options.map(\.id).filter(picked.contains)) } label: {
+            HStack(spacing: 6) {
+                if sending { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark") }
+                Text("投票")
+            }
+            .font(.system(size: settings.bodySize - 2, weight: .semibold))
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(Capsule().fill(picked.isEmpty ? Color(.tertiarySystemFill) : Theme.accent))
+            .foregroundStyle(picked.isEmpty ? Color.secondary : Color.white)
+        }
+        .buttonStyle(.plain)
+        .disabled(picked.isEmpty || sending)
+        .accessibilityLabel(L("投票する"))
+    }
+
+    private func result(_ o: PollOption, total: UInt32) -> some View {
+        let pct = percent(o.votes, total)
+        return HStack(spacing: 8) {
+            Text(o.label).font(.system(size: settings.bodySize - 1, weight: o.mine ? .bold : .regular))
+                .multilineTextAlignment(.leading)
+            if o.mine { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).imageScale(.small) }
+            Spacer(minLength: 4)
+            Text("\(pct)%").font(.system(size: settings.bodySize - 2, weight: .semibold).monospacedDigit())
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .leading) {
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(o.mine ? Theme.accent.opacity(0.32) : Color(.systemFill))
+                    .frame(width: max(0, g.size.width * CGFloat(pct) / 100))
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("%@、%@ 票、%@%%", o.label, o.votes, pct) + (o.mine ? L("、あなたの投票") : ""))
+    }
+
+    private func footer(_ p: Poll) -> some View {
+        HStack(spacing: 12) {
+            Label("\(p.total)", systemImage: "person.2")
+                .accessibilityLabel(L("%@ 人が投票", p.total))
+            if p.multiple {
+                Image(systemName: "checklist").accessibilityLabel(L("複数選択"))
+            }
+            if let end = p.endsAt {
+                Label(p.ended ? L("終了") : remaining(end), systemImage: p.ended ? "lock" : "clock")
+                    .accessibilityLabel(p.ended ? L("投票は終了しました") : L("投票の残り時間 %@", remaining(end)))
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12).monospacedDigit())
+        .foregroundStyle(.secondary)
+        .padding(.top, 2)
+    }
+
+    private func remaining(_ end: UInt64) -> String {
+        let f = DateComponentsFormatter()
+        var cal = Calendar.current
+        cal.locale = AppLanguage.current.locale
+        f.calendar = cal
+        f.unitsStyle = .short
+        f.maximumUnitCount = 1
+        f.allowedUnits = [.day, .hour, .minute]
+        let left = max(60, TimeInterval(end) - Date().timeIntervalSince1970)
+        return L("残り %@", f.string(from: left) ?? "")
+    }
+
+    private func vote(_ options: [String]) {
+        guard !options.isEmpty, !sending else { return }
+        sending = true
+        let engine = model.engine
+        let pollId = id
+        Task {
+            do {
+                _ = try await Task.detached { try engine.votePoll(id: pollId, optionIds: options) }.value
+                picked = []
+            } catch {
+                model.toast = error.message
+            }
+            sending = false
+            load()
+        }
+    }
+}
