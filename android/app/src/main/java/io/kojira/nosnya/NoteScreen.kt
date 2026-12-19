@@ -89,7 +89,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
         BackTopBar(stringResource(R.string.post), onBack) { NoteMenu(note, id) { showJson = true } }
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
-            LazyColumn(Modifier.weight(1f), state = listState) {
+            LazyColumn(Modifier.weight(1f).keyboardTapDismiss(), state = listState) {
                 thread.parent?.let { p ->
                     item(key = "parent:" + p.id, contentType = "compact") {
                         MutedFold(p.muted, inset = 16.dp) { CompactNote(p, settings) }

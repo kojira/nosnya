@@ -68,7 +68,7 @@ fun FeedList(
     }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize(), state = state, reverseLayout = !newestFirst) {
+        LazyColumn(Modifier.fillMaxSize().keyboardTapDismiss(), state = state, reverseLayout = !newestFirst) {
             if (header != null && newestFirst) item(key = "header", contentType = "header") { header() }
             // the lambdas read the list through `shownRows`, not by capturing it: Compose keeps
             // item lambdas of earlier compositions, and each kept a whole old list (thousands of rows)
