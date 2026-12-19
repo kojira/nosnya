@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -67,7 +69,12 @@ data class WalletApp(val id: String, val name: String, val prefix: String) {
 /** Who (and which note) a Zap goes to (iOS ZapTarget). */
 data class ZapTarget(val pubkey: String, val noteId: String?, val name: String)
 
-/** ⚡ button for note rows: opens the Zap sheet and shows the zapped total (iOS ZapButton). */
+/**
+ * ⚡ button for note rows: opens the Zap sheet and shows the zapped total (iOS ZapButton).
+ * The bolt sits at the left of its [ZapButtonWidth] slot, 7 dp in like the 18 dp icons in 32 dp buttons.
+ */
+val ZapButtonWidth = 52.dp
+
 @Composable
 fun ZapButton(pubkey: String, noteId: String?, name: String) {
     val model = LocalAppModel.current
@@ -77,8 +84,8 @@ fun ZapButton(pubkey: String, noteId: String?, name: String) {
     }
     val mine = total?.mine == true
     val color = if (mine) Theme.zap(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant
-    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = 52.dp, height = 32.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = ZapButtonWidth, height = 32.dp)) {
+        Row(Modifier.fillMaxSize().padding(start = 7.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (mine) Icons.Filled.Bolt else Icons.Outlined.Bolt, "Zap", Modifier.size(18.dp), tint = color)
             total?.takeIf { it.sats > 0uL }?.let { Text(shortSats(it.sats), fontSize = 12.sp, color = color) }
         }
