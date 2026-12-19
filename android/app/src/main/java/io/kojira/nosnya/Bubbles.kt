@@ -113,6 +113,7 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
                         val fg = if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface
                         RichContent(o?.segments ?: r.segments, settings.bodySize, fg, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings)
                     }
+                    if (o == null && r.kind == 1068u) PollCard(r.id, settings, Modifier.widthIn(min = 200.dp))
                 }
                 val client = if (o == null) r.client else o.client
                 val via = if (settings.showVia) client?.let { "  via $it" }.orEmpty() else ""

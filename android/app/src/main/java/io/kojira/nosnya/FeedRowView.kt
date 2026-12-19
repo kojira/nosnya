@@ -63,7 +63,7 @@ fun plainText(segments: List<Segment>): String = segments.joinToString("") {
 fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit, bubbles: Boolean = false) {
     val o = r.reposted
     when {
-        bubbles && (r.kind == 1u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onQuote)
+        bubbles && (r.kind == 1u || r.kind == 1068u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onQuote)
         r.isYo -> YoRow(r, settings)
         (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onQuote)
         r.kind == 6u || r.kind == 16u -> RepostLine(r, settings, missing = true)
@@ -119,8 +119,9 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
                 RichContent(r.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
             }
         }
+        if (r.kind == 1068u) PollCard(r.id, settings)
         r.targetContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, if (r.kind == 6u) 8 else 3) }
-        if (r.kind == 1u) {
+        if (r.kind == 1u || r.kind == 1068u) {
             if (settings.feedReactions) ReactionRow(r.reactions, r.id, r.pubkey)
             val ref = r.noteRef()
             NoteButtons(r.id, r.pubkey, r.author, r.content, r.reactions.any { it.mine }, !r.mine && r.zappable, settings, { onReply(ref) }, { onQuote(ref) })

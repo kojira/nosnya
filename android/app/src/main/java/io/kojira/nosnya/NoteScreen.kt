@@ -138,8 +138,8 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     if (showJson) EventJsonSheet(model, id) { showJson = false }
 }
 
-/** Not a text post: reactions, Yo, profiles, and anything that is not kind 1 / 42 / 30023 (iOS isEventLike). */
-fun isEventLike(n: FeedRow): Boolean = n.isYo || !(n.kind == 1u || n.kind == 42u || n.kind == 30023u)
+/** Not a text post: reactions, Yo, profiles, and anything that is not kind 1 / 42 / 1068 / 30023 (iOS isEventLike). */
+fun isEventLike(n: FeedRow): Boolean = n.isYo || !(n.kind == 1u || n.kind == 42u || n.kind == 1068u || n.kind == 30023u)
 
 /** ⋮ in the top bar: copy the text / the note id, view the JSON. */
 @Composable

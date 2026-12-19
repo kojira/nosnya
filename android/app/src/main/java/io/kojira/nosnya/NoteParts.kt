@@ -57,6 +57,7 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, s
         ContentWarningCover(n.id, n.contentWarning, settings) {
             RichContent(n.segments, settings.bodySize + 2, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
         }
+        if (n.kind == 1068u) PollCard(n.id, settings)
         Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey)

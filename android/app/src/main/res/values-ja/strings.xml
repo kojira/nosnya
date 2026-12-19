@@ -783,4 +783,19 @@
     <string name="whole_song">全体表示</string>
     <string name="with_lyrics">歌詞つき</string>
     <string name="work_open_label">%2$s の %1$s</string>
+    <string name="poll_select">選ぶ</string>
+    <string name="poll_vote_action">投票する</string>
+    <string name="poll_vote">投票</string>
+    <plurals name="poll_result">
+        <item quantity="other">%1$s、%2$d 票、%3$d%%</item>
+    </plurals>
+    <string name="poll_your_vote">、あなたの投票</string>
+    <plurals name="poll_voters">
+        <item quantity="other">%1$d 人が投票</item>
+    </plurals>
+    <string name="poll_multiple">複数選択</string>
+    <string name="poll_ended">終了</string>
+    <string name="poll_ended_label">投票は終了しました</string>
+    <string name="poll_time_left_label">投票の残り時間 %1$s</string>
+    <string name="poll_time_left">残り %1$s</string>
 </resources>

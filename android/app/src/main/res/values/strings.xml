@@ -795,4 +795,21 @@
     <string name="whole_song">Overview</string>
     <string name="with_lyrics">With lyrics</string>
     <string name="work_open_label">%1$s by %2$s</string>
+    <string name="poll_select">Select</string>
+    <string name="poll_vote_action">Vote</string>
+    <string name="poll_vote">Vote</string>
+    <plurals name="poll_result">
+        <item quantity="one">%1$s, %2$d vote, %3$d%%</item>
+        <item quantity="other">%1$s, %2$d votes, %3$d%%</item>
+    </plurals>
+    <string name="poll_your_vote">, your vote</string>
+    <plurals name="poll_voters">
+        <item quantity="one">%1$d person voted</item>
+        <item quantity="other">%1$d people voted</item>
+    </plurals>
+    <string name="poll_multiple">Multiple choice</string>
+    <string name="poll_ended">Ended</string>
+    <string name="poll_ended_label">The poll has ended</string>
+    <string name="poll_time_left_label">Time left to vote: %1$s</string>
+    <string name="poll_time_left">%1$s left</string>
 </resources>
