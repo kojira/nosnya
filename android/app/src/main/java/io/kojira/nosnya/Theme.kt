@@ -1,7 +1,10 @@
 package io.kojira.nosnya
 
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.em
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -24,6 +27,21 @@ object Theme {
     val mine = Color(0xFF5B4BE0)
     /** SwiftUI .pink */
     val pink = Color(0xFFFF2D55)
+
+    /**
+     * Material type with each line as tall as its text (1.2× the size, as the system
+     * font on iOS) instead of a fixed sp: rows shrink and grow with the text size setting.
+     */
+    val typography: Typography = Typography().run {
+        fun TextStyle.fit() = copy(lineHeight = 1.2.em)
+        Typography(
+            displayLarge.fit(), displayMedium.fit(), displaySmall.fit(),
+            headlineLarge.fit(), headlineMedium.fit(), headlineSmall.fit(),
+            titleLarge.fit(), titleMedium.fit(), titleSmall.fit(),
+            bodyLarge.fit(), bodyMedium.fit(), bodySmall.fit(),
+            labelLarge.fit(), labelMedium.fit(), labelSmall.fit(),
+        )
+    }
 
     private val paletteLight = listOf(
         Color(0xFF9C410E), Color(0xFF07683D), Color(0xFF254DAD), Color(0xFF982C75),
