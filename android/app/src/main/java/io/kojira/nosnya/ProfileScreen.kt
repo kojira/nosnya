@@ -45,6 +45,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     // >0 while the birthday cats fly; a new value replays them
     var celebration by remember { mutableIntStateOf(0) }
     var celebrated by remember { mutableStateOf(false) }
+    // relays in their NIP-65 list (null when it is not known)
+    var relayCount by remember(pubkey) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(pubkey) {
@@ -54,6 +56,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     LaunchedEffect(pubkey, model.tick) {
         val n = model.read { it.profile(pubkey) }
         if (n != p) p = n
+        val rc = model.read { it.profileRelays(pubkey)?.size }
+        if (rc != relayCount) relayCount = rc
     }
     val messages = followMessages()
     // follow / unfollow: editFollows asks the relays for our newest list first, then
@@ -94,11 +98,12 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                 val profile = p
                 if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else {
                     ProfileHeader(
-                        model, profile, busy, error,
+                        model, profile, busy, error, relayCount,
                         onFollow = { toggleFollow(profile) },
                         onEdit = { stack.push(PostRoute.EditProfile) },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },
                         onFollowers = { stack.push(PostRoute.Followers(pubkey)) },
+                        onRelays = { stack.push(PostRoute.Relays(pubkey, profile.isMe)) },
                         onBirthday = { celebration += 1 },
                     )
                 }

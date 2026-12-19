@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,8 +59,8 @@ import uniffi.nosnya_core.Profile
  */
 @Composable
 fun ProfileHeader(
-    model: AppModel, p: Profile, busy: Boolean, error: String?,
-    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onBirthday: () -> Unit,
+    model: AppModel, p: Profile, busy: Boolean, error: String?, relayCount: Int?,
+    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -96,6 +98,7 @@ fun ProfileHeader(
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 p.following?.let { CountLink(pluralStringResource(R.plurals.following_count, it.toInt(), it.toInt()), onFollows) }
                 CountLink(stringResource(R.string.followers), onFollowers)
+                if (relayCount != null && relayCount > 0) RelayCountLink(relayCount, onRelays)
             }
             Fields(p, onBirthday)
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
@@ -172,6 +175,20 @@ private fun About(model: AppModel, p: Profile) {
 private fun CountLink(title: String, onClick: () -> Unit) {
     Row(Modifier.clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodySmall)
+        Icon(Ph.CaretRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** 📡 and the number of their relays (iOS ProfileView: antenna and count). */
+@Composable
+private fun RelayCountLink(count: Int, onClick: () -> Unit) {
+    val label = pluralStringResource(R.plurals.relays_count, count, count)
+    Row(
+        Modifier.clickable(onClick = onClick).padding(vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(Ph.Broadcast, null, Modifier.size(14.dp))
+        Text("$count", style = MaterialTheme.typography.bodySmall)
         Icon(Ph.CaretRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
