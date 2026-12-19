@@ -516,4 +516,8 @@
     <string name="icon_chat_cat">Chat cat</string>
     <string name="icon_whisker_cat">Whisker cat</string>
     <string name="icon_signal_cat">Signal cat</string>
+    <string name="reactors_title">Reacted by</string>
+    <string name="reactors_none">No reactions yet</string>
+    <string name="reactors_all">All %1$d</string>
+    <string name="reactor_me">%1$s (you)</string>
 </resources>

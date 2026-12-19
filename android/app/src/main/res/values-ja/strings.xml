@@ -505,4 +505,8 @@
     <string name="icon_chat_cat">ふきだしねこ</string>
     <string name="icon_whisker_cat">ひげねこ</string>
     <string name="icon_signal_cat">電波ねこ</string>
+    <string name="reactors_title">リアクションした人</string>
+    <string name="reactors_none">まだリアクションはありません</string>
+    <string name="reactors_all">すべて %1$d</string>
+    <string name="reactor_me">%1$s（自分）</string>
 </resources>

@@ -58,18 +58,21 @@ fun ReactionContent(content: String, url: String?, size: Dp = 15.dp) {
 @Composable
 fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, modifier: Modifier = Modifier, trailing: Boolean = false) {
     if (reactions.isEmpty()) return
+    // long press on a chip: who reacted, opened on that reaction (iOS reactorsTarget)
+    var reactorsFocus by remember(noteId) { mutableStateOf<String?>(null) }
     FlowRow(
         modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp, if (trailing) Alignment.End else Alignment.Start),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        reactions.forEach { ReactionChip(it, noteId, author) }
+        reactions.forEach { ReactionChip(it, noteId, author) { reactorsFocus = it.content + "|" + (it.url ?: "") } }
     }
+    reactorsFocus?.let { ReactorsSheet(noteId, it) { reactorsFocus = null } }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReactionChip(r: ReactionCount, noteId: String, author: String) {
+private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLongPress: () -> Unit) {
     val model = LocalAppModel.current
     val dark = LocalDarkTheme.current
     val haptic = LocalHapticFeedback.current
@@ -85,7 +88,7 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String) {
                     if (r.mine) model.engine.unreact(noteId, r.content, r.url) else model.engine.reactWith(noteId, author, r.content, r.url)
                 }
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            })
+            }, onLongClick = { if (noteId.isNotEmpty()) onLongPress() })
             .padding(horizontal = 8.dp, vertical = 3.dp)
             .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
