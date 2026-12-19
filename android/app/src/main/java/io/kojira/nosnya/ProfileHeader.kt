@@ -67,7 +67,7 @@ import uniffi.nosnya_core.Profile
 @Composable
 fun ProfileHeader(
     model: AppModel, p: Profile, busy: Boolean, error: String?,
-    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit,
+    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onBirthday: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -106,7 +106,7 @@ fun ProfileHeader(
                 p.following?.let { CountLink(pluralStringResource(R.plurals.following_count, it.toInt(), it.toInt()), onFollows) }
                 CountLink(stringResource(R.string.followers), onFollowers)
             }
-            Fields(p)
+            Fields(p, onBirthday)
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
         HorizontalDivider(thickness = 0.5.dp)
@@ -187,7 +187,7 @@ private fun CountLink(title: String, onClick: () -> Unit) {
 
 /** Website, lightning, birthday and every other kind 0 field, selectable. */
 @Composable
-private fun Fields(p: Profile) {
+private fun Fields(p: Profile, onBirthday: () -> Unit) {
     val uri = LocalUriHandler.current
     val style = MaterialTheme.typography.bodySmall
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -199,7 +199,12 @@ private fun Fields(p: Profile) {
             }
             if (p.lud16.isNotEmpty()) FieldRow(Icons.Outlined.Bolt) { Text(p.lud16, style = style) }
             p.birthday?.let { b ->
-                FieldRow(Icons.Outlined.Cake) { Text(if (p.birthdayToday) stringResource(R.string.birthday_today, b) else b, style = style) }
+                FieldRow(Icons.Outlined.Cake) {
+                    Text(
+                        if (p.birthdayToday) stringResource(R.string.birthday_today, b) else b, style = style,
+                        modifier = if (p.birthdayToday) Modifier.clickable(onClick = onBirthday) else Modifier,
+                    )
+                }
             }
             p.extra.forEach { f ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

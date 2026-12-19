@@ -17,6 +17,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +46,9 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showJson by rememberSaveable { mutableStateOf<String?>(null) }
+    // >0 while the birthday cats fly; a new value replays them
+    var celebration by remember { mutableIntStateOf(0) }
+    var celebrated by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(pubkey) {
@@ -97,11 +103,16 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                         onEdit = { stack.push(PostRoute.EditProfile) },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },
                         onFollowers = { stack.push(PostRoute.Followers(pubkey)) },
+                        onBirthday = { celebration += 1 },
                     )
                 }
             })
+            // their birthday: cats float up (once per opening of the profile; tapping the birthday replays)
+            if (celebration > 0) key(celebration) { BirthdayCats() }
         }
     }
+    LaunchedEffect(p?.birthdayToday) { if (p?.birthdayToday == true && !celebrated) { celebrated = true; celebration += 1 } }
+    LaunchedEffect(celebration) { if (celebration > 0) { delay(6000); celebration = 0 } }
     showJson?.let { id -> EventJsonSheet(model, id) { showJson = null } }
 }
 
