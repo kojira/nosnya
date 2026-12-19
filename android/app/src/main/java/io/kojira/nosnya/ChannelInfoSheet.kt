@@ -2,7 +2,6 @@ package io.kojira.nosnya
 
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -107,7 +106,7 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
 
 @Composable
 private fun Header(d: ChannelDetail, settings: Settings) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ChannelIcon(d.picture.ifEmpty { null }, d.id, d.name, 88.dp, dark)
         SelectionContainer {
@@ -141,7 +140,7 @@ private fun Badge(text: String, icon: ImageVector, color: Color) {
 
 @Composable
 private fun InfoSection(d: ChannelDetail) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     FormSection(header = stringResource(R.string.info)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.created_by), Modifier.weight(1f))

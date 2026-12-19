@@ -3,7 +3,6 @@ package io.kojira.nosnya
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,7 +86,7 @@ fun groupNotifications(rows: List<FeedRow>): List<FeedItem> {
 @Composable
 fun GroupedNotification(rows: List<FeedRow>, settings: Settings) {
     val actions = LocalRichTextActions.current
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val last = rows.last()
     val people = remember(rows) { rows.asReversed().distinctBy { it.pubkey } }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -163,7 +162,7 @@ fun YoRow(r: FeedRow, settings: Settings) {
     val actions = LocalRichTextActions.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Image(painterResource(R.drawable.yo), "Yo!", Modifier.size(40.dp))
-        Box(Modifier.clip(CircleShape).clickable { actions.openProfile(r.pubkey) }) { Avatar(r.picture, r.pubkey, r.author, 32.dp, isSystemInDarkTheme()) }
+        Box(Modifier.clip(CircleShape).clickable { actions.openProfile(r.pubkey) }) { Avatar(r.picture, r.pubkey, r.author, 32.dp, LocalDarkTheme.current) }
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.yo_from, r.author), fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(TimeFormat.string(r.createdAt, settings), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -2,7 +2,6 @@ package io.kojira.nosnya
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -88,7 +87,7 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
 
 @Composable
 private fun Quoted(n: FeedRow, depth: Int, settings: Settings) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val actions = LocalRichTextActions.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 22.dp, dark) }

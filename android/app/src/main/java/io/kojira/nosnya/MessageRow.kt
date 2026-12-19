@@ -3,7 +3,6 @@ package io.kojira.nosnya
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +49,7 @@ import uniffi.nosnya_core.Message42
 @Composable
 fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
     val model = LocalAppModel.current
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }

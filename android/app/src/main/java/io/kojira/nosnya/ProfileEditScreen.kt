@@ -9,7 +9,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -164,7 +163,7 @@ private fun Images(p: EditableProfile, icon: AttachmentTray, banner: AttachmentT
             val preview = icon.items.lastOrNull()?.preview
             when {
                 preview != null -> Image(preview.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                p.picture.isNotEmpty() -> Avatar(p.picture, p.picture, p.displayName, 72.dp, isSystemInDarkTheme())
+                p.picture.isNotEmpty() -> Avatar(p.picture, p.picture, p.displayName, 72.dp, LocalDarkTheme.current)
                 else -> Icon(Icons.Outlined.AddAPhoto, stringResource(R.string.profile_icon), tint = MaterialTheme.colorScheme.primary)
             }
         }

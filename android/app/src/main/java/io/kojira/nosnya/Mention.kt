@@ -2,7 +2,6 @@ package io.kojira.nosnya
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,7 +71,7 @@ fun MentionSuggestions(model: AppModel, text: String, context: () -> List<String
                     .clickable { onPick(Mention.pick(text, c)) }.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Avatar(c.picture, c.pubkey, c.name, 24.dp, isSystemInDarkTheme())
+                Avatar(c.picture, c.pubkey, c.name, 24.dp, LocalDarkTheme.current)
                 Column {
                     Text(c.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                     if (c.username.isNotEmpty() && c.username != c.name) {

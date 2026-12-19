@@ -7,14 +7,32 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 
 /**
- * The user settings the screens read, with the iOS defaults (iOS Settings).
- * The settings screens come later; until then these keep their defaults.
+ * The user settings, with the iOS keys and defaults (iOS Settings).
  */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** "system" / "light" / "dark" (iOS AppAppearance) */
+    var appearance by pref("appearance", "system")
+    /** "system" / "ja" / "en" (iOS AppLanguage); applied by recreating the activity */
+    var language by pref("appLanguage", "system")
     /** 0...4: 小 やや小 標準 大 特大 */
     var fontStep by pref("fontStep", 2)
+    /** follow the system font scale (off: the app's own 5 steps only, scale 1) */
+    var followSystemFont by pref("followSystemFont", false)
+    /** timelines as speech bubbles instead of posts */
+    var timelineBubbles by pref("timelineBubbles", false)
+    /** chat: speech bubbles (LINE-like) instead of the timeline look */
+    var chatBubbles by pref("chatBubbles", false)
+    /** relay cluster on/off (kept across launches) */
+    var useCluster by pref("useCluster", true)
+    /** zap invoices without NWC: "ask" (choose each time) or "system" (the default app) */
+    var zapWallet by pref("zapWallet", "ask")
+    var zapDefaultSats by pref("zapDefaultSats", 100)
+    /** report sheet: "mute too" saves on this device by default */
+    var muteLocalByDefault by pref("muteLocalByDefault", false)
+    /** the terms version agreed to (Terms.VERSION) */
+    var termsAccepted by pref("termsAccepted", 0)
     /** show "via <client>" on posts (NIP-89 client tag) */
     var showVia by pref("showVia", true)
     /** add ["client","nosnya"] to our posts */

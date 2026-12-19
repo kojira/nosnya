@@ -2,7 +2,6 @@ package io.kojira.nosnya
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,7 +78,7 @@ private fun RepostLine(r: FeedRow, settings: Settings, missing: Boolean = false)
         Modifier.fillMaxWidth().clickable { actions.openProfile(r.pubkey) }.padding(start = 30.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Repeat, null, Modifier.size(13.dp), tint = Theme.ok(isSystemInDarkTheme()))
+        Icon(Icons.Outlined.Repeat, null, Modifier.size(13.dp), tint = Theme.ok(LocalDarkTheme.current))
         Spacer(Modifier.width(5.dp))
         Text(stringResource(R.string.reposted_by, r.author), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = secondary, maxLines = 1, modifier = Modifier.weight(1f, fill = missing))
         if (missing) {
@@ -137,7 +136,7 @@ fun NoteLayout(
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Box(Modifier.clickable { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, avatar, isSystemInDarkTheme()) }
+        Box(Modifier.clickable { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, avatar, LocalDarkTheme.current) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -163,7 +162,7 @@ private fun TargetBox(text: String, settings: Settings, lines: Int) {
 /** Icon before the name: a reaction's own emoji, or a line icon by kind (iOS badgeSymbol). */
 @Composable
 private fun Badge(r: FeedRow) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val accent = MaterialTheme.colorScheme.primary
     val icon: Pair<ImageVector, Color>? = when {
         r.watched -> Icons.Filled.Notifications to accent

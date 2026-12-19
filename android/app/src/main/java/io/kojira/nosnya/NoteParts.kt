@@ -2,7 +2,6 @@ package io.kojira.nosnya
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +48,7 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, s
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, isSystemInDarkTheme()) }
+            Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, LocalDarkTheme.current) }
             Column {
                 Text(n.author, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 if (settings.showVia) n.client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }
@@ -83,7 +82,7 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, isSystemInDarkTheme()) }
+            Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, LocalDarkTheme.current) }
             Column {
                 Text(n.author, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(kindLabel(n), style = MaterialTheme.typography.bodySmall, color = secondary)

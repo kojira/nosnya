@@ -1,7 +1,6 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -48,7 +47,7 @@ fun RepostButton(noteId: String, onQuote: () -> Unit) {
     val model = LocalAppModel.current
     var open by remember { mutableStateOf(false) }
     var done by remember(noteId) { mutableStateOf(false) }
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     Box {
         IconButton(onClick = { open = true }, enabled = model.canPost, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Outlined.Repeat, stringResource(R.string.repost), Modifier.size(18.dp), tint = if (done) Theme.ok(dark) else MaterialTheme.colorScheme.onSurfaceVariant)

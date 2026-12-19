@@ -117,7 +117,7 @@ fun FollowListScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>
         Column(Modifier.fillMaxSize().padding(inner)) {
             if (busy && engine.signerKind() == "remote") Footnote(stringResource(R.string.awaiting_approval))
             error?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            notice?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = Theme.ok(androidx.compose.foundation.isSystemInDarkTheme())) }
+            notice?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = Theme.ok(LocalDarkTheme.current)) }
             PeopleFilter(filter) { filter = it }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 listOf(false to R.string.followed_order, true to R.string.by_name).forEachIndexed { i, (v, label) ->

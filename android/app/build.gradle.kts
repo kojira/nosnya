@@ -39,6 +39,10 @@ android {
         // BuildConfig.DEBUG gates the test hooks (TestHooks.kt)
         buildConfig = true
     }
+    // the in-app language setting switches locales at run time: every language stays in the base APK
+    bundle {
+        language { enableSplit = false }
+    }
     lint {
         warningsAsErrors = true
         abortOnError = true

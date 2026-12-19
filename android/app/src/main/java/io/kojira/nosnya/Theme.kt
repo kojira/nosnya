@@ -1,10 +1,14 @@
 package io.kojira.nosnya
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** Dark colours in use: the appearance setting, or the system's when it follows the system. */
+val LocalDarkTheme = staticCompositionLocalOf { false }
 
 /** Colours from the iOS Theme (light / dark pairs). */
 object Theme {

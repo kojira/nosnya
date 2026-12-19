@@ -1,6 +1,5 @@
 package io.kojira.nosnya
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +60,7 @@ fun ChannelEditSheet(model: AppModel, editing: ChannelDetail?, close: () -> Unit
     val scope = rememberCoroutineScope()
     val engine = model.engine
     val categories = remember { engine.categoriesList() }
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val signingFailed = stringResource(R.string.signing_failed, "%s")
     fun save() {
         busy = true

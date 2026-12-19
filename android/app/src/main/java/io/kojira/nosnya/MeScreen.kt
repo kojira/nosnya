@@ -43,21 +43,33 @@ fun MeTab(model: AppModel) {
     if (npub != null) {
         val me = remember(npub) { model.engine.myPubkey() ?: npub }
         PostStackHost(model, model.profileStack) {
-            if (stack.top == MeRoute.Settings) {
-                BackHandler { stack.pop() }
-                MeScreen(model, onBack = { stack.pop() }, onEditProfile = { model.profileStack.push(PostRoute.EditProfile) }) {}
-            } else {
-                key(npub) { ProfileScreen(model, me, model.profileStack, onSettings = { stack.push(MeRoute.Settings) }) }
+            when (val top = stack.top) {
+                null -> key(npub) { ProfileScreen(model, me, model.profileStack, onSettings = { stack.push(MeRoute.Settings) }) }
+                MeRoute.Settings -> {
+                    BackHandler { stack.pop() }
+                    MeScreen(model, onBack = { stack.pop() }, onEditProfile = { model.profileStack.push(PostRoute.EditProfile) }) {}
+                }
+                else -> MeRouteScreen(model, top)
             }
         }
         return
     }
-    when (stack.top) {
-        MeRoute.RemoteLogin -> {
-            BackHandler { stack.pop() }
-            RemoteLoginScreen(model) { stack.pop() }
-        }
-        else -> MeScreen(model) { stack.push(MeRoute.RemoteLogin) }
+    when (val top = stack.top) {
+        null -> MeScreen(model) { stack.push(MeRoute.RemoteLogin) }
+        else -> MeRouteScreen(model, top)
+    }
+}
+
+/** The screens pushed from the settings (iOS MeView's NavigationLinks). */
+@Composable
+private fun MeRouteScreen(model: AppModel, r: MeRoute) {
+    val stack = model.meStack
+    BackHandler { stack.pop() }
+    val back = { stack.pop() }
+    when (r) {
+        MeRoute.RemoteLogin -> RemoteLoginScreen(model, back)
+        MeRoute.Display -> DisplaySettingsScreen(model, back)
+        MeRoute.Settings -> {}
     }
 }
 
@@ -82,6 +94,9 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
                 }
             } else {
                 LoginSections(model, error, onError = { error = it }, onCreated = { newNsec = it }, openRemote = openRemote)
+            }
+            FormSection(header = stringResource(R.string.settings)) {
+                NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }
             }
             FormSection {
                 LabeledRow(stringResource(R.string.version), "${BuildConfig.VERSION_NAME}（build ${BuildConfig.VERSION_CODE}）")

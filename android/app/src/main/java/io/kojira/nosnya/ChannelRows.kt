@@ -3,7 +3,6 @@ package io.kojira.nosnya
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,7 +97,7 @@ private fun categoryIcon(name: String): ImageVector = when (name) {
 /** A channel in a list: icon, name, adult / category tags, last time, last message (iOS ChannelRowView). */
 @Composable
 fun ChannelRowView(ch: ChannelRow, settings: Settings, modifier: Modifier = Modifier) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         ChannelIcon(ch.picture.ifEmpty { null }, ch.id, ch.name, 48.dp, dark)

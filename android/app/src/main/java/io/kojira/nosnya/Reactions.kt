@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -70,7 +71,7 @@ fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, 
 @Composable
 private fun ReactionChip(r: ReactionCount, noteId: String, author: String) {
     val model = LocalAppModel.current
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
     val label = (if (r.content == "+") stringResource(R.string.like) else r.content) + " " + r.count
@@ -122,6 +123,23 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
         }
         IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Outlined.EmojiEmotions, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
+        }
+    }
+}
+
+/** Settings: the default reaction (the ♡ button), chosen in the emoji picker (iOS DefaultReactionSetting). */
+@Composable
+fun DefaultReactionRow(settings: Settings) {
+    var picking by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.default_reaction), Modifier.weight(1f))
+        ReactionContent(settings.defaultReactionLabel, settings.defaultReactionUrl.ifEmpty { null }, 24.dp)
+    }
+    if (picking) {
+        EmojiPicker(onDismiss = { picking = false }) { c ->
+            settings.defaultReaction = c.content
+            settings.defaultReactionUrl = c.url ?: ""
+            picking = false
         }
     }
 }

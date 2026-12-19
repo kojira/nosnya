@@ -1,7 +1,6 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,7 +60,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     var quoting by remember { mutableStateOf<Message42?>(null) }
     var status by remember(id) { mutableStateOf<String?>(null) }
     val title = shown.first
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val noRelays = stringResource(R.string.no_relays)
 
     fun refreshMeta() {

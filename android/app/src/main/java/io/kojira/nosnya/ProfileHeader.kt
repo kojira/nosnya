@@ -4,7 +4,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +68,7 @@ fun ProfileHeader(
     model: AppModel, p: Profile, busy: Boolean, error: String?,
     onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit,
 ) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     var viewer by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth()) {
@@ -125,7 +124,7 @@ private fun NpubChip(npub: String) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    val tint = if (copied) Theme.ok(isSystemInDarkTheme()) else MaterialTheme.colorScheme.onSurfaceVariant
+    val tint = if (copied) Theme.ok(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).clickable { copyText(context, npub); copied = true }
             .padding(horizontal = 8.dp, vertical = 3.dp),
