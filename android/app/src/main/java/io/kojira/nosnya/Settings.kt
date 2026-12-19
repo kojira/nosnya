@@ -67,6 +67,8 @@ class Settings(context: Context) {
     var timeTravelMinutes by pref("timeTravelMinutes", 60)
     /** where photos are uploaded (Blossom) */
     var blossomServer by pref("blossomServer", "https://share.yabu.me")
+    /** where videos (and moving drawings) are uploaded: a host that keeps them as they are */
+    var animServer by pref("animServer", "https://blossom.primal.net")
     /** photo compression preset: 0 low, 1 medium, 2 high, 3 original size (Compression) */
     var imageCompression by pref("imageCompression", 1)
 

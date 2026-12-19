@@ -114,6 +114,8 @@ dependencies {
     // videos in posts: ExoPlayer, created only while a video plays
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
+    // attached videos: re-encoded on the device to H.264 MP4 (≤ 720p) before upload
+    implementation("androidx.media3:media3-transformer:1.5.0")
     // QR code of the NIP-46 nostrconnect:// URI
     implementation("com.google.zxing:core:3.5.3")
     // UniFFI calls the core through JNA

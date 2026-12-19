@@ -85,6 +85,7 @@ class AppModel(context: Context) {
 
     /** where photos are uploaded (the Blossom server setting) */
     val blossomServer: String get() = testBlossom ?: settings.blossomServer
+    val animServer: String get() = testBlossom ?: settings.animServer
 
     fun start(hooks: TestHooks) {
         if (started) return

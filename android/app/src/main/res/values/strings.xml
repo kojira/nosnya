@@ -545,4 +545,11 @@
     <string name="kind_app_data">App data (kind 30078)</string>
     <string name="addr_not_found">%1$s (not found)</string>
     <string name="open_in_x">Open in X</string>
+    <string name="video_unreadable">Could not read video</string>
+    <string name="video_too_long">Videos must be ten minutes or shorter</string>
+    <string name="video_conversion_failed">Conversion failed: %1$s</string>
+    <string name="video_too_big">Still %1$s MB after compression (50 MB limit). Trim the video first.</string>
+    <string name="compressing">Compressing</string>
+    <string name="anim_server">Animated drawing uploads</string>
+    <string name="anim_server_footer">Use a host that preserves animated GIF and PNG files. share.yabu.me rejects animated PNG and converts GIF to WebP.</string>
 </resources>

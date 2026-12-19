@@ -59,6 +59,10 @@ fun MediaSettingsScreen(model: AppModel, onBack: () -> Unit) {
                     }
                 }
             }
+            FormSection(header = stringResource(R.string.anim_server), footer = stringResource(R.string.anim_server_footer)) {
+                val anim = if (s.animServer in PRESETS) PRESETS else PRESETS + s.animServer
+                ChoiceRows(anim.map { it to (Uri.parse(it).host ?: it) }, s.animServer) { s.animServer = it }
+            }
             FormSection(header = stringResource(R.string.image_compression), footer = stringResource(R.string.compression_footer)) {
                 ChoiceRows(listOf(
                     0 to stringResource(R.string.compression_low), 1 to stringResource(R.string.compression_medium),

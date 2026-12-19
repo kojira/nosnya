@@ -80,7 +80,7 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
         loaded = true
     }
     fun picker(tray: AttachmentTray) = { uri: Uri? ->
-        if (uri != null) scope.launch { tray.replace(uri, model, context.contentResolver, labels, couldNotLoad) }
+        if (uri != null) scope.launch { tray.replace(uri, model, context, labels, couldNotLoad) }
     }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), picker(icon))
     val pickBanner = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), picker(banner))

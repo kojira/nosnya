@@ -533,4 +533,11 @@
     <string name="kind_app_data">アプリのデータ（kind 30078）</string>
     <string name="addr_not_found">%1$s（見つかりません）</string>
     <string name="open_in_x">X で開く</string>
+    <string name="video_unreadable">動画を読めませんでした</string>
+    <string name="video_too_long">動画は 10 分までです</string>
+    <string name="video_conversion_failed">変換に失敗しました：%1$s</string>
+    <string name="video_too_big">変換しても %1$s MB あり、大きすぎます（50 MB まで）。短く切ってから選んでください</string>
+    <string name="compressing">軽くしています</string>
+    <string name="anim_server">お絵描きの動く画像のアップロード先</string>
+    <string name="anim_server_footer">動く GIF・PNG をそのまま保存するサーバーにしています（share.yabu.me は動く PNG を受け付けず、GIF は WebP に変えます）。</string>
 </resources>

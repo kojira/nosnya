@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,20 +44,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** The photo button of a composer: the system photo picker, up to 4 in all (iOS AttachButton). */
+/** The photo button of a composer: the system photo picker for photos and videos, up to 4 in all (iOS AttachButton). */
 @Composable
 fun AttachButton(model: AppModel, tray: AttachmentTray) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val couldNotLoad = stringResource(R.string.could_not_load)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentTray.MAX)) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) scope.launch { tray.add(uris, context.contentResolver, couldNotLoad) }
+        if (uris.isNotEmpty()) scope.launch { tray.add(uris, context, couldNotLoad) }
     }
     val enabled = model.canPost && tray.items.size < AttachmentTray.MAX && !tray.sending
     Box(
         Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.attach_photo)) {
-                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -99,6 +100,7 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onRemove: () -> Uni
                 a.error != null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Warning, a.error, tint = Color(0xFFFFCC00))
                 }
+                a.isVideo -> VideoLength(a.seconds, Modifier.align(Alignment.BottomStart))
             }
         }
         if (enabled) {
@@ -108,5 +110,18 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onRemove: () -> Uni
                 tint = Color.Black.copy(alpha = 0.7f),
             )
         }
+    }
+}
+
+/** ▶ and the length in the corner of a video thumbnail. */
+@Composable
+private fun VideoLength(seconds: Double, modifier: Modifier) {
+    val s = seconds.toInt()
+    Row(
+        modifier.padding(4.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.PlayArrow, null, Modifier.size(11.dp), tint = Color.White)
+        if (s > 0) Text("%d:%02d".format(s / 60, s % 60), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
