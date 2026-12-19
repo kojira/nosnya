@@ -347,4 +347,5 @@
     <string name="time_relative">Relative (3 min ago)</string>
     <string name="show_seconds">Show seconds</string>
     <string name="use_24h">24-hour time</string>
+    <string name="compose_post">Post</string>
 </resources>

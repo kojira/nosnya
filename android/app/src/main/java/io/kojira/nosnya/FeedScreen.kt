@@ -64,6 +64,23 @@ fun FeedScreen(
         window.open()
         onDispose { engine.closeFeed(feed) }
     }
+    var sheetOpen by remember { mutableStateOf(false) }
+    // a new post or a reply to `replyTo`; true when it went out (the composer clears)
+    fun send(text: String, warning: String?): Boolean {
+        val target = replyTo
+        return runCatching { if (target != null) engine.replyToEvent(target.id, text, warning) else engine.postNote(text, null, warning) }
+            .onSuccess { sentTo ->
+                replyTo = null
+                if (target != null && !composer) {
+                    status = replySent
+                } else {
+                    status = if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) noRelays else null
+                    window.jumpToLatest(awaitMine = true)
+                }
+            }
+            .onFailure { status = coreMessage(it) }
+            .isSuccess
+    }
     LaunchedEffect(model.tick) { window.reload() }
     if (tabTag == TAB_TIMELINE) {
         // switched on / off by a long press on the tab
@@ -82,7 +99,8 @@ fun FeedScreen(
         }
         return
     }
-    Column(modifier.fillMaxSize().imePadding()) {
+    Box(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.weight(1f)) {
             FeedList(
                 window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
@@ -93,26 +111,26 @@ fun FeedScreen(
             val t = window.travelUntil
             if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }
         }
-        // notifications have no composer; replying opens one under the list
-        if (composer || replyTo != null) {
+        // notifications have no composer; replying opens one under the list.
+        // "+ button" mode (settings.chatComposer off): a floating + opens a compose sheet instead.
+        val inline = composer && settings.chatComposer
+        if (inline || (!composer && replyTo != null)) {
             val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
             Composer(
                 model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
                 mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true,
-            ) { text, warning ->
-                val target = replyTo
-                runCatching { if (target != null) engine.replyToEvent(target.id, text, warning) else engine.postNote(text, null, warning) }
-                    .onSuccess { sentTo ->
-                        replyTo = null
-                        if (target != null && !composer) {
-                            status = replySent
-                        } else {
-                            status = if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) noRelays else null
-                            window.jumpToLatest(awaitMine = true)
-                        }
-                    }
-                    .onFailure { status = coreMessage(it) }
-                    .isSuccess
+            ) { text, warning -> send(text, warning) }
+        }
+    }
+    if (composer && !settings.chatComposer && model.npub != null) {
+        // + is always a new post, never a reply left over from a row's reply button
+        ComposeFab(Modifier.align(Alignment.BottomEnd)) { replyTo = null; sheetOpen = true }
+    }
+    }
+    if (composer && !settings.chatComposer && model.npub != null) {
+        if (sheetOpen || replyTo != null) {
+            ComposeSheet(model, replyTo, status, onCancelReply = { replyTo = null }, onDismiss = { sheetOpen = false; replyTo = null }) { text, warning ->
+                send(text, warning).also { if (it) sheetOpen = false }
             }
         }
     }

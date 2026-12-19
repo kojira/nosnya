@@ -337,4 +337,5 @@
     <string name="time_relative">相対時刻（3分前）</string>
     <string name="show_seconds">秒まで表示</string>
     <string name="use_24h">24時間表記</string>
+    <string name="compose_post">投稿する</string>
 </resources>

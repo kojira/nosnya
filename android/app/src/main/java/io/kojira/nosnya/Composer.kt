@@ -144,7 +144,7 @@ fun Composer(
 /** ↑ in an accent circle; long press: send with a content warning (iOS SendButton). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit) {
+fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit) {
     val label = stringResource(R.string.send)
     val withWarning = stringResource(R.string.send_with_cw)
     val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
@@ -162,7 +162,7 @@ private fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Uni
 /** Asks for the reason of a content warning (may stay empty) before sending (iOS ContentWarningSheet). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ContentWarningSheet(onDismiss: () -> Unit, confirm: (String) -> Unit) {
+fun ContentWarningSheet(onDismiss: () -> Unit, confirm: (String) -> Unit) {
     var reason by rememberSaveable { mutableStateOf("") }
     val suggestions = listOf(stringResource(R.string.spoiler), stringResource(R.string.sensitive), "NSFW")
     ModalBottomSheet(onDismissRequest = onDismiss) {
