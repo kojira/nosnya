@@ -2,6 +2,7 @@
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
 mod followers;
+mod cache;
 mod follows;
 mod private_mutes;
 mod push;
@@ -543,6 +544,8 @@ pub struct Engine {
     followers: followers::FollowerSessions,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
+    /// app container directory (nostrdb, link cards, small JSON files)
+    data_dir: String,
 }
 
 /// Mutes kept only on this device (not sent to relays).
@@ -610,6 +613,7 @@ impl Engine {
     pub fn new(data_dir: String) -> Result<Arc<Self>, NosnyaError> {
         install_crypto();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        cache::apply_database_reset(std::path::Path::new(&data_dir));
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), DEFAULT_MAPSIZE)?);
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
@@ -696,6 +700,7 @@ impl Engine {
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
+            data_dir: data_dir.clone(),
         });
         // link cards on disk: drop expired and over-limit files, off the startup path
         {

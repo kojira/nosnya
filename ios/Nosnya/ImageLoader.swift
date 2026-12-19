@@ -34,6 +34,13 @@ actor ImageLoader {
         let path = diskDir.path
         Task.detached(priority: .background) { _ = trimImageCache(path: path) }
     }
+    /// Disk cache folder, for the cache settings screen.
+    nonisolated var diskPath: String { diskDir.path }
+    /// Delete every picture on disk and in memory.
+    func clearAll() -> UInt64 {
+        memory.removeAllObjects()
+        return clearCacheDir(path: diskDir.path)
+    }
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     /// callers still waiting per key (0 = everyone went away, e.g. scrolled past)
     private var waiting: [String: Int] = [:]
