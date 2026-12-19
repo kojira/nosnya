@@ -76,10 +76,19 @@ pub(crate) fn parse_poll(n: &FeedNote) -> Option<PollSpec> {
     Some(PollSpec { options, multiple, ends_at, relays })
 }
 
+/// One person's counted response: who, the options chosen (poll order of the
+/// response's tags) and when.
+#[derive(uniffi::Record, Clone, PartialEq, Debug)]
+pub struct PollVoter {
+    pub pubkey: String,
+    pub option_ids: Vec<String>,
+    pub created_at: u64,
+}
+
 /// NIP-88 counting: each person's newest response at or before `ends_at`;
 /// singlechoice uses only its first `response` tag. Unknown option ids are
-/// ignored, and a response with none left does not count.
-pub(crate) fn tally(id: &str, spec: &PollSpec, responses: &[FeedNote], me: Option<&str>, now: u64) -> Poll {
+/// ignored, and a response with none left does not count. Newest first.
+pub(crate) fn counted_responses(id: &str, spec: &PollSpec, responses: &[FeedNote]) -> Vec<PollVoter> {
     let mut newest: HashMap<&str, &FeedNote> = HashMap::new();
     for r in responses.iter().filter(|r| r.kind == KIND_POLL_RESPONSE) {
         if spec.ends_at.is_some_and(|end| r.created_at > end) {
@@ -93,30 +102,38 @@ pub(crate) fn tally(id: &str, spec: &PollSpec, responses: &[FeedNote], me: Optio
             newest.insert(&r.pubkey, r);
         }
     }
+    let mut out: Vec<(&FeedNote, Vec<String>)> = vec![];
+    for r in newest.into_values() {
+        let ids = tag_values(&r.tags, "response").filter_map(|t| t.get(1));
+        let ids: Vec<&String> = if spec.multiple { ids.collect() } else { ids.take(1).collect() };
+        let mut picked: Vec<String> = vec![];
+        for o in ids {
+            if spec.options.iter().any(|(oid, _)| oid == o) && !picked.contains(o) {
+                picked.push(o.clone());
+            }
+        }
+        if !picked.is_empty() {
+            out.push((r, picked));
+        }
+    }
+    out.sort_by(|(a, _), (b, _)| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+    out.into_iter().map(|(r, option_ids)| PollVoter { pubkey: r.pubkey.clone(), option_ids, created_at: r.created_at }).collect()
+}
+
+/// Counts per option, people counted and our choice (see `counted_responses`).
+pub(crate) fn tally(id: &str, spec: &PollSpec, responses: &[FeedNote], me: Option<&str>, now: u64) -> Poll {
     let mut votes = vec![0u32; spec.options.len()];
     let mut total = 0;
     let mut mine: Vec<String> = vec![];
-    for (who, r) in newest {
-        let picked: Vec<usize> = {
-            let ids = tag_values(&r.tags, "response").filter_map(|t| t.get(1));
-            let ids: Vec<&String> = if spec.multiple { ids.collect() } else { ids.take(1).collect() };
-            let mut out: Vec<usize> = vec![];
-            for i in ids.into_iter().filter_map(|o| spec.options.iter().position(|(id, _)| id == o)) {
-                if !out.contains(&i) {
-                    out.push(i);
-                }
-            }
-            out
-        };
-        if picked.is_empty() {
-            continue;
-        }
+    for v in counted_responses(id, spec, responses) {
         total += 1;
-        for &i in &picked {
-            votes[i] += 1;
+        for o in &v.option_ids {
+            if let Some(i) = spec.options.iter().position(|(oid, _)| oid == o) {
+                votes[i] += 1;
+            }
         }
-        if me == Some(who) {
-            mine = picked.iter().map(|&i| spec.options[i].0.clone()).collect();
+        if me == Some(v.pubkey.as_str()) {
+            mine = v.option_ids;
         }
     }
     Poll {
@@ -145,6 +162,18 @@ impl Engine {
         self.request_poll_responses(&id, &spec);
         let responses = self.store.feed(&serde_json::json!({"kinds": [KIND_POLL_RESPONSE], "#e": [id]}), POLL_RESPONSES_MAX, None).unwrap_or_default();
         Some(tally(&id, &spec, &responses, self.my_pubkey().as_deref(), Timestamp::now().as_secs()))
+    }
+
+    /// The counted responses of the poll `id` (same rules as `poll`), newest
+    /// first. Asks for the kind 0 of voters whose names we do not have.
+    pub fn poll_voters(&self, id: String) -> Vec<PollVoter> {
+        let Some(spec) = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next()).as_ref().and_then(parse_poll) else {
+            return vec![];
+        };
+        let responses = self.store.feed(&serde_json::json!({"kinds": [KIND_POLL_RESPONSE], "#e": [id]}), POLL_RESPONSES_MAX, None).unwrap_or_default();
+        let voters = counted_responses(&id, &spec, &responses);
+        self.fetch_profiles(voters.iter().map(|v| v.pubkey.as_str()));
+        voters
     }
 
     /// Vote (kind 1018) for `option_ids` (one for a singlechoice poll). Sent to
@@ -316,6 +345,26 @@ mod tests {
     }
 
     #[test]
+    fn voters_follow_the_counting_rules() {
+        let s = poll(&[&["endsAt", "100"]]);
+        let rs = [
+            vote("alice", 10, &["a"]),
+            vote("alice", 20, &["b"]),
+            vote("bob", 30, &["zzz", "c"]),
+            vote("carol", 40, &["zzz"]),
+            vote("dave", 101, &["a"]),
+        ];
+        let v = counted_responses(POLL, &s, &rs);
+        let rows: Vec<(&str, Vec<&str>, u64)> = v.iter().map(|v| (v.pubkey.as_str(), v.option_ids.iter().map(String::as_str).collect(), v.created_at)).collect();
+        // newest first; singlechoice reads only bob's first (unknown) response; carol and dave are not counted
+        assert_eq!(rows, vec![("alice", vec!["b"], 20)]);
+        let m = poll(&[&["polltype", "multiplechoice"]]);
+        let v = counted_responses(POLL, &m, &[vote("bob", 30, &["zzz", "c", "a", "c"]), vote("erin", 50, &["b"])]);
+        assert_eq!(v.iter().map(|v| v.pubkey.as_str()).collect::<Vec<_>>(), vec!["erin", "bob"]);
+        assert_eq!(v[1].option_ids, vec!["c", "a"]);
+    }
+
+    #[test]
     fn vote_is_stored_and_counted_as_mine() {
         let me = Keys::generate();
         let dir = std::env::temp_dir().join(format!("nosnya-poll-{}", me.public_key()));
@@ -333,8 +382,13 @@ mod tests {
         assert!(e.vote_poll(id.clone(), vec!["x".into(), "y".into()]).is_err(), "singlechoice takes one");
         assert!(e.vote_poll(id.clone(), vec!["nope".into()]).is_err());
         e.vote_poll(id.clone(), vec!["y".into()]).unwrap();
-        let p = e.poll(id).unwrap();
+        let p = e.poll(id.clone()).unwrap();
         assert_eq!(p.mine, vec!["y"]);
         assert_eq!(counts(&p), vec![0, 1]);
+        let voters = e.poll_voters(id);
+        assert_eq!(voters.len(), 1);
+        assert_eq!(voters[0].pubkey, me.public_key().to_hex());
+        assert_eq!(voters[0].option_ids, vec!["y"]);
+        assert!(e.poll_voters("b".repeat(64)).is_empty());
     }
 }
