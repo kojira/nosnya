@@ -1501,6 +1501,7 @@ dependencies = [
  "brotli",
  "futures-util",
  "hex",
+ "jni",
  "libc",
  "libwebp-sys",
  "nostr",

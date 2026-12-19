@@ -197,7 +197,7 @@ fn nip05_url(addr: &str) -> Option<(String, String)> {
 /// The pubkey for a NIP-05 address (one bounded HTTPS lookup).
 fn resolve_nip05(addr: &str) -> Option<String> {
     let (url, name) = nip05_url(addr)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).max_redirects(0).build().into();
+    let agent = crate::tls::nip05_agent();
     let body = agent.get(&url).call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_string().ok()?;
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
     let pk = v.get("names")?.get(&name)?.as_str()?;

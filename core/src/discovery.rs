@@ -71,10 +71,7 @@ pub async fn fetch_reports(seed: &str, cluster: Option<&str>, out: &mut Collecte
 /// NIP-11 `self` of a relay (cached by the caller). Blocking; run off the async threads.
 pub fn fetch_nip11_self(relay_url: &str) -> Option<String> {
     let http = relay_url.replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .into();
+    let agent = crate::tls::nip11_agent();
     let body = agent.get(&http).header("Accept", "application/nostr+json").call().ok()?.body_mut().read_to_string().ok()?;
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
     v.get("self").and_then(|s| s.as_str()).map(|s| s.to_lowercase())

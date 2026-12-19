@@ -1,0 +1,77 @@
+package io.kojira.nosnya
+
+import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    /** the app language this activity was made with; a change recreates it */
+    private var madeWith: String? = null
+
+    override fun attachBaseContext(base: Context) {
+        val language = base.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("appLanguage", "system") ?: "system"
+        madeWith = language
+        super.attachBaseContext(localized(base, language))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val model = (application as NosnyaApplication).model
+        model.start(TestHooks.from(intent))
+        setContent {
+            val settings = model.settings
+            LaunchedEffect(settings.language) { if (settings.language != madeWith) recreate() }
+            val dark = when (settings.appearance) {
+                "light" -> false
+                "dark" -> true
+                else -> isSystemInDarkTheme()
+            }
+            val scheme = if (dark) darkColorScheme(primary = Theme.accentDark) else lightColorScheme(primary = Theme.accentLight)
+            // the app's own 5 sizes; the system font scale only when asked (iOS .large ... .accessibility2)
+            val density = LocalDensity.current
+            val fontScale = if (settings.followSystemFont) density.fontScale.coerceIn(1f, 2f) else 1f
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), LocalDarkTheme provides dark) {
+                MaterialTheme(colorScheme = scheme, typography = Theme.typography) {
+                    TermsGate(settings) { RootScreen(model) }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // back in the foreground: retry relays that gave up while we were away
+        (application as NosnyaApplication).model.engine.retryRelays()
+    }
+
+    private companion object {
+        /** The app language over the system one (iOS AppLanguage); "system" keeps the device's. */
+        fun localized(base: Context, language: String): Context {
+            val locale = when (language) {
+                "ja" -> Locale.JAPANESE
+                "en" -> Locale.ENGLISH
+                else -> null
+            }
+            // dates and the like follow the language too; back to the device's when "system"
+            Locale.setDefault(locale ?: Resources.getSystem().configuration.locales[0])
+            if (locale == null) return base
+            val config = Configuration(base.resources.configuration)
+            config.setLocale(locale)
+            return base.createConfigurationContext(config)
+        }
+    }
+}
