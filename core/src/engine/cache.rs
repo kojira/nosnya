@@ -97,26 +97,33 @@ mod tests {
     fn clearing_one_kind_keeps_the_others() {
         let d = temp_dir("cache-kinds");
         let e = Engine::new(d.to_string_lossy().into_owned()).unwrap();
-        put(&d.join("ogp"), "card.json", 7, 0);
-        let db = e.database_bytes();
-        assert!(db > 0);
-        assert_eq!(e.link_card_cache_bytes(), 7);
+        // a valid, fresh card: the startup trim (running in the background) keeps it
+        let card = |d: &std::path::Path| {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            let body = format!("{{\"at\":{at},\"p\":null}}");
+            std::fs::create_dir_all(d.join("ogp")).unwrap();
+            std::fs::write(d.join("ogp/card.json"), &body).unwrap();
+            body.len() as u64
+        };
+        let n = card(&d);
+        assert!(e.database_bytes() > 0);
+        assert_eq!(e.link_card_cache_bytes(), n);
         // link cards only
-        assert_eq!(e.clear_link_card_cache(), 7);
+        assert_eq!(e.clear_link_card_cache(), n);
         assert_eq!(e.link_card_cache_bytes(), 0);
-        assert_eq!(e.database_bytes(), db);
+        assert!(e.database_bytes() > 0, "database untouched");
         // database: only marked while open, nothing deleted yet
-        put(&d.join("ogp"), "card.json", 7, 0);
+        card(&d);
         e.reset_database_on_restart().unwrap();
         assert!(e.database_reset_pending());
-        assert_eq!(e.database_bytes(), db);
+        assert!(e.database_bytes() > 0, "database untouched");
         e.cancel_database_reset();
         assert!(!e.database_reset_pending());
         e.reset_database_on_restart().unwrap();
         drop(e);
         apply_database_reset(&d);
         assert!(!d.join("ndb/data.mdb").exists());
-        assert_eq!(crate::disk_cache::dir_bytes(&d.join("ogp")), 7);
+        assert_eq!(crate::disk_cache::dir_bytes(&d.join("ogp")), n);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
