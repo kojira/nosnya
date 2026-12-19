@@ -707,6 +707,24 @@ mod tests {
         assert_eq!(ja_date("Mar 21, 2006"), None);
     }
 
+    /// Real posts, both ways (network). cargo test --lib ogp::tests::x_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn x_live() {
+        // first posts; "Entering Twitter HQ" has a video (its poster is the photo), "Four more years." a photo
+        let posts = [("jack", "20", false), ("biz", "21", false), ("elonmusk", "1585341984679469056", true), ("BarackObama", "266031293945503744", true)];
+        for (user, id, photo) in posts {
+            let url = format!("https://x.com/{user}/status/{id}");
+            let p = fetch_x(&url, id).expect("embed data").post.unwrap();
+            println!("embed  {id}: {} @{} {} {:?} photo={:?}", p.name, p.handle, p.created_at, p.text, p.photo);
+            assert!(!p.text.is_empty() && p.created_at > 0 && p.avatar.is_some());
+            assert_eq!(p.photo.is_some(), photo);
+            let o = fetch_x_oembed(&url, id).expect("oembed").post.unwrap();
+            println!("oembed {id}: {} @{} {} {:?}", o.name, o.handle, o.created_at, o.text);
+            assert!(!o.text.is_empty() && o.created_at > 0);
+        }
+    }
+
     #[test]
     fn js_radix36_like_v8() {
         assert_eq!(js_radix36(0.0), "0");
