@@ -52,6 +52,8 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.Profile -> ProfileScreen(model, r.pubkey, stack, onBack = { stack.pop() })
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
+        is PostRoute.Relays -> ProfileRelaysScreen(model, r.pubkey, r.isMe, stack) { stack.pop() }
+        PostRoute.EditRelays -> RelayListScreen(model) { stack.pop() }
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }

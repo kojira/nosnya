@@ -22,6 +22,10 @@ sealed interface PostRoute {
     data class Profile(val pubkey: String) : PostRoute
     data class Follows(val pubkey: String) : PostRoute
     data class Followers(val pubkey: String) : PostRoute
+    /** someone's NIP-65 relays (iOS ProfileRelaysView) */
+    data class Relays(val pubkey: String, val isMe: Boolean) : PostRoute
+    /** my relay list editor, from my own profile's relays */
+    data object EditRelays : PostRoute
     data object EditProfile : PostRoute
     data object Yo : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */

@@ -817,4 +817,22 @@
     <string name="empty_database_title">投稿とプロフィールを空にしますか？</string>
     <string name="empty_on_next_launch">次の起動で空にする</string>
     <string name="empty_database_message">アプリを閉じて開き直すと、リレーから読み直します。</string>
+    <string name="profile_relays_footer">＋で自分のリレーに足し、−で外します。足すときは、この人の読む・書くをそのまま使います。</string>
+    <string name="relay_remove">外す</string>
+    <string name="relay_add">追加</string>
+    <string name="relay_remove_message">自分のリレーリストから外して、新しいリストを送ります。</string>
+    <string name="relay_add_message">自分のリレーリストに足して、新しいリストを送ります。（%1$s）</string>
+    <string name="relay_remove_title">%1$s を外しますか？</string>
+    <string name="relay_add_title">%1$s を追加しますか？</string>
+    <string name="relay_not_connected">未接続</string>
+    <string name="relay_theirs">この人: %1$s</string>
+    <string name="relay_in_your_list">自分のリストにあり</string>
+    <string name="relay_yours">自分: %1$s</string>
+    <string name="remove_from_my_relays">自分のリレーから外す</string>
+    <string name="add_to_my_relays">自分のリレーに追加</string>
+    <string name="relay_read_write">読む・書く</string>
+    <string name="relay_off">使わない</string>
+    <plurals name="relays_count">
+        <item quantity="other">リレー %1$d 件</item>
+    </plurals>
 </resources>

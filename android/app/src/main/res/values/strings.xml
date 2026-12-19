@@ -832,4 +832,23 @@
     <string name="empty_database_title">Empty posts and profiles?</string>
     <string name="empty_on_next_launch">Empty on next launch</string>
     <string name="empty_database_message">Close and reopen the app to load them again from relays.</string>
+    <string name="profile_relays_footer">Tap + to add a relay to yours, − to remove it. An added relay keeps this person\'s read/write.</string>
+    <string name="relay_remove">Remove</string>
+    <string name="relay_add">Add</string>
+    <string name="relay_remove_message">It is removed from your relay list, and the new list is sent.</string>
+    <string name="relay_add_message">It is added to your relay list, and the new list is sent. (%1$s)</string>
+    <string name="relay_remove_title">Remove %1$s?</string>
+    <string name="relay_add_title">Add %1$s?</string>
+    <string name="relay_not_connected">Not connected</string>
+    <string name="relay_theirs">Theirs: %1$s</string>
+    <string name="relay_in_your_list">In your list</string>
+    <string name="relay_yours">Yours: %1$s</string>
+    <string name="remove_from_my_relays">Remove from your relays</string>
+    <string name="add_to_my_relays">Add to your relays</string>
+    <string name="relay_read_write">Read and write</string>
+    <string name="relay_off">Off</string>
+    <plurals name="relays_count">
+        <item quantity="one">%1$d relay</item>
+        <item quantity="other">%1$d relays</item>
+    </plurals>
 </resources>
