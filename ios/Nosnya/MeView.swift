@@ -81,18 +81,18 @@ struct MeView: View {
                 }
                 Section("設定") {
                     if PushNotifications.service != nil {
-                        NavigationLink("プッシュ通知") { PushSettings() }
+                        NavigationLink { PushSettings() } label: { Label("プッシュ通知", systemImage: "bell.badge") }
                     }
-                    NavigationLink("表示") { DisplaySettingsView() }
-                    NavigationLink("画像の投稿") { MediaSettingsView() }
+                    NavigationLink { DisplaySettingsView() } label: { Label("表示", systemImage: "textformat.size") }
+                    NavigationLink { MediaSettingsView() } label: { Label("画像の投稿", systemImage: "photo") }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }
                     NavigationLink { MuteSettingsView() } label: { Label("ミュート", systemImage: "speaker.slash") }
                     NavigationLink { RelayListEditor() } label: { Label("リレー", systemImage: "antenna.radiowaves.left.and.right") }
-                    NavigationLink("クラスタ") { ClusterView() }
+                    NavigationLink { ClusterView() } label: { Label("クラスタ", systemImage: "circle.hexagongrid") }
                     NavigationLink { CacheSettingsView() } label: { Label("キャッシュ", systemImage: "internaldrive") }
                 }
                 Section {
-                    NavigationLink("利用規約とプライバシー") { TermsView() }
+                    NavigationLink { TermsView() } label: { Label("利用規約とプライバシー", systemImage: "doc.text") }
                     LabeledContent("バージョン", value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")（build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")）")
                     LabeledContent("のすにゃ core", value: coreVersion())
                     MemoryRow()
