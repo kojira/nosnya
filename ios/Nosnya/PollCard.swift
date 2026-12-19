@@ -113,7 +113,15 @@ struct PollCard: View {
 
     private func result(_ o: PollOption, total: UInt32) -> some View {
         let pct = percent(o.votes, total)
-        return HStack(spacing: 8) {
+        return Button { showVoters() } label: { resultBar(o, pct: pct) }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L("%@、%@ 票、%@%%", o.label, o.votes, pct) + (o.mine ? L("、あなたの投票") : ""))
+            .accessibilityHint(L("投票した人"))
+    }
+
+    private func resultBar(_ o: PollOption, pct: Int) -> some View {
+        HStack(spacing: 8) {
             Text(o.label).font(.system(size: settings.bodySize - 1, weight: o.mine ? .bold : .regular))
                 .multilineTextAlignment(.leading)
             if o.mine { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).imageScale(.small) }
@@ -131,14 +139,20 @@ struct PollCard: View {
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("%@、%@ 票、%@%%", o.label, o.votes, pct) + (o.mine ? L("、あなたの投票") : ""))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func showVoters() {
+        if poll?.total ?? 0 > 0 { model.pollVotersTarget = PollVotersTarget(pollId: id) }
     }
 
     private func footer(_ p: Poll) -> some View {
         HStack(spacing: 12) {
-            Label("\(p.total)", systemImage: "person.2")
+            Button { showVoters() } label: { Label("\(p.total)", systemImage: "person.2") }
+                .buttonStyle(.borderless)
+                .disabled(p.total == 0)
                 .accessibilityLabel(L("%@ 人が投票", p.total))
+                .accessibilityHint(L("投票した人"))
             if p.multiple {
                 Image(systemName: "checklist").accessibilityLabel(L("複数選択"))
             }
@@ -190,5 +204,70 @@ struct PollCard: View {
             sending = false
             load()
         }
+    }
+}
+
+struct PollVotersTarget: Identifiable {
+    let id = UUID()
+    let pollId: String
+}
+
+/// Who voted for which option of a poll (counted responses only).
+struct PollVotersView: View {
+    let pollId: String
+    @EnvironmentObject var model: AppModel
+    @ObservedObject private var settings = Settings.shared
+    @Environment(\.openProfile) private var openProfile
+    @Environment(\.dismiss) private var dismiss
+    @State private var poll: Poll?
+    @State private var voters: [PollVoter] = []
+
+    var body: some View {
+        List {
+            if let p = poll {
+                ForEach(p.options, id: \.id) { o in
+                    let people = voters.filter { $0.optionIds.contains(o.id) }
+                    Section {
+                        ForEach(people, id: \.pubkey) { v in person(v) }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Text(o.label).lineLimit(2)
+                            if o.mine { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
+                            Spacer(minLength: 4)
+                            Label("\(people.count)", systemImage: "person.2").monospacedDigit()
+                                .accessibilityLabel(L("%@ 人が投票", people.count))
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if voters.isEmpty { ContentUnavailableView("まだ投票はありません", systemImage: "person.2") }
+        }
+        .navigationTitle("投票した人").navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: reload)
+        .onChange(of: model.tick) { _, _ in reload() }
+    }
+
+    private func person(_ v: PollVoter) -> some View {
+        let name = model.engine.authorName(pubkey: v.pubkey)
+        let mine = v.pubkey == model.engine.myPubkey()
+        return Button { dismiss(); openProfile(v.pubkey) } label: {
+            HStack(spacing: 10) {
+                RemoteImage(url: model.engine.authorPicture(pubkey: v.pubkey), size: 32) { Theme.color(for: v.pubkey) }.clipShape(Circle())
+                Text(mine ? L("%@（自分）", name) : name).font(.subheadline.bold()).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(TimeFormat.absolute(v.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func reload() {
+        if let p = model.engine.poll(id: pollId), p != poll { poll = p }
+        let v = model.engine.pollVoters(id: pollId)
+        if v != voters { voters = v }
     }
 }

@@ -16082,6 +16082,40 @@
           }
         }
       }
+    },
+    "投票した人": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voters"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投票した人"
+          }
+        }
+      }
+    },
+    "まだ投票はありません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No votes yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ投票はありません"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
