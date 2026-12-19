@@ -40,7 +40,7 @@ import uniffi.nosnya_core.FeedRow
 fun FeedList(
     window: FeedWindow, state: LazyListState, settings: Settings, newestFirst: Boolean, modifier: Modifier,
     onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit,
-    header: (@Composable () -> Unit)? = null, grouped: Boolean = false,
+    header: (@Composable () -> Unit)? = null, grouped: Boolean = false, bubbles: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val actions = LocalRichTextActions.current
@@ -80,7 +80,7 @@ fun FeedList(
                 val item = shownRows.value.getOrNull(index) ?: return@items
                 Column(Modifier.fillMaxWidth().clickable { openTarget(item.head)?.let(actions.openNote) }) {
                     Box(Modifier.padding(vertical = 8.dp)) {
-                        if (item.grouped) GroupedNotification(item.members, settings) else FeedRowView(item.head, settings, onReply, onQuote)
+                        if (item.grouped) GroupedNotification(item.members, settings) else FeedRowView(item.head, settings, onReply, onQuote, bubbles)
                     }
                     HorizontalDivider(thickness = 0.5.dp)
                 }

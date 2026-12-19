@@ -68,7 +68,7 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
         LazyColumn(Modifier.fillMaxSize(), state = state, reverseLayout = true) {
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
-                MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (showHeader) 8.dp else 2.dp))
+                MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
             }
             item(key = "history", contentType = "h") { HistoryHeader(list.olderState) }
         }

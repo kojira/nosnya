@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,14 +53,15 @@ import uniffi.nosnya_core.Message42
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
-    val model = LocalAppModel.current
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
     Box(modifier) {
+        if (settings.chatBubbles) {
+            MessageBubble(m, showHeader, settings, Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }))
+            MessageMenu(m, menu, settings, { menu = false }, onReply, onQuote)
+            return@Box
+        }
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
             if (showHeader) Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) else Spacer(Modifier.width(40.dp))
             Spacer(Modifier.width(10.dp))
@@ -86,43 +88,60 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 }
             }
         }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { menu = false; onReply() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, null) })
-            if (model.canPost) {
-                DropdownMenuItem({ Text(stringResource(R.string.react_default, settings.defaultReactionLabel)) }, {
-                    menu = false
-                    runCatching { model.engine.reactWith(m.id, m.pubkey, settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null }) }
-                }, leadingIcon = { Icon(Icons.Outlined.FavoriteBorder, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { menu = false; model.reactionTarget = ReactionTarget(m.id, m.pubkey) }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { menu = false; onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
-            }
-            DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { menu = false; copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
-            if (model.engine.canBroadcast(m.id)) {
-                DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { menu = false; broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Icons.Outlined.CellTower, null) })
-            }
-            if (m.mine) {
-                DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { menu = false; confirmDelete = true },
-                    leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
-            } else {
-                DropdownMenuItem({ Text(stringResource(R.string.mute_on_device, m.author)) }, { menu = false; runCatching { model.engine.setMutedLocal(m.pubkey, true) } },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.report), color = MaterialTheme.colorScheme.error) }, { menu = false; model.reportTarget = ReportTarget(m.pubkey, m.author, m.id) },
-                    leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) })
-            }
+        MessageMenu(m, menu, settings, { menu = false }, onReply, onQuote)
+    }
+}
+
+/** Long press on a message: reply, react, quote, copy, broadcast, delete or mute / report (iOS MessageRow context menu). */
+@Composable
+private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: () -> Unit, onReply: () -> Unit, onQuote: () -> Unit) {
+    val model = LocalAppModel.current
+    val context = LocalContext.current
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
+    DropdownMenu(open, close) {
+        DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { close(); onReply() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, null) })
+        if (model.canPost) {
+            DropdownMenuItem({ Text(stringResource(R.string.react_default, settings.defaultReactionLabel)) }, {
+                close()
+                runCatching { model.engine.reactWith(m.id, m.pubkey, settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null }) }
+            }, leadingIcon = { Icon(Icons.Outlined.FavoriteBorder, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { close(); model.reactionTarget = ReactionTarget(m.id, m.pubkey) }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { close(); onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
+        }
+        DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { close(); copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+        if (model.engine.canBroadcast(m.id)) {
+            DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Icons.Outlined.CellTower, null) })
+        }
+        if (m.mine) {
+            DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { close(); confirmDelete = true },
+                leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
+        } else {
+            DropdownMenuItem({ Text(stringResource(R.string.mute_on_device, m.author)) }, { close(); runCatching { model.engine.setMutedLocal(m.pubkey, true) } },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.report), color = MaterialTheme.colorScheme.error) }, { close(); model.reportTarget = ReportTarget(m.pubkey, m.author, m.id) },
+                leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) })
         }
     }
 }
 
 /** Reply preview with an accent bar, then the body behind its content warning. */
 @Composable
-private fun MessageBody(m: Message42, settings: Settings) {
-    m.replyPreview?.let { preview ->
-        Row(Modifier.height(IntrinsicSize.Min).padding(vertical = 2.dp)) {
-            Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-            Text(preview, Modifier.padding(start = 6.dp), fontSize = (settings.bodySize - 3).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-        }
+fun MessageBody(m: Message42, settings: Settings, outgoing: Boolean = false) {
+    m.replyPreview?.let { ReplyPreviewBar(it, settings, outgoing, 2) }
+    ContentWarningCover(m.id, m.contentWarning, settings, onAccent = outgoing) {
+        RichContent(m.segments, settings.bodySize, if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings)
     }
-    ContentWarningCover(m.id, m.contentWarning, settings) {
-        RichContent(m.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
+}
+
+/** The quoted reply target with a bar at its left (white on my own bubbles). */
+@Composable
+fun ReplyPreviewBar(preview: String, settings: Settings, outgoing: Boolean, lines: Int) {
+    Row(Modifier.height(IntrinsicSize.Min).padding(vertical = 2.dp)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(if (outgoing) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary))
+        Text(
+            preview, Modifier.padding(start = 6.dp), fontSize = (settings.bodySize - 3).sp, maxLines = lines,
+            color = if (outgoing) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

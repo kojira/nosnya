@@ -107,6 +107,7 @@ fun FeedScreen(
                 onReply = { replyTo = it; status = null },
                 onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
                 header = header, grouped = feed == "notifications",
+                bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
             )
             val t = window.travelUntil
             if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }

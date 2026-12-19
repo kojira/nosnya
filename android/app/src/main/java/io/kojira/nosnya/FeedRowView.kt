@@ -60,9 +60,10 @@ fun plainText(segments: List<Segment>): String = segments.joinToString("") {
  * a note, a repost ("🔁 X がリポスト" over the original), or a notification line.
  */
 @Composable
-fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
+fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit, bubbles: Boolean = false) {
     val o = r.reposted
     when {
+        bubbles && (r.kind == 1u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onQuote)
         r.isYo -> YoRow(r, settings)
         (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onQuote)
         r.kind == 6u || r.kind == 16u -> RepostLine(r, settings, missing = true)
