@@ -506,4 +506,10 @@
     <string name="zap_done">Zapped %1$s sats</string>
     <string name="zap_open_failed">Could not open wallet. Copy the invoice to pay.</string>
     <string name="installed">Installed</string>
+    <string name="yo_received">Received</string>
+    <string name="yo_sent">Sent</string>
+    <string name="yo_none_received">No Yo received yet</string>
+    <string name="yo_none_sent">No Yo sent yet</string>
+    <string name="yo_again">Yo! again</string>
+    <string name="yo_footer">Tap Yo! on a profile to send a Yo (nostr-yo).</string>
 </resources>

@@ -77,10 +77,14 @@ fun <T> MenuPickerRow(label: String, options: List<Pair<T, String>>, selected: T
 
 /** A row that opens another screen (iOS NavigationLink). */
 @Composable
-fun NavRow(label: String, icon: ImageVector? = null, onClick: () -> Unit) {
+fun NavRow(label: String, icon: ImageVector? = null, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Box(Modifier.size(10.dp))
+        }
+        if (leading != null) {
+            leading()
             Box(Modifier.size(10.dp))
         }
         Text(label, Modifier.weight(1f))

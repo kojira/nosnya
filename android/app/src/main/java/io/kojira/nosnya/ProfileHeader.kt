@@ -137,10 +137,11 @@ private fun NpubChip(npub: String) {
     }
 }
 
-/** ⚡ and Follow / 承認待ち / フォロー中, or ✏️ on our own profile. */
+/** Yo!, ⚡ and Follow / 承認待ち / フォロー中, or ✏️ on our own profile. */
 @Composable
 private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> Unit, onEdit: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        if (!p.isMe && model.canPost) YoButton(p.pubkey, "Yo!")
         // zap the person (not a note); only when they have a lightning address
         if (!p.isMe && p.zappable && model.canPost) {
             FilledTonalButton(onClick = { model.zapTarget = ZapTarget(p.pubkey, null, p.name) }) {

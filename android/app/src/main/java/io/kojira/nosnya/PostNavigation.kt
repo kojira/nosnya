@@ -51,6 +51,7 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
+        PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
     }
 }

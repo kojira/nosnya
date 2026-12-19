@@ -4,10 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -25,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +103,11 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
                 }
             } else {
                 LoginSections(model, error, onError = { error = it }, onCreated = { newNsec = it }, openRemote = openRemote)
+            }
+            if (npub != null) {
+                FormSection(footer = stringResource(R.string.yo_footer)) {
+                    NavRow("Yo", leading = { Image(painterResource(R.drawable.yo), null, Modifier.size(28.dp)) }) { model.profileStack.push(PostRoute.Yo) }
+                }
             }
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }

@@ -495,4 +495,10 @@
     <string name="zap_done">%1$s sats を Zap しました</string>
     <string name="zap_open_failed">ウォレットのアプリを開けませんでした。請求書をコピーして払ってください。</string>
     <string name="installed">入っています</string>
+    <string name="yo_received">届いた Yo</string>
+    <string name="yo_sent">送った Yo</string>
+    <string name="yo_none_received">まだ Yo は届いていません</string>
+    <string name="yo_none_sent">まだ Yo を送っていません</string>
+    <string name="yo_again">もう一度 Yo!</string>
+    <string name="yo_footer">プロフィール画面の「Yo!」で、相手に Yo を送れます（nostr-yo 方式）。</string>
 </resources>
