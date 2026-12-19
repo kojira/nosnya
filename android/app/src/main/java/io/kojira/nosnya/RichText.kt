@@ -38,7 +38,7 @@ val LocalRichTextActions = compositionLocalOf { RichTextActions() }
 /**
  * The body of a post from the core's segments (iOS RichContent): text with links,
  * mentions, hashtags and custom emoji in one Text, then image thumbnails, a link
- * card and the quoted notes (one card, or several side by side).
+ * card, the quoted notes (one card, or several side by side) and naddr cards.
  * Shared by chat and the timeline.
  */
 @Composable
@@ -47,6 +47,7 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
     val images = segments.filterIsInstance<Segment.Image>().map { it.url }
     val videos = segments.filterIsInstance<Segment.Video>()
     val links = segments.filterIsInstance<Segment.Link>().map { it.url }
+    val addrs = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Addr>()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (hasText(segments, depth)) {
             InlineText(trimmedForQuotes(segments, depth), fontSize, foreground, linkColor, showQuoteInline = depth > 0)
@@ -61,13 +62,14 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
             quotes.size == 1 -> QuoteCard(quotes[0].id, quotes[0].relays, depth, settings)
             quotes.size > 1 -> QuoteStrip(quotes, depth, settings)
         }
+        addrs.take(2).forEach { AddrCard(it, settings) }
     }
 }
 
-/** drop quotes (shown as cards) and the line break that only separated the text from them */
+/** drop quotes and naddrs (shown as cards) and the line break that only separated the text from them */
 private fun trimmedForQuotes(segments: List<Segment>, depth: Int): List<Segment> {
-    if (depth > 0 || segments.none { it is Segment.Quote }) return segments
-    val out = segments.filter { it !is Segment.Quote }.toMutableList()
+    if (depth > 0 || segments.none { it is Segment.Quote || it is Segment.Addr }) return segments
+    val out = segments.filter { it !is Segment.Quote && it !is Segment.Addr }.toMutableList()
     while (true) {
         val last = out.lastOrNull() as? Segment.Text ?: break
         val t = last.text.trim()
@@ -79,7 +81,7 @@ private fun trimmedForQuotes(segments: List<Segment>, depth: Int): List<Segment>
 private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
     when (it) {
         is Segment.Image, is Segment.Video, is Segment.Song -> false
-        is Segment.Quote -> depth > 0
+        is Segment.Quote, is Segment.Addr -> depth > 0
         is Segment.Text -> it.text.isNotBlank()
         else -> true
     }

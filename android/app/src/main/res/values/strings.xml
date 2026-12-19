@@ -536,4 +536,12 @@
     <string name="adding_section">To add</string>
     <string name="select">Select</string>
     <string name="will_add">To add</string>
+    <string name="kind_article">Article (kind 30023)</string>
+    <string name="kind_draft">Draft (kind 30024)</string>
+    <string name="kind_emoji_set">Emoji set (kind 30030)</string>
+    <string name="kind_live">Live stream (kind 30311)</string>
+    <string name="kind_calendar">Calendar (kind %1$d)</string>
+    <string name="kind_listing">Listing (kind 30402)</string>
+    <string name="kind_app_data">App data (kind 30078)</string>
+    <string name="addr_not_found">%1$s (not found)</string>
 </resources>

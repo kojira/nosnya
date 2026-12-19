@@ -126,6 +126,8 @@ private fun kindLabel(n: FeedRow): String = when {
     n.isYo -> "Yo（kind 7 / nostr-yo）"
     n.kind == 7u -> stringResource(R.string.kind_reaction)
     n.kind == 0u -> stringResource(R.string.kind_profile)
+    n.kind == 30078u -> stringResource(R.string.kind_app_data)
+    n.kind == 30030u -> stringResource(R.string.kind_emoji_set)
     else -> "kind ${n.kind}"
 }
 

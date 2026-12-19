@@ -524,4 +524,12 @@
     <string name="adding_section">追加する人</string>
     <string name="select">選択</string>
     <string name="will_add">追加予定</string>
+    <string name="kind_article">記事（kind 30023）</string>
+    <string name="kind_draft">下書き（kind 30024）</string>
+    <string name="kind_emoji_set">絵文字セット（kind 30030）</string>
+    <string name="kind_live">ライブ配信（kind 30311）</string>
+    <string name="kind_calendar">カレンダー（kind %1$d）</string>
+    <string name="kind_listing">出品（kind 30402）</string>
+    <string name="kind_app_data">アプリのデータ（kind 30078）</string>
+    <string name="addr_not_found">%1$s（見つかりません）</string>
 </resources>
