@@ -2,6 +2,7 @@ package io.kojira.nosnya
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,8 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,16 +69,22 @@ fun RootScreen(model: AppModel) {
     val settings = model.settings
     val traveling = settings.tabReselect == 1
     val haptic = LocalHapticFeedback.current
-    val view = LocalView.current
+    var announcement by remember { mutableStateOf("" to 0) }
     val travelLabel = stringResource(R.string.timeline_travel)
     val timelineLabel = stringResource(R.string.timeline)
     // reads the setting at call time: the tab's press handler keeps its first lambda
     fun toggleTravel() {
         val nowTraveling = settings.tabReselect != 1
         settings.tabReselect = if (nowTraveling) 1 else 0
-        view.announceForAccessibility(if (nowTraveling) travelLabel else timelineLabel)
+        announcement = (if (nowTraveling) travelLabel else timelineLabel) to announcement.second + 1
     }
     CompositionLocalProvider(LocalAppModel provides model) {
+        // spoken by TalkBack when it changes (a polite live region; announceForAccessibility is deprecated)
+        if (announcement.second > 0) {
+            key(announcement.second) {
+                Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = announcement.first })
+            }
+        }
         Scaffold(
             bottomBar = {
                 // icon-only tabs: 56 dp over the system navigation bar instead of Material's 80 dp, close to iOS's 49 pt tab bar
