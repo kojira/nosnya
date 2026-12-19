@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -25,13 +28,16 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -51,15 +58,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Poll
 import uniffi.nosnya_core.PollOption
+import uniffi.nosnya_core.PollVoter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -80,8 +90,11 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
     var revoting by remember(id) { mutableStateOf(false) }
     // option ids waiting for the "vote for …?" confirmation
     var confirming by remember(id) { mutableStateOf<List<String>?>(null) }
+    // "who voted" sheet (iOS pollVotersTarget)
+    var showVoters by remember(id) { mutableStateOf(false) }
     LaunchedEffect(id, model.tick) { model.read { it.poll(id) }?.let { if (it != poll) poll = it } }
     val p = poll ?: return
+    val openVoters = { if (p.total > 0u) showVoters = true }
 
     fun vote(options: List<String>) {
         if (options.isEmpty() || sending) return
@@ -98,7 +111,7 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
     val showResults = !revoting && (p.ended || p.mine.isNotEmpty() || !model.canPost)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showResults) {
-            p.options.forEach { PollResult(it, p.total, settings) }
+            p.options.forEach { PollResult(it, p.total, settings, openVoters) }
         } else {
             p.options.forEach { o ->
                 val on = o.id in picked
@@ -108,9 +121,11 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
             }
             if (p.multiple) PollVoteButton(empty = picked.isEmpty(), sending, settings) { confirming = p.options.map { it.id }.filter { it in picked } }
         }
-        val canRevote = showResults && !p.ended && p.mine.isNotEmpty() && model.canPost
-        PollFooter(p, onRevote = if (canRevote) { { picked = p.mine.toSet(); revoting = true } } else null)
+        val canRevote = !p.ended && p.mine.isNotEmpty() && model.canPost
+        val onRevote = if (canRevote) { { if (revoting) { revoting = false; picked = emptySet() } else { picked = p.mine.toSet(); revoting = true } } } else null
+        PollFooter(p, revoting, onVoters = openVoters, onRevote = onRevote)
     }
+    if (showVoters) PollVotersSheet(id, settings) { showVoters = false }
     confirming?.let { options ->
         val labels = p.options.filter { it.id in options }.joinToString("、") { it.label }
         AlertDialog(
@@ -168,13 +183,16 @@ private fun PollVoteButton(empty: Boolean, sending: Boolean, settings: Settings,
 }
 
 @Composable
-private fun PollResult(o: PollOption, total: UInt, settings: Settings) {
+private fun PollResult(o: PollOption, total: UInt, settings: Settings, onClick: () -> Unit) {
     val pct = if (total == 0u) 0 else (o.votes.toDouble() / total.toDouble() * 100).roundToInt()
     val accent = MaterialTheme.colorScheme.primary
     val description = pluralStringResource(R.plurals.poll_result, o.votes.toInt(), o.label, o.votes.toInt(), pct) + if (o.mine) stringResource(R.string.poll_your_vote) else ""
+    val hint = stringResource(R.string.poll_voters_title)
     Box(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, pollShape)
-            .clearAndSetSemantics { contentDescription = description },
+            .clip(pollShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description; onClick(label = hint) { onClick(); true } },
     ) {
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
             if (pct > 0) {
@@ -196,11 +214,16 @@ private fun PollResult(o: PollOption, total: UInt, settings: Settings) {
 }
 
 @Composable
-private fun PollFooter(p: Poll, onRevote: (() -> Unit)?) {
+private fun PollFooter(p: Poll, revoting: Boolean, onVoters: () -> Unit, onRevote: (() -> Unit)?) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val voters = pluralStringResource(R.plurals.poll_voters, p.total.toInt(), p.total.toInt())
-        Row(Modifier.clearAndSetSemantics { contentDescription = voters }, verticalAlignment = Alignment.CenterVertically) {
+        val votersHint = stringResource(R.string.poll_voters_title)
+        Row(
+            Modifier.clickable(enabled = p.total > 0u, role = Role.Button, onClick = onVoters)
+                .clearAndSetSemantics { contentDescription = voters; if (p.total > 0u) onClick(label = votersHint) { onVoters(); true } },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(Icons.Outlined.People, null, Modifier.size(14.dp), tint = secondary)
             Text(" ${p.total}", fontSize = 12.sp, color = secondary)
         }
@@ -220,8 +243,8 @@ private fun PollFooter(p: Poll, onRevote: (() -> Unit)?) {
                 Modifier.clickable(role = Role.Button, onClick = revote).padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(" " + stringResource(R.string.poll_revote), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                Icon(if (revoting) Icons.Outlined.Close else Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(" " + stringResource(if (revoting) R.string.poll_revote_stop else R.string.poll_revote), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -236,4 +259,79 @@ private fun remaining(end: ULong, locale: Locale): String {
         else -> Measure(left / 60, MeasureUnit.MINUTE)
     }
     return MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.SHORT).format(measure)
+}
+
+/**
+ * Who voted for which option (iOS PollVotersView): a section per option with its
+ * voters, newest first (counted responses only). Tapping a person opens their
+ * profile, as in the "who reacted" sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PollVotersSheet(id: String, settings: Settings, onDismiss: () -> Unit) {
+    val model = LocalAppModel.current
+    val actions = LocalRichTextActions.current
+    val dark = LocalDarkTheme.current
+    var poll by remember(id) { mutableStateOf(model.engine.poll(id)) }
+    var voters by remember(id) { mutableStateOf(model.engine.pollVoters(id)) }
+    LaunchedEffect(id, model.tick) {
+        model.read { it.poll(id) }?.let { if (it != poll) poll = it }
+        model.read { it.pollVoters(id) }.let { if (it != voters) voters = it }
+    }
+    val me = remember { model.engine.myPubkey() }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(stringResource(R.string.poll_voters_title), Modifier.fillMaxWidth().padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        val p = poll
+        if (p == null || voters.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.poll_voters_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@ModalBottomSheet
+        }
+        LazyColumn(Modifier.heightIn(max = 520.dp)) {
+            p.options.forEach { o ->
+                val people = voters.filter { o.id in it.optionIds }
+                item(key = "o|" + o.id) { PollVotersHeader(o, people.size) }
+                items(people, key = { o.id + "|" + it.pubkey }) { v ->
+                    PollVoterRow(v, v.pubkey == me, settings, dark) { onDismiss(); actions.openProfile(v.pubkey) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PollVotersHeader(o: PollOption, count: Int) {
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val voters = pluralStringResource(R.plurals.poll_voters, count, count)
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(o.label, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = secondary, maxLines = 2)
+            if (o.mine) Icon(Icons.Filled.CheckCircle, stringResource(R.string.poll_your_vote), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Row(Modifier.clearAndSetSemantics { contentDescription = voters }, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.People, null, Modifier.size(14.dp), tint = secondary)
+            Text(" $count", fontSize = 13.sp, color = secondary)
+        }
+    }
+}
+
+@Composable
+private fun PollVoterRow(v: PollVoter, mine: Boolean, settings: Settings, dark: Boolean, onClick: () -> Unit) {
+    val model = LocalAppModel.current
+    val name = remember(v.pubkey, model.tick) { model.engine.authorName(v.pubkey) }
+    val picture = remember(v.pubkey, model.tick) { model.engine.authorPicture(v.pubkey) }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Avatar(picture, v.pubkey, name, 32.dp, dark)
+        Text(if (mine) stringResource(R.string.reactor_me, name) else name, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(TimeFormat.absolute(v.createdAt, settings), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }

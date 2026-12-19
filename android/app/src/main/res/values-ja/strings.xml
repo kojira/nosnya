@@ -801,4 +801,7 @@
     <string name="poll_confirm_title">「%1$s」に投票しますか？</string>
     <string name="poll_confirm_body">あとから選び直せます。</string>
     <string name="poll_revote">選び直す</string>
+    <string name="poll_revote_stop">選び直しをやめる</string>
+    <string name="poll_voters_title">投票した人</string>
+    <string name="poll_voters_none">まだ投票はありません</string>
 </resources>

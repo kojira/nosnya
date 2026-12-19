@@ -815,4 +815,7 @@
     <string name="poll_confirm_title">Vote for “%1$s”?</string>
     <string name="poll_confirm_body">You can choose again later.</string>
     <string name="poll_revote">Choose again</string>
+    <string name="poll_revote_stop">Stop changing vote</string>
+    <string name="poll_voters_title">Voters</string>
+    <string name="poll_voters_none">No votes yet</string>
 </resources>
