@@ -310,10 +310,10 @@
     <string name="newest_bottom">Newest at bottom (chat style)</string>
     <string name="newest_top">Newest at top</string>
     <string name="timeline_order_footer">Order of the timeline and notifications. Profile posts are always newest first.</string>
-    <string name="timeline_style">Timeline style</string>
+    <string name="timeline_style">Timeline layout</string>
     <string name="style_posts">Posts</string>
     <string name="style_bubbles">Bubbles</string>
-    <string name="channel_style">Channel style</string>
+    <string name="channel_style">Channel display</string>
     <string name="channel_style_footer">In Posts, each message has reply, reaction and zap buttons. In Bubbles, long-press for actions.</string>
     <string name="reselect_header">Tapping the Timeline tab again</string>
     <string name="reselect_latest">Back to latest</string>
@@ -512,4 +512,8 @@
     <string name="yo_none_sent">No Yo sent yet</string>
     <string name="yo_again">Yo! again</string>
     <string name="yo_footer">Tap Yo! on a profile to send a Yo (nostr-yo).</string>
+    <string name="app_icon">App icon</string>
+    <string name="icon_chat_cat">Chat cat</string>
+    <string name="icon_whisker_cat">Whisker cat</string>
+    <string name="icon_signal_cat">Signal cat</string>
 </resources>

@@ -63,6 +63,7 @@ fun DisplaySettingsScreen(model: AppModel, onBack: () -> Unit) {
             FormSection(header = stringResource(R.string.channel_style), footer = stringResource(R.string.adult_footer)) {
                 ToggleRow(stringResource(R.string.show_adult_channels), s.showAdultChannels) { s.showAdultChannels = it }
             }
+            FormSection(header = stringResource(R.string.app_icon)) { AppIconPicker() }
             FormSection(header = stringResource(R.string.reaction_header), footer = stringResource(R.string.reaction_footer)) {
                 DefaultReactionRow(s)
             }
