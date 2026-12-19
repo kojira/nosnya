@@ -812,4 +812,7 @@
     <string name="poll_ended_label">The poll has ended</string>
     <string name="poll_time_left_label">Time left to vote: %1$s</string>
     <string name="poll_time_left">%1$s left</string>
+    <string name="poll_confirm_title">Vote for “%1$s”?</string>
+    <string name="poll_confirm_body">You can choose again later.</string>
+    <string name="poll_revote">Choose again</string>
 </resources>

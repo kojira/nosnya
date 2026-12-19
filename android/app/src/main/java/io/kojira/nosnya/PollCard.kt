@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Check
@@ -27,10 +28,12 @@ import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +76,10 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
     // multiplechoice: options ticked before "vote"
     var picked by remember(id) { mutableStateOf(setOf<String>()) }
     var sending by remember(id) { mutableStateOf(false) }
+    // "choose again": options shown again, our previous choice ticked
+    var revoting by remember(id) { mutableStateOf(false) }
+    // option ids waiting for the "vote for …?" confirmation
+    var confirming by remember(id) { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(id, model.tick) { model.read { it.poll(id) }?.let { if (it != poll) poll = it } }
     val p = poll ?: return
 
@@ -81,14 +88,14 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
         sending = true
         scope.launch {
             runCatching { model.read { it.votePoll(id, options) } }
-                .onSuccess { picked = emptySet() }
+                .onSuccess { picked = emptySet(); revoting = false }
                 .onFailure { Toast.makeText(context, coreMessage(it), Toast.LENGTH_SHORT).show() }
             sending = false
             model.read { it.poll(id) }?.let { poll = it }
         }
     }
 
-    val showResults = p.ended || p.mine.isNotEmpty() || !model.canPost
+    val showResults = !revoting && (p.ended || p.mine.isNotEmpty() || !model.canPost)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showResults) {
             p.options.forEach { PollResult(it, p.total, settings) }
@@ -96,12 +103,23 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
             p.options.forEach { o ->
                 val on = o.id in picked
                 PollChoice(o, p.multiple, on, enabled = !sending, settings) {
-                    if (p.multiple) picked = if (on) picked - o.id else picked + o.id else vote(listOf(o.id))
+                    if (p.multiple) picked = if (on) picked - o.id else picked + o.id else confirming = listOf(o.id)
                 }
             }
-            if (p.multiple) PollVoteButton(empty = picked.isEmpty(), sending, settings) { vote(p.options.map { it.id }.filter { it in picked }) }
+            if (p.multiple) PollVoteButton(empty = picked.isEmpty(), sending, settings) { confirming = p.options.map { it.id }.filter { it in picked } }
         }
-        PollFooter(p)
+        val canRevote = showResults && !p.ended && p.mine.isNotEmpty() && model.canPost
+        PollFooter(p, onRevote = if (canRevote) { { picked = p.mine.toSet(); revoting = true } } else null)
+    }
+    confirming?.let { options ->
+        val labels = p.options.filter { it.id in options }.joinToString("、") { it.label }
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text(stringResource(R.string.poll_confirm_title, labels)) },
+            text = { Text(stringResource(R.string.poll_confirm_body)) },
+            confirmButton = { TextButton(onClick = { confirming = null; vote(options) }) { Text(stringResource(R.string.poll_vote)) } },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
@@ -179,7 +197,7 @@ private fun PollResult(o: PollOption, total: UInt, settings: Settings) {
 }
 
 @Composable
-private fun PollFooter(p: Poll) {
+private fun PollFooter(p: Poll, onRevote: (() -> Unit)?) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val voters = pluralStringResource(R.plurals.poll_voters, p.total.toInt(), p.total.toInt())
@@ -195,6 +213,16 @@ private fun PollFooter(p: Poll) {
             Row(Modifier.clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (p.ended) Icons.Outlined.Lock else Icons.Outlined.Schedule, null, Modifier.size(14.dp), tint = secondary)
                 Text(" $text", fontSize = 12.sp, color = secondary)
+            }
+        }
+        onRevote?.let { revote ->
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier.clickable(role = Role.Button, onClick = revote).padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(" " + stringResource(R.string.poll_revote), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
         }
     }

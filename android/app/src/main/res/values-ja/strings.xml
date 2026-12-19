@@ -798,4 +798,7 @@
     <string name="poll_ended_label">投票は終了しました</string>
     <string name="poll_time_left_label">投票の残り時間 %1$s</string>
     <string name="poll_time_left">残り %1$s</string>
+    <string name="poll_confirm_title">「%1$s」に投票しますか？</string>
+    <string name="poll_confirm_body">あとから選び直せます。</string>
+    <string name="poll_revote">選び直す</string>
 </resources>
