@@ -33,7 +33,7 @@ import okio.Path.Companion.toOkioPath
 
 /**
  * The app's Coil loader (iOS ImageLoader): memory and disk caches, and animated
- * GIF / WebP / APNG decoded by ImageDecoder (API 28+, our minSdk is 29), SVG by the core,
+ * GIF / WebP decoded by ImageDecoder (API 28+, our minSdk is 29), APNG by [ApngDecoder], SVG by the core,
  * data: URLs read from the string.
  * Images decode at the size they are laid out at, into hardware bitmaps (Coil defaults).
  * Decoding runs on [DECODE_THREADS] threads of its own, not on Dispatchers.IO: every thread
@@ -44,6 +44,7 @@ fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
     .decoderCoroutineContext(decodeDispatcher)
     .components {
         add(AnimatedImageDecoder.Factory())
+        add(ApngDecoder.Factory())
         add(SvgDecoder.Factory())
         add(DataUrlMapper())
         add(DataUrlKeyer())
