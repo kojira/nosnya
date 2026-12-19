@@ -15,15 +15,16 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The five tabs, in the iOS order (the tags match iOS: 創作 is 4, 自分 is 3). */
 private enum class Tab(val tag: Int, @StringRes val label: Int, val icon: ImageVector) {
@@ -53,6 +56,7 @@ fun RootScreen(model: AppModel) {
         Tab.Timeline.tag -> model.timelineStack.top == null
         Tab.Notifications.tag -> model.notificationStack.top == null
         Tab.Me.tag -> model.npub == null || model.profileStack.top == null
+        Tab.Creative.tag -> model.creativeStack.top == null
         else -> true
     }
     val unread = rememberUnreadNotifications(model, listVisible = tab == Tab.Notifications.tag && model.notificationStack.top == null)
@@ -100,23 +104,25 @@ fun RootScreen(model: AppModel) {
                     Tab.Chat.tag -> ChatTab(model)
                     Tab.Timeline.tag -> PostStackHost(model, model.timelineStack) { TimelineTab(model) }
                     Tab.Notifications.tag -> NotificationsTab(model)
-                    Tab.Creative.tag -> EmptyTab(R.string.creative)
+                    Tab.Creative.tag -> CreativeTab(model)
                     else -> MeTab(model)
                 }
+            }
+        }
+        model.studio?.let { session ->
+            // an opaque Surface over the tabs, as the iOS full-screen cover
+            Surface(Modifier.fillMaxSize()) { key(session) { StudioEditor(model, session) { model.studio = null } } }
+        }
+        // a song being written when the system ended the app opens again (iOS reopenedScore)
+        LaunchedEffect(model.npub) {
+            if (model.studio == null) {
+                val owner = model.engine.myPubkey() ?: ""
+                withContext(Dispatchers.IO) { StudioDraft.reopened(owner) }?.let { model.studio = StudioSession(owner, it) }
             }
         }
         ReactionPickerHost(model)
         RelayStatusSheet(model)
         ReportSheetHost(model)
         ZapSheetHost(model)
-    }
-}
-
-/** A tab whose screen is not ported yet: its title only. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EmptyTab(@StringRes title: Int) {
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(title)) }) }) { inner ->
-        Box(Modifier.fillMaxSize().padding(inner))
     }
 }

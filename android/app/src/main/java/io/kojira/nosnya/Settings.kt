@@ -69,6 +69,10 @@ class Settings(context: Context) {
     var blossomServer by pref("blossomServer", "https://share.yabu.me")
     /** where videos (and moving drawings) are uploaded: a host that keeps them as they are */
     var animServer by pref("animServer", "https://blossom.primal.net")
+    /** drawing post sheet: who may add ("follows" / "anyone" / "none"), timeline post, animated image */
+    var drawCollab by pref("drawCollab", "follows")
+    var drawTimeline by pref("drawTimeline", true)
+    var drawAnimated by pref("drawAnimated", true)
     /** photo compression preset: 0 low, 1 medium, 2 high, 3 original size (Compression) */
     var imageCompression by pref("imageCompression", 1)
 

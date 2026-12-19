@@ -26,6 +26,30 @@ sealed interface PostRoute {
     data object Yo : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
     data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute
+    /** a posted drawing (iOS DrawingRoute) */
+    data class Drawing(val pubkey: String, val identifier: String) : PostRoute
+    /** a song's detail, by the event id of a version (iOS SongDetailPanel) */
+    data class Song(val id: String) : PostRoute
+    /** the drawing editor */
+    data class DrawEdit(val start: DrawStart) : PostRoute
+}
+
+/** How the drawing editor opens: a blank canvas, a draft, or an addition onto a posted drawing. */
+sealed interface DrawStart {
+    /** `song`: event id of the song version this drawing is drawn for */
+    data class New(val pixel: Boolean, val grid: Int, val song: String? = null) : DrawStart
+    data class Draft(val id: String) : DrawStart
+    /** a new addition each time it is pushed, even onto the same drawing (identity equality) */
+    class Add(val parent: String, val base: uniffi.nosnya_core.Drawing, val song: String?) : DrawStart
+}
+
+/** push a note, or a drawing when the id is "draw:<pubkey>:<d>" (iOS appendNote) */
+fun NavStack<PostRoute>.pushNote(id: String) {
+    if (id.startsWith("draw:")) {
+        val parts = id.split(":", limit = 3)
+        if (parts.size == 3) { push(PostRoute.Drawing(parts[1], parts[2])); return }
+    }
+    push(PostRoute.Note(id))
 }
 
 /** Screens pushed in the "自分" tab. */

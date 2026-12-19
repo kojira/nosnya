@@ -68,6 +68,10 @@ class AppModel(context: Context) {
     val meStack = NavStack<MeRoute>()
     /** screens pushed over our own profile in the 自分 tab */
     val profileStack = NavStack<PostRoute>()
+    val creativeStack = NavStack<PostRoute>()
+
+    /** the composer, shown over every tab (iOS fullScreenCover of StudioEditor) */
+    var studio by mutableStateOf<StudioSession?>(null)
 
     init {
         val main = Handler(Looper.getMainLooper())

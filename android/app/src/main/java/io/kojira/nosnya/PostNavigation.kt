@@ -24,7 +24,9 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
     val actions = remember(stack) { RichTextActions(
             openProfile = { stack.push(PostRoute.Profile(it)) },
             openHashtag = { stack.push(PostRoute.Search(initial = "#$it")) },
-            openNote = { stack.push(PostRoute.Note(it)) },
+            openNote = { stack.pushNote(it) },
+            openSong = { stack.push(PostRoute.Song(it)) },
+            startDrawing = { pixel, grid -> stack.push(PostRoute.DrawEdit(DrawStart.New(pixel, grid))) },
         ) }
     val saved = rememberSaveableStateHolder()
     val top = stack.top
@@ -53,5 +55,8 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
+        is PostRoute.Drawing -> DrawingScreen(model, r.pubkey, r.identifier, stack) { stack.pop() }
+        is PostRoute.Song -> SongDetailScreen(model, r.id, stack) { stack.pop() }
+        is PostRoute.DrawEdit -> DrawEditor(model, r.start, stack) { stack.pop() }
     }
 }

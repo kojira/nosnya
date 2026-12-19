@@ -12,6 +12,9 @@ class NosnyaApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         NativeInit.initTls(this)
+        DrawDrafts.init(this)
+        StudioDraft.init(this)
+        PaletteBook.init(this)
         model = AppModel(this)
     }
 
