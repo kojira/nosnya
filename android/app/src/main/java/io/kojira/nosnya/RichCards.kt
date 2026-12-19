@@ -129,6 +129,7 @@ fun LinkCard(url: String) {
     LaunchedEffect(url, model.tick) { model.read { it.linkPreview(url) }?.let { preview = it } }
     val card = preview ?: return
     val uri = LocalUriHandler.current
+    card.post?.let { post -> XPostCard(post) { runCatching { uri.openUri(card.url) } }; return }
     Column(
         Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
@@ -139,9 +140,8 @@ fun LinkCard(url: String) {
             AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(130.dp))
         }
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(card.post?.name ?: card.site, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            val title = card.post?.text ?: card.title
-            if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(card.site, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            if (card.title.isNotEmpty()) Text(card.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 2)
             if (card.description.isNotEmpty()) Text(card.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
         }
     }
