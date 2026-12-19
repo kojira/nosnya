@@ -118,22 +118,29 @@ extension View {
             .environment(\.openNote, openN)
             .environment(\.openSearch, openS)
             .modifier(PendingProfile(open: openP))
+            // the root disappears when a screen is pushed, so the screen on top
+            // takes a profile asked for from a sheet (see PendingProfile)
             .navigationDestination(for: ProfileRoute.self) { r in
                 ProfileView(pubkey: r.pubkey).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
             }
             .navigationDestination(for: NoteRoute.self) { r in
                 NoteView(id: r.id).environment(\.openProfile, openP).environment(\.openNote, openN.quoting(to: r.destination)).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
             }
             .navigationDestination(for: DrawingRoute.self) { r in
                 DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
             }
             .navigationDestination(for: SearchRoute.self) { r in
                 SearchView(author: r.author, authorName: r.authorName, initial: r.initial).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
             }
     }
 }
 
-/// Opens a profile asked for from a sheet at the app root, in the tab on screen.
+/// Opens a profile asked for from a sheet at the app root, from the screen on top
+/// of the tab on screen.
 struct PendingProfile: ViewModifier {
     let open: OpenProfileAction
     @EnvironmentObject var model: AppModel

@@ -23,11 +23,14 @@ final class AppModel: ObservableObject {
     @Published var reactionTarget: ReactionTarget?
     /// "who reacted" sheet
     @Published var reactorsTarget: ReactorsTarget?
+    /// "who voted" sheet of a poll
+    @Published var pollVotersTarget: PollVotersTarget?
     /// a profile to open in the visible tab (asked from a sheet at the app root)
     @Published var pendingProfile: String?
     var openProfileFromSheet: OpenProfileAction {
         OpenProfileAction { [weak self] pk in
             self?.reactorsTarget = nil
+            self?.pollVotersTarget = nil
             self?.reactionTarget = nil
             // after the sheet is gone
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.pendingProfile = pk }

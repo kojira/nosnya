@@ -623,7 +623,7 @@ struct FeedRowView: View {
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
-        if bubbles, r.kind == 1 || r.reposted != nil {
+        if bubbles, r.kind == 1 || r.kind == 1068 || r.reposted != nil {
             bubble
         } else if r.isYo {
             YoRowView(r: r, settings: settings)
@@ -695,6 +695,7 @@ struct FeedRowView: View {
                                     foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if original == nil, r.kind == 1068 { PollCard(id: r.id).frame(minWidth: 200) }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 18).fill(outgoing ? Theme.mine : Theme.bubble))
@@ -806,12 +807,13 @@ struct FeedRowView: View {
                         RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
                     }
                 }
+                if r.kind == 1068 { PollCard(id: r.id) }
                 if let t = r.targetContent, !t.isEmpty {
                     Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(r.kind == 6 ? 8 : 3)
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
-                if r.kind == 1 {
+                if r.kind == 1 || r.kind == 1068 {
                     if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }

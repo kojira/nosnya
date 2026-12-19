@@ -146,6 +146,7 @@ struct NoteView: View {
             ContentWarningCover(id: n.id, reason: n.contentWarning) {
                 RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
             }
+            if n.kind == 1068 { PollCard(id: n.id) }
             Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
@@ -222,7 +223,7 @@ struct NoteView: View {
     }
 
     /// Not a text post: reactions, Yo, profiles, and anything that is not kind 1 / 42.
-    static func isEventLike(_ n: FeedRow) -> Bool { n.isYo || !(n.kind == 1 || n.kind == 42 || n.kind == 30023) }
+    static func isEventLike(_ n: FeedRow) -> Bool { n.isYo || !(n.kind == 1 || n.kind == 42 || n.kind == 1068 || n.kind == 30023) }
 
     private func kindLabel(_ n: FeedRow) -> String {
         if case .song? = n.segments.first { return L("曲（sfx-song）") }

@@ -307,6 +307,11 @@ struct ReactionPickerHost: ViewModifier {
                 .environmentObject(model).environmentObject(settings)
                 .presentationDetents([.medium, .large])
         }
+        .sheet(item: $model.pollVotersTarget) { t in
+            NavigationStack { PollVotersView(pollId: t.pollId).environment(\.openProfile, model.openProfileFromSheet) }
+                .environmentObject(model).environmentObject(settings)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(item: $model.zapTarget) { t in
             ZapSheet(target: t).environmentObject(model).environmentObject(settings)
         }
