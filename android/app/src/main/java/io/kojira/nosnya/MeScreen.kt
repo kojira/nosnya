@@ -74,6 +74,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.Relays -> RelayListScreen(model, back)
         MeRoute.Mute -> MuteSettingsScreen(model, back)
         MeRoute.Cluster -> ClusterScreen(model, back)
+        MeRoute.Wallet -> WalletSettingsScreen(model, back)
         MeRoute.Settings -> {}
     }
 }
@@ -103,6 +104,7 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }
                 NavRow(stringResource(R.string.media_settings)) { model.meStack.push(MeRoute.Media) }
+                NavRow(stringResource(R.string.wallet)) { model.meStack.push(MeRoute.Wallet) }
                 NavRow(stringResource(R.string.mute)) { model.meStack.push(MeRoute.Mute) }
                 NavRow(stringResource(R.string.relays)) { model.meStack.push(MeRoute.Relays) }
                 NavRow(stringResource(R.string.cluster)) { model.meStack.push(MeRoute.Cluster) }

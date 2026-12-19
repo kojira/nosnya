@@ -60,7 +60,7 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, s
         Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey)
-        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, settings, onReply, onQuote)
+        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onQuote)
     }
 }
 

@@ -78,6 +78,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                     IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
                     RepostButton(m.id, onQuote)
                     ReactionButtons(m.id, m.pubkey, m.reactions.any { it.mine }, settings)
+                    if (!m.mine && m.zappable) ZapButton(m.pubkey, m.id, m.author)
                     if (!showHeader) {
                         Spacer(Modifier.weight(1f))
                         Text(TimeFormat.string(m.createdAt, settings), fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1)

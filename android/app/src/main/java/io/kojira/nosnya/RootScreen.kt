@@ -108,6 +108,7 @@ fun RootScreen(model: AppModel) {
         ReactionPickerHost(model)
         RelayStatusSheet(model)
         ReportSheetHost(model)
+        ZapSheetHost(model)
     }
 }
 

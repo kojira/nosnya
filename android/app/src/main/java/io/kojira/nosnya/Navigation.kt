@@ -37,4 +37,5 @@ sealed interface MeRoute {
     data object Relays : MeRoute
     data object Mute : MeRoute
     data object Cluster : MeRoute
+    data object Wallet : MeRoute
 }

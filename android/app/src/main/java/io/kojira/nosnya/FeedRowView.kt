@@ -102,7 +102,7 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
                 }
                 if (settings.feedReactions) ReactionRow(r.reactions, o.id, o.pubkey)
                 val ref = r.noteRef()
-                NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, settings, { onReply(ref) }, { onQuote(ref) })
+                NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, o.zappable && o.pubkey != LocalAppModel.current.engine.myPubkey(), settings, { onReply(ref) }, { onQuote(ref) })
             }
         }
     }
@@ -122,7 +122,7 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
         if (r.kind == 1u) {
             if (settings.feedReactions) ReactionRow(r.reactions, r.id, r.pubkey)
             val ref = r.noteRef()
-            NoteButtons(r.id, r.pubkey, r.author, r.content, r.reactions.any { it.mine }, settings, { onReply(ref) }, { onQuote(ref) })
+            NoteButtons(r.id, r.pubkey, r.author, r.content, r.reactions.any { it.mine }, !r.mine && r.zappable, settings, { onReply(ref) }, { onQuote(ref) })
         }
     }
 }

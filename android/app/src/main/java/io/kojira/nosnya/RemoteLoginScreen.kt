@@ -148,7 +148,7 @@ fun copyText(context: android.content.Context, text: String) {
     cm.setPrimaryClip(ClipData.newPlainText("nosnya", text))
 }
 
-private fun pasteText(context: android.content.Context): String {
+fun pasteText(context: android.content.Context): String {
     val cm = context.getSystemService(android.content.ClipboardManager::class.java)
     return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString() ?: ""
 }

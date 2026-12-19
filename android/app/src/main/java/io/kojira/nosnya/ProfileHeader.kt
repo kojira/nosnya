@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cake
@@ -136,10 +137,16 @@ private fun NpubChip(npub: String) {
     }
 }
 
-/** Follow / 承認待ち / フォロー中, or ✏️ on our own profile. */
+/** ⚡ and Follow / 承認待ち / フォロー中, or ✏️ on our own profile. */
 @Composable
 private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> Unit, onEdit: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        // zap the person (not a note); only when they have a lightning address
+        if (!p.isMe && p.zappable && model.canPost) {
+            FilledTonalButton(onClick = { model.zapTarget = ZapTarget(p.pubkey, null, p.name) }) {
+                Icon(Icons.Filled.Bolt, "Zap", Modifier.size(18.dp), tint = Theme.zap(LocalDarkTheme.current))
+            }
+        }
         if (p.isMe && model.canPost) {
             FilledTonalButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_profile), Modifier.size(18.dp)) }
         }

@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The iOS Keychain counterpart: secrets (nsec, NIP-46 session) encrypted with an
+ * The iOS Keychain counterpart: secrets (nsec, NIP-46 session, NWC connection) encrypted with an
  * AES-GCM key that never leaves the Android Keystore, stored in app-private
  * preferences. Like kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, the key is
  * bound to this device (not backed up: allowBackup is off).
@@ -57,6 +57,7 @@ class SecretStore(context: Context) {
     companion object {
         const val NSEC = "nsec"
         const val NIP46 = "nip46-session"
+        const val NWC = "nwc-uri"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "nosnya-secrets"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

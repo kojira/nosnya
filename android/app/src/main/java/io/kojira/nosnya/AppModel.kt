@@ -45,6 +45,14 @@ class AppModel(context: Context) {
     /** the report sheet, presented from the root (iOS reportTarget) */
     var reportTarget by mutableStateOf<ReportTarget?>(null)
 
+    /** the Zap sheet, presented from the root (iOS zapTarget) */
+    var zapTarget by mutableStateOf<ZapTarget?>(null)
+
+    /** the NWC connection string, kept in the Keystore-sealed store (iOS NWC.uri in the Keychain) */
+    var nwcUri: String?
+        get() = secrets.load(SecretStore.NWC)
+        set(v) = if (v == null) secrets.delete(SecretStore.NWC) else secrets.save(v, SecretStore.NWC)
+
     /** the relay connection sheet, opened from the signal button of any tab */
     var showRelaySheet by mutableStateOf(false)
 

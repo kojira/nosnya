@@ -63,16 +63,17 @@ fun RepostButton(noteId: String, onQuote: () -> Unit) {
 }
 
 /**
- * The buttons under a note: reply, 🔁, ♡ / 😊 and "…" (copy, mute on this device,
+ * The buttons under a note: reply, 🔁, ♡ / 😊, ⚡ (others' notes with a lightning address) and "…" (copy, mute on this device,
  * delete my own note) (iOS FeedRowView buttons and ModerationMenu).
  */
 @Composable
-fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, reacted: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
+fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, reacted: Boolean, zappable: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
         RepostButton(noteId, onQuote)
         ReactionButtons(noteId, pubkey, reacted, settings)
+        if (zappable) ZapButton(pubkey, noteId, author)
         ModerationMenu(pubkey, author, noteId, text)
     }
 }
