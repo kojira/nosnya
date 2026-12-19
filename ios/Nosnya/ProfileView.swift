@@ -179,6 +179,9 @@ struct ProfileView: View {
     @State private var naming: PetnameTarget?
     @State private var showingFollows = false
     @State private var showingFollowers = false
+    @State private var showingRelays = false
+    /// relays in their NIP-65 list (nil when it is not known)
+    @State private var relayCount: Int?
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -245,6 +248,9 @@ struct ProfileView: View {
         .navigationDestination(isPresented: $showingFollowers) {
             FollowersView(pubkey: pubkey, engine: model.engine).environment(\.openProfile, openProfile)
         }
+        .navigationDestination(isPresented: $showingRelays) {
+            ProfileRelaysView(pubkey: pubkey, isMe: p?.isMe ?? false)
+        }
         .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
         .fullScreenCover(item: $viewer) { v in ImageGallery(urls: v.urls, start: v.start) }
         // their birthday: cats float up (once per opening of the profile)
@@ -264,6 +270,8 @@ struct ProfileView: View {
     private func reload() {
         let n = model.engine.profile(pubkey: pubkey)
         if n != p { p = n }
+        let rc = model.engine.profileRelays(pubkey: pubkey)?.count
+        if rc != relayCount { relayCount = rc }
         // UI test hook: -testFollowTap YES presses フォロー once
         if UserDefaults.standard.bool(forKey: "testFollowTap"), !Self.testFollowTapped, !n.isMe, model.npub != nil,
            model.engine.profile(pubkey: model.engine.myPubkey() ?? "").following != nil {
@@ -404,6 +412,18 @@ struct ProfileView: View {
                 }
                 Button { showingFollowers = true } label: { countLink(L("フォロワー")) }
                     .buttonStyle(.plain)
+                if let n = relayCount, n > 0 {
+                    Button { showingRelays = true } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                            Text("\(n)")
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L("リレー %@ 件", n))
+                }
             }
             // every kind 0 field, one per row, selectable
             VStack(alignment: .leading, spacing: 4) {
