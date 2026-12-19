@@ -12,12 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.outlined.ChatBubble
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -79,7 +73,7 @@ private fun RepostLine(r: FeedRow, settings: Settings, missing: Boolean = false)
         Modifier.fillMaxWidth().clickable { actions.openProfile(r.pubkey) }.padding(start = 30.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Repeat, null, Modifier.size(13.dp), tint = Theme.ok(LocalDarkTheme.current))
+        Icon(Ph.Repeat, null, Modifier.size(13.dp), tint = Theme.ok(LocalDarkTheme.current))
         Spacer(Modifier.width(5.dp))
         Text(stringResource(R.string.reposted_by, r.author), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = secondary, maxLines = 1, modifier = Modifier.weight(1f, fill = missing))
         if (missing) {
@@ -167,11 +161,11 @@ private fun Badge(r: FeedRow) {
     val dark = LocalDarkTheme.current
     val accent = MaterialTheme.colorScheme.primary
     val icon: Pair<ImageVector, Color>? = when {
-        r.watched -> Icons.Filled.Notifications to accent
-        r.kind == 6u -> Icons.Outlined.Repeat to Theme.ok(dark)
-        r.kind == 7u -> Icons.Filled.Favorite to Theme.pink
-        r.kind == 42u -> Icons.Outlined.ChatBubble to accent
-        r.kind == 9735u -> Icons.Filled.Bolt to Theme.zap(dark)
+        r.watched -> Ph.BellFill to accent
+        r.kind == 6u -> Ph.Repeat to Theme.ok(dark)
+        r.kind == 7u -> Ph.HeartFill to Theme.pink
+        r.kind == 42u -> Ph.ChatCircleFill to accent
+        r.kind == 9735u -> Ph.LightningFill to Theme.zap(dark)
         else -> null
     }
     when {

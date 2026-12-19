@@ -23,9 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddAPhoto
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -152,7 +149,7 @@ private fun Images(p: EditableProfile, icon: AttachmentTray, banner: AttachmentT
             when {
                 preview != null -> Image(preview.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 p.banner.isNotEmpty() -> AsyncImage(model = p.banner, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else -> Icon(Icons.Outlined.Image, stringResource(R.string.banner), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Icon(Ph.Image, stringResource(R.string.banner), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Box(
@@ -164,7 +161,7 @@ private fun Images(p: EditableProfile, icon: AttachmentTray, banner: AttachmentT
             when {
                 preview != null -> Image(preview.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 p.picture.isNotEmpty() -> Avatar(p.picture, p.picture, p.displayName, 72.dp, LocalDarkTheme.current)
-                else -> Icon(Icons.Outlined.AddAPhoto, stringResource(R.string.profile_icon), tint = MaterialTheme.colorScheme.primary)
+                else -> Icon(Ph.CameraPlus, stringResource(R.string.profile_icon), tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

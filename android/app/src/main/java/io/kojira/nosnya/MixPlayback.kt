@@ -14,10 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.outlined.HideImage
-import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -130,7 +126,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
                 val d = s?.drawing
                 if (d == null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.HideImage, null, Modifier.size(16.dp))
+                        Icon(Ph.ImageBroken, null, Modifier.size(16.dp))
                         Text(stringResource(R.string.drawing_not_found), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
@@ -140,7 +136,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 loaded.getOrNull(index)?.takeIf { it.drawing != null }?.let { s ->
-                    Icon(Icons.Outlined.Brush, null, Modifier.size(14.dp))
+                    Icon(Ph.PaintBrush, null, Modifier.size(14.dp))
                     AuthorLine(s.author, s.pubkey, null) { }
                 }
                 Box(Modifier.weight(1f))
@@ -152,7 +148,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
                 Text(stringResource(if (playing && animated) R.string.stop_playing else R.string.play_with_drawing), maxLines = 1)
             }
             OutlinedButton({ play(m, false) }) { Text(stringResource(if (playing && !animated) R.string.stop_playing else R.string.play_song), maxLines = 1) }
-            Icon(Icons.Outlined.MusicNote, null, Modifier.size(14.dp))
+            Icon(Ph.MusicNote, null, Modifier.size(14.dp))
             Text(m.author, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
@@ -172,6 +168,6 @@ fun SceneThumb(model: AppModel, id: String, modifier: Modifier = Modifier) {
     }
     Box(modifier.background(Color.White), contentAlignment = Alignment.Center) {
         img?.let { ThumbBox(it) }
-        if (missing) Icon(Icons.Outlined.HideImage, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (missing) Icon(Ph.ImageBroken, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

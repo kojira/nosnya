@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,7 +66,7 @@ fun WalletSettingsScreen(model: AppModel, onBack: () -> Unit) {
             FormSection(header = stringResource(R.string.nwc_header), footer = stringResource(R.string.nwc_footer)) {
                 if (connected) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.Bolt, null, Modifier.size(20.dp), tint = Theme.ok(LocalDarkTheme.current))
+                        Icon(Ph.LightningFill, null, Modifier.size(20.dp), tint = Theme.ok(LocalDarkTheme.current))
                         Text(stringResource(R.string.wallet_connected), color = Theme.ok(LocalDarkTheme.current))
                     }
                     balance?.let { LabeledRow(stringResource(R.string.balance), stringResource(R.string.sats_value, it.toString())) }

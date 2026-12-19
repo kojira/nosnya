@@ -7,13 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,10 +85,10 @@ private fun addrKindName(kind: UInt): String = when (kind) {
 }
 
 private fun addrIcon(kind: UInt): ImageVector = when (kind) {
-    30023u, 30024u -> Icons.AutoMirrored.Outlined.Article
-    30030u -> Icons.Outlined.EmojiEmotions
-    30311u -> Icons.Outlined.Sensors
-    31922u, 31923u -> Icons.Outlined.CalendarMonth
-    30078u -> Icons.Outlined.LibraryMusic
-    else -> Icons.Outlined.Layers
+    30023u, 30024u -> Ph.Article
+    30030u -> Ph.Smiley
+    30311u -> Ph.Broadcast
+    31922u, 31923u -> Ph.CalendarBlank
+    30078u -> Ph.MusicNotes
+    else -> Ph.Stack
 }

@@ -15,18 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Square
-import androidx.compose.material.icons.outlined.AutoFixNormal
-import androidx.compose.material.icons.outlined.Colorize
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Flip
-import androidx.compose.material.icons.outlined.FormatColorFill
-import androidx.compose.material.icons.outlined.Grid4x4
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -142,19 +130,19 @@ fun DrawEditor(model: AppModel, start: DrawStart, stack: NavStack<PostRoute>, on
 private fun DrawToolbar(doc: DrawDocument, layersShown: Boolean, colors: () -> Unit, play: () -> Unit, layers: () -> Unit) {
     Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-            ToolButton(if (doc.activeIsPixel) Icons.Filled.Square else Icons.Outlined.Edit, R.string.tool_pen, doc.tool == DrawTool.Pen) { doc.tool = DrawTool.Pen }
-            ToolButton(Icons.Outlined.AutoFixNormal, R.string.tool_eraser, doc.tool == DrawTool.Eraser) { doc.tool = DrawTool.Eraser }
-            ToolButton(Icons.Outlined.FormatColorFill, R.string.tool_fill, doc.tool == DrawTool.Fill) { doc.tool = DrawTool.Fill }
-            ToolButton(Icons.Outlined.Colorize, R.string.tool_picker, doc.tool == DrawTool.Picker) { doc.tool = DrawTool.Picker }
+            ToolButton(if (doc.activeIsPixel) Ph.StopFill else Ph.PencilSimple, R.string.tool_pen, doc.tool == DrawTool.Pen) { doc.tool = DrawTool.Pen }
+            ToolButton(Ph.MagicWand, R.string.tool_eraser, doc.tool == DrawTool.Eraser) { doc.tool = DrawTool.Eraser }
+            ToolButton(Ph.PaintBucket, R.string.tool_fill, doc.tool == DrawTool.Fill) { doc.tool = DrawTool.Fill }
+            ToolButton(Ph.Eyedropper, R.string.tool_picker, doc.tool == DrawTool.Picker) { doc.tool = DrawTool.Picker }
             val colorLabel = stringResource(R.string.ink_color)
             Box(Modifier.size(38.dp).clickable(onClickLabel = colorLabel, onClick = colors).semantics { contentDescription = colorLabel }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(26.dp).clip(CircleShape).background(Color(DrawRender.color(doc.color))).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
             }
             Spacer(Modifier.weight(1f))
-            ToolButton(Icons.AutoMirrored.Filled.Undo, R.string.undo, false, doc.canUndo) { doc.undo() }
-            ToolButton(Icons.AutoMirrored.Filled.Redo, R.string.redo, false, doc.canRedo) { doc.redo() }
-            ToolButton(Icons.Filled.PlayArrow, R.string.replay_strokes, false, DrawRender.steps(doc.drawing) > 0, play)
-            ToolButton(Icons.Outlined.Layers, R.string.layers, layersShown, onClick = layers)
+            ToolButton(Ph.ArrowUUpLeft, R.string.undo, false, doc.canUndo) { doc.undo() }
+            ToolButton(Ph.ArrowUUpRight, R.string.redo, false, doc.canRedo) { doc.redo() }
+            ToolButton(Ph.PlayFill, R.string.replay_strokes, false, DrawRender.steps(doc.drawing) > 0, play)
+            ToolButton(Ph.Stack, R.string.layers, layersShown, onClick = layers)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (doc.activeIsPixel) {
@@ -162,8 +150,8 @@ private fun DrawToolbar(doc: DrawDocument, layersShown: Boolean, colors: () -> U
                 SingleChoiceSegmentedButtonRow(Modifier.width(150.dp).semantics { contentDescription = sizeLabel }) {
                     (1..4).forEach { n -> SegmentedButton(doc.brush == n, { doc.brush = n }, SegmentedButtonDefaults.itemShape(n - 1, 4), icon = {}) { Text("$n") } }
                 }
-                ToolButton(Icons.Outlined.Grid4x4, R.string.grid_lines, doc.showGrid) { doc.showGrid = !doc.showGrid }
-                ToolButton(Icons.Outlined.Flip, R.string.mirror, doc.mirror) { doc.mirror = !doc.mirror }
+                ToolButton(Ph.GridFour, R.string.grid_lines, doc.showGrid) { doc.showGrid = !doc.showGrid }
+                ToolButton(Ph.FlipHorizontal, R.string.mirror, doc.mirror) { doc.mirror = !doc.mirror }
                 Spacer(Modifier.weight(1f))
                 doc.activeLayer?.pixels?.let { g ->
                     Text(stringResource(R.string.colors_used, g.palette.size, DrawDocument.MAX_PALETTE), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

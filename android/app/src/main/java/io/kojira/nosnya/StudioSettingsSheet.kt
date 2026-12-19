@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,8 +42,8 @@ fun StudioSettingsSheet(s: StudioState, close: () -> Unit) {
                 val upTo = max(s.bar, s.through)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.through_bar, upTo + 1), Modifier.weight(1f))
-                    IconButton({ s.through = upTo - 1 }, enabled = upTo > s.bar) { Icon(Icons.Outlined.Remove, stringResource(R.string.previous_bar)) }
-                    IconButton({ s.through = upTo + 1 }, enabled = upTo < s.score.bars - 1) { Icon(Icons.Outlined.Add, stringResource(R.string.next_bar)) }
+                    IconButton({ s.through = upTo - 1 }, enabled = upTo > s.bar) { Icon(Ph.Minus, stringResource(R.string.previous_bar)) }
+                    IconButton({ s.through = upTo + 1 }, enabled = upTo < s.score.bars - 1) { Icon(Ph.Plus, stringResource(R.string.next_bar)) }
                 }
             }
             OutlinedTextField(s.score.tagText, { t -> s.edit { it.copy(tagText = t) } }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.tags_spaced)) },

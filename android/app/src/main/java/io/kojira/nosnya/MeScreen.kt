@@ -13,16 +13,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CellTower
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FormatSize
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -124,16 +114,16 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
                 }
             }
             FormSection(header = stringResource(R.string.settings)) {
-                NavRow(stringResource(R.string.display), Icons.Outlined.FormatSize) { model.meStack.push(MeRoute.Display) }
-                NavRow(stringResource(R.string.media_settings), Icons.Outlined.Image) { model.meStack.push(MeRoute.Media) }
-                NavRow(stringResource(R.string.wallet), Icons.Outlined.Bolt) { model.meStack.push(MeRoute.Wallet) }
-                NavRow(stringResource(R.string.mute), Icons.AutoMirrored.Outlined.VolumeOff) { model.meStack.push(MeRoute.Mute) }
-                NavRow(stringResource(R.string.relays), Icons.Outlined.CellTower) { model.meStack.push(MeRoute.Relays) }
-                NavRow(stringResource(R.string.cache), Icons.Outlined.Storage) { model.meStack.push(MeRoute.Cache) }
-                NavRow(stringResource(R.string.cluster), Icons.Outlined.Hub) { model.meStack.push(MeRoute.Cluster) }
+                NavRow(stringResource(R.string.display), Ph.TextAa) { model.meStack.push(MeRoute.Display) }
+                NavRow(stringResource(R.string.media_settings), Ph.Image) { model.meStack.push(MeRoute.Media) }
+                NavRow(stringResource(R.string.wallet), Ph.Lightning) { model.meStack.push(MeRoute.Wallet) }
+                NavRow(stringResource(R.string.mute), Ph.SpeakerSlash) { model.meStack.push(MeRoute.Mute) }
+                NavRow(stringResource(R.string.relays), Ph.Broadcast) { model.meStack.push(MeRoute.Relays) }
+                NavRow(stringResource(R.string.cache), Ph.HardDrives) { model.meStack.push(MeRoute.Cache) }
+                NavRow(stringResource(R.string.cluster), Ph.Graph) { model.meStack.push(MeRoute.Cluster) }
             }
             FormSection {
-                NavRow(stringResource(R.string.terms_privacy), Icons.Outlined.Description) { model.meStack.push(MeRoute.Terms) }
+                NavRow(stringResource(R.string.terms_privacy), Ph.FileText) { model.meStack.push(MeRoute.Terms) }
                 LabeledRow(stringResource(R.string.version), "${BuildConfig.VERSION_NAME}（build ${BuildConfig.VERSION_CODE}）")
                 LabeledRow(stringResource(R.string.core_version), uniffi.nosnya_core.coreVersion())
             }
@@ -156,7 +146,7 @@ private fun AccountSection(model: AppModel, npub: String, newNsec: String?, onEd
             SelectionContainer { Text(newNsec, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
         }
         if (model.canPost) TextButton(onClick = onEditProfile) {
-            Icon(Icons.Outlined.Badge, null, Modifier.size(20.dp))
+            Icon(Ph.IdentificationCard, null, Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.edit_profile))
         }

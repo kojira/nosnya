@@ -19,12 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +63,7 @@ fun AttachButton(model: AppModel, tray: AttachmentTray) {
         contentAlignment = Alignment.Center,
     ) {
         val tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f)
-        Icon(Icons.Outlined.Image, stringResource(R.string.attach_photo), Modifier.size(20.dp), tint = tint)
+        Icon(Ph.Image, stringResource(R.string.attach_photo), Modifier.size(20.dp), tint = tint)
     }
 }
 
@@ -122,7 +116,7 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onEdit: () -> Unit,
                     a.status?.let { Text(it, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                 }
                 a.error != null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Warning, a.error, tint = Color(0xFFFFCC00))
+                    Icon(Ph.WarningFill, a.error, tint = Color(0xFFFFCC00))
                 }
                 a.isVideo -> VideoLength(a.seconds, Modifier.align(Alignment.BottomStart))
             }
@@ -132,11 +126,11 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onEdit: () -> Unit,
                 Modifier.align(Alignment.BottomStart).padding(4.dp).size(34.dp).clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onEdit),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Edit, stringResource(R.string.photo_edit), Modifier.size(18.dp), tint = Color.White) }
+            ) { Icon(Ph.PencilSimpleFill, stringResource(R.string.photo_edit), Modifier.size(18.dp), tint = Color.White) }
         }
         if (enabled) {
             Icon(
-                Icons.Filled.Cancel, stringResource(R.string.remove_photo),
+                Ph.XCircleFill, stringResource(R.string.remove_photo),
                 Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(Color.White).clickable(onClick = onRemove),
                 tint = Color.Black.copy(alpha = 0.7f),
             )
@@ -152,7 +146,7 @@ private fun VideoLength(seconds: Double, modifier: Modifier) {
         modifier.padding(4.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.PlayArrow, null, Modifier.size(11.dp), tint = Color.White)
+        Icon(Ph.PlayFill, null, Modifier.size(11.dp), tint = Color.White)
         if (s > 0) Text("%d:%02d".format(s / 60, s % 60), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }

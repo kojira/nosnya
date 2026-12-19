@@ -18,15 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Cake
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -132,7 +123,7 @@ private fun NpubChip(npub: String) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(npub.take(12) + "…" + npub.takeLast(6), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = tint)
-        Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, stringResource(R.string.copy_npub), Modifier.size(12.dp), tint = tint)
+        Icon(if (copied) Ph.Check else Ph.Copy, stringResource(R.string.copy_npub), Modifier.size(12.dp), tint = tint)
         if (copied) Text(stringResource(R.string.copied_done), fontSize = 11.sp, color = tint)
     }
 }
@@ -145,11 +136,11 @@ private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> 
         // zap the person (not a note); only when they have a lightning address
         if (!p.isMe && p.zappable && model.canPost) {
             FilledTonalButton(onClick = { model.zapTarget = ZapTarget(p.pubkey, null, p.name) }) {
-                Icon(Icons.Filled.Bolt, "Zap", Modifier.size(18.dp), tint = Theme.zap(LocalDarkTheme.current))
+                Icon(Ph.LightningFill, "Zap", Modifier.size(18.dp), tint = Theme.zap(LocalDarkTheme.current))
             }
         }
         if (p.isMe && model.canPost) {
-            FilledTonalButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_profile), Modifier.size(18.dp)) }
+            FilledTonalButton(onClick = onEdit) { Icon(Ph.PencilSimple, stringResource(R.string.edit_profile), Modifier.size(18.dp)) }
         }
         if (!p.isMe && model.npub != null) {
             val label = stringResource(if (busy && model.engine.signerKind() == "remote") R.string.awaiting_approval else if (p.followedByMe) R.string.following else R.string.follow)
@@ -181,7 +172,7 @@ private fun About(model: AppModel, p: Profile) {
 private fun CountLink(title: String, onClick: () -> Unit) {
     Row(Modifier.clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodySmall)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Ph.CaretRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -195,11 +186,11 @@ private fun Fields(p: Profile, onBirthday: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (p.website.isNotEmpty()) {
                 val url = if (p.website.startsWith("http")) p.website else "https://" + p.website
-                FieldRow(Icons.Outlined.Link) { Text(p.website, style = style, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { runCatching { uri.openUri(url) } }) }
+                FieldRow(Ph.Link) { Text(p.website, style = style, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { runCatching { uri.openUri(url) } }) }
             }
-            if (p.lud16.isNotEmpty()) FieldRow(Icons.Outlined.Bolt) { Text(p.lud16, style = style) }
+            if (p.lud16.isNotEmpty()) FieldRow(Ph.Lightning) { Text(p.lud16, style = style) }
             p.birthday?.let { b ->
-                FieldRow(Icons.Outlined.Cake) {
+                FieldRow(Ph.Cake) {
                     Text(
                         if (p.birthdayToday) stringResource(R.string.birthday_today, b) else b, style = style,
                         modifier = if (p.birthdayToday) Modifier.clickable(onClick = onBirthday) else Modifier,

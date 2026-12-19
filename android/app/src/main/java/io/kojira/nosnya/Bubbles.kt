@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -98,7 +96,7 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (o != null) {
             Row(Modifier.clickable { actions.openProfile(r.pubkey) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Repeat, null, Modifier.size(13.dp), tint = secondary)
+                Icon(Ph.Repeat, null, Modifier.size(13.dp), tint = secondary)
                 Text(stringResource(R.string.reposted_by, r.author), Modifier.padding(start = 4.dp), fontSize = 12.sp, color = secondary, maxLines = 1)
             }
         }

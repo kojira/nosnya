@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,7 +113,7 @@ fun ChannelEditSheet(model: AppModel, editing: ChannelDetail?, close: () -> Unit
                         Text(stringResource(R.string.category))
                         TextButton(onClick = { picking = true }) {
                             Text(if (category.isEmpty()) stringResource(R.string.choose_none) else categoryLabel(category))
-                            Icon(Icons.Filled.ArrowDropDown, null)
+                            Icon(Ph.CaretDownFill, null)
                         }
                     }
                     DropdownMenu(picking, { picking = false }, Modifier.align(Alignment.TopEnd)) {

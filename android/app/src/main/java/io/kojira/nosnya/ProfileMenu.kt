@@ -2,12 +2,6 @@ package io.kojira.nosnya
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -41,7 +35,7 @@ fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
             model.bump()
         }
     }
-    IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+    IconButton(onClick = { open = true }) { Icon(Ph.DotsThreeCircle, stringResource(R.string.more)) }
     DropdownMenu(open, { open = false }) {
         DropdownMenuItem({ Text(stringResource(R.string.copy_npub)) }, { open = false; copyText(context, p.npub) })
         DropdownMenuItem({ Text(stringResource(R.string.copy_hex)) }, { open = false; copyText(context, p.pubkey) })
@@ -55,23 +49,23 @@ fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
             if (state == "local" || state == "both") {
                 DropdownMenuItem({ Text(stringResource(R.string.unmute_device)) }, {
                     open = false; runCatching { model.engine.setMutedLocal(p.pubkey, false) }; model.bump()
-                }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeUp, null) })
+                }, leadingIcon = { Icon(Ph.SpeakerHigh, null) })
             } else {
                 DropdownMenuItem({ Text(stringResource(R.string.mute_device_only)) }, {
                     open = false; runCatching { model.engine.setMutedLocal(p.pubkey, true) }; model.bump()
-                }, leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, null) })
+                }, leadingIcon = { Icon(Ph.DeviceMobile, null) })
             }
             if (model.canPost) {
                 if (state == "synced" || state == "both") {
                     DropdownMenuItem({ Text(stringResource(R.string.remove_from_mute_list)) }, { open = false; editSynced(false) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeUp, null) })
+                        leadingIcon = { Icon(Ph.SpeakerHigh, null) })
                 } else {
                     DropdownMenuItem({ Text(stringResource(R.string.mute_encrypted)) }, { open = false; editSynced(true) },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, null) })
+                        leadingIcon = { Icon(Ph.Lock, null) })
                 }
                 DropdownMenuItem({ Text(stringResource(R.string.report_person), color = MaterialTheme.colorScheme.error) },
                     { open = false; model.reportTarget = ReportTarget(p.pubkey, p.name, null) },
-                    leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) })
+                    leadingIcon = { Icon(Ph.WarningOctagon, null, tint = MaterialTheme.colorScheme.error) })
             }
         }
         DropdownMenuItem({ Text(share) }, {

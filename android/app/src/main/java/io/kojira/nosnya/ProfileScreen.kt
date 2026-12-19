@@ -4,10 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,15 +75,15 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
             title = { Text(p?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = {
                 when {
-                    onSettings != null -> IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, stringResource(R.string.settings)) }
+                    onSettings != null -> IconButton(onClick = onSettings) { Icon(Ph.GearSix, stringResource(R.string.settings)) }
                     onBack != null -> IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                        Icon(Ph.CaretLeft, stringResource(R.string.back))
                     }
                 }
             },
             actions = {
                 if (onSettings != null) SignalButton(model)
-                p?.let { pp -> IconButton(onClick = { stack.push(PostRoute.Search(pp.pubkey, pp.name)) }) { Icon(Icons.Outlined.Search, stringResource(R.string.search_posts_title)) } }
+                p?.let { pp -> IconButton(onClick = { stack.push(PostRoute.Search(pp.pubkey, pp.name)) }) { Icon(Ph.MagnifyingGlass, stringResource(R.string.search_posts_title)) } }
                 p?.let { ProfileMenu(model, it) { id -> showJson = id } }
             },
         )

@@ -11,11 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,10 +86,10 @@ fun SongCard(fixedId: String? = null, pubkey: String = "", identifier: String = 
                 else runCatching { SongPlayer.play(audio, token) }.onFailure { Toast.makeText(context, String.format(cannotPlay, it.message ?: ""), Toast.LENGTH_SHORT).show() }
             }
             IconButton({ currentId?.let(actions.openSong) }, Modifier.size(32.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.QueueMusic, stringResource(R.string.compose), tint = MaterialTheme.colorScheme.primary)
+                Icon(Ph.Playlist, stringResource(R.string.compose), tint = MaterialTheme.colorScheme.primary)
             }
         } else {
-            Icon(Icons.Outlined.MusicNote, null, Modifier.width(44.dp), tint = secondary)
+            Icon(Ph.MusicNote, null, Modifier.width(44.dp), tint = secondary)
         }
         Column(Modifier.weight(1f).clickable(enabled = fixedId == null && currentId != null) { currentId?.let(actions.openNote) }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("sfx-song", style = small, fontWeight = FontWeight.Bold, color = secondary)
@@ -111,14 +106,14 @@ fun SongCard(fixedId: String? = null, pubkey: String = "", identifier: String = 
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(stringResource(R.string.song_facts, bpmText(i.bpm), songClock(i.seconds * 44100, up = true), i.tracks.toInt()), style = small, color = secondary)
-                if (i.looping) Icon(Icons.Outlined.Repeat, stringResource(R.string.loop), Modifier.size(14.dp), tint = secondary)
+                if (i.looping) Icon(Ph.Repeat, stringResource(R.string.loop), Modifier.size(14.dp), tint = secondary)
             }
             val lyricist = if (i.lyricist != i.pubkey) i.lyricistName else null
             if (playing) {
                 SongLyricsLine(i.lyrics, i.bpm, lyricist, true) { SongPlayer.position(audio.frameCount()) }
             } else if (i.lyrics.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Icon(Icons.Outlined.FormatQuote, null, Modifier.size(12.dp), tint = secondary)
+                    Icon(Ph.Quotes, null, Modifier.size(12.dp), tint = secondary)
                     Text(if (!lyricist.isNullOrEmpty()) stringResource(R.string.lyrics_by, lyricist) else stringResource(R.string.with_lyrics),
                         style = small, color = secondary, maxLines = 1)
                 }

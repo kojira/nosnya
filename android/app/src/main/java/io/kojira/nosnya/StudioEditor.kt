@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -116,10 +112,10 @@ fun StudioEditor(model: AppModel, session: StudioSession, close: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 32.dp).clickable { showSettings = true }, verticalAlignment = Alignment.CenterVertically) {
                     Text(s.score.title.ifEmpty { stringResource(R.string.song_title) }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Outlined.Tune, stringResource(R.string.settings), tint = MaterialTheme.colorScheme.primary)
+                    Icon(Ph.SlidersHorizontal, stringResource(R.string.settings), tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton({ s.stop(); showLyrics = true }) {
-                    Icon(if (s.score.lyrics.isEmpty()) Icons.Outlined.ChatBubbleOutline else Icons.AutoMirrored.Outlined.Chat, stringResource(R.string.lyrics))
+                    Icon(if (s.score.lyrics.isEmpty()) Ph.ChatCircle else Ph.ChatCenteredText, stringResource(R.string.lyrics))
                 }
                 SingleChoiceSegmentedButtonRow {
                     listOf(false to R.string.grid_normal, true to R.string.grid_triplets).forEachIndexed { i, (v, label) ->

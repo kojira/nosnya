@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +32,7 @@ fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, onText: 
     var open by rememberSaveable { mutableStateOf(false) }
     val label = stringResource(R.string.emoji)
     IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(34.dp, 38.dp)) {
-        Icon(Icons.Outlined.EmojiEmotions, label, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Ph.Smiley, label, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (!open) return
     var custom by remember { mutableStateOf(emptyList<CustomEmoji>()) }
@@ -47,7 +44,7 @@ fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, onText: 
                     RichContent(EmojiPalette.preview(text, custom), 17f, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = model.settings)
                 }
                 IconButton(onClick = { onText(EmojiPalette.deleteLast(text)) }, enabled = text.isNotEmpty()) {
-                    Icon(Icons.AutoMirrored.Outlined.Backspace, stringResource(R.string.delete_one_char))
+                    Icon(Ph.Backspace, stringResource(R.string.delete_one_char))
                 }
             }
         }

@@ -1,11 +1,6 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -38,14 +33,14 @@ fun ChannelCurationItems(model: AppModel, channelId: String, myCategory: String?
     Box {
         DropdownMenuItem(
             text = { Text(stringResource(R.string.set_category) + (myCategory?.let { "（${categoryLabel(it)}）" } ?: "")) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) },
+            leadingIcon = { Icon(Ph.Tag, null) },
             onClick = { categories = true },
         )
         DropdownMenu(categories, { categories = false }) {
             model.engine.categoriesList().forEach { c ->
                 DropdownMenuItem(
                     text = { Text(categoryLabel(c)) },
-                    leadingIcon = { if (myCategory == c) Icon(Icons.Outlined.Check, null) },
+                    leadingIcon = { if (myCategory == c) Icon(Ph.Check, null) },
                     onClick = { categories = false; finish(null) { engine.setChannelCategory(channelId, c) } },
                 )
             }
@@ -60,12 +55,12 @@ fun ChannelCurationItems(model: AppModel, channelId: String, myCategory: String?
     }
     DropdownMenuItem(
         text = { Text(stringResource(R.string.report_adult), color = error) },
-        leadingIcon = { Icon(Icons.Outlined.Warning, null, tint = error) },
+        leadingIcon = { Icon(Ph.Warning, null, tint = error) },
         onClick = { finish(adultDone) { engine.reportChannelAdult(channelId) } },
     )
     DropdownMenuItem(
         text = { Text(stringResource(R.string.report_channel_illegal), color = error) },
-        leadingIcon = { Icon(Icons.Outlined.Flag, null, tint = error) },
+        leadingIcon = { Icon(Ph.Flag, null, tint = error) },
         onClick = { finish(illegalDone) { engine.reportChannelIllegal(channelId) } },
     )
 }

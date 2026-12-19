@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -88,7 +86,7 @@ fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = onClose, Modifier.size(40.dp).background(Color.White.copy(alpha = 0.18f), CircleShape)) {
-                        Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
+                        Icon(Ph.X, stringResource(R.string.close), tint = Color.White)
                     }
                 }
             }

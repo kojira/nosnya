@@ -13,11 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,7 +55,7 @@ fun PaletteEditor(start: SavedPalette, current: String, close: () -> Unit, save:
             item(key = "strip") { PaletteStrip(value.colors) }
             item(key = "add") {
                 TextButton({ value = value.copy(colors = value.colors + current) }, enabled = value.colors.size < 256) {
-                    Icon(Icons.Outlined.AddCircleOutline, null)
+                    Icon(Ph.PlusCircle, null)
                     Text(stringResource(R.string.add_current_color), Modifier.weight(1f).padding(start = 8.dp))
                     Box(Modifier.size(24.dp).clip(CircleShape).background(Color(DrawRender.color(current))).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
                 }
@@ -76,10 +71,10 @@ fun PaletteEditor(start: SavedPalette, current: String, close: () -> Unit, save:
                             l[i] = l[i + by].also { l[i + by] = l[i] }
                             value = value.copy(colors = l)
                         }
-                        IconButton({ move(-1) }, enabled = i > 0) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.move_up)) }
-                        IconButton({ move(1) }, enabled = i < value.colors.size - 1) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.move_down)) }
+                        IconButton({ move(-1) }, enabled = i > 0) { Icon(Ph.CaretUp, stringResource(R.string.move_up)) }
+                        IconButton({ move(1) }, enabled = i < value.colors.size - 1) { Icon(Ph.CaretDown, stringResource(R.string.move_down)) }
                         IconButton({ editing = null; value = value.copy(colors = value.colors.filterIndexed { k, _ -> k != i }) }) {
-                            Icon(Icons.Outlined.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
+                            Icon(Ph.Trash, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                     if (editing == i) HsvPicker(c) { h -> value = value.copy(colors = value.colors.mapIndexed { k, o -> if (k == i) h else o }) }

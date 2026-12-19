@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -95,7 +93,7 @@ fun SongDetailPanel(version: StudioVersion, origin: StudioVersion?, token: Strin
             AuthorLine(version.author, version.owner, null) { openProfile(version.owner) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(stringResource(R.string.song_facts, bpmText(roll.bpm), songClock(frames.toDouble(), up = true), version.count.toInt()), style = small, color = secondary)
-                if (looping) Icon(Icons.Outlined.Repeat, stringResource(R.string.loop), Modifier.size(14.dp), tint = secondary)
+                if (looping) Icon(Ph.Repeat, stringResource(R.string.loop), Modifier.size(14.dp), tint = secondary)
             }
             if (version.tags.isNotEmpty()) {
                 Text(version.tags.joinToString(" ") { "#$it" }, style = small, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)

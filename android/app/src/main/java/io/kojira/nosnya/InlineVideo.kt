@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,7 +63,7 @@ fun InlineVideo(url: String) {
         if (playing && !full) {
             VideoPlayer(url, muted, position, Modifier.fillMaxSize()) { position = it }
             Icon(
-                Icons.Filled.Fullscreen, stringResource(R.string.full_screen),
+                Ph.ArrowsOut, stringResource(R.string.full_screen),
                 Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
                     .clickable { full = true }.padding(5.dp).size(18.dp),
                 tint = Color.White,
@@ -78,14 +73,14 @@ fun InlineVideo(url: String) {
                     .clickable { muted = !muted }.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(14.dp), tint = Color.White)
+                Icon(if (muted) Ph.SpeakerSlashFill else Ph.SpeakerHighFill, null, Modifier.size(14.dp), tint = Color.White)
                 Text(
                     stringResource(if (muted) R.string.sound_on else R.string.sound_playing), Modifier.padding(start = 4.dp),
                     color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 )
             }
         } else {
-            Icon(Icons.Filled.PlayCircle, play, Modifier.size(46.dp), tint = Color.White.copy(alpha = 0.9f))
+            Icon(Ph.PlayCircleFill, play, Modifier.size(46.dp), tint = Color.White.copy(alpha = 0.9f))
         }
     }
     if (full) {

@@ -15,9 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -58,7 +55,7 @@ fun ComposeFab(modifier: Modifier = Modifier, onClick: () -> Unit) {
     FloatingActionButton(
         onClick, modifier.padding(end = 18.dp, bottom = 18.dp).size(58.dp), shape = CircleShape,
         containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White,
-    ) { Icon(Icons.Filled.Add, stringResource(R.string.compose_post), Modifier.size(28.dp)) }
+    ) { Icon(Ph.Plus, stringResource(R.string.compose_post), Modifier.size(28.dp)) }
 }
 
 /**
@@ -105,7 +102,7 @@ fun ComposeSheet(
                 Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(34.dp).background(MaterialTheme.colorScheme.primary))
                     Text("${r.author}: ${r.text}", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 2)
-                    IconButton(onClick = onCancelReply, Modifier.size(24.dp)) { Icon(Icons.Filled.Cancel, stringResource(R.string.cancel), tint = secondary) }
+                    IconButton(onClick = onCancelReply, Modifier.size(24.dp)) { Icon(Ph.XCircleFill, stringResource(R.string.cancel), tint = secondary) }
                 }
             }
             val hint = stringResource(R.string.whats_happening)

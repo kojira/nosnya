@@ -9,12 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.DataObject
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.SettingsInputAntenna
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -109,14 +103,14 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
         val target = n.target
         if (n.kind == 7u && !n.isYo && target != null) {
             TextButton(onClick = { actions.openNote(target) }) {
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp))
+                Icon(Ph.ArrowSquareOut, null, Modifier.size(16.dp))
                 Text(stringResource(R.string.open_reacted_note), Modifier.padding(start = 6.dp))
             }
         }
         Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
         SeenOn(seenOn)
         TextButton(onClick = showJson) {
-            Icon(Icons.Outlined.DataObject, null, Modifier.size(16.dp))
+            Icon(Ph.BracketsCurly, null, Modifier.size(16.dp))
             Text(stringResource(R.string.view_json), Modifier.padding(start = 6.dp))
         }
     }
@@ -140,13 +134,13 @@ private fun SeenOn(relays: List<String>) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(Icons.Outlined.SettingsInputAntenna, null, Modifier.size(14.dp), tint = secondary)
+            Icon(Ph.Broadcast, null, Modifier.size(14.dp), tint = secondary)
             Text(pluralStringResource(R.plurals.seen_on_count, relays.size, relays.size), style = MaterialTheme.typography.bodySmall, color = secondary)
             if (!open) {
                 val hosts = relays.take(2).joinToString("、") { host(it) } + if (relays.size > 2) stringResource(R.string.and_more) else ""
                 Text(if (hosts.length > 40) hosts.take(38) + "…" else hosts, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, color = secondary.copy(alpha = 0.6f), maxLines = 1)
             }
-            Icon(if (open) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null, Modifier.size(14.dp), tint = secondary)
+            Icon(if (open) Ph.CaretUp else Ph.CaretDown, null, Modifier.size(14.dp), tint = secondary)
         }
         if (open) relays.forEach {
             Text(it, Modifier.padding(start = 22.dp), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = secondary)

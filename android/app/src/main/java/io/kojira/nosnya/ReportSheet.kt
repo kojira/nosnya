@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +84,7 @@ fun ReportSheetHost(model: AppModel) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (done) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.CheckCircle, null, Modifier.size(44.dp), tint = Theme.ok(LocalDarkTheme.current))
+                    Icon(Ph.CheckCircleFill, null, Modifier.size(44.dp), tint = Theme.ok(LocalDarkTheme.current))
                     Text(stringResource(R.string.reported), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Text(

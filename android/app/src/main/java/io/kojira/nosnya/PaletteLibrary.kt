@@ -13,11 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -109,7 +104,7 @@ fun PaletteLibrary(model: AppModel, book: PaletteBook, currentColor: String?, st
         if (page == 0 && currentColor != null) item(key = "new") {
             Column {
                 TextButton({ editing = SavedPalette(colors = listOf(currentColor)) }) {
-                    Icon(Icons.Outlined.Add, null); Text(stringResource(R.string.palette_new_from_color))
+                    Icon(Ph.Plus, null); Text(stringResource(R.string.palette_new_from_color))
                 }
                 Text(stringResource(R.string.palette_local_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -153,9 +148,9 @@ private fun PaletteRow(
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2)
-                IconButton(toggle) { Icon(if (favorite) Icons.Filled.Star else Icons.Outlined.StarOutline, stringResource(R.string.favorites)) }
+                IconButton(toggle) { Icon(if (favorite) Ph.StarFill else Ph.Star, stringResource(R.string.favorites)) }
                 Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                    IconButton({ menu = true }) { Icon(Ph.DotsThreeCircle, stringResource(R.string.more)) }
                     DropdownMenu(menu, { menu = false }) {
                         val close = { menu = false }
                         if (page == 0) {

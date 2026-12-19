@@ -12,9 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,7 +52,7 @@ fun ContentWarningCover(id: String, reason: String?, settings: Settings, onAccen
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Filled.Warning, null, tint = if (onAccent) Color.White else orange)
+            Icon(Ph.WarningFill, null, tint = if (onAccent) Color.White else orange)
             Text(title, Modifier.weight(1f), color = if (onAccent) Color.White else MaterialTheme.colorScheme.onSurface, maxLines = 3)
             Text(
                 stringResource(R.string.tap_to_reveal),
@@ -72,9 +69,9 @@ fun ContentWarningCover(id: String, reason: String?, settings: Settings, onAccen
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.Filled.Warning, null, Modifier.size(14.dp), tint = if (onAccent) Color.White else orange)
+                Icon(Ph.WarningFill, null, Modifier.size(14.dp), tint = if (onAccent) Color.White else orange)
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(Ph.EyeSlash, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(stringResource(R.string.hide), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             content()

@@ -16,10 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -52,7 +48,7 @@ import androidx.compose.ui.unit.dp
 fun NewWorkButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     FloatingActionButton(onClick, modifier.padding(18.dp).semantics { contentDescription = label }, shape = CircleShape,
         containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-        Icon(Icons.Filled.Add, null, Modifier.size(28.dp))
+        Icon(Ph.Plus, null, Modifier.size(28.dp))
     }
 }
 
@@ -65,7 +61,7 @@ fun WorkQueryBar(query: WorkQuery, suggestions: List<String>, modifier: Modifier
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(secondary.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = secondary)
+            Icon(Ph.MagnifyingGlass, null, Modifier.size(18.dp), tint = secondary)
             Box(Modifier.weight(1f)) {
                 if (query.text.isEmpty()) Text(stringResource(R.string.search_titles), color = secondary)
                 BasicTextField(query.text, { onChange(query.copy(text = it)) }, Modifier.fillMaxWidth(), singleLine = true,
@@ -74,7 +70,7 @@ fun WorkQueryBar(query: WorkQuery, suggestions: List<String>, modifier: Modifier
             }
             if (!query.isEmpty) {
                 val clear = stringResource(R.string.clear_filters)
-                Icon(Icons.Filled.Cancel, clear, Modifier.size(18.dp).clickable { onChange(WorkQuery()) }, tint = secondary)
+                Icon(Ph.XCircleFill, clear, Modifier.size(18.dp).clickable { onChange(WorkQuery()) }, tint = secondary)
             }
         }
         val chips = query.tags + suggestions.filter { it !in query.tags }

@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AddBox
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -129,7 +124,7 @@ fun DrawingScreen(model: AppModel, pubkey: String, identifier: String, stack: Na
         BackTopBar(drawingsTitle, onBack) {
             val r = row
             if (r != null) Box {
-                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                IconButton({ menu = true }) { Icon(Ph.DotsThreeCircle, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.copy_link)) }, { menu = false; copyText(context, "nostr:" + r.naddr) })
                     drawing?.let { d ->
@@ -155,12 +150,12 @@ fun DrawingScreen(model: AppModel, pubkey: String, identifier: String, stack: Na
             if (total > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(::replay, enabled = !playing) {
-                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null)
+                        Icon(if (playing) Ph.PauseFill else Ph.PlayFill, null)
                         Text(stringResource(if (playing) R.string.playing else R.string.replay_strokes))
                     }
                     Box(Modifier.weight(1f))
                     if (canAdd && d != null) Button({ stack.push(PostRoute.DrawEdit(DrawStart.Add(address, d, music))) }) {
-                        Icon(Icons.Outlined.AddBox, null); Text(stringResource(R.string.add_to_drawing), fontWeight = FontWeight.Bold)
+                        Icon(Ph.PlusSquare, null); Text(stringResource(R.string.add_to_drawing), fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -10,13 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -46,11 +39,11 @@ import kotlinx.coroutines.withContext
 private val TabBarHeight = 56.dp
 
 private enum class Tab(val tag: Int, @StringRes val label: Int, val icon: ImageVector) {
-    Chat(0, R.string.chat, Icons.Outlined.Forum),
-    Timeline(1, R.string.timeline, Icons.Outlined.Home),
-    Notifications(2, R.string.notifications, Icons.Outlined.Notifications),
-    Creative(4, R.string.creative, Icons.Outlined.Brush),
-    Me(3, R.string.me, Icons.Outlined.AccountCircle),
+    Chat(0, R.string.chat, Ph.Chats),
+    Timeline(1, R.string.timeline, Ph.House),
+    Notifications(2, R.string.notifications, Ph.Bell),
+    Creative(4, R.string.creative, Ph.PaintBrush),
+    Me(3, R.string.me, Ph.UserCircle),
 }
 
 /** Bottom tabs, icons only with spoken labels (iOS RootView). Tapping the shown tab again goes to its top. */
@@ -97,7 +90,7 @@ fun RootScreen(model: AppModel) {
                             icon = {
                                 val badge = if (t == Tab.Notifications) badgeText(unread) else null
                                 BadgedBox(badge = { if (badge != null) Badge { Text(badge) } }) {
-                                    Icon(if (timeline && traveling) Icons.Outlined.Schedule else t.icon, contentDescription = label)
+                                    Icon(if (timeline && traveling) Ph.Clock else t.icon, contentDescription = label)
                                 }
                             },
                             modifier = if (timeline) Modifier.timelineTabPress(haptic) { toggleTravel() } else Modifier,

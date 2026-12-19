@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,8 +42,8 @@ import uniffi.nosnya_core.ReactionCount
 fun ReactionContent(content: String, url: String?, size: Dp = 15.dp) {
     when {
         url != null -> AsyncImage(model = url, contentDescription = content, modifier = Modifier.size(size))
-        content == "+" || content.isEmpty() -> Icon(Icons.Filled.Favorite, null, Modifier.size(size * 0.8f), tint = Theme.pink)
-        content == "-" -> Icon(Icons.Filled.ThumbDown, null, Modifier.size(size * 0.8f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        content == "+" || content.isEmpty() -> Icon(Ph.HeartFill, null, Modifier.size(size * 0.8f), tint = Theme.pink)
+        content == "-" -> Icon(Ph.ThumbsDownFill, null, Modifier.size(size * 0.8f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         else -> Text(content, fontSize = size.value.sp, maxLines = 1)
     }
 }
@@ -120,12 +115,12 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
             val s = sent
             when {
                 s != null && s.content != "+" && s.content != "❤️" -> ReactionContent(s.content, s.url, 18.dp)
-                s != null || reacted -> Icon(Icons.Filled.Favorite, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = Theme.pink)
-                else -> Icon(Icons.Outlined.FavoriteBorder, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
+                s != null || reacted -> Icon(Ph.HeartFill, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = Theme.pink)
+                else -> Icon(Ph.Heart, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
             }
         }
         IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Outlined.EmojiEmotions, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
+            Icon(Ph.Smiley, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
         }
     }
 }

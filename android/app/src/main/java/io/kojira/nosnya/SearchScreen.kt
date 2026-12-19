@@ -14,8 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,7 +102,7 @@ fun SearchScreen(model: AppModel, stack: NavStack<PostRoute>, author: String?, a
                         // a hardware Enter searches (instead of moving focus to a button behind)
                         .onPreviewKeyEvent { e -> (e.key == Key.Enter && e.type == KeyEventType.KeyUp).also { if (it) run() } || e.key == Key.Enter },
                     placeholder = { Text(if (author == null) stringResource(R.string.search) else stringResource(R.string.search_author_prompt, authorName ?: "")) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true,
+                    leadingIcon = { Icon(Ph.MagnifyingGlass, null) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { run() }),
                 )
                 if (author == null) {

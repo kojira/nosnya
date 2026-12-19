@@ -10,11 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +65,7 @@ fun CacheSettingsScreen(model: AppModel, onBack: () -> Unit) {
     Scaffold(topBar = { BackTopBar(stringResource(R.string.cache), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState())) {
             FormSection(footer = stringResource(R.string.cache_reload_footer)) {
-                CacheRow(stringResource(R.string.cache_images), Icons.Outlined.Image, images) {
+                CacheRow(stringResource(R.string.cache_images), Ph.Image, images) {
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             val loader = SingletonImageLoader.get(context)
@@ -80,7 +75,7 @@ fun CacheSettingsScreen(model: AppModel, onBack: () -> Unit) {
                         measure()
                     }
                 }
-                CacheRow(stringResource(R.string.link_cards), Icons.Outlined.Link, cards) {
+                CacheRow(stringResource(R.string.link_cards), Ph.Link, cards) {
                     scope.launch {
                         withContext(Dispatchers.IO) { engine.clearLinkCardCache() }
                         measure()
@@ -90,7 +85,7 @@ fun CacheSettingsScreen(model: AppModel, onBack: () -> Unit) {
             FormSection(footer = stringResource(R.string.database_reset_footer)) {
                 if (resetPending) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        CacheLabel(stringResource(R.string.posts_and_profiles), Icons.Outlined.Inventory2, Modifier.weight(1f))
+                        CacheLabel(stringResource(R.string.posts_and_profiles), Ph.Tray, Modifier.weight(1f))
                         Text(stringResource(R.string.empties_on_next_launch), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = {
@@ -98,7 +93,7 @@ fun CacheSettingsScreen(model: AppModel, onBack: () -> Unit) {
                         resetPending = engine.databaseResetPending()
                     }) { Text(stringResource(R.string.cancel_reset)) }
                 } else {
-                    CacheRow(stringResource(R.string.posts_and_profiles), Icons.Outlined.Inventory2, database) { confirmDatabase = true }
+                    CacheRow(stringResource(R.string.posts_and_profiles), Ph.Tray, database) { confirmDatabase = true }
                 }
             }
         }
@@ -137,7 +132,7 @@ private fun CacheRow(title: String, icon: ImageVector, bytes: Long?, clear: () -
         CacheLabel(title, icon, Modifier.weight(1f))
         Text(bytes?.let { Formatter.formatShortFileSize(context, it) } ?: "…", color = MaterialTheme.colorScheme.onSurfaceVariant)
         IconButton(onClick = clear, enabled = bytes != null && bytes > 0) {
-            Icon(Icons.Outlined.Delete, stringResource(R.string.delete_cache, title), tint = if (bytes != null && bytes > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Ph.Trash, stringResource(R.string.delete_cache, title), tint = if (bytes != null && bytes > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

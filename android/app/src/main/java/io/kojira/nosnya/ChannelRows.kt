@@ -15,22 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.AttachMoney
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Newspaper
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.SportsSoccer
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +45,7 @@ fun LazyListScope.categoryItems(categories: List<CategoryCount>, showAdult: Bool
         )
     }
     items(categories, key = { it.name }) { c -> CategoryRow(categoryIcon(c.name), MaterialTheme.colorScheme.primary, categoryLabel(c.name), "${c.count}") { onOpen(c.name) } }
-    if (showAdult) item { CategoryRow(Icons.Outlined.WarningAmber, Theme.warning, stringResource(R.string.adult), "") { onOpen(ADULT_CATEGORY) } }
+    if (showAdult) item { CategoryRow(Ph.Warning, Theme.warning, stringResource(R.string.adult), "") { onOpen(ADULT_CATEGORY) } }
     if (categories.isEmpty()) item { LoadingNote(stringResource(R.string.loading_categories)) }
 }
 
@@ -78,20 +62,20 @@ private fun CategoryRow(icon: ImageVector, tint: androidx.compose.ui.graphics.Co
 
 /** iOS CategoryRoute.icon */
 private fun categoryIcon(name: String): ImageVector = when (name) {
-    "雑談" -> Icons.AutoMirrored.Outlined.Chat
-    "Nostr" -> Icons.Outlined.Bolt
-    "技術・開発" -> Icons.Outlined.Code
-    "AI・bot" -> Icons.Outlined.Memory
-    "ゲーム" -> Icons.Outlined.SportsEsports
-    "アニメ・マンガ" -> Icons.Outlined.AutoAwesome
-    "スポーツ・実況" -> Icons.Outlined.SportsSoccer
-    "趣味" -> Icons.Outlined.Palette
-    "創作" -> Icons.Outlined.Edit
-    "地域" -> Icons.Outlined.Map
-    "ニュース・情報" -> Icons.Outlined.Newspaper
-    "お金・暗号資産" -> Icons.Outlined.AttachMoney
-    "海外" -> Icons.Outlined.Public
-    else -> Icons.Outlined.GridView
+    "雑談" -> Ph.ChatCenteredText
+    "Nostr" -> Ph.Lightning
+    "技術・開発" -> Ph.Code
+    "AI・bot" -> Ph.Cpu
+    "ゲーム" -> Ph.GameController
+    "アニメ・マンガ" -> Ph.Sparkle
+    "スポーツ・実況" -> Ph.SoccerBall
+    "趣味" -> Ph.Palette
+    "創作" -> Ph.PencilSimple
+    "地域" -> Ph.MapTrifold
+    "ニュース・情報" -> Ph.Newspaper
+    "お金・暗号資産" -> Ph.CurrencyDollar
+    "海外" -> Ph.Globe
+    else -> Ph.SquaresFour
 }
 
 /** A channel in a list: icon, name, adult / category tags, last time, last message (iOS ChannelRowView). */

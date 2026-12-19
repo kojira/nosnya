@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -145,7 +143,7 @@ private fun MuteGroup(title: String, footer: String, l: MuteList, busy: Boolean,
         }
         l.words.forEach { w ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Outlined.TextFields, null, Modifier.size(20.dp))
+                Icon(Ph.TextT, null, Modifier.size(20.dp))
                 Text(w, Modifier.weight(1f))
                 OutlinedButton(onClick = { unmuteWord(w) }, enabled = !busy) { Text(stringResource(R.string.unmute)) }
             }

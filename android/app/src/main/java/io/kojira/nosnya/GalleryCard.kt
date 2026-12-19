@@ -16,13 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material.icons.outlined.Collections
-import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,7 +107,7 @@ fun GalleryCard(row: GalleryWork, onOpen: () -> Unit) {
                             .padding(horizontal = 6.dp, vertical = 3.dp).semantics { contentDescription = scenes },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.Collections, null, Modifier.size(12.dp))
+                        Icon(Ph.Images, null, Modifier.size(12.dp))
                         Text(row.scenes.toString(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -126,7 +119,7 @@ fun GalleryCard(row: GalleryWork, onOpen: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
                         color = if (title == untitled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                    if ((d?.collab ?: "none") != "none") Icon(Icons.Filled.Group, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    if ((d?.collab ?: "none") != "none") Icon(Ph.UsersFill, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 }
                 AuthorLine(author.first, author.second, author.third) { actions.openProfile(author.second) }
                 // a drawing set to someone else's song also names the song's author
@@ -134,7 +127,7 @@ fun GalleryCard(row: GalleryWork, onOpen: () -> Unit) {
                     AuthorLine(m.author, m.owner, row.musicPicture) { actions.openProfile(m.owner) }
                 }
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
+            Icon(Ph.CaretRight, null, tint = MaterialTheme.colorScheme.outline)
         }
         WorkReactions(target.first, target.second, compact = true)
     }
@@ -177,7 +170,7 @@ private fun GalleryPlayButton(workId: String, song: StudioVersion) {
 fun PlayStopButton(playing: Boolean, size: androidx.compose.ui.unit.Dp = 40.dp, onClick: () -> Unit) {
     val label = stringResource(if (playing) R.string.song_stop else R.string.song_play)
     IconButton(onClick, Modifier.size(size + 4.dp).semantics { contentDescription = label }) {
-        Icon(if (playing) Icons.Filled.StopCircle else Icons.Filled.PlayCircle, null, Modifier.size(size), tint = MaterialTheme.colorScheme.primary)
+        Icon(if (playing) Ph.StopCircleFill else Ph.PlayCircleFill, null, Modifier.size(size), tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -196,7 +189,7 @@ fun WorkReactions(id: String, author: String, compact: Boolean = false) {
         ReactionRow(if (compact) reactions.take(4) else reactions, id, author, Modifier.weight(1f, fill = false))
         if (model.canPost) {
             IconButton({ model.reactionTarget = ReactionTarget(id, author) }, Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.EmojiEmotions, stringResource(R.string.pick_reaction), Modifier.size(if (compact) 16.dp else 20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Ph.Smiley, stringResource(R.string.pick_reaction), Modifier.size(if (compact) 16.dp else 20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

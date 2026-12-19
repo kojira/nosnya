@@ -14,12 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -92,9 +86,9 @@ fun GroupedNotification(rows: List<FeedRow>, settings: Settings) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val (icon, tint) = when (last.kind) {
-            6u -> Icons.Outlined.Repeat to Theme.ok(dark)
-            9735u -> Icons.Filled.Bolt to Theme.zap(dark)
-            else -> Icons.Filled.Favorite to Theme.pink
+            6u -> Ph.Repeat to Theme.ok(dark)
+            9735u -> Ph.LightningFill to Theme.zap(dark)
+            else -> Ph.HeartFill to Theme.pink
         }
         Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), tint = tint) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -196,8 +190,8 @@ fun YoButton(pubkey: String, label: String) {
     ) {
         when (state) {
             YoState.Sending -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
-            YoState.Sent -> Icon(Icons.Outlined.Check, null, Modifier.size(14.dp))
-            is YoState.Failed -> Icon(Icons.Outlined.WarningAmber, (state as YoState.Failed).message, Modifier.size(14.dp))
+            YoState.Sent -> Icon(Ph.Check, null, Modifier.size(14.dp))
+            is YoState.Failed -> Icon(Ph.Warning, (state as YoState.Failed).message, Modifier.size(14.dp))
             YoState.Idle -> {}
         }
         if (state != YoState.Idle) Spacer(Modifier.width(4.dp))

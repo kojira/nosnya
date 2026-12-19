@@ -1,7 +1,5 @@
 package io.kojira.nosnya
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -19,7 +17,7 @@ fun BackTopBar(title: String, onBack: () -> Unit, actions: @Composable androidx.
     CenterAlignedTopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+            IconButton(onClick = onBack) { Icon(Ph.CaretLeft, stringResource(R.string.back)) }
         },
         actions = actions,
     )

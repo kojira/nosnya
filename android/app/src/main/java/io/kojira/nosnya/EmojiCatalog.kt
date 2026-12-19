@@ -3,16 +3,6 @@ package io.kojira.nosnya
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.EmojiFoodBeverage
-import androidx.compose.material.icons.outlined.EmojiNature
-import androidx.compose.material.icons.outlined.EmojiObjects
-import androidx.compose.material.icons.outlined.EmojiPeople
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.SportsSoccer
-import androidx.compose.material.icons.outlined.Tag
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,15 +26,15 @@ object EmojiCatalog {
     val FREQUENT = listOf("❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶")
 
     private val META = mapOf(
-        "顔" to (R.string.emoji_faces to Icons.Outlined.EmojiEmotions),
-        "人・手" to (R.string.emoji_people to Icons.Outlined.EmojiPeople),
-        "動物・自然" to (R.string.emoji_nature to Icons.Outlined.EmojiNature),
-        "食べ物" to (R.string.emoji_food to Icons.Outlined.EmojiFoodBeverage),
-        "旅行・場所" to (R.string.emoji_travel to Icons.Outlined.DirectionsCar),
-        "活動" to (R.string.emoji_activities to Icons.Outlined.SportsSoccer),
-        "もの" to (R.string.emoji_objects to Icons.Outlined.EmojiObjects),
-        "記号" to (R.string.emoji_symbols to Icons.Outlined.Tag),
-        "旗" to (R.string.emoji_flags to Icons.Outlined.Flag),
+        "顔" to (R.string.emoji_faces to Ph.Smiley),
+        "人・手" to (R.string.emoji_people to Ph.HandWaving),
+        "動物・自然" to (R.string.emoji_nature to Ph.Flower),
+        "食べ物" to (R.string.emoji_food to Ph.Coffee),
+        "旅行・場所" to (R.string.emoji_travel to Ph.Car),
+        "活動" to (R.string.emoji_activities to Ph.SoccerBall),
+        "もの" to (R.string.emoji_objects to Ph.Lightbulb),
+        "記号" to (R.string.emoji_symbols to Ph.Hash),
+        "旗" to (R.string.emoji_flags to Ph.Flag),
     )
 
     @Volatile private var loaded: List<EmojiCategory>? = null
@@ -61,7 +51,7 @@ object EmojiCatalog {
         val words = mutableListOf<String>()
         fun flush() {
             val k = key ?: return
-            val (title, icon) = META[k] ?: (R.string.emoji_symbols to Icons.Outlined.Tag)
+            val (title, icon) = META[k] ?: (R.string.emoji_symbols to Ph.Hash)
             out += EmojiCategory(k, title, icon, emoji.toList(), words.map(::toHiragana))
             emoji.clear()
             words.clear()

@@ -8,8 +8,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -71,7 +69,7 @@ fun SpectrumView(active: Boolean, modifier: Modifier = Modifier, toggle: () -> U
             }
         }
         Box(Modifier.align(Alignment.TopEnd)) {
-            IconButton({ menu = true }) { Icon(Icons.Outlined.AutoAwesome, stringResource(R.string.effect), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ menu = true }) { Icon(Ph.Sparkle, stringResource(R.string.effect), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
                 SpectrumEffect.entries.forEach { e ->
                     DropdownMenuItem({ Text((if (e == effect) "✓ " else "") + stringResource(e.label)) }, { menu = false; choose(e) })

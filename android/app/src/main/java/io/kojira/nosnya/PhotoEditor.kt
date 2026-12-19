@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Crop
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,9 +77,9 @@ fun PhotoEditor(doc: PhotoEditDoc, onCancel: () -> Unit, onDone: (Bitmap) -> Uni
             Column(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     val modes = listOf(
-                        Triple(PhotoEditMode.Draw, Icons.Outlined.Edit, R.string.mode_draw),
-                        Triple(PhotoEditMode.Crop, Icons.Outlined.Crop, R.string.mode_crop),
-                        Triple(PhotoEditMode.Stamp, Icons.Outlined.EmojiEmotions, R.string.mode_stamp),
+                        Triple(PhotoEditMode.Draw, Ph.PencilSimple, R.string.mode_draw),
+                        Triple(PhotoEditMode.Crop, Ph.Crop, R.string.mode_crop),
+                        Triple(PhotoEditMode.Stamp, Ph.Smiley, R.string.mode_stamp),
                     )
                     modes.forEachIndexed { i, (m, icon, label) ->
                         SegmentedButton(

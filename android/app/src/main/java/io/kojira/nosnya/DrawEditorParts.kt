@@ -18,16 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,11 +67,11 @@ fun LayerList(model: AppModel, doc: DrawDocument) {
                     .clickable(enabled = !base) { doc.active = i }.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (base) Icon(Icons.Outlined.Lock, null, Modifier.padding(10.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (base) Icon(Ph.LockFill, null, Modifier.padding(10.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 else IconButton({ doc.toggleVisible(i) }, Modifier.size(36.dp)) {
-                    Icon(if (l.visible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, stringResource(R.string.display), Modifier.size(18.dp))
+                    Icon(if (l.visible) Ph.Eye else Ph.EyeSlash, stringResource(R.string.display), Modifier.size(18.dp))
                 }
-                Icon(if (l.pixels == null) Icons.Outlined.Draw else Icons.Outlined.GridOn, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (l.pixels == null) Ph.Scribble else Ph.GridNine, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 val name = if (base) "${l.name}（${layerAuthor(model, l.author, me)}）" else l.name
                 Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 val count = l.pixels?.let { g -> g.cells.count { it.toInt() != 0 } } ?: l.strokes.count { it.paint.toInt() and 1 == 0 }
@@ -89,10 +79,10 @@ fun LayerList(model: AppModel, doc: DrawDocument) {
                 Box(Modifier.weight(1f))
                 if (!base) {
                     Slider(l.opacity, { doc.setOpacity(i, it) }, Modifier.width(80.dp), onValueChangeFinished = doc::opacityDone)
-                    IconButton({ doc.moveLayer(i, 1) }, Modifier.size(32.dp), enabled = i < layers.size - 1) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.move_up)) }
-                    IconButton({ doc.moveLayer(i, -1) }, Modifier.size(32.dp), enabled = i > doc.baseLayers) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.move_down)) }
+                    IconButton({ doc.moveLayer(i, 1) }, Modifier.size(32.dp), enabled = i < layers.size - 1) { Icon(Ph.CaretUp, stringResource(R.string.move_up)) }
+                    IconButton({ doc.moveLayer(i, -1) }, Modifier.size(32.dp), enabled = i > doc.baseLayers) { Icon(Ph.CaretDown, stringResource(R.string.move_down)) }
                     IconButton({ doc.deleteLayer(i) }, Modifier.size(32.dp), enabled = layers.size > doc.baseLayers + 1) {
-                        Icon(Icons.Outlined.Delete, stringResource(R.string.delete_layer), tint = if (layers.size > doc.baseLayers + 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                        Icon(Ph.Trash, stringResource(R.string.delete_layer), tint = if (layers.size > doc.baseLayers + 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
                     }
                 }
             }
@@ -101,13 +91,13 @@ fun LayerList(model: AppModel, doc: DrawDocument) {
             var menu by remember { mutableStateOf(false) }
             val layerName = stringResource(R.string.layer_n, layers.size + 1)
             Box {
-                TextButton({ menu = true }) { Icon(Icons.Outlined.Add, null, Modifier.size(16.dp)); Text(stringResource(R.string.add_layer), style = MaterialTheme.typography.bodySmall) }
+                TextButton({ menu = true }) { Icon(Ph.Plus, null, Modifier.size(16.dp)); Text(stringResource(R.string.add_layer), style = MaterialTheme.typography.bodySmall) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.vector_layer)) }, { menu = false; doc.addLayer(layerName) }, leadingIcon = { Icon(Icons.Outlined.Draw, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.vector_layer)) }, { menu = false; doc.addLayer(layerName) }, leadingIcon = { Icon(Ph.Scribble, null) })
                     DropdownMenuItem({ Text(stringResource(R.string.pixel_layer)) }, {
                         menu = false
                         doc.addLayer(layerName, layers.firstNotNullOfOrNull { it.pixels }?.size?.toInt() ?: 32)
-                    }, leadingIcon = { Icon(Icons.Outlined.GridOn, null) })
+                    }, leadingIcon = { Icon(Ph.GridNine, null) })
                 }
             }
         }

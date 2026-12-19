@@ -11,10 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -106,14 +102,14 @@ fun LyricsEditor(score: StudioScore, close: (List<StudioLyric>) -> Unit) {
                 items(lines.size, key = { it }) { i ->
                     val line = lines[i]
                     Row(Modifier.fillMaxWidth().clickable { cursor = i }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = if (i == cursor) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        Icon(Ph.CaretRight, null, Modifier.size(16.dp), tint = if (i == cursor) MaterialTheme.colorScheme.primary else Color.Transparent)
                         Text(line.ifEmpty { stringResource(R.string.lyrics_clear_row) }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (line.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                         val beat = beats.getOrNull(i)
                         if (beat != null) {
-                            IconButton({ nudge(i, -0.25) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.RemoveCircleOutline, stringResource(R.string.earlier)) }
+                            IconButton({ nudge(i, -0.25) }, Modifier.size(32.dp)) { Icon(Ph.MinusCircle, stringResource(R.string.earlier)) }
                             Text(stringResource(R.string.bar_beat, (beat / 4).toInt() + 1, bpmText(beat % 4 + 1)), Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelSmall)
-                            IconButton({ nudge(i, 0.25) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.AddCircleOutline, stringResource(R.string.later)) }
+                            IconButton({ nudge(i, 0.25) }, Modifier.size(32.dp)) { Icon(Ph.PlusCircle, stringResource(R.string.later)) }
                         } else Text("—", Modifier.widthIn(min = 64.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

@@ -4,15 +4,6 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Report
-import androidx.compose.material.icons.outlined.CellTower
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -78,30 +69,30 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
     val canPublish = model.canPost
     Box {
         IconButton(onClick = { open = true }, Modifier.size(32.dp)) {
-            Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.more), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Ph.DotsThree, stringResource(R.string.more), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(open, { open = false }) {
             if (text.isNotEmpty()) {
-                DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { open = false; copyText(context, text) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { open = false; copyText(context, text) }, leadingIcon = { Icon(Ph.Copy, null) })
             }
             if (noteId != null && model.engine.canBroadcast(noteId)) {
-                DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { open = false; broadcastPost(context, model, noteId) }, leadingIcon = { Icon(Icons.Outlined.CellTower, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { open = false; broadcastPost(context, model, noteId) }, leadingIcon = { Icon(Ph.Broadcast, null) })
             }
             if (notMe) {
-                DropdownMenuItem({ Text(stringResource(R.string.mute_person, name)) }, { open = false; muteOpen = true }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
+                DropdownMenuItem({ Text(stringResource(R.string.mute_person, name)) }, { open = false; muteOpen = true }, leadingIcon = { Icon(Ph.SpeakerSlash, null) })
             }
             if (canPublish && notMe) {
                 DropdownMenuItem(
                     { Text(stringResource(if (noteId == null) R.string.report_person else R.string.report_post), color = MaterialTheme.colorScheme.error) },
                     { open = false; model.reportTarget = ReportTarget(pubkey, name, noteId) },
-                    leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Ph.WarningOctagon, null, tint = MaterialTheme.colorScheme.error) },
                 )
             }
             if (canPublish && !notMe && noteId != null) {
                 DropdownMenuItem({ Text(stringResource(R.string.delete_post), color = MaterialTheme.colorScheme.error) }, {
                     open = false
                     confirmDelete = true
-                }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
+                }, leadingIcon = { Icon(Ph.Trash, null, tint = MaterialTheme.colorScheme.error) })
             }
         }
         // the mute submenu (iOS: a nested Menu)
@@ -109,14 +100,14 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
             DropdownMenuItem({ Text(stringResource(R.string.mute_device_only)) }, {
                 muteOpen = false
                 runCatching { model.engine.setMutedLocal(pubkey, true) }
-            }, leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, null) })
+            }, leadingIcon = { Icon(Ph.DeviceMobile, null) })
             if (canPublish) {
                 DropdownMenuItem({ Text(stringResource(R.string.mute_encrypted)) }, {
                     muteOpen = false
                     scope.launch {
                         model.editPrivateMutes { e, session -> e.setMuted(session, pubkey, true) }?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
                     }
-                }, leadingIcon = { Icon(Icons.Outlined.Lock, null) })
+                }, leadingIcon = { Icon(Ph.Lock, null) })
             }
         }
     }

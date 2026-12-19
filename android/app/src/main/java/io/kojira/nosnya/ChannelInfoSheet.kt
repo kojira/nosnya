@@ -15,14 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,7 +63,7 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
             val d = detail
             // only the creator may publish a kind 41
             if (canAct && d != null && d.creator == model.engine.myPubkey()) {
-                IconButton(onClick = { editing = d }) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit_channel)) }
+                IconButton(onClick = { editing = d }) { Icon(Ph.PencilSimple, stringResource(R.string.edit_channel)) }
             } else {
                 Spacer(Modifier.width(48.dp))
             }
@@ -95,11 +86,11 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
                 if (canAct) {
                     FormSection(header = stringResource(R.string.actions), footer = curationStatus ?: status) {
                         ActionRow(
-                            if (d.joined) Icons.Outlined.RemoveCircleOutline else Icons.Outlined.AddCircleOutline,
+                            if (d.joined) Ph.MinusCircle else Ph.PlusCircle,
                             stringResource(if (d.joined) R.string.leave_channel else R.string.join_channel),
                         ) { onToggleJoin(); detail = model.engine.channelDetail(channelId) }
                         Box {
-                            ActionRow(Icons.AutoMirrored.Outlined.Label, stringResource(R.string.set_category) + " / " + stringResource(R.string.report)) { curation = true }
+                            ActionRow(Ph.Tag, stringResource(R.string.set_category) + " / " + stringResource(R.string.report)) { curation = true }
                             DropdownMenu(curation, { curation = false }) {
                                 ChannelCurationItems(model, channelId, d.myCategory, onStatus = { curationStatus = it }) {
                                     curation = false
@@ -128,8 +119,8 @@ private fun Header(d: ChannelDetail, settings: Settings) {
         }
         if (d.nsfw || d.joined) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (d.joined) Badge(stringResource(R.string.mode_joined), Icons.Filled.CheckCircle, MaterialTheme.colorScheme.primary)
-                if (d.nsfw) Badge(stringResource(R.string.adult), Icons.Filled.Warning, Theme.warning)
+                if (d.joined) Badge(stringResource(R.string.mode_joined), Ph.CheckCircleFill, MaterialTheme.colorScheme.primary)
+                if (d.nsfw) Badge(stringResource(R.string.adult), Ph.WarningFill, Theme.warning)
             }
         }
         if (d.aboutSegments.isNotEmpty()) {
@@ -181,12 +172,12 @@ private fun IdSection(d: ChannelDetail, onCopied: (String) -> Unit) {
                     Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { copyText(context, value); onCopied(kind) }) {
-                    Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_id, kind), tint = MaterialTheme.colorScheme.primary)
+                    Icon(Ph.Copy, stringResource(R.string.copy_id, kind), tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
         val share = stringResource(R.string.share)
-        ActionRow(Icons.Outlined.Share, share) {
+        ActionRow(Ph.Export, share) {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "nostr:" + d.nevent)
             context.startActivity(Intent.createChooser(send, share))
         }

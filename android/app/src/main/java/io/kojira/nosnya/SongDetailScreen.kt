@@ -15,15 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GroupAdd
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Lyrics
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,14 +105,14 @@ fun SongDetailScreen(model: AppModel, id: String, stack: NavStack<PostRoute>, on
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     if (join && owner.isNotEmpty()) {
-                        ActionIcon(Icons.Outlined.Brush, stringResource(R.string.draw_for_song)) { stop(); sheet = SongSheet.NewDrawing }
-                        if (!song.detached) ActionIcon(Icons.Outlined.GroupAdd, stringResource(R.string.join_collab)) { begin(true) }
-                        if (!song.detached && song.owner != owner) ActionIcon(Icons.Outlined.Lyrics, stringResource(R.string.add_lyrics)) { begin(true, lyrics = true) }
+                        ActionIcon(Ph.PaintBrush, stringResource(R.string.draw_for_song)) { stop(); sheet = SongSheet.NewDrawing }
+                        if (!song.detached) ActionIcon(Ph.UserPlus, stringResource(R.string.join_collab)) { begin(true) }
+                        if (!song.detached && song.owner != owner) ActionIcon(Ph.ChatCenteredText, stringResource(R.string.add_lyrics)) { begin(true, lyrics = true) }
                     }
-                    if (song.owner == owner && !song.detached) ActionIcon(Icons.Outlined.Edit, stringResource(R.string.edit_published_song)) { begin(false) }
-                    if (model.canPost) ActionIcon(Icons.Outlined.Share, stringResource(R.string.share_song)) { sheet = SongSheet.Share }
-                    if (scenes.isNotEmpty()) ActionIcon(Icons.Outlined.PhotoLibrary, stringResource(R.string.scenes)) { stop(); sheet = SongSheet.Scenes }
-                    ActionIcon(Icons.Outlined.History, stringResource(R.string.collab_history)) { sheet = SongSheet.History }
+                    if (song.owner == owner && !song.detached) ActionIcon(Ph.PencilSimple, stringResource(R.string.edit_published_song)) { begin(false) }
+                    if (model.canPost) ActionIcon(Ph.Export, stringResource(R.string.share_song)) { sheet = SongSheet.Share }
+                    if (scenes.isNotEmpty()) ActionIcon(Ph.Images, stringResource(R.string.scenes)) { stop(); sheet = SongSheet.Scenes }
+                    ActionIcon(Ph.ClockCounterClockwise, stringResource(R.string.collab_history)) { sheet = SongSheet.History }
                 }
                 Box(Modifier.weight(1f).padding(start = 4.dp)) { WorkReactions(song.id, song.owner) }
             }
@@ -160,7 +151,7 @@ private fun ActionIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun HistoryRow(model: AppModel, v: StudioVersion, first: Int, chosen: Boolean, choose: () -> Unit, openProfile: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = choose).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Check, null, Modifier.size(20.dp), tint = if (chosen) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+        Icon(Ph.Check, null, Modifier.size(20.dp), tint = if (chosen) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
         Column(Modifier.padding(start = 10.dp)) {
             Text(v.title)
             Row {

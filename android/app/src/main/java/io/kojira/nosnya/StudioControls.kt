@@ -15,23 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CloseFullscreen
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.LibraryAdd
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -97,16 +80,16 @@ fun StudioTransport(s: StudioState, cannotPlay: String) {
     val tempoOk = s.score.parent == null
     Row(verticalAlignment = Alignment.CenterVertically) {
         PlayStopButton(s.isPlaying, 32.dp) { if (s.isPlaying) s.stop() else s.play(cannotPlay = cannotPlay) }
-        SmallIcon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.undo), s.undo.isNotEmpty()) { s.undoOnce() }
-        SmallIcon(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.redo), s.redo.isNotEmpty()) { s.redoOnce() }
+        SmallIcon(Ph.ArrowUUpLeft, stringResource(R.string.undo), s.undo.isNotEmpty()) { s.undoOnce() }
+        SmallIcon(Ph.ArrowUUpRight, stringResource(R.string.redo), s.redo.isNotEmpty()) { s.redoOnce() }
         Box(Modifier.weight(1f))
         GroupBox {
-            SmallIcon(Icons.Outlined.Remove, stringResource(R.string.tempo_down), tempoOk && s.score.bpm > 40) { s.edit { it.copy(bpm = max(40.0, Math.round(it.bpm - 1).toDouble())) } }
+            SmallIcon(Ph.Minus, stringResource(R.string.tempo_down), tempoOk && s.score.bpm > 40) { s.edit { it.copy(bpm = max(40.0, Math.round(it.bpm - 1).toDouble())) } }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(bpmText(s.score.bpm), Modifier.width(44.dp).clickable(enabled = tempoOk) { bpmText = bpmText(s.score.bpm) }, textAlign = TextAlign.Center)
                 Text("BPM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            SmallIcon(Icons.Outlined.Add, stringResource(R.string.tempo_up), tempoOk && s.score.bpm < 300) { s.edit { it.copy(bpm = min(300.0, Math.round(it.bpm + 1).toDouble())) } }
+            SmallIcon(Ph.Plus, stringResource(R.string.tempo_up), tempoOk && s.score.bpm < 300) { s.edit { it.copy(bpm = min(300.0, Math.round(it.bpm + 1).toDouble())) } }
         }
     }
     bpmText?.let { t ->
@@ -137,23 +120,23 @@ fun StudioTrackControls(s: StudioState, cannotPlay: String) {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${i + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                        if (i < score.locked) Icon(Icons.Outlined.Lock, null, Modifier.size(11.dp))
-                        if (i in s.hidden) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(11.dp))
-                        if (i in s.muted) Icon(Icons.AutoMirrored.Outlined.VolumeOff, null, Modifier.size(11.dp))
+                        if (i < score.locked) Icon(Ph.LockFill, null, Modifier.size(11.dp))
+                        if (i in s.hidden) Icon(Ph.EyeSlash, null, Modifier.size(11.dp))
+                        if (i in s.muted) Icon(Ph.SpeakerSlash, null, Modifier.size(11.dp))
                     }
                     Text(waveName(t.wave), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
             // a version adds at most 4 tracks of its own (JP-03, JP-04)
-            if (score.tracks.size - score.locked < 4) SmallIcon(Icons.Outlined.Add, stringResource(R.string.add_track)) { s.addTrack() }
+            if (score.tracks.size - score.locked < 4) SmallIcon(Ph.Plus, stringResource(R.string.add_track)) { s.addTrack() }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val hidden = s.track in s.hidden
-            SmallIcon(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, stringResource(if (hidden) R.string.show_track else R.string.hide_track)) {
+            SmallIcon(if (hidden) Ph.EyeSlash else Ph.Eye, stringResource(if (hidden) R.string.show_track else R.string.hide_track)) {
                 s.hidden = if (hidden) s.hidden - s.track else s.hidden + s.track
             }
             val muted = s.track in s.muted
-            SmallIcon(if (muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, stringResource(if (muted) R.string.unmute else R.string.mute)) {
+            SmallIcon(if (muted) Ph.SpeakerSlash else Ph.SpeakerHigh, stringResource(if (muted) R.string.unmute else R.string.mute)) {
                 s.muted = if (muted) s.muted - s.track else s.muted + s.track
                 if (s.isPlaying) s.play(cannotPlay = cannotPlay)
             }
@@ -177,27 +160,27 @@ fun StudioBarControls(s: StudioState) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GroupBox {
             // to the head of the bar at the left edge, or of the one before it
-            SmallIcon(Icons.Outlined.ChevronLeft, stringResource(R.string.previous_bar), s.start > 0) {
+            SmallIcon(Ph.CaretLeft, stringResource(R.string.previous_bar), s.start > 0) {
                 s.following = false; s.show(if (s.start % StudioTime.BAR == 0) s.bar - 1 else s.bar)
             }
             Text("${s.bar + 1}/${s.score.bars}", style = MaterialTheme.typography.labelMedium)
-            SmallIcon(Icons.Outlined.ChevronRight, stringResource(R.string.next_bar), s.bar < s.score.bars - 1) { s.following = false; s.show(s.bar + 1) }
+            SmallIcon(Ph.CaretRight, stringResource(R.string.next_bar), s.bar < s.score.bars - 1) { s.following = false; s.show(s.bar + 1) }
         }
         var menu by remember { mutableStateOf(false) }
         Box {
-            SmallIcon(Icons.Outlined.LibraryAdd, stringResource(R.string.add_bar), s.score.bars < 64) { menu = true }
+            SmallIcon(Ph.PlusSquare, stringResource(R.string.add_bar), s.score.bars < 64) { menu = true }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text(stringResource(R.string.add_empty_bar)) }, { menu = false; s.appendBar(false) })
                 DropdownMenuItem({ Text(stringResource(R.string.copy_bar_to_end)) }, { menu = false; s.appendBar(true) })
             }
         }
-        SmallIcon(if (s.overview) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull, stringResource(R.string.whole_song)) { s.overview = !s.overview }
+        SmallIcon(if (s.overview) Ph.ArrowsInSimple else Ph.ArrowsOutSimple, stringResource(R.string.whole_song)) { s.overview = !s.overview }
         Box(Modifier.weight(1f))
         GroupBox {
             // one semitone per press
-            SmallIcon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.semitone_down), s.lowest > PianoRollSpec.lowestRange.first) { s.lowest -= 1 }
+            SmallIcon(Ph.CaretDown, stringResource(R.string.semitone_down), s.lowest > PianoRollSpec.lowestRange.first) { s.lowest -= 1 }
             Text(pianoNoteName(s.lowest) + "–" + pianoNoteName(s.lowest + PianoRollSpec.ROWS - 1), style = MaterialTheme.typography.labelMedium)
-            SmallIcon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.semitone_up), s.lowest < PianoRollSpec.lowestRange.last) { s.lowest += 1 }
+            SmallIcon(Ph.CaretUp, stringResource(R.string.semitone_up), s.lowest < PianoRollSpec.lowestRange.last) { s.lowest += 1 }
         }
     }
 }

@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -49,7 +46,7 @@ fun <T> ChoiceRows(options: List<Pair<T, String>>, selected: T, onSelect: (T) ->
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, Modifier.weight(1f))
-            if (value == selected) Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            if (value == selected) Icon(Ph.Check, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -68,7 +65,7 @@ fun <T> MenuPickerRow(label: String, options: List<Pair<T, String>>, selected: T
                 DropdownMenuItem(
                     text = { Text(text) },
                     onClick = { open = false; onSelect(value) },
-                    trailingIcon = { if (value == selected) Icon(Icons.Filled.Check, null) },
+                    trailingIcon = { if (value == selected) Icon(Ph.Check, null) },
                 )
             }
         }
@@ -88,6 +85,6 @@ fun NavRow(label: String, icon: ImageVector? = null, leading: (@Composable () ->
             Box(Modifier.size(10.dp))
         }
         Text(label, Modifier.weight(1f))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Ph.CaretRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

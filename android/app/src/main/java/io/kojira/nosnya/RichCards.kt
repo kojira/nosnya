@@ -17,9 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +92,7 @@ fun InlineImage(url: String, gallery: List<String> = listOf(url)) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 // the file may have been uploaded a moment after the post
-                Icon(Icons.Filled.Refresh, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Ph.ArrowClockwise, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(R.string.image_failed), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             else -> Box(
@@ -111,7 +108,7 @@ fun InlineImage(url: String, gallery: List<String> = listOf(url)) {
 @Composable
 private fun PlayBadge(modifier: Modifier) {
     Box(modifier.padding(5.dp).size(16.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.PlayArrow, null, Modifier.size(10.dp), tint = Color.White)
+        Icon(Ph.PlayFill, null, Modifier.size(10.dp), tint = Color.White)
     }
 }
 

@@ -15,16 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Reply
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.CellTower
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Report
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -77,7 +67,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 MessageBody(m, settings)
                 ReactionRow(m.reactions, m.id, m.pubkey)
                 Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
+                    IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Ph.ArrowBendUpLeft, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
                     RepostButton(m.id, onQuote)
                     ReactionButtons(m.id, m.pubkey, m.reactions.any { it.mine }, settings)
                     if (!m.mine && m.zappable) ZapButton(m.pubkey, m.id, m.author)
@@ -100,27 +90,27 @@ private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: 
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
     DropdownMenu(open, close) {
-        DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { close(); onReply() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, null) })
+        DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { close(); onReply() }, leadingIcon = { Icon(Ph.ArrowBendUpLeft, null) })
         if (model.canPost) {
             DropdownMenuItem({ Text(stringResource(R.string.react_default, settings.defaultReactionLabel)) }, {
                 close()
                 runCatching { model.engine.reactWith(m.id, m.pubkey, settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null }) }
-            }, leadingIcon = { Icon(Icons.Outlined.FavoriteBorder, null) })
-            DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { close(); model.reactionTarget = ReactionTarget(m.id, m.pubkey) }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null) })
-            DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { close(); onQuote() }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) })
+            }, leadingIcon = { Icon(Ph.Heart, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.pick_reaction)) }, { close(); model.reactionTarget = ReactionTarget(m.id, m.pubkey) }, leadingIcon = { Icon(Ph.Smiley, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { close(); onQuote() }, leadingIcon = { Icon(Ph.Quotes, null) })
         }
-        DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { close(); copyText(context, m.content) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+        DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { close(); copyText(context, m.content) }, leadingIcon = { Icon(Ph.Copy, null) })
         if (model.engine.canBroadcast(m.id)) {
-            DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Icons.Outlined.CellTower, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Ph.Broadcast, null) })
         }
         if (m.mine) {
             DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { close(); confirmDelete = true },
-                leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) })
+                leadingIcon = { Icon(Ph.Trash, null, tint = MaterialTheme.colorScheme.error) })
         } else {
             DropdownMenuItem({ Text(stringResource(R.string.mute_on_device, m.author)) }, { close(); runCatching { model.engine.setMutedLocal(m.pubkey, true) } },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null) })
+                leadingIcon = { Icon(Ph.SpeakerSlash, null) })
             DropdownMenuItem({ Text(stringResource(R.string.report), color = MaterialTheme.colorScheme.error) }, { close(); model.reportTarget = ReportTarget(m.pubkey, m.author, m.id) },
-                leadingIcon = { Icon(Icons.Outlined.Report, null, tint = MaterialTheme.colorScheme.error) })
+                leadingIcon = { Icon(Ph.WarningOctagon, null, tint = MaterialTheme.colorScheme.error) })
         }
     }
 }

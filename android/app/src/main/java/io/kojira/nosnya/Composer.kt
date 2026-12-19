@@ -15,9 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -107,7 +104,7 @@ fun Composer(
                 Row(Modifier.height(22.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(22.dp).background(MaterialTheme.colorScheme.primary))
                     Text(line, Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1)
-                    IconButton(onClick = onCancelReply, Modifier.size(22.dp)) { Icon(Icons.Filled.Cancel, stringResource(R.string.cancel), tint = secondary) }
+                    IconButton(onClick = onCancelReply, Modifier.size(22.dp)) { Icon(Ph.XCircleFill, stringResource(R.string.cancel), tint = secondary) }
                 }
             }
             AttachmentStrip(tray)
@@ -156,7 +153,7 @@ fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit) {
                 customActions = listOf(CustomAccessibilityAction(withWarning) { askWarning(); true })
             },
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.ArrowUpward, null, tint = Color.White) }
+    ) { Icon(Ph.ArrowUp, null, tint = Color.White) }
 }
 
 /** Asks for the reason of a content warning (may stay empty) before sending (iOS ContentWarningSheet). */

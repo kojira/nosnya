@@ -9,10 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +40,11 @@ fun DrawingCard(pubkey: String, identifier: String) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().card().clickable { actions.openNote("draw:$key") }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.Brush, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(Ph.PaintBrush, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
             Text(stringResource(R.string.vector), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = secondary)
             row?.title?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Spacer(Modifier.weight(1f))
-            Icon(Icons.Outlined.PlayCircle, null, Modifier.size(18.dp), tint = secondary)
+            Icon(Ph.PlayCircle, null, Modifier.size(18.dp), tint = secondary)
         }
         val r = row
         if (r != null) DrawingThumb(r.content, Modifier.widthIn(max = 260.dp), side = 480f)
@@ -72,7 +68,7 @@ fun PaletteCard(pubkey: String, identifier: String, relays: List<String>) {
     Column(Modifier.fillMaxWidth().card().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val p = palette
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.Palette, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(Ph.Palette, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
             Text(p?.name ?: stringResource(R.string.palette), style = if (p != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

@@ -16,10 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -188,7 +184,7 @@ fun ColumnScope.RelayListContent(model: AppModel) {
     if (clusterOn) {
         FormSection {
             Row {
-                Icon(Icons.Outlined.Info, null, Modifier.padding(end = 8.dp).size(18.dp))
+                Icon(Ph.Info, null, Modifier.padding(end = 8.dp).size(18.dp))
                 Text(stringResource(R.string.relay_cluster_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -208,15 +204,15 @@ private fun RelayEditRow(r: MyRelay, readOnly: Boolean, reordering: Boolean, onC
             Text(display(r.url), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(r.read, { onChange(r.copy(read = !r.read)) }, { Text(stringResource(R.string.relay_read)) }, enabled = !readOnly,
-                    leadingIcon = { Icon(Icons.Filled.ArrowDownward, null, Modifier.size(16.dp)) })
+                    leadingIcon = { Icon(Ph.ArrowDown, null, Modifier.size(16.dp)) })
                 FilterChip(r.write, { onChange(r.copy(write = !r.write)) }, { Text(stringResource(R.string.relay_write)) }, enabled = !readOnly,
-                    leadingIcon = { Icon(Icons.Filled.ArrowUpward, null, Modifier.size(16.dp)) })
+                    leadingIcon = { Icon(Ph.ArrowUp, null, Modifier.size(16.dp)) })
                 if (!r.read && !r.write) Text(stringResource(R.string.relay_unused), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF9500))
             }
         }
         if (reordering) {
-            IconButton(onClick = { onMove(-1) }) { Icon(Icons.Filled.ArrowUpward, stringResource(R.string.reorder)) }
-            IconButton(onClick = { onMove(1) }) { Icon(Icons.Filled.ArrowDownward, stringResource(R.string.reorder)) }
+            IconButton(onClick = { onMove(-1) }) { Icon(Ph.ArrowUp, stringResource(R.string.reorder)) }
+            IconButton(onClick = { onMove(1) }) { Icon(Ph.ArrowDown, stringResource(R.string.reorder)) }
         }
     }
 }

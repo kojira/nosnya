@@ -18,11 +18,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -90,14 +85,14 @@ fun EmojiPicker(onDismiss: () -> Unit, keepOpen: Boolean = false, header: @Compo
             header()
             OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text(stringResource(R.string.search_emoji)) },
+                leadingIcon = { Icon(Ph.MagnifyingGlass, null) }, placeholder = { Text(stringResource(R.string.search_emoji)) },
             )
             if (q.isEmpty()) {
                 val bar = buildList {
-                    if (recent.isNotEmpty()) add(Triple("recent", Icons.Outlined.Schedule, stringResource(R.string.recent)))
-                    add(Triple("frequent", Icons.Outlined.ThumbUp, stringResource(R.string.frequent)))
+                    if (recent.isNotEmpty()) add(Triple("recent", Ph.Clock, stringResource(R.string.recent)))
+                    add(Triple("frequent", Ph.ThumbsUp, stringResource(R.string.frequent)))
                     groups.forEach { add(Triple(it.key, it.icon, stringResource(it.title))) }
-                    if (custom.isNotEmpty()) add(Triple("custom", Icons.Outlined.Star, stringResource(R.string.custom_emoji)))
+                    if (custom.isNotEmpty()) add(Triple("custom", Ph.StarFill, stringResource(R.string.custom_emoji)))
                 }
                 CategoryBar(bar, jumped) { key -> jumped = key; starts[key]?.let { scope.launch { grid.scrollToItem(it) } } }
             }

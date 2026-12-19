@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -148,7 +146,7 @@ private fun NoteMenu(note: FeedRow?, id: String, showJson: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val share = stringResource(R.string.share)
     val noteUri = "nostr:" + (runCatching { uniffi.nosnya_core.noteBech32(id) }.getOrNull() ?: id)
-    IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+    IconButton(onClick = { open = true }) { Icon(Ph.DotsThreeCircle, stringResource(R.string.more)) }
     DropdownMenu(open, { open = false }) {
         if (note != null) DropdownMenuItem({ Text(stringResource(R.string.copy_content)) }, { open = false; copyText(context, note.content) })
         DropdownMenuItem({ Text(stringResource(R.string.copy_note_id)) }, { open = false; copyText(context, noteUri) })

@@ -11,9 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -162,14 +159,14 @@ fun ZapSheetHost(model: AppModel) {
                     invoice?.let { inv ->
                         FormSection {
                             TextButton(onClick = { copyText(context, inv) }) {
-                                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
+                                Icon(Ph.Copy, null, Modifier.size(18.dp))
                                 Text(stringResource(R.string.copy_invoice), Modifier.padding(start = 6.dp))
                             }
                         }
                     }
                 }
                 is ZapStage.Done -> Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.Bolt, null, Modifier.size(54.dp), tint = Theme.zap(dark))
+                    Icon(Ph.LightningFill, null, Modifier.size(54.dp), tint = Theme.zap(dark))
                     Text(st.text, style = MaterialTheme.typography.titleMedium)
                 }
                 is ZapStage.Failed -> FormSection {
@@ -190,7 +187,7 @@ private fun PresetButton(value: Int, selected: Boolean, dark: Boolean, modifier:
         border = if (selected) BorderStroke(1.dp, zap) else null,
     ) {
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Bolt, null, Modifier.size(14.dp))
+            Icon(Ph.LightningFill, null, Modifier.size(14.dp))
             Text("$value", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -202,7 +199,7 @@ private fun ZapActionButton(label: String, enabled: Boolean, dark: Boolean, onCl
         onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = Theme.zap(dark), contentColor = Color.White),
     ) {
-        Icon(Icons.Filled.Bolt, null, Modifier.size(18.dp))
+        Icon(Ph.LightningFill, null, Modifier.size(18.dp))
         Text(label, Modifier.padding(start = 6.dp), fontWeight = FontWeight.SemiBold)
     }
 }

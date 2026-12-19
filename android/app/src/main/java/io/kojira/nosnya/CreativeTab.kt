@@ -11,14 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccessTime
-import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,17 +44,17 @@ import uniffi.nosnya_core.normalizeCreativeTags
 
 /** Sections of the creative tab (iOS DrawingSection). */
 private enum class CreativeSection(val icons: List<ImageVector>, val label: Int) {
-    New(listOf(Icons.Outlined.AccessTime), R.string.section_new),
-    Collab(listOf(Icons.Outlined.Group), R.string.section_collab),
-    Palettes(listOf(Icons.Outlined.Palette), R.string.palette),
-    Mine(listOf(Icons.Outlined.Person), R.string.me),
+    New(listOf(Ph.Clock), R.string.section_new),
+    Collab(listOf(Ph.Users), R.string.section_collab),
+    Palettes(listOf(Ph.Palette), R.string.palette),
+    Mine(listOf(Ph.User), R.string.me),
 }
 
 private val filterIcons = listOf(
-    Triple(WorkFilter.All, listOf(Icons.Outlined.GridView), R.string.filter_all),
-    Triple(WorkFilter.Art, listOf(Icons.Outlined.Brush), R.string.filter_art),
-    Triple(WorkFilter.Music, listOf(Icons.Outlined.MusicNote), R.string.filter_music),
-    Triple(WorkFilter.Mixed, listOf(Icons.Outlined.Brush, Icons.Outlined.MusicNote), R.string.filter_mixed),
+    Triple(WorkFilter.All, listOf(Ph.SquaresFour), R.string.filter_all),
+    Triple(WorkFilter.Art, listOf(Ph.PaintBrush), R.string.filter_art),
+    Triple(WorkFilter.Music, listOf(Ph.MusicNote), R.string.filter_music),
+    Triple(WorkFilter.Mixed, listOf(Ph.PaintBrush, Ph.MusicNote), R.string.filter_mixed),
 )
 
 /** The 創作 tab: the gallery of drawings and songs, palettes, and new works (iOS CreativeTab / DrawingGallery). */

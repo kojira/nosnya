@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +42,7 @@ fun RelayStatusSheet(model: AppModel) {
         if (page != RelayPage.Status) BackHandler { page = RelayPage.Status }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (page != RelayPage.Status) {
-                IconButton(onClick = { page = RelayPage.Status }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+                IconButton(onClick = { page = RelayPage.Status }) { Icon(Ph.CaretLeft, stringResource(R.string.back)) }
             } else {
                 TextButton(onClick = {}, enabled = false) { Text("") }
             }
@@ -98,7 +95,7 @@ private fun StatusContent(model: AppModel, openEditor: () -> Unit, openCluster: 
     if (unsent > 0) {
         FormSection {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Upload, null, Modifier.padding(end = 8.dp))
+                Icon(Ph.TrayArrowUp, null, Modifier.padding(end = 8.dp))
                 Text(stringResource(R.string.unsent_count, unsent), style = MaterialTheme.typography.bodySmall)
             }
         }

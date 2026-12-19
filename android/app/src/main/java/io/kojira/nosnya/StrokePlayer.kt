@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,7 +97,7 @@ fun StrokePlayer(drawing: Drawing, close: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconButton(::toggle) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(if (playing) R.string.stop_playing else R.string.play))
+                    Icon(if (playing) Ph.PauseFill else Ph.PlayFill, stringResource(if (playing) R.string.stop_playing else R.string.play))
                 }
                 Slider(pos.toFloat(), { playing = false; run++; pos = it.toDouble() }, Modifier.weight(1f), valueRange = 0f..max(1, total).toFloat())
                 Text("$step/$total", Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

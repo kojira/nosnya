@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -63,7 +59,7 @@ fun DraftCard(id: String, open: () -> Unit, delete: () -> Unit) {
     LaunchedEffect(id) { img = withContext(Dispatchers.Default) { DrawDrafts.load(id)?.let { DrawRender.bitmap(it, 360f) } } }
     DraftBox(stringResource(R.string.delete_draft_drawing), open, delete) {
         ThumbBox(img)
-        DraftLabel(if (DrawDrafts.isPosted(id)) Icons.Filled.CheckCircle else Icons.Outlined.Edit)
+        DraftLabel(if (DrawDrafts.isPosted(id)) Ph.CheckCircleFill else Ph.PencilSimple)
     }
 }
 
@@ -74,10 +70,10 @@ fun SongDraftCard(title: String, open: () -> Unit, delete: () -> Unit) {
     DraftBox(stringResource(R.string.delete), open, delete) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(10.dp)) {
-                Icon(Icons.Outlined.MusicNote, null, Modifier.size(48.dp), tint = accent)
+                Icon(Ph.MusicNote, null, Modifier.size(48.dp), tint = accent)
                 Text(title.ifEmpty { stringResource(R.string.untitled) }, style = MaterialTheme.typography.titleMedium, maxLines = 2, textAlign = TextAlign.Center)
             }
         }
-        DraftLabel(Icons.Outlined.MusicNote)
+        DraftLabel(Ph.MusicNote)
     }
 }

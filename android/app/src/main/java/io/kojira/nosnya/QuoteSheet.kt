@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -94,7 +91,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
                 Text(target.preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(if (settings.quoteNotify) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, null)
+                Icon(if (settings.quoteNotify) Ph.Bell else Ph.BellSlash, null)
                 Text(stringResource(R.string.notify_author), Modifier.weight(1f))
                 Switch(settings.quoteNotify, { settings.quoteNotify = it })
             }

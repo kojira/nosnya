@@ -7,13 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -92,7 +85,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Ph.CaretLeft, stringResource(R.string.back)) } },
             title = {
                 val label = stringResource(R.string.details_of, title)
                 Row(
@@ -107,19 +100,19 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
             actions = {
                 SignalButton(model)
                 IconButton(onClick = { menu = true }) {
-                    if (joined) Icon(Icons.Filled.CheckCircle, stringResource(R.string.more), tint = MaterialTheme.colorScheme.primary)
-                    else Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.more))
+                    if (joined) Icon(Ph.CheckCircleFill, stringResource(R.string.more), tint = MaterialTheme.colorScheme.primary)
+                    else Icon(Ph.DotsThreeCircle, stringResource(R.string.more))
                 }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.channel_details)) },
-                        leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                        leadingIcon = { Icon(Ph.Info, null) },
                         onClick = { menu = false; showInfo = true },
                     )
                     if (model.canPost) {
                         DropdownMenuItem(
                             text = { Text(stringResource(if (joined) R.string.leave_channel else R.string.join_channel)) },
-                            leadingIcon = { Icon(if (joined) Icons.Outlined.RemoveCircleOutline else Icons.Outlined.AddCircleOutline, null) },
+                            leadingIcon = { Icon(if (joined) Ph.MinusCircle else Ph.PlusCircle, null) },
                             onClick = { menu = false; toggleJoin() },
                         )
                         ChannelCurationItems(model, id, myCategory, onStatus = { status = it }) { menu = false; refreshMeta() }

@@ -6,9 +6,6 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +79,7 @@ fun ZapButton(pubkey: String, noteId: String?, name: String) {
     val color = if (mine) Theme.zap(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant
     IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = if ((total?.sats ?: 0uL) > 0uL) 52.dp else 32.dp, height = 32.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (mine) Icons.Filled.Bolt else Icons.Outlined.Bolt, "Zap", Modifier.size(18.dp), tint = color)
+            Icon(if (mine) Ph.LightningFill else Ph.Lightning, "Zap", Modifier.size(18.dp), tint = color)
             total?.takeIf { it.sats > 0uL }?.let { Text(shortSats(it.sats), fontSize = 12.sp, color = color) }
         }
     }

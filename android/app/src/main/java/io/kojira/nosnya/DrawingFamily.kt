@@ -16,13 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,7 +50,7 @@ fun CollabRow(model: AppModel, r: DrawingRow, identifier: String, done: (error: 
     val mine = r.pubkey == model.engine.myPubkey() && r.parent.isEmpty()
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(if (r.collab == "none") Icons.Outlined.Lock else Icons.Outlined.Group, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(if (r.collab == "none") Ph.Lock else Ph.Users, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(stringResource(when (r.collab) { "anyone" -> R.string.collab_anyone_can; "follows" -> R.string.collab_follows_can; else -> R.string.collab_disabled }),
             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (mine) Box {
@@ -89,14 +82,14 @@ fun Lineage(address: String, path: List<DrawingRow>, family: List<DrawNode>, ope
         Text(treeTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             path.forEachIndexed { i, p ->
-                if (i > 0) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (i > 0) Icon(Ph.CaretRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 val others = family.count { it.row.parent == p.address && !it.hidden }
                 Column(Modifier.width(70.dp).clickable(enabled = p.address != address) { open(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     DrawingThumb(p.content, side = 160f, modifier = Modifier.width(64.dp)
                         .border(2.dp, if (p.address == address) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp)))
                     Text(p.author, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     if (others > 1) TextButton({ showList(branchTitle to family.filter { it.row.parent == p.address && !it.hidden }) }) {
-                        Icon(Icons.Outlined.AccountTree, null, Modifier.size(12.dp)); Text("$others", style = MaterialTheme.typography.labelSmall)
+                        Icon(Ph.GitBranch, null, Modifier.size(12.dp)); Text("$others", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -111,7 +104,7 @@ fun Lineage(address: String, path: List<DrawingRow>, family: List<DrawNode>, ope
             }
         }
         if (family.size > 1) TextButton({ showList(treeTitle to family) }) {
-            Icon(Icons.AutoMirrored.Outlined.List, null, Modifier.size(16.dp))
+            Icon(Ph.ListBullets, null, Modifier.size(16.dp))
             Text(stringResource(R.string.view_full_tree, family.count { !it.hidden }), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -133,7 +126,7 @@ fun BranchList(model: AppModel, title: String, nodes: List<DrawNode>, tree: Bool
                 val indent = if (tree) ((n.depth - minDepth).toInt() * 18).dp else 0.dp
                 if (n.hidden) {
                     Row(Modifier.padding(start = 16.dp + indent, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(14.dp))
+                        Icon(Ph.EyeSlash, null, Modifier.size(14.dp))
                         Text(stringResource(R.string.hidden_branch), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
@@ -152,7 +145,7 @@ fun BranchList(model: AppModel, title: String, nodes: List<DrawNode>, tree: Bool
                             }
                         }
                         if (n.children > 0u) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.AccountTree, null, Modifier.size(12.dp)); Text("${n.children}", style = MaterialTheme.typography.labelSmall)
+                            Icon(Ph.GitBranch, null, Modifier.size(12.dp)); Text("${n.children}", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

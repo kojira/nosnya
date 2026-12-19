@@ -17,15 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.AutoFixNormal
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FormatColorFill
-import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.automirrored.outlined.RotateLeft
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,10 +58,10 @@ fun DrawBar(doc: PhotoEditDoc) {
     var brushes by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ToolButton(doc, PhotoTool.Pen, Icons.Outlined.Edit, R.string.tool_pen)
-            ToolButton(doc, PhotoTool.Eraser, Icons.Outlined.AutoFixNormal, R.string.tool_eraser)
-            ToolButton(doc, PhotoTool.Fill, Icons.Outlined.FormatColorFill, R.string.tool_fill)
-            ToolButton(doc, PhotoTool.Mosaic, Icons.Outlined.GridOn, R.string.tool_mosaic)
+            ToolButton(doc, PhotoTool.Pen, Ph.PencilSimple, R.string.tool_pen)
+            ToolButton(doc, PhotoTool.Eraser, Ph.MagicWand, R.string.tool_eraser)
+            ToolButton(doc, PhotoTool.Fill, Ph.PaintBucket, R.string.tool_fill)
+            ToolButton(doc, PhotoTool.Mosaic, Ph.GridNine, R.string.tool_mosaic)
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.size(26.dp).clip(CircleShape).background(Color(doc.color))
@@ -145,8 +136,8 @@ private fun RowScope.ToolButton(doc: PhotoEditDoc, tool: PhotoTool, icon: ImageV
 
 @Composable
 private fun RowScope.UndoButtons(doc: PhotoEditDoc) {
-    IconButton(onClick = doc::undo, Modifier.weight(1f), enabled = doc.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo)) }
-    IconButton(onClick = doc::redo, Modifier.weight(1f), enabled = doc.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, stringResource(R.string.redo)) }
+    IconButton(onClick = doc::undo, Modifier.weight(1f), enabled = doc.canUndo) { Icon(Ph.ArrowUUpLeft, stringResource(R.string.undo)) }
+    IconButton(onClick = doc::redo, Modifier.weight(1f), enabled = doc.canRedo) { Icon(Ph.ArrowUUpRight, stringResource(R.string.redo)) }
 }
 
 /** recent emoji first, then everyday ones (iOS stampChoices) */
@@ -168,7 +159,7 @@ fun StampBar(doc: PhotoEditDoc) {
                     ) { Text(e, fontSize = 26.sp) }
                 }
             }
-            IconButton(onClick = { more = true }) { Icon(Icons.Outlined.AddCircleOutline, stringResource(R.string.more_emoji)) }
+            IconButton(onClick = { more = true }) { Icon(Ph.PlusCircle, stringResource(R.string.more_emoji)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -204,7 +195,7 @@ fun CropBar(doc: PhotoEditDoc) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = doc::turnCrop, Modifier.weight(1f)) { Icon(Icons.AutoMirrored.Outlined.RotateLeft, stringResource(R.string.rotate)) }
+            IconButton(onClick = doc::turnCrop, Modifier.weight(1f)) { Icon(Ph.ArrowCounterClockwise, stringResource(R.string.rotate)) }
             TextButton(onClick = doc::resetCrop, Modifier.weight(1f), enabled = doc.markup.crop != null || doc.cropAspect != CropAspect.Free) {
                 Text(stringResource(R.string.reset))
             }

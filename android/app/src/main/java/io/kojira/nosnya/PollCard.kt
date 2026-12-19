@@ -21,17 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -159,7 +148,7 @@ private fun PollChoice(o: PollOption, multiple: Boolean, on: Boolean, enabled: B
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (multiple) Icon(if (on) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, null, Modifier.size(20.dp), tint = accent)
+        if (multiple) Icon(if (on) Ph.CheckSquareFill else Ph.Square, null, Modifier.size(20.dp), tint = accent)
         Text(o.label, fontSize = (settings.bodySize - 1).sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -177,7 +166,7 @@ private fun PollVoteButton(empty: Boolean, sending: Boolean, settings: Settings,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (sending) CircularProgressIndicator(Modifier.size(14.dp), color = fg, strokeWidth = 2.dp)
-        else Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = fg)
+        else Icon(Ph.Check, null, Modifier.size(16.dp), tint = fg)
         Text(stringResource(R.string.poll_vote), fontSize = (settings.bodySize - 2).sp, fontWeight = FontWeight.SemiBold, color = fg)
     }
 }
@@ -205,7 +194,7 @@ private fun PollResult(o: PollOption, total: UInt, settings: Settings, onClick: 
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(o.label, fontSize = (settings.bodySize - 1).sp, fontWeight = if (o.mine) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f, fill = false))
-                if (o.mine) Icon(Icons.Filled.CheckCircle, null, Modifier.size(14.dp), tint = accent)
+                if (o.mine) Icon(Ph.CheckCircleFill, null, Modifier.size(14.dp), tint = accent)
             }
             Spacer(Modifier.width(4.dp))
             Text("$pct%", fontSize = (settings.bodySize - 2).sp, fontWeight = FontWeight.SemiBold)
@@ -224,16 +213,16 @@ private fun PollFooter(p: Poll, revoting: Boolean, onVoters: () -> Unit, onRevot
                 .clearAndSetSemantics { contentDescription = voters; if (p.total > 0u) onClick(label = votersHint) { onVoters(); true } },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.People, null, Modifier.size(14.dp), tint = secondary)
+            Icon(Ph.Users, null, Modifier.size(14.dp), tint = secondary)
             Text(" ${p.total}", fontSize = 12.sp, color = secondary)
         }
-        if (p.multiple) Icon(Icons.Outlined.Checklist, stringResource(R.string.poll_multiple), Modifier.size(14.dp), tint = secondary)
+        if (p.multiple) Icon(Ph.ListChecks, stringResource(R.string.poll_multiple), Modifier.size(14.dp), tint = secondary)
         p.endsAt?.let { end ->
             val left = remaining(end, LocalConfiguration.current.locales[0])
             val text = if (p.ended) stringResource(R.string.poll_ended) else stringResource(R.string.poll_time_left, left)
             val label = if (p.ended) stringResource(R.string.poll_ended_label) else stringResource(R.string.poll_time_left_label, left)
             Row(Modifier.clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (p.ended) Icons.Outlined.Lock else Icons.Outlined.Schedule, null, Modifier.size(14.dp), tint = secondary)
+                Icon(if (p.ended) Ph.Lock else Ph.Clock, null, Modifier.size(14.dp), tint = secondary)
                 Text(" $text", fontSize = 12.sp, color = secondary)
             }
         }
@@ -243,7 +232,7 @@ private fun PollFooter(p: Poll, revoting: Boolean, onVoters: () -> Unit, onRevot
                 Modifier.clickable(role = Role.Button, onClick = revote).padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(if (revoting) Icons.Outlined.Close else Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(if (revoting) Ph.X else Ph.ArrowUUpLeft, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(" " + stringResource(if (revoting) R.string.poll_revote_stop else R.string.poll_revote), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
         }
@@ -311,10 +300,10 @@ private fun PollVotersHeader(o: PollOption, count: Int) {
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(o.label, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = secondary, maxLines = 2)
-            if (o.mine) Icon(Icons.Filled.CheckCircle, stringResource(R.string.poll_your_vote), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+            if (o.mine) Icon(Ph.CheckCircleFill, stringResource(R.string.poll_your_vote), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Row(Modifier.clearAndSetSemantics { contentDescription = voters }, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.People, null, Modifier.size(14.dp), tint = secondary)
+            Icon(Ph.Users, null, Modifier.size(14.dp), tint = secondary)
             Text(" $count", fontSize = 13.sp, color = secondary)
         }
     }

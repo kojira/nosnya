@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -147,7 +145,7 @@ private fun TravelPill(t: ULong, fetching: Boolean, settings: Settings, modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Outlined.History, null, Modifier.size(16.dp))
+        Icon(Ph.ClockCounterClockwise, null, Modifier.size(16.dp))
         Text(stringResource(R.string.around_time, TimeFormat.absolute(t, settings)), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         if (fetching) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
     }
