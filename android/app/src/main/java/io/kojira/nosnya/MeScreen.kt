@@ -69,6 +69,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
     when (r) {
         MeRoute.RemoteLogin -> RemoteLoginScreen(model, back)
         MeRoute.Display -> DisplaySettingsScreen(model, back)
+        MeRoute.Terms -> TermsScreen(back)
         MeRoute.Settings -> {}
     }
 }
@@ -99,6 +100,7 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
                 NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }
             }
             FormSection {
+                NavRow(stringResource(R.string.terms_privacy)) { model.meStack.push(MeRoute.Terms) }
                 LabeledRow(stringResource(R.string.version), "${BuildConfig.VERSION_NAME}（build ${BuildConfig.VERSION_CODE}）")
                 LabeledRow(stringResource(R.string.core_version), uniffi.nosnya_core.coreVersion())
             }

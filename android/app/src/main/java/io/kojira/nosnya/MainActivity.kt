@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
             val fontScale = if (settings.followSystemFont) density.fontScale.coerceIn(1f, 2f) else 1f
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), LocalDarkTheme provides dark) {
                 MaterialTheme(colorScheme = scheme) {
-                    RootScreen(model)
+                    TermsGate(settings) { RootScreen(model) }
                 }
             }
         }

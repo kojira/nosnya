@@ -348,4 +348,9 @@
     <string name="show_seconds">Show seconds</string>
     <string name="use_24h">24-hour time</string>
     <string name="compose_post">Post</string>
+    <string name="terms_body">Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and in-app notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• Your private key is stored only in this device’s Android Keystore and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions and follows are public. Synced mute entries are encrypted to your own key. Previously public copies may remain on relays.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below.</string>
+    <string name="terms_title">Terms of Use</string>
+    <string name="terms_privacy">Terms and Privacy</string>
+    <string name="agree_and_start">Agree and start</string>
+    <string name="contact_issues">Contact: GitHub Issues</string>
 </resources>

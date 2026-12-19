@@ -30,4 +30,5 @@ sealed interface MeRoute {
     data object Settings : MeRoute
     data object RemoteLogin : MeRoute
     data object Display : MeRoute
+    data object Terms : MeRoute
 }
