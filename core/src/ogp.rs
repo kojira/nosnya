@@ -733,7 +733,7 @@ mod tests {
             let url = format!("https://b.example/{i}");
             write(&url, now(), Some(p));
             let f = std::fs::File::options().write(true).open(key_file(&dir, &url)).unwrap();
-            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(1000 - i)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(1000 - i)).unwrap();
         }
         o.trim_disk();
         assert!(o.disk_bytes() <= DISK_TARGET);
