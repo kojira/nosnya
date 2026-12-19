@@ -30,16 +30,24 @@ class SongSpectrum {
 
     fun clear() = synchronized(lock) { peaks.fill(0f) }
 
-    /** Output thread: the samples just written (`count` from `source[0]`). Copies at most SIZE of them. */
+    /** the last SIZE samples played (output thread only): blocks are smaller than one FFT */
+    private val recent = FloatArray(SIZE)
+    private var filled = 0
+
+    /** Output thread: the samples just written (`count` from `source[0]`). Keeps the last SIZE of them. */
     fun take(source: FloatArray, count: Int) {
+        val n = min(count, SIZE)
+        System.arraycopy(recent, n, recent, 0, SIZE - n)
+        System.arraycopy(source, count - n, recent, SIZE - n, n)
+        filled = min(SIZE, filled + n)
+        if (filled < SIZE) return
         val now = uptime()
         synchronized(lock) {
             if (busy || now - last < 1.0 / 30) return
             busy = true
             last = now
         }
-        val n = min(count, SIZE)
-        val samples = source.copyOfRange(count - n, count)
+        val samples = recent.copyOf()
         worker.execute {
             val bands = analyze(samples)
             val at = uptime()
