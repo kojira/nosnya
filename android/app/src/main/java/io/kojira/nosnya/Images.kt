@@ -61,9 +61,16 @@ fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
         add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().addInterceptor(userAgent).build() }))
     }
     .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
-    .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
+    .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(IMAGE_CACHE_MAX_BYTES).build() }
     .crossfade(false)
     .build()
+
+/**
+ * The picture cache's limit, the same as iOS (core disk_cache::IMAGE_CACHE_MAX, 300 MB).
+ * Coil keeps it itself: its disk cache has its own journal, so it drops the least recently
+ * used pictures when opened and after each write (the core's trim would delete files under it).
+ */
+private const val IMAGE_CACHE_MAX_BYTES = 300L * 1024 * 1024
 
 /** Animated decoders only while the system animates (iOS stops AnimatedImage under Reduce Motion). */
 private class WhenAnimating(private val animated: Decoder.Factory) : Decoder.Factory {
