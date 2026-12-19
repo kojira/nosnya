@@ -818,4 +818,16 @@
     <string name="poll_revote_stop">Stop changing vote</string>
     <string name="poll_voters_title">Voters</string>
     <string name="poll_voters_none">No votes yet</string>
+    <string name="cache">Cache</string>
+    <string name="cache_images">Images</string>
+    <string name="link_cards">Link cards</string>
+    <string name="posts_and_profiles">Posts and profiles</string>
+    <string name="delete_cache">Delete %1$s</string>
+    <string name="cache_reload_footer">They load again when shown.</string>
+    <string name="empties_on_next_launch">Empties on next launch</string>
+    <string name="cancel_reset">Undo</string>
+    <string name="database_reset_footer">Reloaded from relays the next time the app opens. Your keys, settings, drafts and mutes are kept.</string>
+    <string name="empty_database_title">Empty posts and profiles?</string>
+    <string name="empty_on_next_launch">Empty on next launch</string>
+    <string name="empty_database_message">Close and reopen the app to load them again from relays.</string>
 </resources>

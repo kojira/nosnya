@@ -804,4 +804,16 @@
     <string name="poll_revote_stop">選び直しをやめる</string>
     <string name="poll_voters_title">投票した人</string>
     <string name="poll_voters_none">まだ投票はありません</string>
+    <string name="cache">キャッシュ</string>
+    <string name="cache_images">画像</string>
+    <string name="link_cards">リンクカード</string>
+    <string name="posts_and_profiles">投稿とプロフィール</string>
+    <string name="delete_cache">%1$sを消す</string>
+    <string name="cache_reload_footer">消しても、表示するときにまた読み込みます。</string>
+    <string name="empties_on_next_launch">次の起動で空にします</string>
+    <string name="cancel_reset">取り消す</string>
+    <string name="database_reset_footer">次にアプリを開いたとき、リレーから読み直します。鍵・設定・下書き・ミュートは消えません。</string>
+    <string name="empty_database_title">投稿とプロフィールを空にしますか？</string>
+    <string name="empty_on_next_launch">次の起動で空にする</string>
+    <string name="empty_database_message">アプリを閉じて開き直すと、リレーから読み直します。</string>
 </resources>

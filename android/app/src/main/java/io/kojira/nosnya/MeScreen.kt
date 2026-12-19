@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -87,6 +88,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.Terms -> TermsScreen(back)
         MeRoute.Media -> MediaSettingsScreen(model, back)
         MeRoute.Relays -> RelayListScreen(model, back)
+        MeRoute.Cache -> CacheSettingsScreen(model, back)
         MeRoute.Mute -> MuteSettingsScreen(model, back)
         MeRoute.Cluster -> ClusterScreen(model, back)
         MeRoute.Wallet -> WalletSettingsScreen(model, back)
@@ -127,6 +129,7 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
                 NavRow(stringResource(R.string.wallet), Icons.Outlined.Bolt) { model.meStack.push(MeRoute.Wallet) }
                 NavRow(stringResource(R.string.mute), Icons.AutoMirrored.Outlined.VolumeOff) { model.meStack.push(MeRoute.Mute) }
                 NavRow(stringResource(R.string.relays), Icons.Outlined.CellTower) { model.meStack.push(MeRoute.Relays) }
+                NavRow(stringResource(R.string.cache), Icons.Outlined.Storage) { model.meStack.push(MeRoute.Cache) }
                 NavRow(stringResource(R.string.cluster), Icons.Outlined.Hub) { model.meStack.push(MeRoute.Cluster) }
             }
             FormSection {

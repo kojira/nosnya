@@ -60,6 +60,7 @@ sealed interface MeRoute {
     data object Terms : MeRoute
     data object Media : MeRoute
     data object Relays : MeRoute
+    data object Cache : MeRoute
     data object Mute : MeRoute
     data object Cluster : MeRoute
     data object Wallet : MeRoute
