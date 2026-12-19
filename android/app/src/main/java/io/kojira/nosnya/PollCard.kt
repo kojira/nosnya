@@ -185,12 +185,11 @@ private fun PollResult(o: PollOption, total: UInt, settings: Settings) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(o.label, fontSize = (settings.bodySize - 1).sp, fontWeight = if (o.mine) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f, fill = false))
-            if (o.mine) {
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.Filled.CheckCircle, null, Modifier.size(14.dp), tint = accent)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(o.label, fontSize = (settings.bodySize - 1).sp, fontWeight = if (o.mine) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f, fill = false))
+                if (o.mine) Icon(Icons.Filled.CheckCircle, null, Modifier.size(14.dp), tint = accent)
             }
-            Spacer(Modifier.weight(1f).width(4.dp))
+            Spacer(Modifier.width(4.dp))
             Text("$pct%", fontSize = (settings.bodySize - 2).sp, fontWeight = FontWeight.SemiBold)
         }
     }
