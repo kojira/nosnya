@@ -353,4 +353,14 @@
     <string name="terms_privacy">Terms and Privacy</string>
     <string name="agree_and_start">Agree and start</string>
     <string name="contact_issues">Contact: GitHub Issues</string>
+    <string name="media_settings">Image posting</string>
+    <string name="upload_server">Upload server (Blossom)</string>
+    <string name="use">Use</string>
+    <string name="upload_server_footer">Images are uploaded to the chosen server and its URL goes into the post. Some servers require registration or payment.</string>
+    <string name="image_compression">Image compression</string>
+    <string name="compression_low">Low (1024px long side, light)</string>
+    <string name="compression_medium">Standard (1600px long side)</string>
+    <string name="compression_high">High (2560px long side)</string>
+    <string name="compression_original">Original size (WebP re-compression only)</string>
+    <string name="compression_footer">Images are resized and converted to WebP on this device before sending. Location and other metadata are removed. GIFs are sent as they are.</string>
 </resources>

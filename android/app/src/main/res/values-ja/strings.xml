@@ -343,4 +343,14 @@
     <string name="terms_privacy">利用規約とプライバシー</string>
     <string name="agree_and_start">同意してはじめる</string>
     <string name="contact_issues">問い合わせ: GitHub Issues</string>
+    <string name="media_settings">画像の投稿</string>
+    <string name="upload_server">アップロード先（Blossom）</string>
+    <string name="use">使う</string>
+    <string name="upload_server_footer">画像は選んだサーバーにアップロードし、その URL を投稿に入れます。サーバーによっては事前の登録や支払いが必要です。</string>
+    <string name="image_compression">画像の圧縮</string>
+    <string name="compression_low">低画質（長辺 1024px・軽い）</string>
+    <string name="compression_medium">標準（長辺 1600px）</string>
+    <string name="compression_high">高画質（長辺 2560px）</string>
+    <string name="compression_original">元の大きさ（WebP 再圧縮のみ）</string>
+    <string name="compression_footer">送る前にこの端末で縮小して WebP に変換します。位置情報などのメタデータは消します。GIF はそのまま送ります。</string>
 </resources>

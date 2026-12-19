@@ -70,6 +70,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.RemoteLogin -> RemoteLoginScreen(model, back)
         MeRoute.Display -> DisplaySettingsScreen(model, back)
         MeRoute.Terms -> TermsScreen(back)
+        MeRoute.Media -> MediaSettingsScreen(model, back)
         MeRoute.Settings -> {}
     }
 }
@@ -98,6 +99,7 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
             }
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }
+                NavRow(stringResource(R.string.media_settings)) { model.meStack.push(MeRoute.Media) }
             }
             FormSection {
                 NavRow(stringResource(R.string.terms_privacy)) { model.meStack.push(MeRoute.Terms) }
