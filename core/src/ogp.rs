@@ -111,6 +111,9 @@ impl Ogp {
         if age > if d.p.is_some() { DISK_TTL } else { DISK_TTL_MISS } {
             return None;
         }
+        if stale_x(url, d.p.as_ref()) {
+            return None;
+        }
         self.insert(url, Entry::Done(d.p.clone().map(Box::new)));
         Some(d.p)
     }
@@ -191,6 +194,12 @@ impl Ogp {
 }
 
 /// Status id of an x.com / twitter.com post URL.
+/// An X post link saved without its post card (saved while X refused the embed
+/// data): fetch it again instead of keeping the plain page card.
+fn stale_x(url: &str, p: Option<&LinkPreview>) -> bool {
+    p.is_none_or(|p| p.post.is_none()) && x_status_id(url).is_some()
+}
+
 pub fn x_status_id(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;
     let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("mobile.");
@@ -631,6 +640,26 @@ fn absolutize(base: &str, link: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_link_saved_without_post_card_is_fetched_again() {
+        let dir = std::env::temp_dir().join(format!("ogp-stale-x-{}", std::process::id()));
+        let o = Ogp::with_dir(dir.to_str().unwrap());
+        let card = |post: Option<SocialPost>| LinkPreview { url: String::new(), title: "jack (@jack) on X".into(), description: String::new(), image: None, site: "X".into(), post };
+        let save = |url: &str, p: Option<LinkPreview>| std::fs::write(key_file(&dir, url), serde_json::to_vec(&Disk { at: now(), p }).unwrap()).unwrap();
+        let x = "https://x.com/jack/status/20";
+        save(x, Some(card(None)));
+        assert_eq!(o.get(x), None);
+        save(x, None);
+        assert_eq!(o.get(x), None);
+        let post = SocialPost { name: "jack".into(), handle: "jack".into(), avatar: None, created_at: 0, text: "t".into(), photo: None };
+        save(x, Some(card(Some(post))));
+        assert!(o.get(x).unwrap().unwrap().post.is_some());
+        let page = "https://example.com/a";
+        save(page, Some(card(None)));
+        assert!(o.get(page).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn x_posts() {
