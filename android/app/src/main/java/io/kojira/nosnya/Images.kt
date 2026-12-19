@@ -1,5 +1,6 @@
 package io.kojira.nosnya
 
+import android.animation.ValueAnimator
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.ImageLoader
 import coil3.compose.SubcomposeAsyncImage
+import coil3.serviceLoaderEnabled
+import coil3.decode.Decoder
+import coil3.fetch.SourceFetchResult
+import coil3.request.Options
 import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
@@ -42,9 +47,12 @@ import okio.Path.Companion.toOkioPath
  */
 fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
     .decoderCoroutineContext(decodeDispatcher)
+    // only the components below (coil-gif would add its animated decoder again, unwrapped)
+    .serviceLoaderEnabled(false)
     .components {
-        add(AnimatedImageDecoder.Factory())
-        add(ApngDecoder.Factory())
+        // with animations removed (Android's "reduce motion"), animated images show their first frame
+        add(WhenAnimating(AnimatedImageDecoder.Factory()))
+        add(WhenAnimating(ApngDecoder.Factory()))
         add(SvgDecoder.Factory())
         add(DataUrlMapper())
         add(DataUrlKeyer())
@@ -56,6 +64,12 @@ fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
     .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
     .crossfade(false)
     .build()
+
+/** Animated decoders only while the system animates (iOS stops AnimatedImage under Reduce Motion). */
+private class WhenAnimating(private val animated: Decoder.Factory) : Decoder.Factory {
+    override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? =
+        if (ValueAnimator.areAnimatorsEnabled()) animated.create(result, options, imageLoader) else null
+}
 
 private const val DECODE_THREADS = 2
 private val decodeDispatcher = Executors.newFixedThreadPool(DECODE_THREADS) { r -> Thread(r, "image-decode") }.asCoroutineDispatcher()
