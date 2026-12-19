@@ -269,6 +269,10 @@
         <item quantity="one">%1$d+ person</item>
         <item quantity="other">%1$d+ people</item>
     </plurals>
+    <plurals name="add_count">
+        <item quantity="one">Add %1$d</item>
+        <item quantity="other">Add %1$d</item>
+    </plurals>
     <plurals name="unfollow_count">
         <item quantity="one">Unfollow %1$d</item>
         <item quantity="other">Unfollow %1$d</item>
@@ -527,4 +531,9 @@
     <string name="reported_illegal">Reported (NIP-56). A curator will review it</string>
     <string name="category_shown">Category: %1$s</string>
     <string name="report_channel_illegal">Report as illegal</string>
+    <string name="add_people_title">Add people to follow</string>
+    <string name="add_people_hint">Search by npub, nprofile, NIP-05 or name.</string>
+    <string name="adding_section">To add</string>
+    <string name="select">Select</string>
+    <string name="will_add">To add</string>
 </resources>

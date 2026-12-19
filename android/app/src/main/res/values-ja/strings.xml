@@ -263,6 +263,9 @@
     <plurals name="people_at_least">
         <item quantity="other">%1$d 人以上</item>
     </plurals>
+    <plurals name="add_count">
+        <item quantity="other">%1$d 人を追加</item>
+    </plurals>
     <plurals name="unfollow_count">
         <item quantity="other">%1$d 人を外す</item>
     </plurals>
@@ -516,4 +519,9 @@
     <string name="reported_illegal">通報しました（NIP-56）。キュレーターが確認します</string>
     <string name="category_shown">カテゴリ：%1$s</string>
     <string name="report_channel_illegal">違法なものとして通報</string>
+    <string name="add_people_title">フォローする人を追加</string>
+    <string name="add_people_hint">npub・nprofile・NIP-05・名前で探せます</string>
+    <string name="adding_section">追加する人</string>
+    <string name="select">選択</string>
+    <string name="will_add">追加予定</string>
 </resources>
