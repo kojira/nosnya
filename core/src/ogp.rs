@@ -206,9 +206,12 @@ pub fn x_status_id(url: &str) -> Option<String> {
 /// public embed data the X embed widget uses.
 fn fetch_x(url: &str, id: &str) -> Option<LinkPreview> {
     let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
-    // the token is any short value; the endpoint only checks that one is given
-    let token = embed_token(id);
-    let mut resp = agent.get(&format!("https://cdn.syndication.twimg.com/tweet-result?id={id}&token={token}&lang=ja")).call().ok()?;
+    // the endpoint answers 403 without the widget's query values and its Origin
+    let query = tweet_result_query(id, "ja");
+    let mut resp = agent.get(&format!("https://cdn.syndication.twimg.com/tweet-result?{query}"))
+        .header("Origin", "https://platform.twitter.com")
+        .header("Referer", "https://platform.twitter.com/")
+        .call().ok()?;
     use std::io::Read;
     let mut bytes = vec![];
     let _ = resp.body_mut().as_reader().take(MAX_BYTES).read_to_end(&mut bytes);
@@ -217,24 +220,154 @@ fn fetch_x(url: &str, id: &str) -> Option<LinkPreview> {
 
 /// Token the X embed widget sends: (id / 1e15 * π) in base 36, zeros and dots removed.
 fn embed_token(id: &str) -> String {
-    let v = id.parse::<f64>().unwrap_or(0.0) / 1e15 * std::f64::consts::PI;
-    let mut int = v.trunc() as u64;
-    let mut frac = v.fract();
-    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut s = String::new();
+    let v = id.parse::<f64>().unwrap_or(f64::NAN) / 1e15 * std::f64::consts::PI;
+    js_radix36(v).replace(['0', '.'], "")
+}
+
+/// Query of the X embed widget's tweet-result request (embed JS, 2026-12):
+/// id, lang, token, then 4 to 10 extra values whose names and values come
+/// from a random generator seeded by the id. Same order as the widget sends
+/// (a JS object: number-like names first).
+fn tweet_result_query(id: &str, lang: &str) -> String {
+    let mut rng = EmbedRng(embed_seed(id));
+    let id_num = id.parse::<f64>().unwrap_or(f64::NAN);
+    let mut extra: Vec<(String, String)> = vec![];
+    let mut i = 0.0;
+    while i < embed_scale(rng.byte(), 4.0, 10.0) {
+        let name: String = js_radix36(rng.next()).chars().skip(2).take(6).collect();
+        let value = embed_value(&mut rng, id_num);
+        match extra.iter_mut().find(|(n, _)| *n == name) {
+            Some(e) => e.1 = value,
+            None => extra.push((name, value)),
+        }
+        i += 1.0;
+    }
+    // JS objects list array-index names (digits, no leading zero) first, in numeric order
+    let is_index = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
+    let mut index: Vec<&(String, String)> = extra.iter().filter(|(n, _)| is_index(n)).collect();
+    index.sort_by_key(|(n, _)| n.parse::<u64>().unwrap_or(0));
+    let token = embed_token(id);
+    let base = [("id", id), ("lang", lang), ("token", token.as_str())];
+    index.iter().map(|(n, v)| (n.as_str(), v.as_str()))
+        .chain(base)
+        .chain(extra.iter().filter(|(n, _)| !is_index(n)).map(|(n, v)| (n.as_str(), v.as_str())))
+        .map(|(n, v)| format!("{n}={v}"))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Seed from the id's characters (FNV-like, 32-bit).
+fn embed_seed(id: &str) -> u32 {
+    let mut e: u32 = 9;
+    for c in id.encode_utf16() {
+        e = (e ^ c as u32).wrapping_mul(387_420_489);
+    }
+    e ^ (e >> 9)
+}
+
+/// The widget's generator (mulberry32).
+struct EmbedRng(u32);
+
+impl EmbedRng {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(1_831_565_813);
+        let mut h = self.0;
+        h = (h ^ (h >> 15)).wrapping_mul(h | 1);
+        h ^= h.wrapping_add((h ^ (h >> 7)).wrapping_mul(h | 61));
+        (h ^ (h >> 14)) as f64 / 4_294_967_296.0
+    }
+
+    fn byte(&mut self) -> f64 {
+        (self.next() * 256.0).floor()
+    }
+}
+
+/// A byte scaled to lo..hi, rounded to 2 decimals (JS toFixed(2)).
+fn embed_scale(byte: f64, lo: f64, hi: f64) -> f64 {
+    let d = byte * (hi - lo) / 255.0 + lo;
+    format!("{d:.2}").parse().unwrap_or(d)
+}
+
+/// One value: the last digits of id × byte, reversed, zeros dropped, × π, in base 36 ('.' → '8').
+fn embed_value(rng: &mut EmbedRng, id_num: f64) -> String {
+    let product = js_number_string(id_num * rng.byte());
+    let keep = embed_scale(rng.byte(), 7.0, 15.0).trunc() as usize;
+    let tail = &product[product.len().saturating_sub(keep)..];
+    let head = tail.split('e').next().filter(|h| !h.is_empty()).unwrap_or("-1");
+    let digits: String = head.chars().rev().filter(|&c| c != '0').collect();
+    // JS Number(): "" is 0, anything unparsable is NaN
+    let n = if digits.is_empty() { 0.0 } else { digits.parse::<f64>().unwrap_or(f64::NAN) };
+    js_radix36(n * std::f64::consts::PI).replacen('.', "8", 1)
+}
+
+/// JS String(n) for a whole, non-negative number.
+fn js_number_string(n: f64) -> String {
+    if n.is_nan() {
+        "NaN".into()
+    } else if n >= 1e21 {
+        format!("{n:e}").replace('e', "e+")
+    } else {
+        format!("{n}")
+    }
+}
+
+/// JS n.toString(36) for a non-negative number (V8's DoubleToRadixCString).
+fn js_radix36(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".into();
+    }
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let digit_of = |c: u8| if c > b'9' { c - b'a' + 10 } else { c - b'0' } as usize;
+    let mut integer = value.floor();
+    let mut fraction = value - integer;
+    // fraction digits only up to the value's precision
+    let mut delta = (0.5 * (f64::from_bits(value.to_bits() + 1) - value)).max(f64::from_bits(1));
+    let mut frac: Vec<u8> = vec![];
+    if fraction >= delta {
+        frac.push(b'.');
+        loop {
+            fraction *= 36.0;
+            delta *= 36.0;
+            let digit = fraction as usize;
+            frac.push(DIGITS[digit]);
+            fraction -= digit as f64;
+            if (fraction > 0.5 || (fraction == 0.5 && digit & 1 == 1)) && fraction + delta > 1.0 {
+                // round up, carrying into earlier digits
+                loop {
+                    let c = frac.pop().unwrap_or(b'.');
+                    if c == b'.' {
+                        integer += 1.0;
+                        break;
+                    }
+                    if digit_of(c) + 1 < 36 {
+                        frac.push(DIGITS[digit_of(c) + 1]);
+                        break;
+                    }
+                }
+                break;
+            }
+            if fraction < delta {
+                break;
+            }
+        }
+    }
+    let mut int: Vec<u8> = vec![];
+    // digits below a double's precision are zeros
+    while integer / 36.0 >= 9_007_199_254_740_992.0 {
+        integer /= 36.0;
+        int.push(b'0');
+    }
     loop {
-        s.insert(0, digits[(int % 36) as usize] as char);
-        int /= 36;
-        if int == 0 {
+        let rem = integer % 36.0;
+        int.push(DIGITS[rem as usize]);
+        integer = (integer - rem) / 36.0;
+        if integer <= 0.0 {
             break;
         }
     }
-    for _ in 0..10 {
-        frac *= 36.0;
-        s.push(digits[frac.trunc() as usize % 36] as char);
-        frac = frac.fract();
-    }
-    s.replace(['0', '.'], "")
+    int.reverse();
+    int.extend(frac);
+    String::from_utf8(int).unwrap_or_default()
 }
 
 /// Public for tests.
@@ -415,6 +548,45 @@ mod tests {
         assert_eq!(post.created_at, 1796960528);
         assert!(parse_x("u", r#"{"__typename":"TweetTombstone"}"#).is_none());
         assert!(parse_x("u", "not json").is_none());
+    }
+
+    /// Queries Chrome sent when opening platform.twitter.com/embed/Tweet.html?id=… (lang=en).
+    #[test]
+    fn tweet_result_query_matches_chrome() {
+        let chrome = [
+            "id=20&lang=en&token=6dq1a2xwd93&ze8mfk=k88uky2gg23&j1ghe1=l489jzjbkh2l&pyx60j=68a70akmheav&cs3zr6=p84s16ahxl7f&fakayn=21k8d1xsh8oz&04bfdv=268jflo5t1gs&vntql1=2f8yq440qrk8",
+            "id=21&lang=en&token=6p7jcdvzsb&rf2eiv=p48s16ahxl7f&beu36b=xi8ddkdzwsa&wvxeqj=hof8mv8y3d7&guce10=3583i5ab8p5f&69urmz=kl58jo55u35f&bdkueg=cgq82hz2xogd&xhs75n=3888lnfljxuk&vffnzf=joo8vgmj9x9m",
+            "id=1866000000000000000&lang=en&token=4iu7mmiovn&546z9d=0&0yc9cm=0&l6no38=0&i2i4pr=0&6ufgru=0&flqx8e=0&5u9l2i=0&zgvyh8=0",
+            "id=1585341984679469056&lang=en&token=3uchycv2wqc&z2ulty=c7aahzi8e8i&kote0d=7ut208aygt5b&ecbpci=fpims8f8kw8l&vz4c2n=1mw908a2t3pq&xagyic=3adrln8xszbp&rlhj3i=1tsym8tstmyp&c5zw33=4d36cf82ytu2",
+            "id=1234567890123456789&lang=en&token=2zqic77uqyk&mr2t1d=1598z1fghpagi&gy0nf8=nh836li1zzxh&6w4ydq=cw3ie84uq7kf&97rovq=tt7gv8nfk3qo&lhsc9w=2fol8otjpjc7",
+        ];
+        for q in chrome {
+            let id = q[3..].split('&').next().unwrap();
+            assert_eq!(tweet_result_query(id, "en"), q);
+        }
+    }
+
+    /// Queries from X's embed JS module itself (run in node) for 200 ids, lang=ja.
+    #[test]
+    fn tweet_result_query_matches_embed_js() {
+        let lines = include_str!("../tests/fixtures/x_tweet_result_query.txt");
+        for q in lines.lines() {
+            let id = q.split('&').find_map(|kv| kv.strip_prefix("id=")).unwrap();
+            assert_eq!(tweet_result_query(id, "ja"), q, "id {id}");
+        }
+        assert_eq!(lines.lines().count(), 200);
+    }
+
+    #[test]
+    fn js_radix36_like_v8() {
+        assert_eq!(js_radix36(0.0), "0");
+        assert_eq!(js_radix36(35.0), "z");
+        assert_eq!(js_radix36(36.5), "10.i");
+        // node: (0.123).toString(36), (1e30).toString(36)
+        assert_eq!(js_radix36(0.123), "0.4feornbt361");
+        assert_eq!(js_radix36(1e30), "2oy99wnkl1a000000000");
+        assert_eq!(js_number_string(16794000000000000000.0), "16794000000000000000");
+        assert_eq!(js_number_string(4e21), "4e+21");
     }
 
     #[test]
