@@ -63,7 +63,7 @@ val LocalBlurImages = compositionLocalOf { false }
 
 /** Thumbnail up to 240 dp; animated GIF / WebP play in place; tap opens it full screen (iOS InlineImage). */
 @Composable
-fun InlineImage(url: String) {
+fun InlineImage(url: String, gallery: List<String> = listOf(url)) {
     val blur = LocalBlurImages.current
     var revealed by remember(url) { mutableStateOf(false) }
     var attempt by remember(url) { mutableIntStateOf(0) }
@@ -104,13 +104,7 @@ fun InlineImage(url: String) {
             ) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
         }
     }
-    if (full) {
-        Dialog(onDismissRequest = { full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { full = false }, contentAlignment = Alignment.Center) {
-                AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            }
-        }
-    }
+    if (full) ImageGallery(gallery, gallery.indexOf(url).coerceAtLeast(0)) { full = false }
 }
 
 /** ▶ in the corner of a moving picture. */

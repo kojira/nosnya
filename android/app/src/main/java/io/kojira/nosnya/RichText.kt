@@ -54,7 +54,7 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
         }
         // images and videos in the order the post has them
         segments.filter { it is Segment.Image || it is Segment.Video }.take(6).forEach {
-            if (it is Segment.Video) InlineVideo(it.url) else if (it is Segment.Image) InlineImage(it.url)
+            if (it is Segment.Video) InlineVideo(it.url) else if (it is Segment.Image) InlineImage(it.url, images)
         }
         // one card for the first link, like most clients
         if (settings.linkPreviews && images.isEmpty() && videos.isEmpty()) links.firstOrNull()?.let { LinkCard(it) }
