@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +99,7 @@ fun SongRollOverview(roll: SongRollNotes, active: Boolean, modifier: Modifier = 
         if (roll.beats <= 0) return@Canvas
         val beat = at * roll.beats
         val row = size.height / (roll.high - roll.low + 1).toFloat()
+        val lit = mutableListOf<Triple<Offset, Size, Color>>()
         for (n in roll.notes) {
             val y = if (n.pitch < 0) size.height - row else size.height - (n.pitch - roll.low + 1).toFloat() * row
             val x = (n.start / roll.beats).toFloat() * size.width
@@ -105,12 +107,20 @@ fun SongRollOverview(roll: SongRollNotes, active: Boolean, modifier: Modifier = 
             val h = max(1.5f, row - 0.5f)
             val sounding = active && n.start <= beat && beat < n.start + n.length
             val color = rollTrackColor(n.track, accent)
-            if (sounding) drawRoundRect(color.copy(alpha = 0.35f), Offset(x - 2, y - 2), Size(w + 4, h + 4), CornerRadius(2f))
             drawRoundRect(color.copy(alpha = if (sounding) 1f else if (n.pitch < 0) 0.4f else 0.72f), Offset(x, y), Size(w, h), CornerRadius(minOf(1.5f, h / 2)))
+            if (sounding) lit.add(Triple(Offset(x, y), Size(w, h), color))
         }
         val x = at.toFloat() * size.width
         val line = if (dark) Color.White else accent
-        drawRect(line.copy(alpha = 0.25f), Offset(x - 3f, 0f), Size(6f, size.height))
+        // light around the sounding notes and the play line (iOS SpectrumDraw.glowing, radius 5 pt)
+        val glow = 5.dp.toPx()
+        val blend = if (dark) BlendMode.Plus else BlendMode.SrcOver
+        for ((spread, a) in listOf(glow * 1.6f to 0.12f, glow * 0.7f to 0.22f)) {
+            val alpha = (if (dark) 1f else 0.5f) * a
+            for ((o, sz, c) in lit) drawRoundRect(c.copy(alpha = alpha), Offset(o.x - 1 - spread, o.y - 1 - spread), Size(sz.width + 2 + spread * 2, sz.height + 2 + spread * 2), CornerRadius(2f + spread), blendMode = blend)
+            drawRect(line.copy(alpha = alpha), Offset(x - 0.75f - spread, 0f), Size(1.5f + spread * 2, size.height), blendMode = blend)
+        }
+        for ((o, sz, c) in lit) drawRoundRect(c, Offset(o.x - 1, o.y - 1), Size(sz.width + 2, sz.height + 2), CornerRadius(2f))
         drawRect(line, Offset(x - 0.75f, 0f), Size(1.5f, size.height))
     }
 }
