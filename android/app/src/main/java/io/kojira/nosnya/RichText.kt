@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
@@ -31,6 +32,10 @@ class RichTextActions(
     val openProfile: (String) -> Unit = {},
     val openHashtag: (String) -> Unit = {},
     val openNote: (String) -> Unit = {},
+    /** a song's screen, by song event id */
+    val openSong: (String) -> Unit = {},
+    /** a new drawing (after "use this palette" on a palette card) */
+    val startDrawing: (pixel: Boolean, grid: Int) -> Unit = { _, _ -> },
 )
 
 val LocalRichTextActions = compositionLocalOf { RichTextActions() }
@@ -49,6 +54,7 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
     val links = segments.filterIsInstance<Segment.Link>().map { it.url }
     val addrs = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Addr>()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (segments.firstOrNull() as? Segment.Song)?.let { key(it.id) { SongCard(fixedId = it.id) } }
         if (hasText(segments, depth)) {
             InlineText(trimmedForQuotes(segments, depth), fontSize, foreground, linkColor, showQuoteInline = depth > 0)
         }
@@ -62,7 +68,16 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
             quotes.size == 1 -> QuoteCard(quotes[0].id, quotes[0].relays, depth, settings)
             quotes.size > 1 -> QuoteStrip(quotes, depth, settings)
         }
-        addrs.take(2).forEach { AddrCard(it, settings) }
+        addrs.take(2).forEach {
+            key(it.kind.toString() + ":" + it.pubkey + ":" + it.identifier) {
+                when {
+                    it.kind == 30078u && it.identifier.startsWith("sfx-song/") -> SongCard(pubkey = it.pubkey, identifier = it.identifier, relays = it.relays)
+                    it.kind == 31899u && it.identifier.startsWith("palette-") -> PaletteCard(it.pubkey, it.identifier, it.relays)
+                    it.kind == 31892u -> DrawingCard(it.pubkey, it.identifier)
+                    else -> AddrCard(it, settings)
+                }
+            }
+        }
     }
 }
 
