@@ -23,6 +23,8 @@ sealed interface PostRoute {
     data class Follows(val pubkey: String) : PostRoute
     data class Followers(val pubkey: String) : PostRoute
     data object EditProfile : PostRoute
+    /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
+    data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute
 }
 
 /** Screens pushed in the "自分" tab. */

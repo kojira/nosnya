@@ -21,7 +21,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
  */
 @Composable
 fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable () -> Unit) {
-    val actions = remember(stack) { RichTextActions(openProfile = { stack.push(PostRoute.Profile(it)) }, openNote = { stack.push(PostRoute.Note(it)) }) }
+    val actions = remember(stack) { RichTextActions(
+            openProfile = { stack.push(PostRoute.Profile(it)) },
+            openHashtag = { stack.push(PostRoute.Search(initial = "#$it")) },
+            openNote = { stack.push(PostRoute.Note(it)) },
+        ) }
     val saved = rememberSaveableStateHolder()
     val top = stack.top
     CompositionLocalProvider(LocalRichTextActions provides actions) {
@@ -47,5 +51,6 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
+        is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
     }
 }

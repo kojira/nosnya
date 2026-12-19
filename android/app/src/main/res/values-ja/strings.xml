@@ -448,4 +448,16 @@
     <plurals name="broadcast_sent">
         <item quantity="other">%1$d 件のリレーに送信を依頼しました</item>
     </plurals>
+    <string name="search">検索</string>
+    <string name="search_notes">投稿</string>
+    <string name="search_people">ユーザー</string>
+    <string name="searching_relays">リレーで検索中…</string>
+    <string name="search_not_found">見つかりませんでした</string>
+    <string name="search_end">%1$d 件（これ以上ありません）</string>
+    <string name="search_hint">投稿の本文や、名前・NIP-05・npub で探せます</string>
+    <string name="search_author_hint">%1$sさんの過去の投稿を探します</string>
+    <string name="this_user">このユーザー</string>
+    <string name="search_author_prompt">%1$sさんの投稿を検索</string>
+    <string name="search_posts_title">投稿を検索</string>
+    <string name="following_label">フォロー中</string>
 </resources>

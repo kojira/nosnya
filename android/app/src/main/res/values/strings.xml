@@ -459,4 +459,16 @@
         <item quantity="one">Asked %1$d relay to send it</item>
         <item quantity="other">Asked %1$d relays to send it</item>
     </plurals>
+    <string name="search">Search</string>
+    <string name="search_notes">Posts</string>
+    <string name="search_people">Users</string>
+    <string name="searching_relays">Searching relays…</string>
+    <string name="search_not_found">Nothing found</string>
+    <string name="search_end">Results: %1$d (no more)</string>
+    <string name="search_hint">Search post text, or names, NIP-05 and npub</string>
+    <string name="search_author_hint">Searches %1$s\'s past posts</string>
+    <string name="this_user">this user</string>
+    <string name="search_author_prompt">Search %1$s\'s posts</string>
+    <string name="search_posts_title">Search posts</string>
+    <string name="following_label">Following</string>
 </resources>

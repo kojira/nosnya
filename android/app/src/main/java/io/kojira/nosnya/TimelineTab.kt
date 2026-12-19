@@ -1,5 +1,9 @@
 package io.kojira.nosnya
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -51,6 +55,8 @@ fun TimelineTab(model: AppModel) {
                     }
                 }
             }
+        }, navigationIcon = {
+            IconButton(onClick = { model.timelineStack.push(PostRoute.Search()) }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
         }, actions = { SignalButton(model) })
     }) { inner ->
         // the root already keeps clear of the tab bar

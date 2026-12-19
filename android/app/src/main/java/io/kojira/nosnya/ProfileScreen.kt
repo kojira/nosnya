@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -80,6 +81,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
             },
             actions = {
                 if (onSettings != null) SignalButton(model)
+                p?.let { pp -> IconButton(onClick = { stack.push(PostRoute.Search(pp.pubkey, pp.name)) }) { Icon(Icons.Outlined.Search, stringResource(R.string.search_posts_title)) } }
                 p?.let { ProfileMenu(model, it) { id -> showJson = id } }
             },
         )
