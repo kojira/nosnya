@@ -28,7 +28,8 @@ enum class Compression(val maxPixel: Int?, val quality: Float) {
  */
 object ImageCompressor {
     /** (bytes, mime) to upload, or null when the image cannot be read. */
-    fun compress(resolver: ContentResolver, uri: Uri, mime: String?, level: Compression): Pair<ByteArray, String>? {
+    fun compress(resolver: ContentResolver, uri: Uri, mime: String?, level: Compression, markup: PhotoMarkup? = null): Pair<ByteArray, String>? {
+        if (markup != null && !markup.isEmpty) return compressEdited(resolver, uri, level, markup)
         if (mime == "image/gif") return resolver.openInputStream(uri)?.use { it.readBytes() }?.let { it to "image/gif" }
         val bitmap = decode(resolver, uri, level.maxPixel, unpremultiplied = true) ?: return null
         try {
@@ -36,6 +37,29 @@ object ImageCompressor {
             return webp to "image/webp"
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * A photo with edits: decoded at the preset size (a crop keeps more of the
+     * chosen part, decoding at most twice the preset, 2560 px), then drawn
+     * cropped and turned with the markup at that resolution (iOS compress with markup).
+     */
+    private fun compressEdited(resolver: ContentResolver, uri: Uri, level: Compression, markup: PhotoMarkup): Pair<ByteArray, String>? {
+        var maxPx = level.maxPixel
+        val crop = markup.crop
+        if (crop != null && maxPx != null) {
+            val kept = maxOf(crop.rect.width(), crop.rect.height()) / maxOf(markup.width, markup.height)
+            maxPx = maxOf(maxPx, minOf(2 * maxPx, 2560, (maxPx / maxOf(kept, 0.01f)).roundToInt()))
+        }
+        val photo = decode(resolver, uri, maxPx) ?: return null
+        val out = markup.export(photo, photo.width / markup.width)
+        photo.recycle()
+        try {
+            val webp = encodeWebp(rgba(out), out.width.toUInt(), out.height.toUInt(), level.quality, ByteArray(0))
+            return webp to "image/webp"
+        } finally {
+            out.recycle()
         }
     }
 

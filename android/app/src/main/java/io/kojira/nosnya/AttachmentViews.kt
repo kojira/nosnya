@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Image
@@ -29,7 +30,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +47,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The photo button of a composer: the system photo picker for photos and videos, up to 4 in all (iOS AttachButton). */
 @Composable
@@ -70,16 +77,33 @@ fun AttachButton(model: AppModel, tray: AttachmentTray) {
 @Composable
 fun AttachmentStrip(tray: AttachmentTray) {
     if (tray.items.isEmpty()) return
+    val context = LocalContext.current
+    var editing by remember { mutableStateOf<PhotoEditDoc?>(null) }
+    var editingFor by remember { mutableStateOf<Attachment?>(null) }
+    val scope = rememberCoroutineScope()
+    fun edit(a: Attachment) {
+        a.edits?.let { editing = it; editingFor = a; return }
+        scope.launch {
+            val photo = withContext(Dispatchers.IO) { ImageCompressor.decode(context.contentResolver, a.uri, AttachmentTray.EDIT_PX) } ?: return@launch
+            editingFor = a
+            editing = PhotoEditDoc(photo)
+        }
+    }
+    val doc = editing
+    val target = editingFor
+    if (doc != null && target != null) {
+        PhotoEditor(doc, onCancel = { editing = null }) { image -> tray.apply(doc, image, target); editing = null }
+    }
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            tray.items.forEach { a -> AttachmentThumb(a, enabled = !tray.sending) { tray.remove(a) } }
+            tray.items.forEach { a -> AttachmentThumb(a, enabled = !tray.sending, onEdit = { edit(a) }) { tray.remove(a) } }
         }
         tray.uploadError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
     }
 }
 
 @Composable
-private fun AttachmentThumb(a: Attachment, enabled: Boolean, onRemove: () -> Unit) {
+private fun AttachmentThumb(a: Attachment, enabled: Boolean, onEdit: () -> Unit, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Box {
         Box(Modifier.size(84.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
@@ -102,6 +126,13 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onRemove: () -> Uni
                 }
                 a.isVideo -> VideoLength(a.seconds, Modifier.align(Alignment.BottomStart))
             }
+        }
+        if (enabled && a.editable && !a.busy && a.error == null && a.preview != null) {
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(4.dp).size(34.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onEdit),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Edit, stringResource(R.string.photo_edit), Modifier.size(18.dp), tint = Color.White) }
         }
         if (enabled) {
             Icon(

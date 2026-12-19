@@ -22,6 +22,10 @@ class Attachment(val uri: Uri, val mime: String?) {
     var videoFile by mutableStateOf<File?>(null)
     var seconds by mutableStateOf(0.0)
     var preview by mutableStateOf<Bitmap?>(null)
+    /** photo edits (drawing, crop, stamps), applied again at upload size */
+    var edits by mutableStateOf<PhotoEditDoc?>(null)
+    /** photos of a post can be edited; GIFs (animation) and videos cannot */
+    val editable: Boolean get() = !isVideo && mime != "image/gif"
     var url by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     /** what it is doing now (アップロード中 / 確認中) */
@@ -72,6 +76,17 @@ class AttachmentTray {
             val thumb = withContext(Dispatchers.IO) { ImageCompressor.decode(resolver, a.uri, THUMB_PX) }
             if (thumb == null) a.error = couldNotLoad else a.preview = thumb
         }
+    }
+
+    /** Takes the editor's result: the new thumbnail, and the photo uploads again with the edits. */
+    fun apply(doc: PhotoEditDoc, image: Bitmap, to: Attachment) {
+        if (sending) return
+        to.edits = doc
+        to.url = null
+        to.error = null
+        val k = THUMB_PX.toFloat() / maxOf(image.width, image.height)
+        to.preview = if (k < 1) Bitmap.createScaledBitmap(image, maxOf(1, (image.width * k).toInt()), maxOf(1, (image.height * k).toInt()), true) else image
+        uploadError = null
     }
 
     private suspend fun fillVideo(a: Attachment, context: Context) {
@@ -132,7 +147,7 @@ class AttachmentTray {
         try {
             val url = withContext(Dispatchers.IO) {
                 if (file != null) return@withContext model.engine.uploadMedia(file.readBytes(), "video/mp4", server).url
-                val (data, mime) = ImageCompressor.compress(resolver, a.uri, a.mime, level) ?: throw UploadException(labels.conversionFailed)
+                val (data, mime) = ImageCompressor.compress(resolver, a.uri, a.mime, level, a.edits?.markup) ?: throw UploadException(labels.conversionFailed)
                 model.engine.uploadMedia(data, mime, server).url
             }
             file?.delete()
@@ -153,6 +168,8 @@ class AttachmentTray {
     companion object {
         const val MAX = 4
         private const val THUMB_PX = 240
+        /** the photo shown in the editor (iOS Attachment.large) */
+        const val EDIT_PX = 1600
 
         /**
          * Some servers answer the upload before the file can be fetched: HEAD it
