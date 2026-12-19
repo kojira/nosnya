@@ -5,12 +5,14 @@ mod followers;
 mod follows;
 mod private_mutes;
 mod push;
+mod polls;
 mod watched;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
 pub mod studio;
 pub use followers::{Follower, FollowerPage};
+pub use polls::{Poll, PollOption};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
 
 use std::collections::HashMap;
@@ -716,7 +718,7 @@ impl Engine {
             let contact_sub = engine.store.subscribe_kinds(&[3])?;
             let mut last_me: Option<String> = None;
             // notes / reactions: only change what rows show, no cache to clear
-            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
+            let note_sub = engine.store.subscribe_kinds(&[1, 5, 6, 7, 16, 42, 1018, 1068, 9735, 30078, KIND_DRAWING as u64, KIND_DRAW_COLLAB as u64])?;
             let creative_sub = engine.store.subscribe_kinds(&[30078, 31892, 31893, 5])?;
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
@@ -2004,7 +2006,7 @@ impl Engine {
         let key = format!("th-{}", &id[..12.min(id.len())]);
         let mut fs = vec![
             serde_json::json!({"ids": [id]}).to_string(),
-            serde_json::json!({"kinds": [1, 7, 42], "#e": [id], "limit": 300}).to_string(),
+            serde_json::json!({"kinds": [1, 7, 42, 1068], "#e": [id], "limit": 300}).to_string(),
         ];
         if let Some(p) = self.parent_id(id.clone()) {
             fs.push(serde_json::json!({"ids": [p]}).to_string());
@@ -2541,7 +2543,7 @@ impl Engine {
             &[
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
                 serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general"]}).to_string(),
-                self.with_since(serde_json::json!({"kinds": [1, 6], "authors": [pubkey], "limit": 100})),
+                self.with_since(serde_json::json!({"kinds": [1, 6, 1068], "authors": [pubkey], "limit": 100})),
                 self.with_since(serde_json::json!({"kinds": [5], "authors": [pubkey], "limit": 100})),
             ],
         );
@@ -3548,7 +3550,7 @@ impl Engine {
             "me",
             &[
                 serde_json::json!({"kinds": [0, 3, 10000, 10002, 10005, 10030], "authors": [me]}).to_string(),
-                serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me], "limit": 200}).to_string(),
+                serde_json::json!({"kinds": [1, 6, 7, 42, 1068, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );
     }
@@ -3556,21 +3558,21 @@ impl Engine {
     /// Base filter (no limit/since/until) of a named feed.
     fn feed_filter(&self, name: &str) -> Option<serde_json::Value> {
         match name {
-            "global" => Some(serde_json::json!({"kinds": [1, 6, 16]})),
+            "global" => Some(serde_json::json!({"kinds": [1, 6, 16, 1068]})),
             "home" => {
                 let me = self.my_pubkey()?;
                 let mut authors = self.store.follows(&me);
                 authors.push(me);
-                Some(serde_json::json!({"kinds": [1, 6, 16], "authors": authors}))
+                Some(serde_json::json!({"kinds": [1, 6, 16, 1068], "authors": authors}))
             }
             u if u.starts_with("user:") => {
                 // accepts hex or npub
                 let pk = PublicKey::parse(&u[5..]).map(|p| p.to_hex()).unwrap_or_else(|_| u[5..].to_string());
-                Some(serde_json::json!({"kinds": [1, 6, 16], "authors": [pk]}))
+                Some(serde_json::json!({"kinds": [1, 6, 16, 1068], "authors": [pk]}))
             }
             "notifications" => {
                 let me = self.my_pubkey()?;
-                Some(serde_json::json!({"kinds": [1, 6, 7, 42, 9735], "#p": [me]}))
+                Some(serde_json::json!({"kinds": [1, 6, 7, 42, 1068, 9735], "#p": [me]}))
             }
             _ => None,
         }
@@ -3625,7 +3627,7 @@ impl Engine {
             .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
             .filter(|n| keep_muted || !mutes.hides(&n.pubkey, &n.content))
             // in feeds, our own reactions / zaps etc. are not shown as rows
-            .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16)
+            .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16 || n.kind == polls::KIND_POLL)
             .map(|n| {
                 let target = match n.kind {
                     6 | 7 | 16 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),

@@ -63,6 +63,28 @@ impl RelayPool {
         sent
     }
 
+    /// A poll response (NIP-88): our write relays (NIP-65, else the pool) and
+    /// the poll's own relays.
+    pub(crate) fn publish_poll_response(self: &Arc<Self>, event: &Event, json: &str, poll_relays: &[String]) -> Vec<String> {
+        let pool: Urls = self.urls().into_iter().collect();
+        let list = self.store.relay_metadata(&event.pubkey.to_hex());
+        let mut targets = list.as_ref().map(|l| destinations(l, "write")).filter(|w| !w.is_empty()).unwrap_or_else(|| pool.clone());
+        targets.extend(poll_relays.iter().filter_map(|u| normalize_relay_url(u)));
+        let pooled: Urls = targets.intersection(&pool).cloned().collect();
+        let sent = self.publish_to(json, &pooled, None);
+        let extra: Urls = targets.difference(&pool).cloned().collect();
+        if extra.is_empty() { return sent; }
+        let Ok(permit) = self.routes.posts.clone().try_acquire_owned() else { return sent };
+        let msg = format!(r#"["EVENT",{json}]"#);
+        let id = event.id.to_hex();
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let _permit = permit;
+            this.send_extras(extra, &msg, &id, None).await;
+        });
+        sent
+    }
+
     async fn send_extras(&self, urls: Urls, msg: &str, id: &str, metadata: Option<&str>) {
         let deliveries = stream::iter(urls.into_iter().take(64)).for_each_concurrent(4, |url| async move {
             let Ok(_socket) = self.routes.sockets.acquire().await else { return };
