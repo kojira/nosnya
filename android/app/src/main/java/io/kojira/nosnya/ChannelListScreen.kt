@@ -92,6 +92,7 @@ private fun ChannelListScreen(model: AppModel, listState: LazyListState, open: (
                 if (model.canPost) {
                     IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.AddComment, stringResource(R.string.create_channel)) }
                 }
+                SignalButton(model)
             },
         )
     }) { inner ->

@@ -83,7 +83,10 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                     }
                 }
             },
-            actions = { p?.let { ProfileMenu(it) { id -> showJson = id } } },
+            actions = {
+                if (onSettings != null) SignalButton(model)
+                p?.let { ProfileMenu(it) { id -> showJson = id } }
+            },
         )
     }) { inner ->
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {

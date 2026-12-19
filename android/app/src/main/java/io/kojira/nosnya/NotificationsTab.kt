@@ -28,7 +28,7 @@ import androidx.lifecycle.compose.currentStateAsState
 @Composable
 fun NotificationsTab(model: AppModel) {
     PostStackHost(model, model.notificationStack) {
-        Scaffold(contentWindowInsets = WindowInsets(0), topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.notifications)) }) }) { inner ->
+        Scaffold(contentWindowInsets = WindowInsets(0), topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.notifications)) }, actions = { SignalButton(model) }) }) { inner ->
             Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
                 FeedScreen(model, "notifications", composer = false, tabTag = TAB_NOTIFICATIONS)
             }

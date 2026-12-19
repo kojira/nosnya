@@ -106,6 +106,7 @@ fun RootScreen(model: AppModel) {
             }
         }
         ReactionPickerHost(model)
+        RelayStatusSheet(model)
     }
 }
 

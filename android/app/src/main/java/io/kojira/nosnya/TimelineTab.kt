@@ -51,7 +51,7 @@ fun TimelineTab(model: AppModel) {
                     }
                 }
             }
-        })
+        }, actions = { SignalButton(model) })
     }) { inner ->
         // the root already keeps clear of the tab bar
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {

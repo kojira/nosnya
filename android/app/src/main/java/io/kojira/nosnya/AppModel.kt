@@ -42,6 +42,14 @@ class AppModel(context: Context) {
      */
     var reactionTarget by mutableStateOf<ReactionTarget?>(null)
 
+    /** the relay connection sheet, opened from the signal button of any tab */
+    var showRelaySheet by mutableStateOf(false)
+
+    /** redraws screens that read the core (after a setting the core does not announce) */
+    fun bump() {
+        tick += 1
+    }
+
     /** back stacks of the tabs; kept here so they survive tab switches and rotation */
     val chatStack = NavStack<ChatRoute>()
     val timelineStack = NavStack<PostRoute>()
@@ -57,6 +65,7 @@ class AppModel(context: Context) {
         engine.setLinkPreviews(settings.linkPreviews)
         engine.setFeedReactions(settings.feedReactions)
         engine.setHideStrangerLinks(settings.hideStrangerLinks)
+        engine.configureCluster(settings.useCluster)
     }
 
     /** Applies the debug hooks, restores the account and connects. Runs once per process. */

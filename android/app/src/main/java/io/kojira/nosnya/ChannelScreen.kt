@@ -101,6 +101,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                 }
             },
             actions = {
+                SignalButton(model)
                 IconButton(onClick = { menu = true }) {
                     if (joined) Icon(Icons.Filled.CheckCircle, stringResource(R.string.more), tint = MaterialTheme.colorScheme.primary)
                     else Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.more))

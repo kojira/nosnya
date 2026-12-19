@@ -71,6 +71,8 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.Display -> DisplaySettingsScreen(model, back)
         MeRoute.Terms -> TermsScreen(back)
         MeRoute.Media -> MediaSettingsScreen(model, back)
+        MeRoute.Relays -> RelayListScreen(model, back)
+        MeRoute.Cluster -> ClusterScreen(model, back)
         MeRoute.Settings -> {}
     }
 }
@@ -83,7 +85,7 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         if (onBack != null) BackTopBar(stringResource(R.string.settings), onBack)
-        else CenterAlignedTopAppBar(title = { Text(stringResource(R.string.settings)) })
+        else CenterAlignedTopAppBar(title = { Text(stringResource(R.string.settings)) }, actions = { SignalButton(model) })
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState())) {
             val npub = model.npub
@@ -100,6 +102,8 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display)) { model.meStack.push(MeRoute.Display) }
                 NavRow(stringResource(R.string.media_settings)) { model.meStack.push(MeRoute.Media) }
+                NavRow(stringResource(R.string.relays)) { model.meStack.push(MeRoute.Relays) }
+                NavRow(stringResource(R.string.cluster)) { model.meStack.push(MeRoute.Cluster) }
             }
             FormSection {
                 NavRow(stringResource(R.string.terms_privacy)) { model.meStack.push(MeRoute.Terms) }

@@ -32,4 +32,6 @@ sealed interface MeRoute {
     data object Display : MeRoute
     data object Terms : MeRoute
     data object Media : MeRoute
+    data object Relays : MeRoute
+    data object Cluster : MeRoute
 }
