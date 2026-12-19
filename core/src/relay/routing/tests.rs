@@ -146,3 +146,24 @@ async fn fallback_and_offline_replay_only_to_writer() {
     sleep(Duration::from_millis(100)).await;
     while let Ok(v) = reader.messages.try_recv() { assert_eq!(v[0], "CLOSE"); }
 }
+
+#[tokio::test]
+async fn poll_response_goes_to_write_and_poll_relays() {
+    let pool = pool();
+    let me = Keys::generate();
+    let mut reader = Mock::start(vec![]).await;
+    let mut writer = Mock::start(vec![]).await;
+    let mut poll_relay = Mock::start(vec![]).await;
+    let ours = EventBuilder::new(Kind::RelayList, "")
+        .tag(Tag::parse(["r", &reader.url, "read"]).unwrap())
+        .tag(Tag::parse(["r", &writer.url, "write"]).unwrap())
+        .finalize(&me).unwrap();
+    pool.store.ingest_own_event(&ours.as_json()).unwrap();
+    connect(&pool, &[writer.url.clone(), reader.url.clone()]).await;
+    let vote = EventBuilder::new(Kind::PollResponse, "").tag(Tag::parse(["response", "a"]).unwrap()).finalize(&me).unwrap();
+    assert_eq!(pool.publish_poll_response(&vote, &vote.as_json(), &[poll_relay.url.clone(), "https://no.example".into()]), vec![writer.url.clone()]);
+    assert_eq!(writer.next("EVENT").await[1], json!(vote));
+    assert_eq!(poll_relay.next("EVENT").await[1], json!(vote));
+    sleep(Duration::from_millis(100)).await;
+    while let Ok(v) = reader.messages.try_recv() { assert_eq!(v[0], "CLOSE"); }
+}
