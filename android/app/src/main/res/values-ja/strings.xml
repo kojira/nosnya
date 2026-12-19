@@ -400,4 +400,21 @@
     <string name="invalid_relay_url">リレーの URL が正しくありません</string>
     <string name="already_added">もう入っています</string>
     <string name="relay_list_empty">リレーがありません</string>
+    <string name="mute">ミュート</string>
+    <string name="hide_stranger_links_footer">フォローしていない人からの返信・メンションで、URL が入っているものを、通知・スレッド・タイムラインに出しません。捨て鍵のスパム（エアドロップの偽ページなど）よけです。</string>
+    <string name="mute_word_hint">ミュートする言葉</string>
+    <string name="add_word">言葉を追加</string>
+    <string name="this_device_only">この端末だけ</string>
+    <string name="encrypted_sync">暗号化して同期</string>
+    <string name="local_mutes_footer">リレーには送りません。ほかの人やほかのアプリからは見えません。この端末のアプリを消すと消えます。</string>
+    <string name="mute_list_nip51">ミュートリスト（NIP-51）</string>
+    <string name="mute_list_footer">新しい項目は自分宛てに暗号化して同期します。</string>
+    <string name="private_mutes_unreadable">非公開項目を読み込めません。署名アプリの承認を確認してください。</string>
+    <string name="move_public_to_private">公開項目を非公開に移す</string>
+    <string name="public_items_footer">公開項目があります。非公開に移すまで同期リストの変更は送信しません。</string>
+    <string name="move_to_private">非公開に移す</string>
+    <string name="move_public_message">この画面にない種類も含む公開ミュート項目をすべて暗号化します。過去に公開されたデータはリレーなどに残ることがあります。</string>
+    <string name="unmute">解除</string>
+    <string name="none_items">ありません</string>
+    <string name="hide_stranger_links">フォロー外からのリンク付きリプライを隠す</string>
 </resources>

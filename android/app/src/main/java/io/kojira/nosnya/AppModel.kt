@@ -100,6 +100,16 @@ class AppModel(context: Context) {
         engine.start()
     }
 
+    /**
+     * Edits the private (NIP-51) mute list off the main thread, bound to the account
+     * session it was started in (iOS editPrivateMutes): network reads and remote
+     * signing can take seconds. Returns the error message, or null.
+     */
+    suspend fun editPrivateMutes(edit: (Engine, ULong) -> Unit): String? {
+        val session = engine.muteSession()
+        return withContext(Dispatchers.IO) { runCatching { edit(engine, session) }.exceptionOrNull()?.let(::coreMessage) }
+    }
+
     /** Reads from the core off the main thread; screens assign the result (an equal value does not redraw). */
     suspend fun <T> read(block: (Engine) -> T): T = withContext(Dispatchers.IO) { block(engine) }
 

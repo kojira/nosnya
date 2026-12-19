@@ -410,4 +410,21 @@
     <string name="invalid_relay_url">The relay URL is not valid</string>
     <string name="already_added">Already added</string>
     <string name="relay_list_empty">No relays</string>
+    <string name="mute">Mute</string>
+    <string name="hide_stranger_links_footer">Replies and mentions with a URL from people you don\'t follow are not shown in notifications, threads or the timeline. Against throwaway-key spam (fake airdrop pages and the like).</string>
+    <string name="mute_word_hint">Word to mute</string>
+    <string name="add_word">Add a word</string>
+    <string name="this_device_only">This device only</string>
+    <string name="encrypted_sync">Encrypted and synced</string>
+    <string name="local_mutes_footer">Not sent to relays. Others and other apps cannot see it. Removed when the app is deleted from this device.</string>
+    <string name="mute_list_nip51">Mute list (NIP-51)</string>
+    <string name="mute_list_footer">New items are encrypted to yourself and synced.</string>
+    <string name="private_mutes_unreadable">Private items cannot be read. Check the approval in your signer app.</string>
+    <string name="move_public_to_private">Move public items to private</string>
+    <string name="public_items_footer">There are public items. Changes to the synced list are not sent until they are moved to private.</string>
+    <string name="move_to_private">Move to private</string>
+    <string name="move_public_message">All public mute items, including kinds not shown here, are encrypted. Data published before may remain on relays.</string>
+    <string name="unmute">Unmute</string>
+    <string name="none_items">None</string>
+    <string name="hide_stranger_links">Hide replies with links from people you don\'t follow</string>
 </resources>
