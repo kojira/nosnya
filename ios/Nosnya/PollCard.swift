@@ -10,6 +10,10 @@ struct PollCard: View {
     /// multiplechoice: options ticked before "vote"
     @State private var picked: Set<String> = []
     @State private var sending = false
+    /// options waiting for the user's OK before the vote is sent
+    @State private var confirming: [String]?
+    /// showing the options again to change a vote we already sent
+    @State private var changing = false
 
     init(id: String) {
         self.id = id
@@ -24,11 +28,18 @@ struct PollCard: View {
                         ForEach(p.options, id: \.id) { o in result(o, total: p.total) }
                     } else {
                         ForEach(p.options, id: \.id) { o in choice(o, poll: p) }
-                        if p.multiple { voteButton(p) }
+                        if p.multiple || changing { voteButton(p) }
                     }
                     footer(p)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .confirmationDialog(confirmTitle(p), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                                    titleVisibility: .visible) {
+                    Button("投票する") { if let o = confirming { vote(o) }; confirming = nil }
+                    Button("キャンセル", role: .cancel) { confirming = nil }
+                } message: {
+                    Text("あとから選び直せます。")
+                }
             }
         }
         .onAppear(perform: load)
@@ -41,7 +52,12 @@ struct PollCard: View {
 
     private var canVote: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
 
-    private func showResults(_ p: Poll) -> Bool { p.ended || !p.mine.isEmpty || !canVote }
+    private func showResults(_ p: Poll) -> Bool { p.ended || !canVote || (!p.mine.isEmpty && !changing) }
+
+    private func confirmTitle(_ p: Poll) -> String {
+        let labels = p.options.filter { confirming?.contains($0.id) == true }.map(\.label)
+        return L("「%@」に投票しますか？", labels.joined(separator: "」「"))
+    }
 
     private func percent(_ votes: UInt32, _ total: UInt32) -> Int {
         total == 0 ? 0 : Int((Double(votes) / Double(total) * 100).rounded())
@@ -52,8 +68,10 @@ struct PollCard: View {
         return Button {
             if p.multiple {
                 if on { picked.remove(o.id) } else { picked.insert(o.id) }
+            } else if changing {
+                picked = [o.id]
             } else {
-                vote([o.id])
+                confirming = [o.id]
             }
         } label: {
             HStack(spacing: 8) {
@@ -73,12 +91,12 @@ struct PollCard: View {
         .buttonStyle(.plain)
         .disabled(sending)
         .accessibilityLabel(o.label)
-        .accessibilityHint(p.multiple ? L("選ぶ") : L("投票する"))
+        .accessibilityHint(p.multiple || changing ? L("選ぶ") : L("投票する"))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func voteButton(_ p: Poll) -> some View {
-        Button { vote(p.options.map(\.id).filter(picked.contains)) } label: {
+        Button { confirming = p.options.map(\.id).filter(picked.contains) } label: {
             HStack(spacing: 6) {
                 if sending { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark") }
                 Text("投票")
@@ -129,6 +147,15 @@ struct PollCard: View {
                     .accessibilityLabel(p.ended ? L("投票は終了しました") : L("投票の残り時間 %@", remaining(end)))
             }
             Spacer(minLength: 0)
+            if !p.ended && canVote && !p.mine.isEmpty {
+                Button {
+                    if changing { changing = false; picked = [] } else { picked = Set(p.mine); changing = true }
+                } label: {
+                    Image(systemName: changing ? "xmark" : "arrow.uturn.backward").frame(width: 28, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(changing ? L("選び直しをやめる") : L("投票を選び直す"))
+            }
         }
         .font(.system(size: 12).monospacedDigit())
         .foregroundStyle(.secondary)
@@ -156,6 +183,7 @@ struct PollCard: View {
             do {
                 _ = try await Task.detached { try engine.votePoll(id: pollId, optionIds: options) }.value
                 picked = []
+                changing = false
             } catch {
                 model.toast = error.message
             }
