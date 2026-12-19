@@ -4811,6 +4811,66 @@ pub struct MyRelay {
     pub write: bool,
 }
 
+/// One relay of someone's NIP-65 list, seen from my side.
+#[derive(uniffi::Record, Clone, PartialEq, Debug)]
+pub struct ProfileRelay {
+    pub url: String,
+    pub read: bool,
+    pub write: bool,
+    /// in my own relay list
+    pub in_mine: bool,
+    /// my read/write for it (false when not in my list)
+    pub my_read: bool,
+    pub my_write: bool,
+    /// connected right now
+    pub connected: bool,
+}
+
+impl Engine {
+    /// My relay list after asking relays for the newest one (up to 4 s).
+    fn newest_my_relay_list(&self) -> Option<Vec<MyRelay>> {
+        let me = self.my_pubkey()?;
+        let f = serde_json::json!({"kinds": [10002], "authors": [me], "limit": 1}).to_string();
+        let pool = self.pool.clone();
+        let (_, oldest) = self.rt.block_on(async move { pool.query(&[f], Duration::from_secs(4)).await });
+        // events are written to nostrdb a moment after they arrive
+        if let Some(t) = oldest {
+            let f = serde_json::json!({"kinds": [10002], "authors": [me], "since": t}).to_string();
+            self.store.wait_for(&f, 1, Duration::from_secs(2));
+        }
+        self.my_relay_list()
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Someone's NIP-65 relay list with whether each relay is in mine and
+    /// connected (None when their list is not known).
+    pub fn profile_relays(&self, pubkey: String) -> Option<Vec<ProfileRelay>> {
+        let theirs = self.store.relay_list(&pubkey)?;
+        let mine = self.my_relay_list().unwrap_or_default();
+        let connected: std::collections::HashSet<String> =
+            self.pool.statuses().into_iter().filter(|s| s.state == ConnState::Connected).map(|s| s.url).collect();
+        Some(
+            theirs
+                .into_iter()
+                .map(|(url, read, write)| {
+                    let m = mine.iter().find(|r| r.url == url);
+                    ProfileRelay {
+                        in_mine: m.is_some(),
+                        my_read: m.is_some_and(|r| r.read),
+                        my_write: m.is_some_and(|r| r.write),
+                        connected: connected.contains(&url),
+                        url,
+                        read,
+                        write,
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     /// My NIP-65 relay list as stored (None when I have none yet).
@@ -4825,6 +4885,35 @@ impl Engine {
             let f = serde_json::json!({"kinds": [10002], "authors": [me], "limit": 1}).to_string();
             self.pool.request_once("my-relays", &[f]);
         }
+    }
+
+    /// Add one relay to my list (or change its read/write if it is there).
+    /// Asks relays for my newest list first (up to 4 s) so an old one is never
+    /// written back; with no list yet, the new list holds just this relay.
+    pub fn add_my_relay(&self, url: String, read: bool, write: bool) -> Result<(), NosnyaError> {
+        let url = self.normalize_relay(url.clone()).ok_or_else(|| NosnyaError::Msg(format!("リレーの URL が正しくありません: {url}")))?;
+        let mut list = self.newest_my_relay_list().unwrap_or_default();
+        match list.iter_mut().find(|r| r.url == url) {
+            Some(r) => {
+                r.read = read;
+                r.write = write;
+            }
+            None => list.push(MyRelay { url, read, write }),
+        }
+        self.save_my_relay_list(list)
+    }
+
+    /// Remove one relay from my list, after asking relays for my newest list.
+    /// The last relay and the last write relay stay (same rules as saving).
+    pub fn remove_my_relay(&self, url: String) -> Result<(), NosnyaError> {
+        let url = self.normalize_relay(url.clone()).ok_or_else(|| NosnyaError::Msg(format!("リレーの URL が正しくありません: {url}")))?;
+        let mut list = self.newest_my_relay_list().ok_or_else(|| NosnyaError::Msg("リレーリストがまだありません".into()))?;
+        let before = list.len();
+        list.retain(|r| r.url != url);
+        if list.len() == before {
+            return Err(NosnyaError::Msg("このリレーはリストにありません".into()));
+        }
+        self.save_my_relay_list(list)
     }
 
     /// Check and normalize a relay URL typed by the user ("relay.example" -> "wss://relay.example/").
