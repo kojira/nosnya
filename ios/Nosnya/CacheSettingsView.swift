@@ -5,6 +5,7 @@ import SwiftUI
 /// folder is the app's own Caches/img.
 struct CacheSettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var settings: Settings
     @State private var images: UInt64?
     @State private var cards: UInt64?
     @State private var database: UInt64?
@@ -63,7 +64,7 @@ struct CacheSettingsView: View {
     }
 
     private func row(_ title: String, icon: String, bytes: UInt64?, clear: @escaping () -> Void) -> some View {
-        let size = bytes.map(Self.format) ?? "…"
+        let size = bytes.map(format) ?? "…"
         return HStack {
             Label(title, systemImage: icon)
             Spacer()
@@ -78,10 +79,9 @@ struct CacheSettingsView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private static func format(_ bytes: UInt64) -> String {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        return f.string(fromByteCount: Int64(clamping: bytes))
+    /// "48 MB" in the app's language (never spelled out as "Zero KB")
+    private func format(_ bytes: UInt64) -> String {
+        Int64(clamping: bytes).formatted(.byteCount(style: .file, spellsOutZero: false).locale(settings.language.locale))
     }
 
     private func measure() async {
