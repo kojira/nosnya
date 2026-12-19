@@ -36,6 +36,8 @@ fun TermsScreen(onBack: () -> Unit) {
             TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ISSUES_URL))) }) {
                 Text(stringResource(R.string.contact_issues))
             }
+            Text(stringResource(R.string.icons_credit), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.phosphor_license), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
