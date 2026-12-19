@@ -1578,6 +1578,76 @@ fn relay_list_edit_read_write() {
 
 #[test]
 #[ignore]
+fn add_and_remove_one_relay() {
+    use nosnya_core::engine::{MyRelay, ProfileRelay};
+    let pa = 12760 + (std::process::id() % 20) as u16;
+    let pb = pa + 30;
+    let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let _rb = Relay(Command::new(nak()).args(["serve", "--port", &pb.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let (ua, ub) = (format!("ws://localhost:{pa}/"), format!("ws://localhost:{pb}/"));
+    let me = Keys::generate();
+    let them = Keys::generate();
+    let send = |ev: &Event| {
+        let mut c = Command::new(nak()).args(["event", &ua]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(ev.as_json().as_bytes()).unwrap();
+        }
+        c.wait().unwrap();
+    };
+    // my list (from another client, with an extra tag) and theirs: A read+write, B read-only
+    send(&EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", ua.as_str()]).unwrap()).tag(Tag::parse(["x-client", "keep"]).unwrap()).finalize(&me).unwrap());
+    send(&EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", ua.as_str()]).unwrap()).tag(Tag::parse(["r", ub.as_str(), "read"]).unwrap()).finalize(&them).unwrap());
+    let dir = std::env::temp_dir().join(format!("nosnya-addrelay-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(vec![ua.clone()]);
+    e.configure_cluster(false);
+    e.clone().start();
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    for _ in 0..40 {
+        if e.connected_relays() == 1 { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let tp = them.public_key().to_hex();
+    for _ in 0..40 {
+        e.open_profile(tp.clone());
+        if e.profile_relays(tp.clone()).is_some() { break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let pr = |url: &str, read, write, in_mine, my_rw: (bool, bool), connected| ProfileRelay { url: url.into(), read, write, in_mine, my_read: my_rw.0, my_write: my_rw.1, connected };
+    std::thread::sleep(Duration::from_millis(1100));
+    // adding fetches my newest list first: the list made elsewhere is not lost
+    e.add_my_relay(ub.clone(), true, false).unwrap();
+    assert_eq!(e.my_relay_list().unwrap(), vec![MyRelay { url: ua.clone(), read: true, write: true }, MyRelay { url: ub.clone(), read: true, write: false }]);
+    let theirs = e.profile_relays(tp.clone()).unwrap();
+    assert_eq!(theirs[0], pr(&ua, true, true, true, (true, true), true));
+    assert_eq!(theirs[1].url, ub);
+    assert!(theirs[1].in_mine && theirs[1].my_read && !theirs[1].my_write && theirs[1].read && !theirs[1].write);
+    // adding again does not duplicate (it only updates read/write)
+    std::thread::sleep(Duration::from_millis(1100));
+    e.add_my_relay(ub.clone(), true, false).unwrap();
+    assert_eq!(e.my_relay_list().unwrap().len(), 2);
+    assert!(e.add_my_relay("not a url".into(), true, true).is_err());
+    // the last write relay stays; an unknown relay is an error
+    assert!(e.remove_my_relay(ua.clone()).is_err(), "A is the only write relay");
+    assert!(e.remove_my_relay("ws://localhost:1/".into()).is_err());
+    std::thread::sleep(Duration::from_millis(1100));
+    e.remove_my_relay(ub.clone()).unwrap();
+    assert_eq!(e.my_relay_list().unwrap(), vec![MyRelay { url: ua.clone(), read: true, write: true }]);
+    assert!(!e.profile_relays(tp.clone()).unwrap()[1].in_mine);
+    // the last relay stays
+    assert!(e.remove_my_relay(ua.clone()).is_err());
+    // the relay has the newest list, and the other client's tag is still there
+    std::thread::sleep(Duration::from_secs(1));
+    let q = Command::new(nak()).args(["req", "-k", "10002", "-a", &me.public_key().to_hex(), &ua]).output().unwrap();
+    let newest = String::from_utf8_lossy(&q.stdout).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).max_by_key(|v| v["created_at"].as_u64()).unwrap();
+    let tags = newest["tags"].to_string();
+    assert!(tags.contains("x-client") && !tags.contains(&ub), "{tags}");
+}
+
+#[test]
+#[ignore]
 fn delete_own_note_and_message() {
     let port = 12720 + (std::process::id() % 20) as u16;
     let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
