@@ -2,6 +2,10 @@ package io.kojira.nosnya
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,10 +38,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The five tabs, in the iOS order (the tags match iOS: 創作 is 4, 自分 is 3). */
+private val TabBarHeight = 56.dp
+
 private enum class Tab(val tag: Int, @StringRes val label: Int, val icon: ImageVector) {
     Chat(0, R.string.chat, Icons.Outlined.Forum),
     Timeline(1, R.string.timeline, Icons.Outlined.Home),
@@ -75,7 +82,9 @@ fun RootScreen(model: AppModel) {
     CompositionLocalProvider(LocalAppModel provides model) {
         Scaffold(
             bottomBar = {
-                if (tabBarShown) NavigationBar {
+                // icon-only tabs: 56 dp over the system navigation bar instead of Material's 80 dp, close to iOS's 49 pt tab bar
+                val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                if (tabBarShown) NavigationBar(Modifier.height(TabBarHeight + systemBottom)) {
                     Tab.entries.forEach { t ->
                         val timeline = t == Tab.Timeline
                         val label = stringResource(if (timeline && traveling) R.string.timeline_travel else t.label)
