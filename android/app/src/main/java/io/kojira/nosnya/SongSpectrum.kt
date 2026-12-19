@@ -12,8 +12,8 @@ import kotlin.math.sin
 
 /**
  * Band levels (0..1, low notes first) of what the song player outputs (iOS SongSpectrum).
- * The output thread only copies samples; the FFT runs on its own thread, at most
- * about 30 times a second.
+ * The output thread only copies samples; the FFT runs on its own thread, every
+ * [INTERVAL] seconds.
  */
 class SongSpectrum {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "song.spectrum").apply { priority = Thread.MIN_PRIORITY } }
@@ -43,7 +43,7 @@ class SongSpectrum {
         if (filled < SIZE) return
         val now = uptime()
         synchronized(lock) {
-            if (busy || now - last < 1.0 / 30) return
+            if (busy || now - last < INTERVAL) return
             busy = true
             last = now
         }
@@ -86,6 +86,13 @@ class SongSpectrum {
     companion object {
         const val BANDS = 40
         private const val SIZE = 2048
+        /**
+         * seconds between analyses: the iOS mixer tap delivers 100 ms buffers (its shortest),
+         * so levels step 10 times a second there. A rise then comes in one step, which is what
+         * the sparks and the low-note hits of [SpectrumScene] react to; at 30 per second the
+         * same rise is split over three frames and stays under their thresholds.
+         */
+        private const val INTERVAL = 0.1
         /** level lost per second after a peak */
         private const val FALL = 1.2f
 
