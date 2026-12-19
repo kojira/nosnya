@@ -424,9 +424,111 @@ fn chrono_like(t: &str) -> Option<u64> {
     u64::try_from(days * 86400 + h * 3600 + mi * 60 + sec).ok()
 }
 
+/// X's oEmbed: name, text and date only (no avatar, no photo). Used when the
+/// embed data can't be read.
+fn fetch_x_oembed(url: &str, id: &str) -> Option<LinkPreview> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
+    let mut resp = agent.get(&format!("https://publish.twitter.com/oembed?url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F{id}&lang=ja&omit_script=1")).call().ok()?;
+    use std::io::Read;
+    let mut bytes = vec![];
+    let _ = resp.body_mut().as_reader().take(MAX_BYTES).read_to_end(&mut bytes);
+    parse_oembed(url, &String::from_utf8_lossy(&bytes))
+}
+
+/// Public for tests.
+pub fn parse_oembed(url: &str, json: &str) -> Option<LinkPreview> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let name = v.get("author_name")?.as_str()?.to_string();
+    let handle = v.get("author_url").and_then(|x| x.as_str()).and_then(|u| u.rsplit('/').next()).unwrap_or_default().to_string();
+    let html = v.get("html")?.as_str()?;
+    // <blockquote><p …>text</p>&mdash; name (@handle) <a href=…>2006年3月21日</a></blockquote>
+    let p_start = html.find("<p")?;
+    let p_body = p_start + html[p_start..].find('>')? + 1;
+    let p_end = p_body + html[p_body..].find("</p>")?;
+    let body = html_text(&html[p_body..p_end]).trim().to_string();
+    let after = &html[p_end..];
+    let date = after.rfind("</a>").and_then(|e| after[..e].rfind('>').map(|s| html_text(&after[s + 1..e])));
+    let created_at = date.as_deref().and_then(ja_date).unwrap_or(0);
+    Some(LinkPreview {
+        url: url.to_string(),
+        title: format!("{name} (@{handle})"),
+        description: body.chars().take(300).collect(),
+        image: None,
+        site: "X".into(),
+        post: Some(SocialPost { name, handle, avatar: None, created_at, text: body.chars().take(1000).collect(), photo: None }),
+    })
+}
+
+/// HTML fragment to text: <br> to a line break, other tags dropped, character references decoded.
+fn html_text(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let end = rest[i..].find('>').map(|j| i + j + 1).unwrap_or(rest.len());
+        let tag = rest[i + 1..end].trim_start_matches('/').trim_start().to_ascii_lowercase();
+        if tag.starts_with("br") && !tag[2..].starts_with(|c: char| c.is_ascii_alphanumeric()) {
+            out.push('\n');
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    decode_entities(&out)
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let decoded = rest.find(';').filter(|&e| e <= 10).and_then(|e| {
+            let name = &rest[1..e];
+            let c = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{a0}'),
+                "mdash" => Some('—'),
+                _ => name.strip_prefix('#').and_then(|n| match n.strip_prefix(['x', 'X']) {
+                    Some(h) => u32::from_str_radix(h, 16).ok(),
+                    None => n.parse().ok(),
+                }).and_then(char::from_u32),
+            };
+            c.map(|c| (c, e))
+        });
+        match decoded {
+            Some((c, e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// "2006年3月21日" -> unix seconds at noon UTC (the same calendar day in most time zones)
+fn ja_date(s: &str) -> Option<u64> {
+    let (y, rest) = s.trim().split_once('年')?;
+    let (m, rest) = rest.split_once('月')?;
+    let d = rest.strip_suffix('日')?;
+    let (y, m, d) = (y.parse::<u32>().ok()?, m.parse::<u32>().ok()?, d.parse::<u32>().ok()?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    chrono_like(&format!("{y:04}-{m:02}-{d:02}T12:00:00Z"))
+}
+
 fn fetch(url: &str) -> Option<LinkPreview> {
     if let Some(id) = x_status_id(url) {
-        if let Some(p) = fetch_x(url, &id) {
+        if let Some(p) = fetch_x(url, &id).or_else(|| fetch_x_oembed(url, &id)) {
             return Some(p);
         }
     }
@@ -575,6 +677,34 @@ mod tests {
             assert_eq!(tweet_result_query(id, "ja"), q, "id {id}");
         }
         assert_eq!(lines.lines().count(), 200);
+    }
+
+    /// Responses from publish.twitter.com/oembed?url=…&lang=ja&omit_script=1.
+    #[test]
+    fn parses_x_oembed() {
+        let j = r#"{"url":"https:\/\/x.com\/jack\/status\/20","author_name":"jack","author_url":"https:\/\/x.com\/jack","html":"\u003Cblockquote class=\"twitter-tweet\" data-lang=\"ja\"\u003E\u003Cp lang=\"en\" dir=\"ltr\"\u003Ejust setting up my twttr\u003C\/p\u003E&mdash; jack (@jack) \u003Ca href=\"https:\/\/x.com\/jack\/status\/20?ref_src=twsrc%5Etfw\"\u003E2006年3月21日\u003C\/a\u003E\u003C\/blockquote\u003E\n\n","width":550,"height":null,"type":"rich","cache_age":"3153600000","provider_name":"X","provider_url":"https:\/\/x.com","version":"1.0"}"#;
+        let p = parse_oembed("https://x.com/jack/status/20", j).unwrap();
+        assert_eq!(p.title, "jack (@jack)");
+        let post = p.post.unwrap();
+        assert_eq!((post.name.as_str(), post.handle.as_str(), post.text.as_str()), ("jack", "jack", "just setting up my twttr"));
+        assert_eq!((post.avatar, post.photo), (None, None));
+        // 2006-03-21 12:00 UTC
+        assert_eq!(post.created_at, 1142942400);
+        let j = r#"{"author_name":"Elon Musk","author_url":"https:\/\/x.com\/elonmusk","html":"\u003Cblockquote class=\"twitter-tweet\" data-lang=\"ja\"\u003E\u003Cp lang=\"en\" dir=\"ltr\"\u003EEntering Twitter HQ – let that sink in! \u003Ca href=\"https:\/\/t.co\/D68z4K2wq7\"\u003Epic.twitter.com\/D68z4K2wq7\u003C\/a\u003E\u003C\/p\u003E&mdash; Elon Musk (@elonmusk) \u003Ca href=\"https:\/\/x.com\/elonmusk\/status\/1585341984679469056?ref_src=twsrc%5Etfw\"\u003E2022年10月26日\u003C\/a\u003E\u003C\/blockquote\u003E\n\n"}"#;
+        let post = parse_oembed("u", j).unwrap().post.unwrap();
+        assert_eq!(post.text, "Entering Twitter HQ – let that sink in! pic.twitter.com/D68z4K2wq7");
+        assert_eq!(post.handle, "elonmusk");
+        assert_eq!(post.created_at, 1666785600);
+        assert!(parse_oembed("u", r#"{"error":"x"}"#).is_none());
+        assert!(parse_oembed("u", "not json").is_none());
+    }
+
+    #[test]
+    fn html_text_breaks_and_entities() {
+        assert_eq!(html_text("a<br>b<BR/>c &amp; &lt;d&gt; &#39;e&#x27; &quot;f&quot; &bogus; & g<a href=\"x\">h</a>"), "a\nb\nc & <d> 'e' \"f\" &bogus; & gh");
+        assert_eq!(html_text("あ<b>い</b><broken"), "あい");
+        assert_eq!(ja_date("2026年12月1日"), chrono_like("2026-12-01T12:00:00Z"));
+        assert_eq!(ja_date("Mar 21, 2006"), None);
     }
 
     #[test]
