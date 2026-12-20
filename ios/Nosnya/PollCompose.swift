@@ -12,13 +12,17 @@ struct PollComposeSheet: View {
     @State private var multiple = false
     /// seconds from now; 0 = no end
     @State private var duration: UInt64 = 0
+    /// the end picked when `duration` is `custom`
+    @State private var customEnd = Date().addingTimeInterval(86400)
     @State private var confirming = false
     @State private var sending = false
     @State private var error: String?
 
     static let maxOptions = 10
     static let minOptions = 2
-    private static let durations: [(UInt64, String)] = [(0, "なし"), (3600, "1 時間"), (86400, "1 日"), (3 * 86400, "3 日"), (7 * 86400, "7 日")]
+    private static let durations: [(UInt64, String)] = [(0, "なし"), (3600, "1 時間"), (86400, "1 日"), (3 * 86400, "3 日"), (7 * 86400, "7 日"), (custom, "カスタム")]
+    /// `duration` value for an end date picked by hand
+    private static let custom = UInt64.max
 
     init(question: String, sent: @escaping () -> Void) {
         self.sent = sent
@@ -71,6 +75,11 @@ struct PollComposeSheet: View {
                     } label: {
                         Label("締め切り", systemImage: "clock")
                     }
+                    if duration == Self.custom {
+                        DatePicker(selection: $customEnd, in: Date().addingTimeInterval(60)...) {
+                            Label("日時", systemImage: "calendar")
+                        }
+                    }
                 }
                 if let e = error {
                     Section { Text(e).foregroundStyle(.red) }
@@ -108,7 +117,11 @@ struct PollComposeSheet: View {
         let q = question
         let l = labels
         let m = multiple
-        let endsAt: UInt64? = duration == 0 ? nil : UInt64(Date().timeIntervalSince1970) + duration
+        let endsAt: UInt64? = switch duration {
+        case 0: nil
+        case Self.custom: UInt64(customEnd.timeIntervalSince1970)
+        default: UInt64(Date().timeIntervalSince1970) + duration
+        }
         Task {
             do {
                 _ = try await Task.detached { try engine.createPoll(question: q, options: l, multiple: m, endsAt: endsAt) }.value
