@@ -9,6 +9,9 @@ pub(crate) const KIND_POLL_RESPONSE: u32 = 1018;
 const POLL_RELAYS: usize = 4;
 /// responses read from the database per poll
 const POLL_RESPONSES_MAX: u32 = 5000;
+/// options a poll we create may have
+const POLL_OPTIONS_MIN: usize = 2;
+const POLL_OPTIONS_MAX: usize = 10;
 
 /// One option of a poll with its count.
 #[derive(uniffi::Record, Clone, PartialEq, Debug)]
@@ -152,8 +155,79 @@ pub(crate) fn tally(id: &str, spec: &PollSpec, responses: &[FeedNote], me: Optio
     }
 }
 
+/// The question and option labels of a poll we create, trimmed. Errors when
+/// the question is empty, an option is empty or repeated, or there are not
+/// 2 to 10 options.
+pub(crate) fn checked_poll(question: &str, options: &[String]) -> Result<(String, Vec<String>), NosnyaError> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(NosnyaError::Msg("質問を入力してください".into()));
+    }
+    if !(POLL_OPTIONS_MIN..=POLL_OPTIONS_MAX).contains(&options.len()) {
+        return Err(NosnyaError::Msg("選択肢は 2〜10 個にしてください".into()));
+    }
+    let mut labels: Vec<String> = vec![];
+    for o in options.iter().map(|o| o.trim()) {
+        if o.is_empty() {
+            return Err(NosnyaError::Msg("空の選択肢があります".into()));
+        }
+        if labels.iter().any(|l| l == o) {
+            return Err(NosnyaError::Msg("同じ選択肢があります".into()));
+        }
+        labels.push(o.to_string());
+    }
+    Ok((question.to_string(), labels))
+}
+
+/// A short random alphanumeric option id, distinct from `taken`.
+fn new_option_id(taken: &[String]) -> String {
+    loop {
+        let id = Keys::generate().public_key().to_hex()[..8].to_string();
+        if !taken.contains(&id) {
+            return id;
+        }
+    }
+}
+
 #[uniffi::export]
 impl Engine {
+    /// Create a poll (kind 1068, NIP-88): `question` as content, 2 to 10
+    /// `options`, singlechoice or `multiple`, optional `ends_at` (unix
+    /// seconds). Stored and sent to our write relays, which it names in relay
+    /// tags. Returns the event id. Blocks while a remote signer signs.
+    pub fn create_poll(&self, question: String, options: Vec<String>, multiple: bool, ends_at: Option<u64>) -> Result<String, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let (question, labels) = checked_poll(&question, &options)?;
+        if ends_at.is_some_and(|end| end <= Timestamp::now().as_secs()) {
+            return Err(NosnyaError::Msg("締め切りが過ぎています".into()));
+        }
+        let mut ids: Vec<String> = vec![];
+        let mut tags = vec![];
+        for label in &labels {
+            let id = new_option_id(&ids);
+            tags.push(Tag::parse(["option", id.as_str(), label.as_str()])?);
+            ids.push(id);
+        }
+        tags.push(Tag::parse(["polltype", if multiple { "multiplechoice" } else { "singlechoice" }])?);
+        if let Some(end) = ends_at {
+            tags.push(Tag::parse(["endsAt".to_string(), end.to_string()])?);
+        }
+        let me = signer.pubkey().to_hex();
+        let relays: Vec<String> = self.pool.write_relays(&me).into_iter().take(POLL_RELAYS).collect();
+        for r in &relays {
+            tags.push(Tag::parse(["relay", r.as_str()])?);
+        }
+        if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
+            tags.push(Tag::parse(["client", CLIENT_NAME])?);
+        }
+        let ev = self.sign_now(EventBuilder::new(Kind::Poll, question).tags(tags), &signer)?;
+        let json = ev.as_json();
+        self.store.ingest_own_event(&json)?;
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        self.pool.publish_poll_response(&ev, &json, &relays);
+        Ok(ev.id.to_hex())
+    }
+
     /// The poll (kind 1068) `id` with its results from stored responses. The
     /// first call asks the poll's relays (up to 4) and ours for responses.
     pub fn poll(&self, id: String) -> Option<Poll> {
@@ -390,5 +464,52 @@ mod tests {
         assert_eq!(voters[0].pubkey, me.public_key().to_hex());
         assert_eq!(voters[0].option_ids, vec!["y"]);
         assert!(e.poll_voters("b".repeat(64)).is_empty());
+    }
+    #[test]
+    fn checked_poll_rejects_empty_repeated_and_wrong_counts() {
+        let opts = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(checked_poll(" どれ？ ", &opts(&[" A", "B "])).unwrap(), ("どれ？".to_string(), opts(&["A", "B"])));
+        assert!(checked_poll("  ", &opts(&["A", "B"])).is_err());
+        assert!(checked_poll("q", &opts(&["A"])).is_err());
+        assert!(checked_poll("q", &opts(&["A", " "])).is_err());
+        assert!(checked_poll("q", &opts(&["A", " A"])).is_err());
+        let eleven: Vec<String> = (0..11).map(|i| i.to_string()).collect();
+        assert!(checked_poll("q", &eleven).is_err());
+        assert!(checked_poll("q", &eleven[..10]).is_ok());
+    }
+
+    #[test]
+    fn created_poll_is_stored_parsed_and_votable() {
+        let me = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-poll-create-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let mut list: Vec<Tag> = (1..=5).map(|i| Tag::parse(["r".to_string(), format!("wss://w{i}.example")]).unwrap()).collect();
+        list.push(Tag::parse(["r", "wss://read.example", "read"]).unwrap());
+        e.store.ingest_own_event(&EventBuilder::new(Kind::RelayList, "").tags(list).finalize(&me).unwrap().as_json()).unwrap();
+        let opts = vec!["きってん".to_string(), "ドッスン".to_string(), "三つ目".to_string()];
+        assert!(e.create_poll("q".into(), vec!["A".into(), "A".into()], false, None).is_err());
+        assert!(e.create_poll("q".into(), vec!["A".into(), "B".into()], false, Some(1)).is_err(), "already ended");
+        let end = Timestamp::now().as_secs() + 3600;
+        let id = e.create_poll(" どれ？ ".into(), opts.clone(), true, Some(end)).unwrap();
+        let n = e.store.feed(&serde_json::json!({"ids": [id]}), 1, None).unwrap().pop().unwrap();
+        assert_eq!((n.kind, n.content.as_str(), n.pubkey.clone()), (KIND_POLL, "どれ？", me.public_key().to_hex()));
+        let spec = parse_poll(&n).unwrap();
+        assert_eq!(spec.options.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), opts);
+        assert!(spec.options.iter().all(|(i, _)| i.len() == 8 && i.chars().all(|c| c.is_ascii_alphanumeric())));
+        assert!(spec.multiple);
+        assert_eq!(spec.ends_at, Some(end));
+        assert_eq!(spec.relays, vec!["wss://w1.example/", "wss://w2.example/", "wss://w3.example/", "wss://w4.example/"], "write relays only, at most 4");
+        assert!(tag_values(&n.tags, "polltype").all(|t| t[1] == "multiplechoice"));
+        let ids: Vec<String> = spec.options.iter().map(|(i, _)| i.clone()).collect();
+        e.vote_poll(id.clone(), ids[..2].to_vec()).unwrap();
+        assert_eq!(counts(&e.poll(id).unwrap()), vec![1, 1, 0]);
+        let single = e.create_poll("q".into(), vec!["A".into(), "B".into()], false, None).unwrap();
+        let n = e.store.feed(&serde_json::json!({"ids": [single]}), 1, None).unwrap().pop().unwrap();
+        assert!(!parse_poll(&n).unwrap().multiple);
+        assert!(tag_values(&n.tags, "endsAt").next().is_none());
+        assert!(tag_values(&n.tags, "polltype").all(|t| t[1] == "singlechoice"));
     }
 }
