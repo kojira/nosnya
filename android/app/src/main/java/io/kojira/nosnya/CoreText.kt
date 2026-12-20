@@ -22,6 +22,11 @@ object CoreText {
         "load なし" to "Unknown load",
         "social を受けない" to "Social not accepted",
         "国の制限" to "Region restriction",
+        "質問を入力してください" to "Enter a question",
+        "選択肢は 2〜10 個にしてください" to "A poll needs 2 to 10 options",
+        "空の選択肢があります" to "An option is empty",
+        "同じ選択肢があります" to "Two options are the same",
+        "締め切りが過ぎています" to "The end time has already passed",
     )
 
     fun localize(value: String): String {

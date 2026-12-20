@@ -118,6 +118,8 @@ fun FeedScreen(
             Composer(
                 model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
                 mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true,
+                // a poll is a new post: not offered while replying
+                onPollSent = if (composer && replyTo == null) ({ status = null; window.jumpToLatest(awaitMine = true) }) else null,
             ) { text, warning -> send(text, warning) }
         }
     }

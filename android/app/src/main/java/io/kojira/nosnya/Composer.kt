@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -63,16 +65,19 @@ import kotlinx.coroutines.launch
  * `mentionContext`: people in this conversation, suggested first for `@`;
  * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
  * `send` returns true when the post went out (the text is then cleared).
+ * `onPollSent`: given for new posts on the home timeline, the send button's long press
+ * also offers a poll, starting from the text; once it went out the composer is cleared.
  */
 @Composable
 fun Composer(
     model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
     loggedOutHint: String = stringResource(R.string.post_needs_key), focusKey: Int = 0,
-    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, send: (String, String?) -> Boolean,
+    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, onPollSent: (() -> Unit)? = null, send: (String, String?) -> Boolean,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
     var asking by rememberSaveable { mutableStateOf(false) }
+    var polling by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
     // choosing a post to reply to puts the cursor in the field (iOS composerFocused)
@@ -130,30 +135,63 @@ fun Composer(
                         }
                     },
                 )
-                SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true })
+                SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true },
+                    poll = if (onPollSent != null && loggedIn) ({ focus.clearFocus(); polling = true }) else null,
+                )
             }
             if (error != null) Text(error, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
     }
     if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
+    if (polling && onPollSent != null) {
+        PollComposeSheet(model, text, onDismiss = { polling = false }) { field = TextFieldValue(""); tray.clear(); onPollSent() }
+    }
 }
 
-/** ↑ in an accent circle; long press: send with a content warning (iOS SendButton). */
+/**
+ * ↑ in an accent circle; long press: send with a content warning (iOS SendButton).
+ * With `poll` (new posts on the home timeline) the long press opens a menu that also
+ * offers a poll, which stays available while the composer is empty.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit) {
+fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit, poll: (() -> Unit)? = null) {
     val label = stringResource(R.string.send)
     val withWarning = stringResource(R.string.send_with_cw)
+    val createPoll = stringResource(R.string.poll_create)
+    val hint = stringResource(R.string.send_long_press_hint_poll)
+    var menu by remember { mutableStateOf(false) }
     val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    Box(
-        Modifier.size(38.dp).background(bg, CircleShape)
-            .combinedClickable(enabled = enabled, onClick = send, onLongClick = askWarning)
-            .semantics {
-                contentDescription = label
-                customActions = listOf(CustomAccessibilityAction(withWarning) { askWarning(); true })
-            },
-        contentAlignment = Alignment.Center,
-    ) { Icon(Ph.ArrowUp, null, tint = Color.White) }
+    Box {
+        Box(
+            Modifier.size(38.dp).background(bg, CircleShape)
+                .combinedClickable(
+                    enabled = enabled || poll != null, onLongClickLabel = if (poll != null) hint else null,
+                    onClick = { if (enabled) send() },
+                    onLongClick = { if (poll != null) menu = true else askWarning() },
+                )
+                .semantics {
+                    contentDescription = label
+                    customActions = listOfNotNull(
+                        if (enabled) CustomAccessibilityAction(withWarning) { askWarning(); true } else null,
+                        poll?.let { p -> CustomAccessibilityAction(createPoll) { p(); true } },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Ph.ArrowUp, null, tint = Color.White) }
+        if (poll != null) {
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(withWarning) }, leadingIcon = { Icon(Ph.Warning, null) }, enabled = enabled,
+                    onClick = { menu = false; askWarning() },
+                )
+                DropdownMenuItem(
+                    text = { Text(createPoll) }, leadingIcon = { Icon(Ph.ChartBarHorizontal, null) },
+                    onClick = { menu = false; poll() },
+                )
+            }
+        }
+    }
 }
 
 /** Asks for the reason of a content warning (may stay empty) before sending (iOS ContentWarningSheet). */
