@@ -78,7 +78,7 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
     // seconds from now; 0 = no end
     var duration by rememberSaveable { mutableStateOf(0L) }
     // the end (epoch seconds) when `duration` is CUSTOM_END
-    var customEnd by rememberSaveable { mutableStateOf(System.currentTimeMillis() / 1000 + 86400) }
+    var customEnd by rememberSaveable { mutableStateOf((System.currentTimeMillis() / 1000 + 3600 + 299) / 300 * 300) }
     var pickingDate by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -91,8 +91,16 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         3 * 86400L to stringResource(R.string.day_3), 7 * 86400L to stringResource(R.string.day_7),
         CUSTOM_END to stringResource(R.string.poll_ends_custom),
     )
-    val customLabel = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-        .format(Instant.ofEpochSecond(customEnd).atZone(ZoneId.systemDefault()))
+    val endFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+    val customLabel = endFormat.format(Instant.ofEpochSecond(customEnd).atZone(ZoneId.systemDefault()))
+    val endSeconds = when (duration) {
+        0L -> null
+        CUSTOM_END -> customEnd
+        else -> System.currentTimeMillis() / 1000 + duration
+    }
+    val endText = endSeconds?.let {
+        stringResource(R.string.poll_ends_at, endFormat.format(Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault())))
+    }
     val labels = options.map { it.label.trim() }
     val filled = labels.filter { it.isNotEmpty() }
     val endOk = duration != CUSTOM_END || customEnd > System.currentTimeMillis() / 1000 + 60
@@ -242,7 +250,7 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.poll_create_confirm)) },
-            text = { Text(question.trim()) },
+            text = { Text(listOfNotNull(question.trim(), endText).joinToString("\n")) },
             confirmButton = { TextButton(onClick = { confirming = false; create() }) { Text(stringResource(R.string.poll_create)) } },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } },
         )
