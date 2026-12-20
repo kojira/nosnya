@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,6 +26,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +44,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +77,10 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
     var multiple by rememberSaveable { mutableStateOf(false) }
     // seconds from now; 0 = no end
     var duration by rememberSaveable { mutableStateOf(0L) }
+    // the end (epoch seconds) when `duration` is CUSTOM_END
+    var customEnd by rememberSaveable { mutableStateOf(System.currentTimeMillis() / 1000 + 86400) }
+    var pickingDate by remember { mutableStateOf(false) }
+    var pickingTime by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
@@ -73,10 +89,14 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
     val durations = listOf(
         0L to stringResource(R.string.none), 3600L to stringResource(R.string.hour_1), 86400L to stringResource(R.string.day_1),
         3 * 86400L to stringResource(R.string.day_3), 7 * 86400L to stringResource(R.string.day_7),
+        CUSTOM_END to stringResource(R.string.poll_ends_custom),
     )
+    val customLabel = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .format(Instant.ofEpochSecond(customEnd).atZone(ZoneId.systemDefault()))
     val labels = options.map { it.label.trim() }
     val filled = labels.filter { it.isNotEmpty() }
-    val ready = question.isNotBlank() && filled.size == labels.size && labels.toSet().size == labels.size
+    val endOk = duration != CUSTOM_END || customEnd > System.currentTimeMillis() / 1000 + 60
+    val ready = question.isNotBlank() && filled.size == labels.size && labels.toSet().size == labels.size && endOk
 
     fun create() {
         if (!ready || sending) return
@@ -85,7 +105,11 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         val q = question
         val l = labels
         val m = multiple
-        val endsAt = if (duration == 0L) null else (System.currentTimeMillis() / 1000 + duration).toULong()
+        val endsAt = when (duration) {
+            0L -> null
+            CUSTOM_END -> customEnd.toULong()
+            else -> (System.currentTimeMillis() / 1000 + duration).toULong()
+        }
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { model.engine.createPoll(q, l, m, endsAt) } }
             sending = false
@@ -155,21 +179,64 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
                 Text(stringResource(R.string.poll_ends), Modifier.weight(1f).padding(start = 10.dp))
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(durations.first { it.first == duration }.second, color = MaterialTheme.colorScheme.primary)
+                        Text(if (duration == CUSTOM_END) customLabel else durations.first { it.first == duration }.second, color = MaterialTheme.colorScheme.primary)
                         Icon(Ph.CaretDown, null, Modifier.size(16.dp).padding(start = 4.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                     DropdownMenu(picking, { picking = false }) {
                         durations.forEach { (seconds, label) ->
                             DropdownMenuItem(
-                                text = { Text(label) }, onClick = { duration = seconds; picking = false },
+                                text = { Text(label) }, onClick = {
+                                    picking = false
+                                    if (seconds == CUSTOM_END) pickingDate = true else duration = seconds
+                                },
                                 trailingIcon = if (seconds == duration) ({ Icon(Ph.Check, null, Modifier.size(18.dp)) }) else null,
                             )
                         }
                     }
                 }
             }
+            if (!endOk) Text(stringResource(R.string.poll_ends_past), color = MaterialTheme.colorScheme.error)
             error?.let { Text(CoreText.localize(it), color = MaterialTheme.colorScheme.error) }
         }
+    }
+    if (pickingDate) {
+        val zone = ZoneId.systemDefault()
+        val start = Instant.ofEpochSecond(customEnd).atZone(zone)
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = start.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dateState.selectedDateMillis?.let { ms ->
+                        val day = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        customEnd = LocalDateTime.of(day, start.toLocalTime()).atZone(zone).toEpochSecond()
+                    }
+                    pickingDate = false
+                    pickingTime = true
+                }) { Text(stringResource(R.string.next)) }
+            },
+            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text(stringResource(R.string.cancel)) } },
+        ) { DatePicker(dateState) }
+    }
+    if (pickingTime) {
+        val zone = ZoneId.systemDefault()
+        val start = Instant.ofEpochSecond(customEnd).atZone(zone)
+        val timeState = rememberTimePickerState(start.hour, start.minute)
+        AlertDialog(
+            onDismissRequest = { pickingTime = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    customEnd = LocalDateTime.of(start.toLocalDate(), LocalTime.of(timeState.hour, timeState.minute))
+                        .atZone(zone).toEpochSecond()
+                    duration = CUSTOM_END
+                    pickingTime = false
+                }) { Text(stringResource(R.string.ok)) }
+            },
+            dismissButton = { TextButton(onClick = { pickingTime = false }) { Text(stringResource(R.string.cancel)) } },
+            text = { TimePicker(timeState) },
+        )
     }
     if (confirming) {
         AlertDialog(
@@ -181,3 +248,6 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         )
     }
 }
+
+/** `duration` value for an end date and time picked by hand */
+private const val CUSTOM_END = -1L

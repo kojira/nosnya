@@ -831,6 +831,10 @@
     <string name="poll_ends">Ends</string>
     <string name="day_3">3 days</string>
     <string name="day_7">7 days</string>
+    <string name="poll_ends_custom">Custom</string>
+    <string name="poll_ends_past">The end is in the past</string>
+    <string name="next">Next</string>
+    <string name="ok">OK</string>
     <string name="poll_create_confirm">Send this poll?</string>
     <string name="cache">Cache</string>
     <string name="cache_images">Images</string>

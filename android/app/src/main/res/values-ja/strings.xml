@@ -816,6 +816,10 @@
     <string name="poll_ends">締め切り</string>
     <string name="day_3">3 日</string>
     <string name="day_7">7 日</string>
+    <string name="poll_ends_custom">カスタム</string>
+    <string name="poll_ends_past">締め切りが過ぎています</string>
+    <string name="next">次へ</string>
+    <string name="ok">OK</string>
     <string name="poll_create_confirm">この投票を送りますか？</string>
     <string name="cache">キャッシュ</string>
     <string name="cache_images">画像</string>
