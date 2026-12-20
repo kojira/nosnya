@@ -13,7 +13,7 @@ struct PollComposeSheet: View {
     /// seconds from now; 0 = no end
     @State private var duration: UInt64 = 0
     /// the end picked when `duration` is `custom`
-    @State private var customEnd = Date().addingTimeInterval(86400)
+    @State private var customEnd = PollComposeSheet.inAnHour()
     @State private var confirming = false
     @State private var sending = false
     @State private var error: String?
@@ -23,6 +23,23 @@ struct PollComposeSheet: View {
     private static let durations: [(UInt64, String)] = [(0, "なし"), (3600, "1 時間"), (86400, "1 日"), (3 * 86400, "3 日"), (7 * 86400, "7 日"), (custom, "カスタム")]
     /// `duration` value for an end date picked by hand
     private static let custom = UInt64.max
+
+    /// an hour from now, rounded up to the next 5 minutes (the custom end starts here)
+    static func inAnHour() -> Date {
+        let t = Date().timeIntervalSince1970 + 3600
+        return Date(timeIntervalSince1970: (t / 300).rounded(.up) * 300)
+    }
+
+    /// the end the poll will get, for the confirmation
+    private var endText: String? {
+        let end: Date? = switch duration {
+        case 0: nil
+        case Self.custom: customEnd
+        default: Date().addingTimeInterval(TimeInterval(duration))
+        }
+        guard let end else { return nil }
+        return L("締め切り %@", end.formatted(date: .abbreviated, time: .shortened))
+    }
 
     init(question: String, sent: @escaping () -> Void) {
         self.sent = sent
@@ -103,7 +120,7 @@ struct PollComposeSheet: View {
                 Button("投票を作る") { create() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text(question.trimmingCharacters(in: .whitespacesAndNewlines))
+                Text([question.trimmingCharacters(in: .whitespacesAndNewlines), endText].compactMap { $0 }.joined(separator: "\n"))
             }
             .interactiveDismissDisabled(sending)
         }
