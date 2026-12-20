@@ -34,6 +34,7 @@ struct FeedView: View {
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
+    @State private var showPoll = false
 
     static let window = 600
     static let pageSize: UInt32 = 100
@@ -88,6 +89,9 @@ struct FeedView: View {
                 ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(warning: $0) })
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showPoll) {
+            PollComposeSheet(question: text) { pollSent() }
         }
         .onAppear {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
@@ -150,7 +154,9 @@ struct FeedView: View {
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
-                           send: { send() }, sendWarned: { send(warning: $0) })
+                           send: { send() }, sendWarned: { send(warning: $0) },
+                           // a poll is a new post: not offered while replying or without a key
+                           pollAction: composer && replyTo == nil && model.npub != nil ? { composerFocused = false; showPoll = true } : nil)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -171,6 +177,13 @@ struct FeedView: View {
                     .task(id: d) { try? await Task.sleep(for: .seconds(2)); withAnimation { done = nil } }
             }
         }
+    }
+
+    /// The poll went out: the composer starts empty and follows our new post.
+    private func pollSent() {
+        text = ""; tray.clear(); error = nil
+        jumpToLatest()
+        awaitingMine = true
     }
 
     /// `warning`: NIP-36 reason ("" = none) when sent with a content warning.

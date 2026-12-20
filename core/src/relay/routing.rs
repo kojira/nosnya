@@ -63,8 +63,15 @@ impl RelayPool {
         sent
     }
 
-    /// A poll response (NIP-88): our write relays (NIP-65, else the pool) and
-    /// the poll's own relays.
+    /// `pubkey`'s write relays (NIP-65, else the pool), sorted.
+    pub(crate) fn write_relays(&self, pubkey: &str) -> Vec<String> {
+        let list = self.store.relay_metadata(pubkey);
+        let writes = list.as_ref().map(|l| destinations(l, "write")).filter(|w| !w.is_empty());
+        writes.unwrap_or_else(|| self.urls().into_iter().collect()).into_iter().collect()
+    }
+
+    /// A poll or poll response (NIP-88): our write relays (NIP-65, else the
+    /// pool) and the poll's own relays.
     pub(crate) fn publish_poll_response(self: &Arc<Self>, event: &Event, json: &str, poll_relays: &[String]) -> Vec<String> {
         let pool: Urls = self.urls().into_iter().collect();
         let list = self.store.relay_metadata(&event.pubkey.to_hex());
