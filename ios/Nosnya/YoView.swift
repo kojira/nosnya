@@ -41,7 +41,7 @@ struct YoListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.engine.openYos(); reload() }
         .onChange(of: tab) { _, _ in reload() }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private func reload() {

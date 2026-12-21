@@ -15,7 +15,24 @@ final class AppModel: ObservableObject {
     /// (UICollectionView cells).
     static private(set) weak var shared: AppModel?
     let engine: Engine
-    @Published var tick = 0
+    /// The core changed something (at most 10 a second). Not @Published: that would
+    /// re-evaluate every view holding the model, down to each cell. Views listen
+    /// with `onCoreChange`.
+    let changes = PassthroughSubject<Void, Never>()
+    /// The same, at most once a second: for work done by every visible cell.
+    private(set) lazy var slowChanges = changes
+        .throttle(for: .seconds(1), scheduler: RunLoop.main, latest: true).share()
+    /// remote signing (see SigningBanner); set only when it differs
+    @Published private(set) var signing = SigningStatus(waiting: 0, lastError: nil)
+    @Published private(set) var signerAuthURL: String?
+
+    private func coreChanged() {
+        let s = engine.signingStatus()
+        if s != signing { signing = s }
+        let u = engine.signerAuthUrl()
+        if u != signerAuthURL { signerAuthURL = u }
+        changes.send()
+    }
     /// a tab's button was tapped while that tab was already selected
     let tabReselected = PassthroughSubject<Int, Never>()
     @Published var npub: String?
@@ -71,7 +88,7 @@ final class AppModel: ObservableObject {
         }
         MemLog.shared.start()
         engine.setObserver(observer: ChangeRelay { [weak self] in
-            Task { @MainActor in self?.tick &+= 1 }
+            Task { @MainActor in self?.coreChanged() }
         })
         // UI test hook: -resetLogin YES
         if UserDefaults.standard.bool(forKey: "resetLogin") {
@@ -258,5 +275,31 @@ enum Keychain {
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(q as CFDictionary)
+    }
+}
+
+extension View {
+    /// Runs `action` when the core changed something, only while this view is on
+    /// screen (TabView keeps other tabs, and a pushed screen keeps the ones below).
+    /// A change missed while hidden runs once on return.
+    func onCoreChange(_ action: @escaping () -> Void) -> some View { modifier(CoreChange(action: action)) }
+}
+
+private struct CoreChange: ViewModifier {
+    let action: () -> Void
+    /// A plain object: writing to it does not re-evaluate the view.
+    private final class Presence { var visible = true; var missed = false }
+    @State private var presence = Presence()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                presence.visible = true
+                if presence.missed { presence.missed = false; action() }
+            }
+            .onDisappear { presence.visible = false }
+            .onReceive(AppModel.shared?.changes ?? PassthroughSubject()) {
+                if presence.visible { action() } else { presence.missed = true }
+            }
     }
 }

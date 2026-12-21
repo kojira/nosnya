@@ -137,7 +137,7 @@ struct ChannelView: View {
         // messages from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private var composer: some View {
@@ -386,7 +386,7 @@ struct ClusterChip: View {
             if let info { chip(info) }
         }
         .onAppear { info = model.engine.clusterInfo() }
-        .onChange(of: model.tick) { _, _ in
+        .onCoreChange {
             let n = model.engine.clusterInfo()
             if n != info { info = n }
         }

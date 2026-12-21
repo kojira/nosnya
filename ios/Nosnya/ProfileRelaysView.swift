@@ -49,7 +49,7 @@ struct ProfileRelaysView: View {
             model.engine.fetchMyRelayList()
             load()
         }
-        .onChange(of: model.tick) { _, _ in load() }
+        .onCoreChange { load() }
     }
 
     private var confirmTitle: String {

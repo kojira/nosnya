@@ -510,11 +510,11 @@ struct DrawingView: View {
         .fullScreenCover(item: $compose) { draft in
             NavigationStack { StudioEditor(owner: model.engine.myPubkey() ?? "", draft: draft) }
         }
-        .onChange(of: model.tick) { _, _ in mixVersion = model.engine.creativeVersion() }
+        .onCoreChange { mixVersion = model.engine.creativeVersion() }
         .task(id: row?.id) { if let row { model.engine.requestMixSources(ids: [row.id]) } }
         .task(id: "\(row?.id ?? ""):\(mixVersion)") { music = row.flatMap { model.engine.mixSource(id: $0.id) } }
         .onAppear { model.engine.openDrawingFamily(address: address); load() }
-        .onChange(of: model.tick) { _, _ in load() }
+        .onCoreChange { load() }
     }
 
     @ViewBuilder private func collabRow(_ r: DrawingRow) -> some View {
@@ -803,7 +803,7 @@ struct DrawingCard: View {
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { openNote(DrawingRoute(pubkey: pubkey, identifier: identifier).noteId) }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if row == nil { load() } }
+        .onCoreChange { if row == nil { load() } }
     }
     private func load() { if row == nil, let r = model.engine.drawing(pubkey: pubkey, identifier: identifier) { row = r } }
 }

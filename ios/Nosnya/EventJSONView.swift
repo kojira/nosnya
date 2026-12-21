@@ -38,7 +38,7 @@ struct EventJSONView: View {
             }
         }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if json == nil { load() } }
+        .onCoreChange { if json == nil { load() } }
     }
 
     private func load() {

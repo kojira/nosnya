@@ -172,7 +172,7 @@ struct SongCard: View {
             if fixedID == nil { model.engine.openSong(token: token, pubkey: pubkey, identifier: identifier, relays: relays) }
             reload()
         }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
         .onChange(of: phase) { _, p in if p != .active && playing { player.stop() } }
         .onDisappear {
             if playing { player.stop() }

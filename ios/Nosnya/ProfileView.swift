@@ -182,6 +182,7 @@ struct ProfileView: View {
     @State private var showingRelays = false
     /// relays in their NIP-65 list (nil when it is not known)
     @State private var relayCount: Int?
+    @State private var muteState = ""
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -212,7 +213,7 @@ struct ProfileView: View {
                         }
                         if !p.isMe {
                             Divider()
-                            let state = model.engine.muteState(pubkey: p.pubkey)
+                            let state = muteState
                             let canPublish = model.npub != nil && model.engine.signerKind() != "readonly"
                             if state == "local" || state == "both" {
                                 Button { _ = try? model.engine.setMutedLocal(pubkey: p.pubkey, mute: false); reload() } label: { Label("この端末のミュートを解除", systemImage: "speaker.wave.2") }
@@ -264,12 +265,14 @@ struct ProfileView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { celebrating = false }
             }
         }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private func reload() {
         let n = model.engine.profile(pubkey: pubkey)
         if n != p { p = n }
+        let ms = model.engine.muteState(pubkey: n.pubkey)
+        if ms != muteState { muteState = ms }
         let rc = model.engine.profileRelays(pubkey: pubkey)?.count
         if rc != relayCount { relayCount = rc }
         // UI test hook: -testFollowTap YES presses フォロー once

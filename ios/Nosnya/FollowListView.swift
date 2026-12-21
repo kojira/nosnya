@@ -75,7 +75,7 @@ struct FollowListView: View {
             reload()
             if editable { undo = model.engine.followUndo() }
         }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
         .sheet(isPresented: $searching) {
             FollowSearchSheet(following: Set(list.items.map(\.pubkey)).union(adding.map(\.pubkey)).subtracting(removing)) { p in
                 if removing.contains(p.pubkey) {
@@ -433,7 +433,7 @@ struct FollowSearchSheet: View {
             .listStyle(.plain)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("検索"))
             .onSubmit(of: .search, run)
-            .onChange(of: model.tick) { _, _ in refresh() }
+            .onCoreChange { refresh() }
             .navigationTitle(L("フォローする人を追加"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完了")) { dismiss() } } }
