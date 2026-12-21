@@ -394,8 +394,9 @@ enum PasswordStrength: Int {
         let chars = Array(p)
         guard chars.count >= 8, Set(chars).count > 2, !common.contains(p.lowercased()) else { return .weak }
         // 12345678, abcdefgh: each character one after the last
-        let scalars = p.unicodeScalars.map(\.value)
-        if zip(scalars, scalars.dropFirst()).allSatisfy({ $1 == $0 + 1 || $0 == $1 + 1 }) { return .weak }
+        let scalars: [Int] = p.unicodeScalars.map { Int($0.value) }
+        let steps: [Int] = zip(scalars.dropFirst(), scalars).map { (a: Int, b: Int) -> Int in a - b }
+        if steps.allSatisfy({ (d: Int) -> Bool in abs(d) == 1 }) { return .weak }
         var kinds = 0
         if p.contains(where: \.isLowercase) { kinds += 1 }
         if p.contains(where: \.isUppercase) { kinds += 1 }
@@ -403,7 +404,8 @@ enum PasswordStrength: Int {
         if p.contains(where: { !$0.isLetter && !$0.isNumber }) { kinds += 1 }
         if p.unicodeScalars.contains(where: { $0.value > 0x7f }) { kinds += 1 }
         if kinds <= 1 && chars.count < 12 { return .weak }
-        return chars.count >= 12 && kinds >= 2 || kinds >= 3 && chars.count >= 10 ? .strong : .fair
+        let strong: Bool = (chars.count >= 12 && kinds >= 2) || (kinds >= 3 && chars.count >= 10)
+        return strong ? .strong : .fair
     }
 
     var label: String { [L("弱すぎます"), L("ふつう"), L("強い")][rawValue] }
