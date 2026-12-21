@@ -335,8 +335,7 @@ struct TermsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(Terms.text).font(.callout)
-                Link(L("問い合わせ: GitHub Issues"), destination: URL(string: "https://github.com/kojira/nosnya/issues")!)
+                Text(Terms.linked).font(.callout)
             }
             .padding()
         }
@@ -346,8 +345,22 @@ struct TermsView: View {
 }
 
 enum Terms {
-    static let version = 1
+    static let version = 2
     static var text: String { L("terms.body") }
+    /// the text with its URLs tappable
+    static var linked: AttributedString {
+        var a = AttributedString(text)
+        let ns = text as NSString
+        let found = (try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue))?
+            .matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? []
+        for m in found {
+            guard let url = m.url, let r = Range(m.range, in: text),
+                  let lo = AttributedString.Index(r.lowerBound, within: a),
+                  let hi = AttributedString.Index(r.upperBound, within: a) else { continue }
+            a[lo..<hi].link = url
+        }
+        return a
+    }
 }
 
 /// First launch: agree to the terms before using the app.
@@ -358,7 +371,7 @@ struct TermsGate: ViewModifier {
         content.fullScreenCover(isPresented: Binding(get: { accepted < Terms.version }, set: { _ in })) {
             NavigationStack {
                 VStack(spacing: 0) {
-                    ScrollView { Text(Terms.text).font(.callout).padding() }
+                    ScrollView { Text(Terms.linked).font(.callout).padding() }
                     Button { accepted = Terms.version } label: {
                         Text("同意してはじめる").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
