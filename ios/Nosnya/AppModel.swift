@@ -44,6 +44,8 @@ final class AppModel: ObservableObject {
     @Published var reportTarget: ReportTarget?
     /// one-line message shown at the top of the app for a moment
     @Published var toast: String?
+    /// looking around without an account and tried to write: show "how to start" (OnboardingGate)
+    @Published var askToStart = false
     /// my post waiting for "消しますか？"
     @Published var deleteTarget: DeleteTarget?
     let settings = Settings.shared
@@ -96,6 +98,8 @@ final class AppModel: ObservableObject {
         }
         engine.start()
         if UserDefaults.standard.bool(forKey: "testOpenRelays") { showRelaySheet = true }
+        // UI test hook: -testAskToStart YES opens "how to start" as a write without an account does
+        if UserDefaults.standard.bool(forKey: "testAskToStart") { askToStart = true }
         // UI test hook: seed "recent" with standard and custom emoji mixed
         if UserDefaults.standard.bool(forKey: "seedRecent") {
             Settings.shared.recentReactions = [

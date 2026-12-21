@@ -288,6 +288,7 @@ struct NoteView: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .disabled(tray.sending)
+        .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
     }
