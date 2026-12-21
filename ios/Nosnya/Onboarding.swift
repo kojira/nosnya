@@ -432,32 +432,43 @@ private struct OnboardingSecretForm: View {
     }
     private var stages: [String] { creating ? [L("アカウントを計算しています"), L("アイコンを送っています"), L("プロフィールを送っています")] : [L("アカウントを計算しています")] }
 
+    // small pieces: one large body is too slow for the compiler to type-check
+    @ViewBuilder private var inputs: some View {
+        field(TextField(L("アカウント名"), text: $account).textInputAutocapitalization(.never).autocorrectionDisabled())
+        field(SecureField(L("パスワード（8 文字以上）"), text: $password).textContentType(creating ? .newPassword : .password))
+        if creating && !password.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView(value: Double(strength.rawValue + 1), total: 3).tint(strength.color)
+                Text(strength.label).font(.caption.bold()).foregroundStyle(strength.color)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(L("パスワードの強さ: %@", strength.label))
+        }
+        Text("ひみつの絵文字を 4 つ以上選んでね").font(.headline).padding(.top, 6)
+        Text("パスワードといっしょに、あなただけのアカウントを作ります。順番も大事。").font(.footnote).foregroundStyle(.secondary)
+        SecretEmojiPicker(picks: $emoji)
+    }
+
+    @ViewBuilder private var warning: some View {
+        Feature(icon: "exclamationmark.triangle.fill", title: L("忘れたら、誰にも戻せません"), text: L("運営会社がいないので、パスワードを忘れるとアカウントに入れなくなります。あとから変えることもできません。メモして大切に保管してください。"))
+        Toggle(isOn: $noted) { Text("パスワードとひみつの絵文字をメモした") }.toggleStyle(OnboardingCheck())
+    }
+
+    @ViewBuilder private var progress: some View {
+        if let stage {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: Double(stage), total: Double(stages.count))
+                Text(stages[min(stage, stages.count - 1)]).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     var body: some View {
         OnboardingPage(title: creating ? L("ログイン情報を決めよう") : L("アカウント名とパスワードで"),
                        subtitle: creating ? L("メールアドレスは要りません。この 3 つを入れると、どのスマホからでも同じアカウントに入れます。") : nil) {
-            field(TextField(L("アカウント名"), text: $account).textInputAutocapitalization(.never).autocorrectionDisabled())
-            field(SecureField(L("パスワード（8 文字以上）"), text: $password).textContentType(creating ? .newPassword : .password))
-            if creating && !password.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView(value: Double(strength.rawValue + 1), total: 3).tint(strength.color)
-                    Text(strength.label).font(.caption.bold()).foregroundStyle(strength.color)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(L("パスワードの強さ: %@", strength.label))
-            }
-            Text("ひみつの絵文字を 4 つ以上選んでね").font(.headline).padding(.top, 6)
-            Text("パスワードといっしょに、あなただけのアカウントを作ります。順番も大事。").font(.footnote).foregroundStyle(.secondary)
-            SecretEmojiPicker(picks: $emoji)
-            if creating {
-                Feature(icon: "exclamationmark.triangle.fill", title: L("忘れたら、誰にも戻せません"), text: L("運営会社がいないので、パスワードを忘れるとアカウントに入れなくなります。あとから変えることもできません。メモして大切に保管してください。"))
-                Toggle(isOn: $noted) { Text("パスワードとひみつの絵文字をメモした") }.toggleStyle(OnboardingCheck())
-            }
-            if let stage {
-                VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: Double(stage), total: Double(stages.count))
-                    Text(stages[min(stage, stages.count - 1)]).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+            inputs
+            if creating { warning }
+            progress
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         } footer: {
             ActionButton(title: creating ? L("アカウントを作る") : L("ログイン"), icon: creating ? "person.crop.circle.badge.plus" : "arrow.right.circle", disabled: !ready, busy: stage != nil) { run() }
