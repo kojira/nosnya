@@ -2114,3 +2114,37 @@ fn studio_roundtrip_on_local_relay() {
     assert!(publish(&a, "first", Some(id), &body, None).is_err());
     assert!(c.score_history(branch)[0].score.contains("440"));
 }
+
+/// Onboarding join: an existing kind 10005 on the relay (not yet in our store) is kept and added to.
+#[test]
+#[ignore]
+fn join_channels_adds_to_the_relay_list() {
+    let port = 10900 + (std::process::id() % 300) as u16;
+    let _relay = Relay(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let url = format!("ws://localhost:{port}/");
+    let me = Keys::generate();
+    let (old, new) = ("1".repeat(64), "2".repeat(64));
+    let list = EventBuilder::new(Kind::Custom(10005), "").tags([Tag::parse(["e", old.as_str()]).unwrap()]).finalize(&me).unwrap();
+    let out = Command::new(nak()).args(["event", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    {
+        use std::io::Write;
+        out.stdin.as_ref().unwrap().write_all(list.as_json().as_bytes()).unwrap();
+    }
+    out.wait_with_output().unwrap();
+
+    let dir = std::env::temp_dir().join(format!("nosnya-join-{}", std::process::id()));
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_observer(Arc::new(Nop));
+    e.set_fallback_relays(vec![url.clone()]);
+    e.configure_cluster(false);
+    e.login(me.secret_key().to_bech32().unwrap()).unwrap();
+    e.clone().start();
+    std::thread::sleep(Duration::from_secs(2));
+    e.join_channels(vec![new.clone(), old.clone()]).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let ids: Vec<String> = e.joined_channels().into_iter().map(|r| r.id).collect();
+    assert!(ids.contains(&old) && ids.contains(&new), "{ids:?}");
+    assert!(e.featured_channels("ja".into()).defaults.is_empty(), "no curator labels on a local relay");
+    let _ = std::fs::remove_dir_all(dir);
+}
