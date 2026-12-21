@@ -536,6 +536,7 @@ pub struct Engine {
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
+    push_muted_cache: Mutex<Option<(u64, String)>>,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
     /// device-only mutes (never published): JSON file in the data directory
@@ -695,6 +696,7 @@ impl Engine {
             illegal_cache: Mutex::new(None),
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
+            push_muted_cache: Mutex::new(None),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
@@ -1036,6 +1038,11 @@ impl Engine {
     /// Synchronize one installation using only the three push relays.
     pub fn push_sync(&self, service: String, secret: String, body: String, challenge: Option<String>, account: Option<String>) -> Result<String, NosnyaError> {
         self.sync_installation(&service, &secret, body, challenge, account)
+    }
+
+    /// Changes when the muted people added to push settings change; include it in the resend check.
+    pub fn push_muted_revision(&self) -> String {
+        self.muted_revision_for_push()
     }
 
     // ---- chat ----

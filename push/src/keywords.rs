@@ -143,10 +143,10 @@ impl App {
         event: &Event,
         targets: &mut HashSet<String>,
     ) -> Result<()> {
-        let mut q=tx.prepare_cached("SELECT key,owner,word,limited FROM keyword JOIN device USING(key) WHERE started<=? AND owner<>?")?;
+        let mut q=tx.prepare_cached("SELECT key,owner,word,limited FROM keyword JOIN device USING(key) WHERE started<=?1 AND owner<>?2 AND NOT EXISTS(SELECT 1 FROM muted WHERE muted.key=keyword.key AND prefix=?3)")?;
         let author = event.pubkey.to_hex();
         let at = event.created_at.as_secs();
-        let mut rows = q.query(params![at, author])?;
+        let mut rows = q.query(params![at, author, muted_prefix(&author)])?;
         let mut text = None;
         let lists = self.follows.lock().unwrap();
         while let Some(row) = rows.next()? {

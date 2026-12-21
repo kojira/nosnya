@@ -44,6 +44,10 @@ fn millis() -> u64 {
 fn hash(data: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(data))
 }
+/// The key prefix devices list in `muted_prefixes`.
+fn muted_prefix(pubkey: &str) -> &str {
+    &pubkey[..MUTED_PREFIX_LEN]
+}
 fn id(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -77,6 +81,7 @@ impl App {
  CREATE TABLE IF NOT EXISTS unread(key TEXT REFERENCES badge ON DELETE CASCADE,at_ms INTEGER,n INTEGER NOT NULL,PRIMARY KEY(key,at_ms));
  CREATE TABLE IF NOT EXISTS keyword(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,limited INTEGER,started INTEGER,PRIMARY KEY(key,word));
  CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
+ CREATE TABLE IF NOT EXISTS muted(key TEXT REFERENCES device ON DELETE CASCADE,prefix TEXT,PRIMARY KEY(key,prefix));
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
@@ -137,6 +142,13 @@ impl App {
                     .authors
                     .iter()
                     .any(|(k, flags)| !id(k) || *flags > 3)
+                || settings.muted_prefixes.len() > MUTED_MAX
+                || settings.muted_prefixes.iter().any(|p| {
+                    p.len() != MUTED_PREFIX_LEN
+                        || !p
+                            .bytes()
+                            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                })
                 || settings.channels.len() > 256
                 || !settings.channels.iter().all(|s| id(s))
                 || !matches!(settings.language.as_str(), "ja" | "en")
@@ -284,6 +296,13 @@ impl App {
                 params![key, token, owner, settings.language, t, revision],
             )?;
             tx.execute("DELETE FROM topic WHERE key=?", [key])?;
+            tx.execute("DELETE FROM muted WHERE key=?", [key])?;
+            for prefix in &settings.muted_prefixes {
+                tx.execute(
+                    "INSERT OR IGNORE INTO muted VALUES(?,?)",
+                    params![key, prefix],
+                )?;
+            }
             tx.execute(
                 "DELETE FROM badge WHERE key=? AND session IS NOT ?",
                 params![key, settings.session],

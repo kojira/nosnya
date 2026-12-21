@@ -129,7 +129,7 @@ impl App {
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
             "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key) FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
-             WHERE r.target=? AND d.owner<>? AND d.since<=?",
+             WHERE r.target=?1 AND d.owner<>?2 AND d.since<=?3 AND NOT EXISTS(SELECT 1 FROM muted WHERE key=d.key AND prefix=?4)",
         )?;
         let author = event.pubkey.to_hex();
         let watch = (!linked).then(|| {
@@ -147,7 +147,7 @@ impl App {
         // Prefer the author preview when several conditions match one installation.
         'targets: for target in watch.into_iter().chain(targets) {
             let watched = matches!(target.as_bytes()[0], b'a' | b'c' | b'r' | b'k');
-            let mut rows = query.query(params![target, author, created])?;
+            let mut rows = query.query(params![target, author, created, muted_prefix(&author)])?;
             while let Some(row) = rows.next()? {
                 let key: String = row.get(0)?;
                 if delivered.contains(&key) {

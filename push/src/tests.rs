@@ -926,3 +926,125 @@ fn encrypted_keywords_contacts_and_inbox() {
     assert!(inbox(&body).is_none());
     assert!(inbox(&edit).unwrap().is_empty());
 }
+#[test]
+fn muted_prefixes_stop_replies_reactions_keywords_and_inbox() {
+    let (app, mut rx) = app(32);
+    let user = Keys::generate();
+    let dev = Keys::generate();
+    let muted = Keys::generate();
+    let other = Keys::generate();
+    let owner = user.public_key().to_hex();
+    let s = hash("session");
+    let prefix = muted.public_key().to_hex()[..MUTED_PREFIX_LEN].to_owned();
+    let register = |seq: u64, prefixes: Value| {
+        json!({"seq":seq,"nonce":hash(seq.to_string()),"settings":{"token":hash("tok"),"session":s,"language":"ja","channels":[],"keywords":{"word":false},"muted_prefixes":prefixes}}).to_string()
+    };
+    let body = register(1, json!([prefix]));
+    let req = request(&app, &dev, &user, &body, None);
+    assert!(!req.as_json().contains(&prefix));
+    assert_eq!(check(&app, &dev, &req).unwrap(), "pending");
+    let code = rx.try_recv().unwrap().verification.unwrap().1;
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &body, Some(code))).unwrap(),
+        "ok"
+    );
+    let counter = std::cell::Cell::new(0u32);
+    let next = || {
+        counter.set(counter.get() + 1);
+        counter.get().to_string()
+    };
+    let reply = |k: &Keys| {
+        EventBuilder::new(Kind::TextNote, hash(next()))
+            .tag(Tag::parse(["e", &hash("root")]).unwrap())
+            .tag(Tag::parse(["p", &owner]).unwrap())
+            .finalize(k)
+            .unwrap()
+    };
+    let reaction = |k: &Keys| {
+        EventBuilder::new(Kind::Reaction, hash(next()))
+            .tag(Tag::parse(["e", &hash("root")]).unwrap())
+            .tag(Tag::parse(["p", &owner]).unwrap())
+            .finalize(k)
+            .unwrap()
+    };
+    let keyword = |k: &Keys| {
+        EventBuilder::new(Kind::TextNote, format!("word {}", next()))
+            .finalize(k)
+            .unwrap()
+    };
+    for k in [&muted, &other] {
+        let expected = usize::from(k.public_key() == other.public_key());
+        assert_eq!(app.receive(reply(k)).unwrap(), expected);
+        assert_eq!(app.receive(reaction(k)).unwrap(), expected);
+        assert_eq!(app.receive(keyword(k)).unwrap(), expected);
+    }
+    let inbox: i64 = app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT count(*) FROM inbox", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(inbox, 1);
+    for bad in [
+        json!(["ABCDEF0123456789"]),
+        json!([muted.public_key().to_hex()]),
+        json!(vec![prefix.clone(); MUTED_MAX + 1]),
+    ] {
+        assert!(app
+            .control(&request(&app, &dev, &user, &register(2, bad), None))
+            .is_none());
+    }
+    // Legacy apps omit the field: the registration clears the list.
+    let legacy = json!({"seq":3,"nonce":hash("3"),"settings":{"token":hash("tok"),"session":s,"language":"ja","channels":[]}}).to_string();
+    assert_eq!(
+        check(&app, &dev, &request(&app, &dev, &user, &legacy, None)).unwrap(),
+        "ok"
+    );
+    assert_eq!(app.receive(reply(&muted)).unwrap(), 1);
+    assert_eq!(
+        check(
+            &app,
+            &dev,
+            &request(&app, &dev, &user, &register(4, json!([prefix])), None)
+        )
+        .unwrap(),
+        "ok"
+    );
+    assert_eq!(app.receive(reply(&muted)).unwrap(), 0);
+    assert_eq!(
+        check(
+            &app,
+            &dev,
+            &request(&app, &dev, &user, &register(5, json!([])), None)
+        )
+        .unwrap(),
+        "ok"
+    );
+    assert_eq!(app.receive(reply(&muted)).unwrap(), 1);
+}
+#[test]
+fn muted_table_is_added_to_an_existing_database() {
+    let path = std::env::temp_dir().join(format!(
+        "nosnya-push-muted-{}.sqlite",
+        hash(now().to_string())
+    ));
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE device(key TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,owner TEXT NOT NULL,lang TEXT NOT NULL,since INTEGER NOT NULL,revision TEXT NOT NULL);
+ INSERT INTO device VALUES('k','t','o','ja',0,'r');").unwrap();
+    drop(db);
+    let (queue, _rx) = mpsc::channel(1);
+    let app = App::new(Connection::open(&path).unwrap(), Keys::generate(), queue).unwrap();
+    let db = app.db.lock().unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM device", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM muted", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    drop(db);
+    let _ = std::fs::remove_file(path);
+}
