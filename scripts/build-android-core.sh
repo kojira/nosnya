@@ -13,10 +13,10 @@ JNI=android/app/src/main/jniLibs
 KT=android/app/src/generated/kotlin
 
 (cd core && cargo ndk -t arm64-v8a -P 29 -o "../$JNI" build $FLAG --lib)
-# bindings come from the host library, as in build-xcframework.sh: release strips the
-# Android .so, and with it the UniFFI metadata bindgen reads
-(cd core && cargo build -q $FLAG --lib)
-HOSTLIB=$(ls core/target/$PROFILE/libnosnya_core.dylib 2>/dev/null || ls core/target/$PROFILE/libnosnya_core.so)
+# bindings come from an unstripped debug host library: release strips the .so (on
+# Linux also the host one), and with it the UniFFI metadata bindgen reads
+(cd core && cargo build -q --lib)
+HOSTLIB=$(ls core/target/debug/libnosnya_core.dylib 2>/dev/null || ls core/target/debug/libnosnya_core.so)
 rm -rf "$KT" && mkdir -p "$KT"
 (cd core && cargo run -q --features bindgen-cli --bin uniffi-bindgen -- \
   generate --library "../$HOSTLIB" --config ../android/uniffi.toml --language kotlin --no-format --out-dir "../$KT")
