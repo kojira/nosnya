@@ -32,6 +32,9 @@ struct MeView: View {
                                 Text(n).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                             }
                         }
+                        if model.engine.signerKind() == "local", newNsec == nil, let k = Keychain.load() {
+                            SecretKeyRow(nsec: k)
+                        }
                         if model.engine.signerKind() != "readonly" {
                             Button { editingProfile = true } label: { Label("プロフィールを編集", systemImage: "person.text.rectangle") }
                         }
@@ -39,6 +42,7 @@ struct MeView: View {
                     }
                 } else {
                     Section("はじめる") {
+                        Button { model.askToStart = true } label: { Label("はじめる", systemImage: "sparkles") }
                         Button("鍵を作る") {
                             do { try model.createKey(); newNsec = Keychain.load() } catch { self.error = error.message }
                         }
@@ -105,6 +109,33 @@ struct MeView: View {
             .onAppear { MemLog.shared.mark("settings") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(embedded ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+/// The secret key (nsec) of a local login, hidden until tapped.
+private struct SecretKeyRow: View {
+    let nsec: String
+    @State private var shown = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("秘密鍵（nsec）").font(.caption.bold())
+                Spacer()
+                Button { shown.toggle() } label: { Image(systemName: shown ? "eye.slash" : "eye") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(shown ? L("隠す") : L("表示する"))
+                if shown {
+                    Button { UIPasteboard.general.string = nsec } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L("コピー"))
+                }
+            }
+            if shown {
+                Text(nsec).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text("この鍵を知っている人は、あなたとして投稿できます。誰にも見せないでください。").font(.caption2).foregroundStyle(.red)
+            }
+        }
     }
 }
 

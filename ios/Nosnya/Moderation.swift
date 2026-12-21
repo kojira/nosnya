@@ -363,29 +363,6 @@ enum Terms {
     }
 }
 
-/// First launch: agree to the terms before using the app.
-struct TermsGate: ViewModifier {
-    @AppStorage("termsAccepted") private var accepted = 0
-
-    func body(content: Content) -> some View {
-        content.fullScreenCover(isPresented: Binding(get: { accepted < Terms.version }, set: { _ in })) {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    ScrollView { Text(Terms.linked).font(.callout).padding() }
-                    Button { accepted = Terms.version } label: {
-                        Text("同意してはじめる").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent).tint(Theme.accent).padding()
-                }
-                .navigationTitle("利用規約").navigationBarTitleDisplayMode(.inline)
-                .background(Color(.systemBackground))
-            }
-            .presentationBackground(Color(.systemBackground))
-            .interactiveDismissDisabled()
-        }
-    }
-}
-
 // MARK: - Reactions on posts (Discord-style chips) and who reacted
 
 /// One chip per kind of reaction with its count (a custom emoji is the same
