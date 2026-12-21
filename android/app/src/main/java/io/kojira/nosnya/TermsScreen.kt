@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /** The terms version; agreeing is asked again when it goes up (iOS Terms.version). */
-const val TERMS_VERSION = 1
+const val TERMS_VERSION = 2
 private const val ISSUES_URL = "https://github.com/kojira/nosnya/issues"
 
 /** 利用規約とプライバシー from the settings (iOS TermsView). */
