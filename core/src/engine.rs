@@ -5523,3 +5523,78 @@ mod hashtag_search_tests {
         assert_eq!(t, vec![vec!["t".to_string(), "niさんはいつもハッピー".into()], vec!["t".into(), "四コマ漫画".into()], vec!["t".into(), "nostr".into()]]);
     }
 }
+
+// ---- onboarding: featured channels (NIP-32 `nosnya.featured`) ----
+
+#[derive(uniffi::Record, Clone)]
+pub struct FeaturedChannels {
+    /// joined from the start ("default")
+    pub defaults: Vec<ChannelRow>,
+    /// suggested for the app language ("ja" / "en"), without the defaults
+    pub picks: Vec<ChannelRow>,
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Channels curators feature for new users. Asks relays first (blocks up to
+    /// a few seconds; call off the main thread). Empty when there are no labels yet.
+    pub fn featured_channels(&self, language: String) -> FeaturedChannels {
+        let f = serde_json::json!({"kinds": [1985], "authors": crate::curation::CURATORS, "#L": [crate::curation::NS_FEATURED]});
+        let pool = self.pool.clone();
+        let q = f.to_string();
+        self.rt.block_on(async move { pool.query(&[q], Duration::from_secs(5)).await });
+        // nostrdb ingests on its own threads
+        std::thread::sleep(Duration::from_millis(300));
+        let evs = self.store.feed(&f, 500, None).unwrap_or_default();
+        let tuples: Vec<(String, u64, Vec<Vec<String>>)> = evs.into_iter().map(|n| (n.pubkey, n.created_at, n.tags)).collect();
+        let defaults = crate::curation::featured(&tuples, "default");
+        let lang = if language == "ja" { "ja" } else { "en" };
+        let picks: Vec<String> = crate::curation::featured(&tuples, lang).into_iter().filter(|id| !defaults.contains(id)).collect();
+        let all: Vec<String> = defaults.iter().chain(picks.iter()).filter(|id| self.channel_meta(id).is_none()).cloned().collect();
+        if !all.is_empty() {
+            let pool = self.pool.clone();
+            let qs = vec![serde_json::json!({"ids": all}).to_string(), serde_json::json!({"kinds": [41], "#e": all}).to_string()];
+            self.rt.block_on(async move { pool.query(&qs, Duration::from_secs(5)).await });
+            std::thread::sleep(Duration::from_millis(300));
+            self.chan_meta.lock().unwrap().clear();
+        }
+        let rows = |ids: Vec<String>| -> Vec<ChannelRow> {
+            ids.into_iter()
+                .filter(|id| !self.is_blocked(id) && self.channel_meta(id).is_some())
+                .map(|id| {
+                    let e = self.index.lock().unwrap().get(&id).unwrap_or(crate::chanindex::Entry { id: id.clone(), ..Default::default() });
+                    self.channel_row(e)
+                })
+                .collect()
+        };
+        FeaturedChannels { defaults: rows(defaults), picks: rows(picks) }
+    }
+
+    /// Join several channels at once: fetches our newest kind 10005 from relays
+    /// first, then adds to it (never replaces it). Blocks; call off the main thread.
+    pub fn join_channels(&self, channel_ids: Vec<String>) -> Result<Vec<String>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let me = signer.pubkey().to_hex();
+        let f = serde_json::json!({"kinds": [10005], "authors": [me]});
+        let pool = self.pool.clone();
+        let q = f.to_string();
+        self.rt.block_on(async move { pool.query(&[q], Duration::from_secs(5)).await });
+        std::thread::sleep(Duration::from_millis(300));
+        let cur = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last());
+        let (mut tags, content) = cur.map(|n| (n.tags, n.content)).unwrap_or_default();
+        let mut added = false;
+        for id in channel_ids.iter().filter(|x| x.len() == 64) {
+            if !tags.iter().any(|t| t.first().map(String::as_str) == Some("e") && t.get(1) == Some(id)) {
+                tags.push(vec!["e".into(), id.clone()]);
+                added = true;
+            }
+        }
+        if !added {
+            return Ok(vec![]);
+        }
+        let tags: Vec<Tag> = tags.iter().filter_map(|t| Tag::parse(t.iter().map(String::as_str)).ok()).collect();
+        let r = self.finish_plain(EventBuilder::new(Kind::Custom(10005), content).custom_created_at(self.next_replaceable_at(10005)), tags, &signer);
+        self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        r
+    }
+}
