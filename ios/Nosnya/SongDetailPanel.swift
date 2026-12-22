@@ -45,9 +45,10 @@ struct SongDetailPanel: View {
             guard !Task.isCancelled else { return }
             let at = playing ? player.position(frames: frames) : resting
             audio = loaded.0; roll = loaded.1; lyrics = loaded.2
-            resting = frames > 0 ? at % frames : 0
+            let same = frames > 0 ? at % frames : 0
+            resting = same
             // another version chosen while playing: carry on with it from the same place
-            if playing { start(from: resting) }
+            if playing { start(from: same) }
         }
     }
 
@@ -87,8 +88,10 @@ struct SongDetailPanel: View {
     }
 
     private func seek(_ frame: UInt64) {
-        resting = min(frame, frames > 0 ? frames - 1 : 0)
-        if playing { start(from: resting) }
+        // `resting` may still read as its old value here
+        let target = min(frame, frames > 0 ? frames - 1 : 0)
+        resting = target
+        if playing { start(from: target) }
     }
 
     private func start(from frame: UInt64) {

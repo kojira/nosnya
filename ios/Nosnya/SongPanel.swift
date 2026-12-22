@@ -96,7 +96,14 @@ struct SongTransport: View {
     let toggle: () -> Void
     @ObservedObject private var player = SongPlayer.shared
     @State private var dragging: Double?
-    @State private var editing = false
+    @State private var drag = Drag()
+
+    /// The drag as it is right now: inside the slider's callbacks `@State` still reads as
+    /// it was when the view was drawn, and writes made there can be lost.
+    private final class Drag {
+        var editing = false
+        var value: Double?
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -120,9 +127,10 @@ struct SongTransport: View {
                     // a drag seeks when it ends; other changes (VoiceOver) seek at once
                     Slider(value: Binding(get: { fraction }, set: { v in
                         dragging = v
-                        if !editing { finish() }
+                        drag.value = v
+                        if !drag.editing { finish() }
                     }), in: 0...1) { now in
-                        editing = now
+                        drag.editing = now
                         if !now { finish() }
                     }
                     .tint(Theme.accent)
@@ -136,9 +144,13 @@ struct SongTransport: View {
     }
 
     private func finish() {
-        guard let d = dragging else { return }
-        dragging = nil
-        seek(UInt64(d * Double(frames)))
+        guard let d = drag.value else { return }
+        drag.value = nil
+        // after the slider's own update, so that the bar follows the song again
+        Task { @MainActor in
+            seek(UInt64(d * Double(frames)))
+            if !drag.editing { dragging = nil }
+        }
     }
 
     private func clock(_ frame: Double) -> String {
