@@ -178,7 +178,7 @@ fn main() {
     println!("cargo:rustc-link-lib=static=nostrdb");
 
     // Re-run the build script if any of the C files or headers change
-    for file in &["nostrdb/src/nostrdb.c", "nostrdb/src/nostrdb.h"] {
+    for file in &["nostrdb/src", "nostrdb/ccan", "nostrdb/deps"] {
         println!("cargo:rerun-if-changed={file}");
     }
 
