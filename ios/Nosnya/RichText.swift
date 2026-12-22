@@ -12,6 +12,8 @@ struct RichContent: View {
     @ObservedObject private var settings = Settings.shared
     /// nesting level of quote cards (quotes inside quotes are shown as links)
     var depth = 0
+    /// the post's id where long text is folded to a few lines (timelines and chat)
+    var foldID: String?
 
     private var addrs: [(UInt32, String, String, [String])] {
         depth > 0 ? [] : segments.compactMap { if case let .addr(k, p, d, r) = $0 { return (k, p, d, r) } else { return nil } }
@@ -36,7 +38,13 @@ struct RichContent: View {
         VStack(alignment: .leading, spacing: 6) {
             if case let .song(id)? = segments.first { SongCard(fixedID: id).id(id) }
             if hasText {
-                InlineText(segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                if let foldID {
+                    // the id gives a reused row the state of the post it now shows
+                    FoldedText(id: foldID, segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor).id(foldID)
+                } else {
+                    // cards show a few lines only: don't build the rest of a huge post
+                    InlineText(segments: depth > 0 ? TextFold.cut(segments).segments : trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                }
             }
             ForEach(Array(media.prefix(6).enumerated()), id: \.offset) { i, m in
                 if m.video {
