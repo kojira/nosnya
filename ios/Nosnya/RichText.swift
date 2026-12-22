@@ -221,20 +221,25 @@ struct InlineText: View {
         return out
     }
 
+    static let maxTiles = 24
+
     /// a line with at least one emoji and nothing but emoji and spaces
+    /// (a run too long for one row is ordinary text, so that it wraps)
     static func isEmojiOnly(_ line: [Segment]) -> Bool {
-        var any = false
+        var any = false, count = 0
         for s in line {
             switch s {
-            case .emoji: any = true
+            case .emoji: any = true; count += 1
             case let .text(t):
                 for ch in t where !ch.isWhitespace {
                     guard isEmojiChar(ch) else { return false }
-                    any = true
+                    any = true; count += 1
+                    if count > maxTiles { return false }
                 }
             case .image, .video: continue
             default: return false
             }
+            if count > maxTiles { return false }
         }
         return any
     }
