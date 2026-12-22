@@ -7,6 +7,8 @@
 #include <sys/types.h>
 #ifdef _MSC_VER
 #include <BaseTsd.h>
+typedef SSIZE_T ssize_t;
+#endif
 
 /* a table of bytes, not a C string: no terminating zero is wanted */
 #if defined(__has_attribute)
@@ -16,9 +18,6 @@
 #endif
 #ifndef NDB_NONSTRING
 #define NDB_NONSTRING
-#endif
-
-typedef SSIZE_T ssize_t;
 #endif
 
 
