@@ -319,6 +319,7 @@ struct RemoteImage<Placeholder: View>: View {
                 }
             }
             .clipped()
+            .contentShape(Rectangle()) // no taps on the clipped parts
         .task(id: url) {
             guard let url, !url.isEmpty else { image = nil; return }
             image = await ImageLoader.shared.image(url, px: px)

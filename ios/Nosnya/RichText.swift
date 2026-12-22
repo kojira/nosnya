@@ -788,6 +788,7 @@ struct LinkCard: View {
                     .frame(maxWidth: .infinity).frame(height: 130)
                     .overlay { OGImage(url: img) }
                     .clipped()
+                    .contentShape(Rectangle())
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(p.site).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -829,6 +830,7 @@ struct XPostCard: View {
                     .frame(maxWidth: .infinity).frame(height: 160)
                     .overlay { OGImage(url: photo) }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
             }
             HStack { Spacer(); Text("X で開く").font(.caption.bold()).foregroundStyle(.secondary) }
         }
@@ -863,6 +865,8 @@ private struct OGImage: View {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped()
             }
         }
+        // clipping only hides the parts of the picture outside the frame; they would still take taps
+        .allowsHitTesting(false)
         .task(id: url) { if image == nil { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) } }
     }
 }
