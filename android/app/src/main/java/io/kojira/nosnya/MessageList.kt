@@ -17,7 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -67,12 +69,16 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
         }
     }
     ListPosition(state, list, messages, followsLatest = { list.atLatest }) { key -> rows.indexOfFirst { it.id == key } }
+    val shownRows = rememberUpdatedState(rows)
+    val foldPlace = rememberFoldPlace(state) { id -> shownRows.value.indexOfFirst { it.id == id } }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = true) {
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
-                MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
+                CompositionLocalProvider(LocalFoldPlace provides foldPlace) {
+                    MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
+                }
             }
             item(key = "history", contentType = "h") { HistoryHeader(list.olderState) }
         }
