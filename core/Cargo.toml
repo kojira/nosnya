@@ -31,6 +31,8 @@ rustls-platform-verifier = "0.7"
 # drawings: brotli for the stroke format (measured best with LZMA, pure Rust)
 brotli = { version = "8", default-features = false, features = ["std"] }
 resvg = { version = "0.51.0", default-features = false }
+argon2 = "0.5"
+unicode-normalization = "0.1"
 
 # Android: the platform verifier calls the JVM trust manager (initialized from the app, see src/android.rs)
 [target.'cfg(target_os = "android")'.dependencies]
@@ -54,3 +56,13 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# account-name/password keys: Argon2 is far too slow unoptimized (debug builds and tests)
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3

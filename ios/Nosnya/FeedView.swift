@@ -172,6 +172,7 @@ struct FeedView: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .disabled(tray.sending)
+        .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
         // a new reply starts clean (no message left from the last one)

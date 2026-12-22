@@ -250,6 +250,7 @@ struct ReactionButtons: View {
         }
         .buttonStyle(.borderless)
         .disabled(model.npub == nil || model.engine.signerKind() == "readonly")
+        .asksToStartWhenSignedOut()
         .task {
             // UI test hook: -testPressHeart YES presses ♡ on the first row that appears
             if UserDefaults.standard.bool(forKey: "testPressHeart"), !ReactionButtons.testPressed {
