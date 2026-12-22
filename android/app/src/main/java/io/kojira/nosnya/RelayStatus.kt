@@ -45,7 +45,7 @@ val ClusterInfo.targets: List<RelayRow> get() = relays.filter { it.role == "acti
 @Composable
 fun rememberClusterInfo(model: AppModel): ClusterInfo? {
     var info by remember { mutableStateOf<ClusterInfo?>(null) }
-    LaunchedEffect(model.tick) {
+    OnCoreChange(model) {
         val n = model.read { it.clusterInfo() }
         if (n != info) info = n
     }

@@ -77,8 +77,8 @@ fun SearchScreen(model: AppModel, stack: NavStack<PostRoute>, author: String?, a
         token = model.engine.search(q, if (author == null) mode else "notes", author).toLong()
         focus.clearFocus()
     }
-    LaunchedEffect(token, model.tick, mode) {
-        val t = token?.toULong() ?: return@LaunchedEffect
+    OnCoreChange(model, token, mode) {
+        val t = token?.toULong() ?: return@OnCoreChange
         if (showNotes) {
             val r = model.read { it.searchNotes(t) }
             if (r.items != notes) notes = r.items

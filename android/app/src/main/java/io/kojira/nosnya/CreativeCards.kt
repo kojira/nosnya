@@ -36,7 +36,7 @@ fun DrawingCard(pubkey: String, identifier: String) {
     val actions = LocalRichTextActions.current
     val key = "$pubkey:$identifier"
     var row by remember(key) { mutableStateOf<DrawingRow?>(null) }
-    LaunchedEffect(key, model.tick) { if (row == null) model.read { it.drawing(pubkey, identifier) }?.let { row = it } }
+    OnCoreChange(model, key) { if (row == null) model.read { it.drawing(pubkey, identifier) }?.let { row = it } }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().card().clickable { actions.openNote("draw:$key") }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -64,7 +64,7 @@ fun PaletteCard(pubkey: String, identifier: String, relays: List<String>) {
     var palette by remember(key) { mutableStateOf<PublicPalette?>(null) }
     var choosing by remember { mutableStateOf(false) }
     LaunchedEffect(key) { model.read { it.requestPalette(pubkey, identifier, relays) } }
-    LaunchedEffect(key, model.tick) { model.read { it.paletteAt(pubkey, identifier) }?.let { palette = it } }
+    OnCoreChange(model, key) { model.read { it.paletteAt(pubkey, identifier) }?.let { palette = it } }
     Column(Modifier.fillMaxWidth().card().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val p = palette
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

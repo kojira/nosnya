@@ -30,7 +30,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +80,7 @@ fun PollCard(id: String, settings: Settings, modifier: Modifier = Modifier) {
     var confirming by remember(id) { mutableStateOf<List<String>?>(null) }
     // "who voted" sheet (iOS pollVotersTarget)
     var showVoters by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(id, model.tick) { model.read { it.poll(id) }?.let { if (it != poll) poll = it } }
+    OnCoreChange(model, id) { model.read { it.poll(id) }?.let { if (it != poll) poll = it } }
     val p = poll ?: return
     val openVoters = { if (p.total > 0u) showVoters = true }
 
@@ -263,7 +262,7 @@ private fun PollVotersSheet(id: String, settings: Settings, onDismiss: () -> Uni
     val dark = LocalDarkTheme.current
     var poll by remember(id) { mutableStateOf(model.engine.poll(id)) }
     var voters by remember(id) { mutableStateOf(model.engine.pollVoters(id)) }
-    LaunchedEffect(id, model.tick) {
+    OnCoreChange(model, id) {
         model.read { it.poll(id) }?.let { if (it != poll) poll = it }
         model.read { it.pollVoters(id) }.let { if (it != voters) voters = it }
     }

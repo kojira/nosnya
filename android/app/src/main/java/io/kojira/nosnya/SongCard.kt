@@ -59,7 +59,7 @@ fun SongCard(fixedId: String? = null, pubkey: String = "", identifier: String = 
         }
     }
     LaunchedEffect(Unit) { delay(10_000); waited = true }
-    LaunchedEffect(model.tick) { reload() }
+    OnCoreChange(model) { reload() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         if (fixedId == null) model.engine.openSong(token, pubkey, identifier, relays)

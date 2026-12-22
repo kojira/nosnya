@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -117,7 +116,7 @@ private fun PlayBadge(modifier: Modifier) {
 fun LinkCard(url: String) {
     val model = LocalAppModel.current
     var preview by remember(url) { mutableStateOf<LinkPreview?>(null) }
-    LaunchedEffect(url, model.tick) { model.read { it.linkPreview(url) }?.let { preview = it } }
+    OnCoreChange(model, url) { if (preview == null) model.read { it.linkPreview(url) }?.let { preview = it } }
     val card = preview ?: return
     val uri = LocalUriHandler.current
     card.post?.let { post -> XPostCard(post) { runCatching { uri.openUri(card.url) } }; return }

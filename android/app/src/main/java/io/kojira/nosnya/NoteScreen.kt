@@ -70,7 +70,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
         engine.openThread(id)
         onDispose { engine.closeThread(id) }
     }
-    LaunchedEffect(id, model.tick) {
+    OnCoreChange(model, id) {
         val t = model.read { e ->
             val parent = e.parentId(id)?.let { e.note(it) }
             Thread(e.note(id), parent, e.replies(id, 300u), e.noteReactions(id), e.seenOn(id))

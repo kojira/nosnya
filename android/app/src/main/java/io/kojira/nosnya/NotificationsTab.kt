@@ -10,7 +10,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +47,7 @@ fun rememberUnreadNotifications(model: AppModel, listVisible: Boolean): Int {
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = listVisible && resumed.isAtLeast(Lifecycle.State.RESUMED)
     var unread by remember { mutableStateOf(0) }
-    LaunchedEffect(model.npub, model.tick, visible) {
+    OnCoreChange(model, model.npub, visible) {
         val npub = model.npub
         val key = "notifSeenAt:$npub"
         val now = System.currentTimeMillis() / 1000

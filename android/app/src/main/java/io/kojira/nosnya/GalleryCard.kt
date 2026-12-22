@@ -180,7 +180,7 @@ fun WorkReactions(id: String, author: String, compact: Boolean = false) {
     val model = LocalAppModel.current
     var reactions by remember(id) { mutableStateOf<List<ReactionCount>>(emptyList()) }
     var version by remember { mutableStateOf(0uL) }
-    LaunchedEffect(model.tick) { version = model.engine.reactionsVersion() }
+    OnCoreChange(model) { version = model.engine.reactionsVersion() }
     LaunchedEffect(id, version) {
         val found = model.read { it.workReactions(listOf(id))[id] ?: emptyList() }
         if (found != reactions) reactions = found

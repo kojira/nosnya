@@ -53,7 +53,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
         engine.openProfile(pubkey)
         onDispose { engine.closeProfile(pubkey) }
     }
-    LaunchedEffect(pubkey, model.tick) {
+    OnCoreChange(model, pubkey) {
         val n = model.read { it.profile(pubkey) }
         if (n != p) p = n
         val rc = model.read { it.profileRelays(pubkey)?.size }
