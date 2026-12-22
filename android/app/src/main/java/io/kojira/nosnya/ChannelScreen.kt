@@ -77,7 +77,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
         list.reload()
         onDispose { engine.closeChannel(id) }
     }
-    LaunchedEffect(model.tick) { list.reload() }
+    OnCoreChange(model) { list.reload() }
     // relays answered with nothing new: stop after a timeout
     LaunchedEffect(list.olderState) {
         if (list.olderState == OlderState.FETCHING) { delay(11_000); list.olderTimedOut() }
