@@ -52,7 +52,7 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging,
                          onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
@@ -289,6 +289,8 @@ struct FeedView: View {
         // the list may have been scrolled on past the travel point
         let top = travel.map { max($0, rows.last?.createdAt ?? 0) + 1 } ?? History.present
         let engine = model.engine
+        // newer rows may be added meanwhile (that sets `paged`)
+        let paged = paged
         filling?.cancel()
         filling = Task {
             let floor = await History.fill(engine, feed, top: top, oldest: { rows.first?.createdAt }) { floor in
@@ -300,13 +302,18 @@ struct FeedView: View {
             guard let floor, travel == (atLatest ? nil : travelUntil) else { return }
             // rows below a hole that was too long to fill are loaded again by scrolling
             let from = rows.isEmpty || (travel != nil && !paged) ? floor : max(floor, rows.first?.createdAt ?? 0)
-            let limit = !paged && rows.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
-            let next = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
-            guard !next.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
-            // newer posts than the travel page had: go to its new end
-            let newEnd = travel != nil && !paged && next.last?.id != rows.last?.id
+            // travelling: rows already added after the point asked about stay
+            let newer = travel == nil ? [] : rows.filter { $0.createdAt >= top }
+            let limit = !paged && rows.count - newer.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
+            let page = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
+            // not scrolled since the jump: show the travel point itself (the stored
+            // rows may have ended well before it); the newer rows follow again below
+            let settle = travel != nil && !paged && !paging.touched
+            let next = settle ? page : page + newer
+            guard !page.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
+            let newEnd = settle && next.last?.id != rows.last?.id
             rows = next
-            if newEnd { scrollToken &+= 1 }
+            if newEnd { scrollToken &+= 1; loadNewer(ahead: true) }
         }
     }
 
@@ -356,33 +363,70 @@ struct FeedView: View {
     }
 
     /// Going on to newer posts, from a travel point or after scrolling far back.
-    private func loadNewer() {
-        guard !atLatest, !paging.newer, filling == nil, let last = rows.last else { return }
-        paging.newer = true
+    private func loadNewer() { loadNewer(ahead: false) }
+
+    /// `ahead`: right after a jump, before the user scrolls: stays in time travel
+    /// even when there is nothing newer.
+    private func loadNewer(ahead: Bool) {
+        guard !atLatest, ahead || paging.newer == nil, let end = rows.last?.createdAt else { return }
+        paging.newer?.cancel()
+        paging.newerRun += 1
+        let run = paging.newerRun
         let engine = model.engine, feed = feed
         // ask for about as long a stretch as a page took so far
-        var span = max(600, last.createdAt - rows[max(0, rows.count - Int(Self.pageSize))].createdAt)
-        Task {
-            defer { paging.newer = false; travelFetching = false }
-            for _ in 0..<12 {
-                var up = engine.historyCoveredAfter(name: feed, after: last.createdAt)
-                let present = History.present
+        var span = max(600, end - rows[max(0, rows.count - Int(Self.pageSize))].createdAt)
+        let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
+        if ahead { paging.solid = travelUntil }
+        paging.newer = Task {
+            defer { if paging.newerRun == run { paging.newer = nil; if filling == nil { travelFetching = false } } }
+            if ahead, let t = travelUntil {
+                // what the device has can be scrolled to at once; holes are filled below
+                let stored = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: t, ceil: min(t + step, History.now)) }
+                guard !Task.isCancelled, !atLatest else { return }
+                addNewer(stored)
+            }
+            var asked = 0
+            while asked < 12 {
+                guard !Task.isCancelled, !atLatest, let last = rows.last?.createdAt else { return }
+                // up to here the rows on screen have no holes
+                let base = min(paging.solid ?? last, last)
+                var up = engine.historyCoveredAfter(name: feed, after: base)
                 // up to a moment ago: the live subscription has the rest
-                let latest = up + 60 >= present
+                let latest = up + 60 >= History.present
                 if latest { up = History.now }
-                if up > last.createdAt + 1, await showNewer(than: last, ceil: up) { return }
-                if latest {
-                    // nothing newer than the last row: follow the latest again
-                    travelUntil = nil
-                    atLatest = true
-                    return
+                if up > base + 1 {
+                    let page = await History.away {
+                        // the rest of the same second too
+                        engine.feedPage(name: feed, limit: 200, before: base + 1, floor: base)
+                            + engine.feedPageAfter(name: feed, limit: Self.pageSize, after: base, ceil: up)
+                    }
+                    guard !Task.isCancelled, !atLatest else { return }
+                    let reached = page.last.map(\.createdAt).flatMap { $0 > base ? $0 : nil }
+                    paging.solid = reached ?? (up - 1)
+                    addNewer(page)
+                    if let reached {
+                        if reached > last { return }
+                        continue
+                    }
+                    if latest {
+                        if ahead { return }
+                        // nothing newer than the last row: follow the latest again
+                        travelUntil = nil
+                        atLatest = true
+                        return
+                    }
+                    continue
                 }
                 travelFetching = true
-                let ok = await History.away { [span] in engine.loadHistoryAfter(name: feed, after: last.createdAt, span: span) }
-                guard !atLatest, rows.last?.id == last.id else { return }
+                asked += 1
+                let ok = await History.away { [span] in engine.loadHistoryAfter(name: feed, after: base, span: span) }
+                guard !Task.isCancelled, !atLatest else { return }
                 if !ok {
                     // offline: go on with what is stored
-                    if engine.connectedRelays() == 0, !(await showNewer(than: last, ceil: History.now)) {
+                    guard engine.connectedRelays() == 0 else { return }
+                    let page = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: last, ceil: History.now) }
+                    guard !Task.isCancelled, !atLatest else { return }
+                    if !addNewer(page), !ahead {
                         travelUntil = nil
                         atLatest = true
                     }
@@ -393,19 +437,15 @@ struct FeedView: View {
         }
     }
 
-    /// Stored rows just after the newest one shown, only as far as there are no holes.
-    private func showNewer(than last: FeedRow, ceil: UInt64) async -> Bool {
-        let engine = model.engine, feed = feed
-        let add = await History.away {
-            // the rest of the same second too
-            engine.feedPage(name: feed, limit: 200, before: last.createdAt + 1, floor: last.createdAt)
-                + engine.feedPageAfter(name: feed, limit: Self.pageSize, after: last.createdAt, ceil: ceil)
-        }
-        guard !atLatest, rows.last?.id == last.id else { return true }
+    /// Put newer rows (or ones missing in between) in their place.
+    @discardableResult
+    private func addNewer(_ add: [FeedRow]) -> Bool {
         var seen = Set(rows.map(\.id))
         let new = add.filter { seen.insert($0.id).inserted }
         guard !new.isEmpty else { return false }
-        var next = rows + new
+        var next = (rows + new).enumerated()
+            .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
+            .map(\.element)
         if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
         rows = next
         paged = true
@@ -418,6 +458,8 @@ struct FeedView: View {
         travelUntil = nil
         travelFetching = false
         paged = false
+        paging.newer?.cancel()
+        paging.solid = nil
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
         scrollToken &+= 1
         fill()
@@ -439,9 +481,14 @@ struct FeedView: View {
         let t = base > step ? base - step : 0
         travelUntil = t
         paged = false
+        paging.touched = false
+        paging.solid = nil
+        paging.newer?.cancel()
         showTravel(t)
         travelFetching = true
         fill()
+        // at the same time, so the list goes on to newer posts right away
+        loadNewer(ahead: true)
     }
 
     /// Show the page that ends at `t` (inclusive), scrolled to its bottom.
@@ -468,6 +515,7 @@ struct FeedList: UIViewRepresentable {
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     var scrollToken = 0
+    var paging: Paging?
     let onReply: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
@@ -563,6 +611,7 @@ struct FeedList: UIViewRepresentable {
         co.openSearch = openSearch
         co.openNote = openNote
         co.followsLatest = followsLatest
+        co.paging = paging
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {
@@ -679,6 +728,7 @@ struct FeedList: UIViewRepresentable {
             if let t = target { openNote(t) }
         }
 
+        weak var paging: Paging?
         weak var historyCell: UICollectionViewListCell?
         func showHistoryState() {
             let state = olderState
@@ -687,6 +737,7 @@ struct FeedList: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
+            if sv.userScrolling { paging?.touched = true }
             guard !applying, !ids.isEmpty else { return }
             let nearTop = sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5
             let nearBottom = sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5

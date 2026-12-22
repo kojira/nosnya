@@ -38,5 +38,11 @@ enum History {
 /// Which end of a list is being extended. Not observed: changing it draws nothing.
 final class Paging {
     var older = false
-    var newer = false
+    var newer: Task<Void, Never>?
+    /// tells a cancelled run from the one that replaced it
+    var newerRun = 0
+    /// the user scrolled since the last step back in time
+    var touched = false
+    /// time travel: rows up to here have no holes (nil: all of them)
+    var solid: UInt64?
 }
