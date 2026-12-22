@@ -98,7 +98,7 @@ private fun Quoted(n: FeedRow, depth: Int, settings: Settings) {
         Text(stringResource(R.string.reply_to_preview, target), fontSize = (settings.bodySize - 3).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
     ContentWarningCover(n.id, n.contentWarning, settings) {
-        RichContent(n.segments, settings.bodySize - 1, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, depth + 1, settings)
+        RichContent(n.segments, settings.bodySize - 1, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, depth + 1, settings, shorten = true)
     }
 }
 

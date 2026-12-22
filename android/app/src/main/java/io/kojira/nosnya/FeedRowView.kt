@@ -93,7 +93,7 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
             NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.client, settings) {
                 o.replyToContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, 3) }
                 ContentWarningCover(o.id, o.contentWarning, settings) {
-                    RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
+                    RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = o.id)
                 }
                 if (settings.feedReactions) ReactionRow(r.reactions, o.id, o.pubkey)
                 val ref = r.noteRef()
@@ -110,7 +110,7 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
         action(r)?.let { Text(it, fontSize = (settings.bodySize - 2).sp, color = secondary) }
         if (r.segments.isNotEmpty()) {
             ContentWarningCover(r.id, if (r.kind == 1u || r.kind == 42u) r.contentWarning else null, settings) {
-                RichContent(r.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
+                RichContent(r.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = r.id)
             }
         }
         if (r.kind == 1068u) PollCard(r.id, settings)

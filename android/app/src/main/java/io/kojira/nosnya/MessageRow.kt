@@ -120,7 +120,7 @@ private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: 
 fun MessageBody(m: Message42, settings: Settings, outgoing: Boolean = false) {
     m.replyPreview?.let { ReplyPreviewBar(it, settings, outgoing, 2) }
     ContentWarningCover(m.id, m.contentWarning, settings, onAccent = outgoing) {
-        RichContent(m.segments, settings.bodySize, if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings)
+        RichContent(m.segments, settings.bodySize, if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings, foldId = m.id)
     }
 }
 

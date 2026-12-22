@@ -214,6 +214,8 @@
     <string name="view_profile_json">プロフィールの JSON を表示</string>
     <string name="edit_profile">プロフィールを編集</string>
     <string name="read_more">続きを読む</string>
+    <string name="show_more">続きを見る</string>
+    <string name="show_less">閉じる</string>
     <string name="birthday_today">%1$s（今日が誕生日！🎉）</string>
     <string name="following_title">フォロー</string>
     <string name="followed_order">フォローした順</string>

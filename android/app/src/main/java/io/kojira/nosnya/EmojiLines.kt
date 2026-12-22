@@ -31,12 +31,13 @@ import uniffi.nosnya_core.Segment
 object EmojiLines {
     class Block(val emoji: Boolean, val lines: List<List<Segment>>)
 
-    /** segments split at newlines inside text segments */
-    fun splitLines(segments: List<Segment>): List<List<Segment>> {
+    /** segments split at newlines inside text segments; stops after `max` lines (the last one may then hold the rest) */
+    fun splitLines(segments: List<Segment>, max: Int = Int.MAX_VALUE): List<List<Segment>> {
         val lines = mutableListOf(mutableListOf<Segment>())
         for (s in segments) {
+            if (lines.size >= max) break
             if (s is Segment.Text) {
-                s.text.split("\n").forEachIndexed { i, part ->
+                s.text.split("\n", limit = if (max == Int.MAX_VALUE) 0 else max - lines.size + 1).forEachIndexed { i, part ->
                     if (i > 0) lines += mutableListOf<Segment>()
                     if (part.isNotEmpty()) lines.last() += Segment.Text(part)
                 }
@@ -54,22 +55,26 @@ object EmojiLines {
         }
     }
 
-    /** a line with at least one emoji and nothing but emoji and spaces */
+    /** tiles do not wrap: a line with more emoji than this is ordinary text */
+    private const val MAX_TILES = 24
+
+    /** a line with at least one emoji (and no more than fit as tiles) and nothing but emoji and spaces */
     fun isEmojiOnly(line: List<Segment>): Boolean {
-        var any = false
+        var count = 0
         for (s in line) {
             when (s) {
-                is Segment.Emoji -> any = true
+                is Segment.Emoji -> count++
                 is Segment.Text -> for (ch in characters(s.text)) {
                     if (ch.isBlank()) continue
                     if (!isEmojiCharacter(ch)) return false
-                    any = true
+                    if (++count > MAX_TILES) return false
                 }
                 is Segment.Image, is Segment.Video -> continue
                 else -> return false
             }
+            if (count > MAX_TILES) return false
         }
-        return any
+        return count > 0
     }
 
     /** one user-perceived character (grapheme cluster) that is an emoji */
@@ -80,26 +85,24 @@ object EmojiLines {
         return UCharacter.hasBinaryProperty(first, UProperty.EMOJI) && ch.codePointCount(0, ch.length) > 1
     }
 
-    /** grapheme clusters of `text` */
-    fun characters(text: String): List<String> {
+    /** grapheme clusters of `text`, found one by one as they are read */
+    fun characters(text: String): Sequence<String> = sequence {
         val it = BreakIterator.getCharacterInstance()
         it.setText(text)
-        val out = mutableListOf<String>()
         var start = it.first()
         var end = it.next()
         while (end != BreakIterator.DONE) {
-            out += text.substring(start, end)
+            yield(text.substring(start, end))
             start = end
             end = it.next()
         }
-        return out
     }
 
-    /** runs of emoji-only lines and runs of other lines */
-    fun blocks(lines: List<List<Segment>>): List<Block> {
+    /** runs of emoji-only lines and runs of other lines; `emojiOnly` tells which line is which */
+    fun blocks(lines: List<List<Segment>>, emojiOnly: List<Boolean>): List<Block> {
         val runs = mutableListOf<Pair<Boolean, MutableList<List<Segment>>>>()
-        for (l in lines) {
-            val e = isEmojiOnly(l)
+        lines.forEachIndexed { i, l ->
+            val e = emojiOnly[i]
             val last = runs.lastOrNull()
             if (last != null && last.first == e) last.second += l else runs += e to mutableListOf(l)
         }

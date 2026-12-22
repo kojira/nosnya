@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -73,6 +74,10 @@ fun FeedList(
             if (!window.atLatest && state.firstVisibleItemIndex < 8) window.loadNewer()
         }
     }
+    val foldPlace = rememberFoldPlace(state) { id ->
+        val i = shownRows.value.indexOfFirst { (it.head.reposted?.id ?: it.head.id) == id }
+        if (i >= 0 && header != null && newestFirst) i + 1 else i
+    }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst) {
@@ -87,7 +92,8 @@ fun FeedList(
                 val item = shownRows.value.getOrNull(index) ?: return@items
                 Column(Modifier.fillMaxWidth().clickable { openTarget(item.head)?.let(actions.openNote) }) {
                     Box(Modifier.padding(vertical = 8.dp)) {
-                        if (item.grouped) GroupedNotification(item.members, settings) else FeedRowView(item.head, settings, onReply, onQuote, bubbles)
+                        if (item.grouped) GroupedNotification(item.members, settings)
+                        else CompositionLocalProvider(LocalFoldPlace provides foldPlace) { FeedRowView(item.head, settings, onReply, onQuote, bubbles) }
                     }
                     HorizontalDivider(thickness = 0.5.dp)
                 }

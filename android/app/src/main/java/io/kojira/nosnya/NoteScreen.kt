@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +82,13 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     // the parent arriving above would push the note down: keep the note at the top
     LaunchedEffect(thread.parent?.id) { if (thread.parent != null) listState.scrollToItem(1) }
 
+    val foldPlace = rememberFoldPlace(listState) { post ->
+        // the parent (if any), the note, the "replies" line, then the replies
+        val before = if (thread.parent != null) 1 else 0
+        val reply = thread.replies.indexOfFirst { it.id == post }
+        if (thread.parent?.id == post) 0 else if (reply >= 0) before + 2 + reply else -1
+    }
+
     val note = thread.note
     val eventLike = note != null && isEventLike(note)
     Scaffold(topBar = {
@@ -90,7 +98,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
             LazyColumn(Modifier.weight(1f).keyboardTapDismiss(), state = listState) {
                 thread.parent?.let { p ->
                     item(key = "parent:" + p.id, contentType = "compact") {
-                        MutedFold(p.muted, inset = 16.dp) { CompactNote(p, settings) }
+                        MutedFold(p.muted, inset = 16.dp) { CompositionLocalProvider(LocalFoldPlace provides foldPlace) { CompactNote(p, settings) } }
                         Box(Modifier.padding(start = 34.dp).width(2.dp).height(14.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     }
                 }
@@ -114,7 +122,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
                     }
                 }
                 items(thread.replies, key = { it.id }, contentType = { "compact" }) { r ->
-                    CompactNote(r, settings)
+                    CompositionLocalProvider(LocalFoldPlace provides foldPlace) { CompactNote(r, settings) }
                     HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp)
                 }
             }
@@ -165,7 +173,7 @@ private fun CompactNote(r: FeedRow, settings: Settings) {
     Column(Modifier.fillMaxWidth().clickable { actions.openNote(r.id) }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, null, settings, avatar = 36.dp) {
             ContentWarningCover(r.id, r.contentWarning, settings) {
-                RichContent(r.segments, settings.bodySize - 1, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, depth = 1, settings = settings)
+                RichContent(r.segments, settings.bodySize - 1, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, depth = 1, settings = settings, foldId = r.id)
             }
             ReactionRow(r.reactions, r.id, r.pubkey)
         }
