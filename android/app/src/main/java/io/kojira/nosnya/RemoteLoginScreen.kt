@@ -2,8 +2,11 @@ package io.kojira.nosnya
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -143,9 +146,14 @@ private fun qrBitmap(text: String): Bitmap {
     return Bitmap.createBitmap(px, m.width, m.height, Bitmap.Config.ARGB_8888)
 }
 
-fun copyText(context: android.content.Context, text: String) {
+/** `secret`: the system does not show it in its clipboard preview (Android 13 and later). */
+fun copyText(context: android.content.Context, text: String, secret: Boolean = false) {
     val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-    cm.setPrimaryClip(ClipData.newPlainText("nosnya", text))
+    val clip = ClipData.newPlainText("nosnya", text)
+    if (secret && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    cm.setPrimaryClip(clip)
 }
 
 fun pasteText(context: android.content.Context): String {

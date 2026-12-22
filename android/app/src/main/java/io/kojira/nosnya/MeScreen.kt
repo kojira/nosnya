@@ -11,9 +11,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,7 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -89,8 +93,8 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfile: () -> Unit = {}, openRemote: () -> Unit) {
-    // the nsec of a key just made here, shown until logout (it is not kept anywhere else)
-    var newNsec by rememberSaveable { mutableStateOf<String?>(null) }
+    // the nsec of a key just made here, shown at once; never in the saved state (SecretKeyRow shows it later)
+    var newNsec by remember { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         if (onBack != null) BackTopBar(stringResource(R.string.settings), onBack)
@@ -144,6 +148,8 @@ private fun AccountSection(model: AppModel, npub: String, newNsec: String?, onEd
         if (newNsec != null) {
             Text(stringResource(R.string.backup_private_key), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
             SelectionContainer { Text(newNsec, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+        } else if (model.engine.signerKind() == "local") {
+            SecretKeyRow(model)
         }
         if (model.canPost) TextButton(onClick = onEditProfile) {
             Icon(Ph.IdentificationCard, null, Modifier.size(20.dp))
@@ -154,10 +160,32 @@ private fun AccountSection(model: AppModel, npub: String, newNsec: String?, onEd
     }
 }
 
+/** The secret key (nsec) of a local login, hidden until tapped (iOS SecretKeyRow). */
+@Composable
+private fun SecretKeyRow(model: AppModel) {
+    val context = LocalContext.current
+    var shown by remember { mutableStateOf<String?>(null) }
+    val nsec = shown
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.secret_key), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        IconButton(onClick = { shown = if (nsec == null) model.secretKey() else null }) {
+            Icon(if (nsec == null) Ph.Eye else Ph.EyeSlash, stringResource(if (nsec == null) R.string.show_secret else R.string.hide), Modifier.size(20.dp))
+        }
+        if (nsec != null) {
+            IconButton(onClick = { copyText(context, nsec, secret = true) }) { Icon(Ph.Copy, stringResource(R.string.copy), Modifier.size(20.dp)) }
+        }
+    }
+    if (nsec != null) {
+        SelectionContainer { Text(nsec, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+        Text(stringResource(R.string.secret_key_warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+}
+
 @Composable
 private fun LoginSections(model: AppModel, error: String?, onError: (String?) -> Unit, onCreated: (String) -> Unit, openRemote: () -> Unit) {
     var readonly by rememberSaveable { mutableStateOf("") }
-    var secret by rememberSaveable { mutableStateOf("") }
+    // an nsec: never in the saved state
+    var secret by remember { mutableStateOf("") }
     val invalidKey = stringResource(R.string.invalid_key)
     val invalidNpub = stringResource(R.string.invalid_npub)
     FormSection(header = stringResource(R.string.get_started)) {

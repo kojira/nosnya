@@ -869,4 +869,7 @@
         <item quantity="one">%1$d relay</item>
         <item quantity="other">%1$d relays</item>
     </plurals>
+    <string name="secret_key">Secret key (nsec)</string>
+    <string name="show_secret">Show</string>
+    <string name="secret_key_warning">Anyone who knows this key can post as you. Never show it to anyone.</string>
 </resources>

@@ -137,6 +137,9 @@ class AppModel(context: Context) {
     val canPost: Boolean
         get() = npub != null && engine.signerKind() != "readonly"
 
+    /** the nsec kept on this device, to show it to its owner (local login only) */
+    fun secretKey(): String? = if (engine.signerKind() == "local") secrets.load() else null
+
     fun login(secret: String) {
         val n = engine.login(secret)
         prefs.edit().remove(READONLY).apply()
