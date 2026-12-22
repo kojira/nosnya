@@ -5,21 +5,21 @@ import SwiftUI
 struct SpectrumPalette {
     let dark: Bool
 
-    func color(_ t: Float, _ alpha: Double = 1) -> Color {
+    func color(_ t: Float, _ alpha: Double = 1) -> Ink {
         var hue = 0.70 + 0.34 * Double(min(1, max(0, t)))
         if hue > 1 { hue -= 1 }
-        return Color(hue: hue, saturation: dark ? 0.58 : 0.78, brightness: dark ? 1 : 0.7, opacity: alpha)
+        return Ink(hue: hue, saturation: dark ? 0.58 : 0.78, brightness: dark ? 1 : 0.7, opacity: alpha)
     }
 
     /// Band `b` of `count` at `level`.
-    func band(_ b: Int, of count: Int, level: Float, _ alpha: Double = 1) -> Color {
+    func band(_ b: Int, of count: Int, level: Float, _ alpha: Double = 1) -> Ink {
         color(0.65 * Float(b) / Float(max(1, count - 1)) + 0.35 * level, alpha)
     }
 }
 
 /// Draws one frame of each look; everything lingering comes from `SpectrumFrame`.
 enum SpectrumDraw {
-    static func draw(_ effect: SpectrumEffect, _ f: SpectrumFrame, in ctx: GraphicsContext, size: CGSize, palette p: SpectrumPalette) {
+    static func draw(_ effect: SpectrumEffect, _ f: SpectrumFrame, in ctx: Pen, size: CGSize, palette p: SpectrumPalette) {
         guard !f.levels.isEmpty, size.width > 0, size.height > 0 else { return }
         switch effect {
         case .bars: bars(f, ctx, size, p)
@@ -34,12 +34,15 @@ enum SpectrumDraw {
     /// Light around `shapes` without an offscreen layer (a blur layer costs a full-size
     /// buffer each frame): the shapes are drawn twice `spread` wider and faint (added light
     /// in dark mode), then sharp on top with `spread` 0.
-    static func glowing(_ ctx: GraphicsContext, _ p: SpectrumPalette, radius: CGFloat, _ shapes: (inout GraphicsContext, CGFloat) -> Void) {
-        var glow = ctx
-        glow.blendMode = p.dark ? .plusLighter : .normal
-        for (spread, alpha) in [(radius * 1.6, 0.12), (radius * 0.7, 0.22)] {
-            glow.opacity = (p.dark ? 1 : 0.5) * alpha
-            shapes(&glow, spread)
+    static func glowing(_ ctx: Pen, _ p: SpectrumPalette, radius: CGFloat, _ shapes: (inout Pen, CGFloat) -> Void) {
+        let mode: CGBlendMode = p.dark ? .plusLighter : .normal
+        ctx.soft(mode) { pen in
+            var glow = pen
+            glow.blendMode = mode
+            for (spread, alpha) in [(radius * 1.6, 0.12), (radius * 0.7, 0.22)] {
+                glow.opacity = (p.dark ? 1 : 0.5) * alpha
+                shapes(&glow, spread)
+            }
         }
         var sharp = ctx
         if p.dark { sharp.blendMode = .plusLighter }
@@ -63,9 +66,26 @@ enum SpectrumDraw {
         return path
     }
 
+    /// The curve of `smooth` as short straight pieces: much cheaper to stroke, for faint lines.
+    static func segments(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        let n = points.count, pieces = 6
+        guard n > 1 else { return path }
+        path.move(to: points[0])
+        for i in 0..<(n - 1) {
+            let a = points[max(0, i - 1)], b = points[i], c = points[i + 1], d = points[min(n - 1, i + 2)]
+            for k in 1...pieces {
+                let t = CGFloat(k) / CGFloat(pieces), t2 = t * t, t3 = t2 * t
+                let wa = (2 * t2 - t - t3) / 2, wb = (2 - 5 * t2 + 3 * t3) / 2, wc = (t + 4 * t2 - 3 * t3) / 2, wd = (t3 - t2) / 2
+                path.addLine(to: CGPoint(x: wa * a.x + wb * b.x + wc * c.x + wd * d.x, y: wa * a.y + wb * b.y + wc * c.y + wd * d.y))
+            }
+        }
+        return path
+    }
+
     // MARK: bars, mirror, circle
 
-    private static func bars(_ f: SpectrumFrame, _ ctx: GraphicsContext, _ size: CGSize, _ p: SpectrumPalette) {
+    private static func bars(_ f: SpectrumFrame, _ ctx: Pen, _ size: CGSize, _ p: SpectrumPalette) {
         let n = f.levels.count, gap: CGFloat = 2
         let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n), top = size.height * 0.92
         func rect(_ b: Int, _ v: Float) -> CGRect {
@@ -79,7 +99,7 @@ enum SpectrumDraw {
             for b in 0..<n {
                 let r = rect(b, f.levels[b])
                 c.fill(Path(roundedRect: r, cornerRadius: min(2, w / 2)), with: .linearGradient(
-                    Gradient(colors: [p.band(b, of: n, level: f.levels[b], 0.35), p.band(b, of: n, level: f.levels[b])]),
+                    [p.band(b, of: n, level: f.levels[b], 0.35), p.band(b, of: n, level: f.levels[b])],
                     startPoint: CGPoint(x: r.midX, y: r.maxY), endPoint: CGPoint(x: r.midX, y: r.minY)), spread: spread)
                 let cap = size.height - max(2, CGFloat(f.caps[b]) * top) - 4
                 c.fill(Path(CGRect(x: r.minX, y: cap, width: w, height: 2)), with: .color(p.band(b, of: n, level: f.caps[b], 0.95)), spread: spread)
@@ -87,7 +107,7 @@ enum SpectrumDraw {
         }
     }
 
-    private static func mirror(_ f: SpectrumFrame, _ ctx: GraphicsContext, _ size: CGSize, _ p: SpectrumPalette) {
+    private static func mirror(_ f: SpectrumFrame, _ ctx: Pen, _ size: CGSize, _ p: SpectrumPalette) {
         let n = f.levels.count, gap: CGFloat = 2, mid = size.height / 2
         let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n), reach = size.height * 0.46
         for b in 0..<n {
@@ -100,12 +120,12 @@ enum SpectrumDraw {
                 let v = f.levels[b], h = max(1.5, CGFloat(v) * reach), x = CGFloat(b) * (w + gap)
                 let up = CGRect(x: x, y: mid - h, width: w, height: h)
                 c.fill(Path(roundedRect: up, cornerRadius: min(2, w / 2)), with: .linearGradient(
-                    Gradient(colors: [p.band(b, of: n, level: v, 0.5), p.band(b, of: n, level: v)]),
+                    [p.band(b, of: n, level: v, 0.5), p.band(b, of: n, level: v)],
                     startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid - h)), spread: spread)
                 // the reflection below fades away from the middle
                 let down = CGRect(x: x, y: mid, width: w, height: h)
                 c.fill(Path(roundedRect: down, cornerRadius: min(2, w / 2)), with: .linearGradient(
-                    Gradient(colors: [p.band(b, of: n, level: v, 0.6), p.band(b, of: n, level: v, 0)]),
+                    [p.band(b, of: n, level: v, 0.6), p.band(b, of: n, level: v, 0)],
                     startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: mid + h)), spread: spread)
             }
             c.fill(Path(CGRect(x: 0, y: mid - 0.75, width: size.width, height: 1.5)),
@@ -113,7 +133,7 @@ enum SpectrumDraw {
         }
     }
 
-    private static func circle(_ f: SpectrumFrame, _ ctx: GraphicsContext, _ size: CGSize, _ p: SpectrumPalette) {
+    private static func circle(_ f: SpectrumFrame, _ ctx: Pen, _ size: CGSize, _ p: SpectrumPalette) {
         let n = f.levels.count, center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = min(size.width, size.height) / 2
         let core = radius * 0.34 * (1 + 0.12 * CGFloat(f.bass) + 0.1 * CGFloat(f.kick))
@@ -132,7 +152,7 @@ enum SpectrumDraw {
         var glow = ctx
         if p.dark { glow.blendMode = .plusLighter }
         glow.fill(Path(ellipseIn: CGRect(x: center.x - halo, y: center.y - halo, width: 2 * halo, height: 2 * halo)),
-                  with: .radialGradient(Gradient(colors: [p.color(0.1, 0.25 + 0.45 * Double(f.kick)), p.color(0.1, 0)]),
+                  with: .radialGradient([p.color(0.1, 0.25 + 0.45 * Double(f.kick)), p.color(0.1, 0)],
                                         center: center, startRadius: 0, endRadius: halo))
         for i in 0..<spokes {
             let (path, b, v) = spoke(i, f.ghost)
@@ -146,13 +166,5 @@ enum SpectrumDraw {
             c.stroke(Path(ellipseIn: CGRect(x: center.x - core, y: center.y - core, width: 2 * core, height: 2 * core)),
                      with: .color(p.color(0.05, 0.5 + 0.5 * Double(f.kick))), lineWidth: 1.5 + 2 * CGFloat(f.kick) + spread)
         }
-    }
-}
-
-extension GraphicsContext {
-    /// Fills `path`; while glowing (`spread` > 0) also strokes its edge `spread` wide.
-    func fill(_ path: Path, with shading: Shading, spread: CGFloat) {
-        fill(path, with: shading)
-        if spread > 0 { stroke(path, with: shading, style: StrokeStyle(lineWidth: spread, lineCap: .round, lineJoin: .round)) }
     }
 }
