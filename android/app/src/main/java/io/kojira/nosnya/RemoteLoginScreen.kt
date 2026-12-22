@@ -58,10 +58,10 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.launch
 
-/** NIP-46 login: show a nostrconnect:// QR / link for the signer app, or paste a bunker:// URI (iOS RemoteLoginView). */
+/** NIP-46 login: show a nostrconnect:// QR / link for the signer app, or paste a bunker:// URI (iOS RemoteLoginView). `onDone`: signed in. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RemoteLoginScreen(model: AppModel, close: () -> Unit) {
+fun RemoteLoginScreen(model: AppModel, close: () -> Unit, onDone: () -> Unit = close) {
     var mode by rememberSaveable { mutableIntStateOf(0) }
     var bunker by rememberSaveable { mutableStateOf("") }
     var connectUri by remember { mutableStateOf<String?>(null) }
@@ -104,7 +104,7 @@ fun RemoteLoginScreen(model: AppModel, close: () -> Unit) {
                                 connectUri = u
                                 scope.launch {
                                     runCatching { model.waitNostrConnect() }
-                                        .onSuccess { close() }
+                                        .onSuccess { onDone() }
                                         .onFailure { error = coreMessage(it); connectUri = null }
                                 }
                             }.onFailure { error = coreMessage(it) }
@@ -124,7 +124,7 @@ fun RemoteLoginScreen(model: AppModel, close: () -> Unit) {
                         busy = true
                         error = null
                         scope.launch {
-                            runCatching { model.loginBunker(bunker) }.onSuccess { close() }.onFailure { error = coreMessage(it) }
+                            runCatching { model.loginBunker(bunker) }.onSuccess { onDone() }.onFailure { error = coreMessage(it) }
                             busy = false
                         }
                     }, enabled = !busy && bunker.startsWith("bunker://")) {

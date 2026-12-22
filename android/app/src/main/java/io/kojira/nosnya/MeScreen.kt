@@ -189,6 +189,11 @@ private fun LoginSections(model: AppModel, error: String?, onError: (String?) ->
     val invalidKey = stringResource(R.string.invalid_key)
     val invalidNpub = stringResource(R.string.invalid_npub)
     FormSection(header = stringResource(R.string.get_started)) {
+        TextButton(onClick = model::askToStart) {
+            Icon(Ph.Sparkle, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.get_started))
+        }
         TextButton(onClick = {
             runCatching { model.createKey() }.onSuccess(onCreated).onFailure { onError(coreMessage(it)) }
         }) { Text(stringResource(R.string.create_key)) }

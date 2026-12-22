@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = (application as NosnyaApplication).model
-        model.start(TestHooks.from(intent))
+        model.start(TestHooks.from(intent), savedInstanceState?.getBundle(ONBOARDING))
         setContent {
             val settings = model.settings
             LaunchedEffect(settings.language) { if (settings.language != madeWith) recreate() }
@@ -46,10 +46,15 @@ class MainActivity : ComponentActivity() {
             val fontScale = if (settings.followSystemFont) density.fontScale.coerceIn(1f, 2f) else 1f
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), LocalDarkTheme provides dark) {
                 MaterialTheme(colorScheme = scheme, typography = Theme.typography) {
-                    TermsGate(settings) { RootScreen(model) }
+                    OnboardingGate(model) { RootScreen(model) }
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (application as NosnyaApplication).model.onboarding?.let { outState.putBundle(ONBOARDING, it.save()) }
     }
 
     override fun onResume() {
@@ -58,7 +63,9 @@ class MainActivity : ComponentActivity() {
         (application as NosnyaApplication).model.engine.retryRelays()
     }
 
-    private companion object {
+    companion object {
+        private const val ONBOARDING = "onboarding"
+
         /** The app language over the system one (iOS AppLanguage); "system" keeps the device's. */
         fun localized(base: Context, language: String): Context {
             val locale = when (language) {

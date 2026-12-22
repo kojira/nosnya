@@ -105,6 +105,13 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                         leadingIcon = { Icon(Ph.Info, null) },
                         onClick = { menu = false; showInfo = true },
                     )
+                    if (model.npub == null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.join_channel)) },
+                            leadingIcon = { Icon(Ph.PlusCircle, null) },
+                            onClick = { menu = false; model.askToStart() },
+                        )
+                    }
                     if (model.canPost) {
                         DropdownMenuItem(
                             text = { Text(stringResource(if (joined) R.string.leave_channel else R.string.join_channel)) },

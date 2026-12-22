@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -18,7 +19,7 @@ class ChangeRelay(private val onChange: () -> Unit) : Observer {
 }
 
 /** The single app model: one engine for the process, the account and the tab stacks (iOS AppModel). */
-class AppModel(context: Context) {
+class AppModel(private val context: Context) {
     val engine = Engine(context.filesDir.absolutePath)
     val settings = Settings(context)
     private val secrets = SecretStore(context)
@@ -47,6 +48,19 @@ class AppModel(context: Context) {
 
     /** the Zap sheet, presented from the root (iOS zapTarget) */
     var zapTarget by mutableStateOf<ZapTarget?>(null)
+
+    /** the first-launch screens, or "how to start" for someone who tried to write without an account (iOS OnboardingGate) */
+    var onboarding by mutableStateOf<OnboardingFlow?>(null)
+        private set
+
+    /** Without an account, tapping something that writes opens "how to start" (iOS askToStart). */
+    fun askToStart() {
+        if (onboarding == null) onboarding = OnboardingFlow(this, context, OnboardingMode.StartWriting)
+    }
+
+    fun endOnboarding() {
+        onboarding = null
+    }
 
     /** the NWC connection string, kept in the Keystore-sealed store (iOS NWC.uri in the Keychain) */
     var nwcUri: String?
@@ -91,7 +105,7 @@ class AppModel(context: Context) {
     val blossomServer: String get() = testBlossom ?: settings.blossomServer
     val animServer: String get() = testBlossom ?: settings.animServer
 
-    fun start(hooks: TestHooks) {
+    fun start(hooks: TestHooks, savedOnboarding: Bundle?) {
         if (started) return
         started = true
         hooks.relays?.let {
@@ -114,6 +128,12 @@ class AppModel(context: Context) {
             else -> null
         }
         engine.start()
+        onboarding = savedOnboarding?.let { OnboardingFlow.restore(this, context, it) } ?: when {
+            settings.termsAccepted >= TERMS_VERSION -> null
+            // agreed to an older version, or already has an account on this device
+            settings.termsAccepted > 0 || npub != null -> OnboardingFlow(this, context, OnboardingMode.TermsOnly)
+            else -> OnboardingFlow(this, context, OnboardingMode.Full)
+        }
     }
 
     /**

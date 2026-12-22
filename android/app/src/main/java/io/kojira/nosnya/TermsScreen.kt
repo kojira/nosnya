@@ -2,13 +2,9 @@ package io.kojira.nosnya
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -21,7 +17,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /** The terms version; agreeing is asked again when it goes up (iOS Terms.version). */
@@ -50,29 +45,6 @@ fun TermsScreen(onBack: () -> Unit) {
             Text(termsText(), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.icons_credit), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.labelLarge)
             Text(stringResource(R.string.phosphor_license), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-/**
- * First launch (and after the terms change): the terms over everything until agreed
- * (iOS TermsGate). Back leaves the app as usual.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TermsGate(settings: Settings, content: @Composable () -> Unit) {
-    if (settings.termsAccepted >= TERMS_VERSION) {
-        content()
-        return
-    }
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(R.string.terms_title)) }) }) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner)) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                Text(termsText(), style = MaterialTheme.typography.bodyMedium)
-            }
-            Button(onClick = { settings.termsAccepted = TERMS_VERSION }, Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(stringResource(R.string.agree_and_start), fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
-            }
         }
     }
 }

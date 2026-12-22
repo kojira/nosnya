@@ -102,7 +102,7 @@ fun Composer(
             }
         }
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    AsksToStartWhenSignedOut(model) { Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HorizontalDivider(Modifier.padding(bottom = 2.dp), thickness = 0.5.dp)
             replyLine?.let { line ->
@@ -141,7 +141,7 @@ fun Composer(
             }
             if (error != null) Text(error, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
-    }
+    } }
     if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
     if (polling && onPollSent != null) {
         PollComposeSheet(model, text, onDismiss = { polling = false }) { field = TextFieldValue(""); tray.clear(); onPollSent() }

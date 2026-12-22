@@ -78,6 +78,7 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
             .background(if (r.mine) Theme.accentBg(dark) else MaterialTheme.colorScheme.surfaceContainer, CircleShape)
             .border(if (r.mine) 1.dp else 0.5.dp, if (r.mine) accent else MaterialTheme.colorScheme.outlineVariant, CircleShape)
             .combinedClickable(onClick = {
+                if (model.npub == null) model.askToStart()
                 if (!model.canPost || noteId.isEmpty()) return@combinedClickable
                 runCatching {
                     if (r.mine) model.engine.unreact(noteId, r.content, r.url) else model.engine.reactWith(noteId, author, r.content, r.url)
@@ -104,7 +105,7 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
     var sent by remember(noteId) { mutableStateOf<ReactionChoice?>(null) }
     val enabled = model.canPost
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    AsksToStartWhenSignedOut(model) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
             val c = ReactionChoice(settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null })
             if (runCatching { model.engine.reactWith(noteId, author, c.content, c.url) }.isSuccess) {
@@ -122,7 +123,7 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
         IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
             Icon(Ph.Smiley, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
         }
-    }
+    } }
 }
 
 /** Settings: the default reaction (the ♡ button), chosen in the emoji picker (iOS DefaultReactionSetting). */
