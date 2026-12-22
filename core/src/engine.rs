@@ -8,6 +8,7 @@ mod private_mutes;
 mod push;
 mod polls;
 mod watched;
+mod history;
 mod live_reactions;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
@@ -495,8 +496,8 @@ pub struct Engine {
     index_gen: std::sync::atomic::AtomicU64,
     /// oldest point the relays were asked about for the channel list
     list_cursor: Mutex<Option<u64>>,
-    /// channel id -> oldest point the relays were asked about (None = no more)
-    history_cursor: Mutex<HashMap<String, Option<u64>>>,
+    /// parts of each list the relays were asked about in this session
+    history: Mutex<HashMap<String, history::Spans>>,
     loading: Mutex<std::collections::HashSet<String>>,
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
@@ -671,7 +672,7 @@ impl Engine {
             index: Mutex::new(Default::default()),
             index_gen: std::sync::atomic::AtomicU64::new(0),
             list_cursor: Mutex::new(None),
-            history_cursor: Mutex::new(HashMap::new()),
+            history: Default::default(),
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
@@ -1428,30 +1429,6 @@ impl Engine {
         self.to_rows(rows)
     }
 
-    /// Ask relays for messages older than `before` in this channel. The result
-    /// lands in nostrdb; the UI pages it in with `messages(before:)`.
-    /// Returns false when relays have no older messages.
-    pub fn load_older_messages(self: Arc<Self>, channel_id: String, before: u64) -> bool {
-        let key = format!("h:{channel_id}");
-        if let Some(None) = self.history_cursor.lock().unwrap().get(&channel_id) {
-            return false;
-        }
-        if !self.loading.lock().unwrap().insert(key.clone()) {
-            return true;
-        }
-        let me = self.clone();
-        self.rt.spawn(async move {
-            let f = serde_json::json!({"kinds": [42], "#e": [channel_id], "until": before, "limit": 200}).to_string();
-            let (n, oldest) = me.pool.query(&[f], Duration::from_secs(10)).await;
-            // n counts the boundary message too (relays treat until as inclusive)
-            let more = n > 1;
-            me.history_cursor.lock().unwrap().insert(channel_id.clone(), if more { oldest } else { None });
-            me.loading.lock().unwrap().remove(&key);
-            me.fetch_missing_meta();
-        });
-        true
-    }
-
     /// Subscribe to one channel's messages and fetch older ones.
     pub fn open_channel(&self, channel_id: String) {
         let f1 = self.with_since(serde_json::json!({"kinds": [42], "#e": [channel_id], "limit": 200}));
@@ -1562,31 +1539,6 @@ impl Engine {
 
     pub fn close_feed(&self, name: String) {
         self.pool.unsubscribe(&format!("feed-{name}"));
-    }
-
-    /// Ask relays for feed rows older than `before`. Returns false when there are none.
-    pub fn load_older_feed(self: Arc<Self>, name: String, before: u64) -> bool {
-        let key = format!("f:{name}");
-        if let Some(None) = self.history_cursor.lock().unwrap().get(&key) {
-            if self.store.feed(&self.feed_filter(&name).unwrap_or_default(), 1, Some(before)).map(|v| v.is_empty()).unwrap_or(true) {
-                return false;
-            }
-        }
-        if !self.loading.lock().unwrap().insert(key.clone()) {
-            return true;
-        }
-        let me = self.clone();
-        self.rt.spawn(async move {
-            if let Some(mut f) = me.feed_filter(&name) {
-                f["until"] = before.into();
-                f["limit"] = 200.into();
-                let (n, oldest) = me.pool.query(&[f.to_string()], Duration::from_secs(10)).await;
-                me.history_cursor.lock().unwrap().insert(key.clone(), if n > 1 { oldest } else { None });
-            }
-            me.loading.lock().unwrap().remove(&key);
-            me.fetch_missing_meta();
-        });
-        true
     }
 
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.

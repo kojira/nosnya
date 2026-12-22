@@ -31,6 +31,10 @@ struct FeedView: View {
     @State private var travelUntil: UInt64?
     /// waiting for relays to fill the travel point
     @State private var travelFetching = false
+    /// asking the relays for what is missing between the rows on screen
+    @State private var filling: Task<Void, Never>?
+    /// older rows were loaded since the list was opened
+    @State private var paged = false
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
@@ -110,9 +114,14 @@ struct FeedView: View {
             }
             version = ""
             rows = []
+            paged = false
+            olderState = .idle
             reload()
+            fill()
         }
-        .onDisappear { model.engine.closeFeed(name: feed) }
+        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeFeed(name: feed) }
+        // posts from while the app was away
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
         .onChange(of: settings.tabReselect) { _, mode in
             guard tabTag == 1 else { return }
             if mode == 1 {
@@ -126,7 +135,7 @@ struct FeedView: View {
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
         .onChange(of: model.tick) { _, _ in reload() }
-        .onChange(of: model.npub) { _, _ in rows = []; version = ""; model.engine.openFeed(name: feed); reload() }
+        .onChange(of: model.npub) { _, _ in rows = []; version = ""; paged = false; olderState = .idle; model.engine.openFeed(name: feed); reload(); fill() }
     }
 
     private var composerBar: some View {
@@ -235,7 +244,11 @@ struct FeedView: View {
         version = v
         if rows.isEmpty || mutesChanged || (feed == "notifications" && atLatest && metaChanged) {
             let before = atLatest ? nil : (travelUntil ?? rows.last?.createdAt).map { $0 + 1 }
-            rows = model.engine.feed(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before)
+            if let first = rows.first {
+                rows = model.engine.feedPage(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before ?? History.now, floor: first.createdAt)
+            } else {
+                rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before)
+            }
             return
         }
         if atLatest, let last = rows.last {
@@ -257,8 +270,6 @@ struct FeedView: View {
             rows.removeAll { r in gone.contains(r.id) || ((r.kind == 7 || r.kind == 9735) && r.target.map { gone.contains($0) } == true) }
             rows = refreshed(rows)
         }
-        if let t = travelUntil, travelFetching { showTravel(t) }
-        if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
     /// Re-read the rows on screen (names, pictures, target text that arrived later),
@@ -269,36 +280,87 @@ struct FeedView: View {
         return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
     }
 
-    private func loadOlder() {
-        guard olderState != .none, let first = rows.first else { return }
-        let older = model.engine.feed(name: feed, limit: Self.pageSize, before: first.createdAt)
-        let same = model.engine.feedAfter(name: feed, after: first.createdAt - 1, limit: 200).filter { $0.createdAt == first.createdAt }
-        var seen = Set(rows.map(\.id))
-        let add = (older + same).filter { seen.insert($0.id).inserted }
-        if add.isEmpty {
-            if olderState == .idle {
-                olderState = model.engine.loadOlderFeed(name: feed, before: first.createdAt) ? .fetching : .none
-                if olderState == .fetching {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
-                        if olderState == .fetching { olderState = .idle }
-                    }
-                }
+    /// Rows the relays have but the device misses, from the newest (or the travel
+    /// point) down to the oldest row on screen.
+    private func fill() {
+        guard atLatest || travelUntil != nil, model.npub != nil || feed == "global" else { return }
+        let travel = atLatest ? nil : travelUntil
+        let top = travel.map { $0 + 1 } ?? History.now
+        let engine = model.engine
+        filling?.cancel()
+        filling = Task {
+            let floor = await History.fill(engine, feed, top: top, oldest: { rows.first?.createdAt }) { floor in
+                !paged && engine.feedPage(name: feed, limit: 30, before: top, floor: floor).count >= 30
             }
-            return
+            guard !Task.isCancelled else { return }
+            filling = nil
+            travelFetching = false
+            guard let floor, travel == (atLatest ? nil : travelUntil) else { return }
+            // rows below a hole that was too long to fill are loaded again by scrolling
+            let from = rows.isEmpty || (travel != nil && !paged) ? floor : max(floor, rows.first?.createdAt ?? 0)
+            let limit = !paged && rows.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
+            let next = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
+            guard !next.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
+            // newer posts than the travel page had: go to its new end
+            let newEnd = travel != nil && !paged && next.last?.id != rows.last?.id
+            rows = next
+            if newEnd { scrollToken &+= 1 }
         }
+    }
+
+    /// Stored rows just above the oldest one, only as far as there are no holes.
+    private func showOlder(floor: UInt64) -> Bool {
+        guard let first = rows.first else { return false }
+        var seen = Set(rows.map(\.id))
+        // the rest of the same second too
+        let same = model.engine.feedPage(name: feed, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
+        let add = (model.engine.feedPage(name: feed, limit: Self.pageSize, before: first.createdAt, floor: floor) + same).filter { seen.insert($0.id).inserted }
+        guard !add.isEmpty else { return false }
         var next = add.sorted { $0.createdAt < $1.createdAt } + rows
         if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false }
         rows = next
+        paged = true
+        return true
+    }
+
+    private func loadOlder() {
+        guard olderState == .idle, filling == nil, let first = rows.first else { return }
+        let before = first.createdAt + 1
+        let floor = model.engine.historyCovered(name: feed, before: before)
+        if floor < before, showOlder(floor: floor) { return }
+        if floor == 0 { olderState = .none; return }
+        olderState = .fetching
+        Task {
+            // a stretch without posts to show: keep going back
+            for _ in 0..<8 {
+                let floor = model.engine.historyCovered(name: feed, before: before)
+                let ok = await History.load(model.engine, feed, before: floor)
+                guard olderState == .fetching, rows.first?.id == first.id else {
+                    if olderState == .fetching { olderState = .idle }
+                    return
+                }
+                // offline: what is stored is all there is to show
+                let offline = !ok && model.engine.connectedRelays() == 0
+                let reached = offline ? 0 : model.engine.historyCovered(name: feed, before: before)
+                if reached < before, showOlder(floor: reached) { break }
+                if !ok { break }
+                if reached == 0 { olderState = .none; return }
+            }
+            olderState = .idle
+        }
     }
 
     private func loadNewer() {
-        // while time-travelling, the page ends at the travel point: no auto paging forward
-        guard !atLatest, travelUntil == nil, let last = rows.last else { return }
-        let newer = model.engine.feedAfter(name: feed, after: last.createdAt, limit: Self.pageSize)
+        guard !atLatest, let last = rows.last else { return }
+        var newer = model.engine.feedAfter(name: feed, after: last.createdAt, limit: Self.pageSize)
+        // while time-travelling, the list ends at the travel point
+        if let t = travelUntil { newer.removeAll { $0.createdAt > t } }
         let same = model.engine.feedAfter(name: feed, after: last.createdAt - 1, limit: 200).filter { $0.createdAt == last.createdAt }
         var seen = Set(rows.map(\.id))
         let add = (same + newer).filter { seen.insert($0.id).inserted }
-        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
+        if travelUntil != nil {
+            if add.isEmpty { return }
+        } else if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
         var next = rows + add
         if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
         rows = next
@@ -309,14 +371,18 @@ struct FeedView: View {
         olderState = .idle
         travelUntil = nil
         travelFetching = false
+        paged = false
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
         scrollToken &+= 1
+        fill()
     }
 
     /// Keep the current window in place until the first explicit time step.
     private func freezeTimeline() {
         travelUntil = UInt64(Date().timeIntervalSince1970)
         atLatest = false
+        // the filling for "latest" that was running no longer applies
+        if filling != nil { fill() }
     }
 
     /// Go back by the configured period from what is shown now.
@@ -326,14 +392,10 @@ struct FeedView: View {
         let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
         let t = base > step ? base - step : 0
         travelUntil = t
+        paged = false
         showTravel(t)
-        // relays may have more around that time than the cache
-        if rows.count < Int(Self.pageSize) || (rows.last?.createdAt ?? 0) + step < t {
-            travelFetching = model.engine.loadOlderFeed(name: feed, before: t + 1)
-            if travelFetching {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 11) { travelFetching = false }
-            }
-        }
+        travelFetching = true
+        fill()
     }
 
     /// Show the page that ends at `t` (inclusive), scrolled to its bottom.

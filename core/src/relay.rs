@@ -54,14 +54,29 @@ enum Cmd {
     Wake,
 }
 
+/// What one relay answered to one filter of a history page.
+#[derive(Debug, Default)]
+pub struct PageAnswer {
+    /// (id, created_at)
+    pub events: Vec<(String, u64)>,
+    /// the relay said that was all (EOSE)
+    pub complete: bool,
+    /// nothing more will come (EOSE, or refused)
+    pub ended: bool,
+}
+
 /// Replies to a one-shot query, per relay.
 #[derive(Debug)]
 pub enum QueryReply {
     /// created_at of an event (the event itself goes into nostrdb)
     Event(u64),
     Mute(String),
+    /// (id, created_at) of an event answering a history page
+    Page(String, u64),
     /// end of stored events from this relay
     Eose,
+    /// the relay refused or ended a history page
+    Closed,
 }
 
 type Pending = Arc<Mutex<BTreeMap<String, mpsc::UnboundedSender<QueryReply>>>>;
@@ -359,6 +374,58 @@ impl RelayPool {
             }
         }
         (n, oldest, eose)
+    }
+
+    /// One page of history: every filter goes to every connected relay under its
+    /// own id, so each answer says how far back that relay went for that filter.
+    /// Once half have answered, the slow ones get 3 more seconds.
+    pub async fn query_pages(&self, filters: &[String], timeout: Duration) -> Vec<PageAnswer> {
+        let targets: Vec<mpsc::UnboundedSender<Cmd>> =
+            self.relays.lock().unwrap().values().filter(|h| h.status.lock().unwrap().state == ConnState::Connected).map(|h| h.tx.clone()).collect();
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut open = vec![];
+        for t in &targets {
+            for f in filters {
+                let id = format!("h{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                let (tx, rx) = mpsc::unbounded_channel();
+                self.pending.lock().unwrap().insert(id.clone(), tx);
+                let _ = t.send(Cmd::Send(format!("[\"REQ\",{},{f}]", json_str(&id))));
+                open.push((t.clone(), id, rx, PageAnswer::default()));
+            }
+        }
+        let mut stop = deadline;
+        let mut half = false;
+        loop {
+            for (_, _, rx, a) in open.iter_mut().filter(|o| !o.3.ended) {
+                while let Ok(r) = rx.try_recv() {
+                    match r {
+                        QueryReply::Page(id, at) => a.events.push((id, at)),
+                        QueryReply::Eose => {
+                            a.complete = true;
+                            a.ended = true;
+                        }
+                        QueryReply::Closed => a.ended = true,
+                        _ => {}
+                    }
+                }
+            }
+            let done = open.iter().filter(|o| o.3.ended).count();
+            if !half && done * 2 >= open.len() {
+                half = true;
+                stop = deadline.min(tokio::time::Instant::now() + Duration::from_secs(3));
+            }
+            if done == open.len() || tokio::time::Instant::now() >= stop {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        open.into_iter()
+            .map(|(t, id, _, a)| {
+                self.pending.lock().unwrap().remove(&id);
+                let _ = t.send(Cmd::Send(format!("[\"CLOSE\",{}]", json_str(&id))));
+                a
+            })
+            .collect()
     }
 
     pub fn unsubscribe(&self, sub_id: &str) {
@@ -702,13 +769,21 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
     }
 }
 
+/// Id of the event in an EVENT message. (Quotes inside strings are escaped, so
+/// this cannot match text in the content.)
+pub(crate) fn id_of(text: &str) -> Option<String> {
+    let i = text.find("\"id\"")? + 4;
+    let v = text[i..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    v.get(..64).map(str::to_string)
+}
+
 /// Sub id of `["EVENT","<id>",...]` / `["EOSE","<id>"]` without parsing the event.
 fn sub_id_of(text: &str, prefix: &str) -> Option<String> {
     let rest = text.strip_prefix(prefix)?.trim_start().strip_prefix(',')?.trim_start().strip_prefix('"')?;
     Some(rest[..rest.find('"')?].to_string())
 }
 
-fn created_at_of(text: &str) -> Option<u64> {
+pub(crate) fn created_at_of(text: &str) -> Option<u64> {
     let i = text.find("\"created_at\"")? + 12;
     let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
@@ -721,6 +796,10 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
             if let Some(tx) = pending.lock().unwrap().get(&id) {
                 if id.starts_with("mute") {
                     let _ = tx.send(QueryReply::Mute(text.to_owned()));
+                } else if id.starts_with('h') {
+                    if let (Some(e), Some(t)) = (id_of(text), created_at_of(text)) {
+                        let _ = tx.send(QueryReply::Page(e, t));
+                    }
                 } else if let Some(t) = created_at_of(text) {
                     let _ = tx.send(QueryReply::Event(t));
                 }
@@ -730,6 +809,12 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
         if let Some(id) = sub_id_of(text, "[\"EOSE\"") {
             if let Some(tx) = pending.lock().unwrap().get(&id) {
                 let _ = tx.send(QueryReply::Eose);
+            }
+        }
+    } else if text.starts_with("[\"CLOSED\"") {
+        if let Some(id) = sub_id_of(text, "[\"CLOSED\"").filter(|id| id.starts_with('h')) {
+            if let Some(tx) = pending.lock().unwrap().get(&id) {
+                let _ = tx.send(QueryReply::Closed);
             }
         }
     } else if text.starts_with("[\"OK\"") {
