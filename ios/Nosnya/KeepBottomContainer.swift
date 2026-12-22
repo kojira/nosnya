@@ -78,6 +78,9 @@ final class KeepBottomContainer: UIView {
 
     /// the app scrolled to the latest itself (jump button, new post)
     func pinToBottom() { pinned = true }
+
+    /// rows were added below, but the list does not follow the latest
+    func unpin() { pinned = false }
 }
 
 extension UICollectionViewCompositionalLayout {
@@ -114,6 +117,16 @@ extension UICollectionView {
     func safeScrollToItem(at ip: IndexPath, at pos: UICollectionView.ScrollPosition, animated: Bool) {
         guard ip.section >= 0, ip.section < numberOfSections, ip.item >= 0, ip.item < numberOfItems(inSection: ip.section) else { return }
         scrollToItem(at: ip, at: pos, animated: animated)
+    }
+
+    /// After reconfiguring rows: a hosted cell whose height changed gets its new
+    /// size, but SwiftUI may leave the added part (reaction chips) undrawn until
+    /// something else updates the cell. Lay the visible cells out once more.
+    func layoutVisibleCellsAgain() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for c in self.visibleCells { c.contentView.setNeedsLayout(); c.setNeedsLayout() }
+        }
     }
 
     /// Scroll to the last item of section 0, if there is one.

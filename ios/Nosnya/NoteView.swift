@@ -258,8 +258,7 @@ struct NoteView: View {
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 ContentWarningCover(id: r.id, reason: r.contentWarning) {
-                    RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1)
-                        .lineLimit(8)
+                    RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1, foldID: r.id)
                 }
                 ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey)
             }

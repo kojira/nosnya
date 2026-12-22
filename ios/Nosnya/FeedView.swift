@@ -31,6 +31,11 @@ struct FeedView: View {
     @State private var travelUntil: UInt64?
     /// waiting for relays to fill the travel point
     @State private var travelFetching = false
+    /// asking the relays for what is missing between the rows on screen
+    @State private var filling: Task<Void, Never>?
+    /// older rows were loaded since the list was opened
+    @State private var paged = false
+    @State private var paging = Paging()
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
@@ -47,7 +52,7 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging,
                          onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
@@ -110,9 +115,14 @@ struct FeedView: View {
             }
             version = ""
             rows = []
+            paged = false
+            olderState = .idle
             reload()
+            fill()
         }
-        .onDisappear { model.engine.closeFeed(name: feed) }
+        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeFeed(name: feed) }
+        // posts from while the app was away
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
         .onChange(of: settings.tabReselect) { _, mode in
             guard tabTag == 1 else { return }
             if mode == 1 {
@@ -126,7 +136,7 @@ struct FeedView: View {
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
         .onChange(of: model.tick) { _, _ in reload() }
-        .onChange(of: model.npub) { _, _ in rows = []; version = ""; model.engine.openFeed(name: feed); reload() }
+        .onChange(of: model.npub) { _, _ in rows = []; version = ""; paged = false; olderState = .idle; model.engine.openFeed(name: feed); reload(); fill() }
     }
 
     private var composerBar: some View {
@@ -235,8 +245,12 @@ struct FeedView: View {
         let mutesChanged = version.split(separator: ":").last != v.split(separator: ":").last
         version = v
         if rows.isEmpty || mutesChanged || (feed == "notifications" && atLatest && metaChanged) {
-            let before = atLatest ? nil : (travelUntil ?? rows.last?.createdAt).map { $0 + 1 }
-            rows = model.engine.feed(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before)
+            let before = atLatest ? nil : (rows.last?.createdAt ?? travelUntil).map { $0 + 1 }
+            if let first = rows.first {
+                rows = model.engine.feedPage(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before ?? History.now, floor: first.createdAt)
+            } else {
+                rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before)
+            }
             return
         }
         if atLatest, let last = rows.last {
@@ -258,51 +272,185 @@ struct FeedView: View {
             rows.removeAll { r in gone.contains(r.id) || ((r.kind == 7 || r.kind == 9735) && r.target.map { gone.contains($0) } == true) }
             rows = refreshed(rows)
         }
-        if let t = travelUntil, travelFetching { showTravel(t) }
-        if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
     /// Re-read the rows on screen (names, pictures, target text that arrived later),
     /// adding rows that arrived dated inside the range shown.
     private func refreshed(_ list: [FeedRow]) -> [FeedRow] {
         guard let first = list.first, let last = list.last else { return list }
-        let fresh = model.engine.feedAfter(name: feed, after: first.createdAt > 0 ? first.createdAt - 1 : 0, limit: UInt32(list.count + 50))
+        let fresh = model.engine.feedPage(name: feed, limit: UInt32(list.count + 50), before: last.createdAt + 1, floor: first.createdAt)
         return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
     }
 
-    private func loadOlder() {
-        guard olderState != .none, let first = rows.first else { return }
-        let older = model.engine.feed(name: feed, limit: Self.pageSize, before: first.createdAt)
-        let same = model.engine.feedAfter(name: feed, after: first.createdAt - 1, limit: 200).filter { $0.createdAt == first.createdAt }
-        var seen = Set(rows.map(\.id))
-        let add = (older + same).filter { seen.insert($0.id).inserted }
-        if add.isEmpty {
-            if olderState == .idle {
-                olderState = model.engine.loadOlderFeed(name: feed, before: first.createdAt) ? .fetching : .none
-                if olderState == .fetching {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
-                        if olderState == .fetching { olderState = .idle }
-                    }
-                }
+    /// Rows the relays have but the device misses, from the newest (or the travel
+    /// point) down to the oldest row on screen.
+    private func fill() {
+        guard atLatest || travelUntil != nil, model.npub != nil || feed == "global" else { return }
+        let travel = atLatest ? nil : travelUntil
+        // the list may have been scrolled on past the travel point
+        let top = travel.map { max($0, rows.last?.createdAt ?? 0) + 1 } ?? History.present
+        let engine = model.engine
+        // newer rows may be added meanwhile (that sets `paged`)
+        let paged = paged
+        filling?.cancel()
+        filling = Task {
+            let floor = await History.fill(engine, feed, top: top, oldest: { rows.first?.createdAt }) { floor in
+                !paged && engine.feedPage(name: feed, limit: 30, before: top, floor: floor).count >= 30
             }
-            return
+            guard !Task.isCancelled else { return }
+            filling = nil
+            travelFetching = false
+            guard let floor, travel == (atLatest ? nil : travelUntil) else { return }
+            // rows below a hole that was too long to fill are loaded again by scrolling
+            let from = rows.isEmpty || (travel != nil && !paged) ? floor : max(floor, rows.first?.createdAt ?? 0)
+            // travelling: rows already added after the point asked about stay
+            let newer = travel == nil ? [] : rows.filter { $0.createdAt >= top }
+            let limit = !paged && rows.count - newer.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
+            let page = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
+            // not scrolled since the jump: show the travel point itself (the stored
+            // rows may have ended well before it); the newer rows follow again below
+            let settle = travel != nil && !paged && !paging.touched
+            let next = settle ? page : page + newer
+            guard !page.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
+            let newEnd = settle && next.last?.id != rows.last?.id
+            rows = next
+            if newEnd { scrollToken &+= 1; loadNewer(ahead: true) }
         }
-        var next = add.sorted { $0.createdAt < $1.createdAt } + rows
-        if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false }
-        rows = next
     }
 
-    private func loadNewer() {
-        // while time-travelling, the page ends at the travel point: no auto paging forward
-        guard !atLatest, travelUntil == nil, let last = rows.last else { return }
-        let newer = model.engine.feedAfter(name: feed, after: last.createdAt, limit: Self.pageSize)
-        let same = model.engine.feedAfter(name: feed, after: last.createdAt - 1, limit: 200).filter { $0.createdAt == last.createdAt }
+    /// Stored rows just above the oldest one, only as far as there are no holes.
+    private func showOlder(than first: FeedRow, floor: UInt64) async -> Bool {
+        let engine = model.engine, feed = feed
+        let add = await History.away {
+            engine.feedPage(name: feed, limit: Self.pageSize, before: first.createdAt, floor: floor)
+                // the rest of the same second too
+                + engine.feedPage(name: feed, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
+        }
+        // the list went elsewhere meanwhile
+        guard rows.first?.id == first.id else { return true }
         var seen = Set(rows.map(\.id))
-        let add = (same + newer).filter { seen.insert($0.id).inserted }
-        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
-        var next = rows + add
+        let new = add.filter { seen.insert($0.id).inserted }
+        guard !new.isEmpty else { return false }
+        var next = new.sorted { $0.createdAt < $1.createdAt } + rows
+        if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false }
+        rows = next
+        paged = true
+        return true
+    }
+
+    private func loadOlder() {
+        guard olderState != .none, !paging.older, filling == nil, let first = rows.first else { return }
+        paging.older = true
+        // (a post dated in the future: relays answer up to now)
+        let before = min(first.createdAt + 1, History.present)
+        let engine = model.engine
+        Task {
+            defer { paging.older = false; if olderState == .fetching { olderState = .idle } }
+            // a stretch without posts to show: keep going back
+            for _ in 0..<9 {
+                let floor = engine.historyCovered(name: feed, before: before)
+                if floor < before, await showOlder(than: first, floor: floor) { return }
+                if floor == 0 { olderState = .none; return }
+                olderState = .fetching
+                let ok = await History.load(engine, feed, before: floor)
+                guard rows.first?.id == first.id else { return }
+                if !ok {
+                    // offline: what is stored is all there is to show
+                    if engine.connectedRelays() == 0 { _ = await showOlder(than: first, floor: 0) }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Going on to newer posts, from a travel point or after scrolling far back.
+    private func loadNewer() { loadNewer(ahead: false) }
+
+    /// `ahead`: right after a jump, before the user scrolls: stays in time travel
+    /// even when there is nothing newer.
+    private func loadNewer(ahead: Bool) {
+        guard !atLatest, ahead || paging.newer == nil, let end = rows.last?.createdAt else { return }
+        paging.newer?.cancel()
+        paging.newerRun += 1
+        let run = paging.newerRun
+        let engine = model.engine, feed = feed
+        // ask for about as long a stretch as a page took so far
+        var span = max(600, end - rows[max(0, rows.count - Int(Self.pageSize))].createdAt)
+        let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
+        if ahead { paging.solid = travelUntil }
+        paging.newer = Task {
+            defer { if paging.newerRun == run { paging.newer = nil; if filling == nil { travelFetching = false } } }
+            if ahead, let t = travelUntil {
+                // what the device has can be scrolled to at once; holes are filled below
+                let stored = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: t, ceil: min(t + step, History.now)) }
+                guard !Task.isCancelled, !atLatest else { return }
+                addNewer(stored)
+            }
+            var asked = 0
+            while asked < 12 {
+                guard !Task.isCancelled, !atLatest, let last = rows.last?.createdAt else { return }
+                // up to here the rows on screen have no holes
+                let base = min(paging.solid ?? last, last)
+                var up = engine.historyCoveredAfter(name: feed, after: base)
+                // up to a moment ago: the live subscription has the rest
+                let latest = up + 60 >= History.present
+                if latest { up = History.now }
+                if up > base + 1 {
+                    let page = await History.away {
+                        // the rest of the same second too
+                        engine.feedPage(name: feed, limit: 200, before: base + 1, floor: base)
+                            + engine.feedPageAfter(name: feed, limit: Self.pageSize, after: base, ceil: up)
+                    }
+                    guard !Task.isCancelled, !atLatest else { return }
+                    let reached = page.last.map(\.createdAt).flatMap { $0 > base ? $0 : nil }
+                    paging.solid = reached ?? (up - 1)
+                    addNewer(page)
+                    if let reached {
+                        if reached > last { return }
+                        continue
+                    }
+                    if latest {
+                        if ahead { return }
+                        // nothing newer than the last row: follow the latest again
+                        travelUntil = nil
+                        atLatest = true
+                        return
+                    }
+                    continue
+                }
+                travelFetching = true
+                asked += 1
+                let ok = await History.away { [span] in engine.loadHistoryAfter(name: feed, after: base, span: span) }
+                guard !Task.isCancelled, !atLatest else { return }
+                if !ok {
+                    // offline: go on with what is stored
+                    guard engine.connectedRelays() == 0 else { return }
+                    let page = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: last, ceil: History.now) }
+                    guard !Task.isCancelled, !atLatest else { return }
+                    if !addNewer(page), !ahead {
+                        travelUntil = nil
+                        atLatest = true
+                    }
+                    return
+                }
+                span = min(span * 2, 365 * 86400)
+            }
+        }
+    }
+
+    /// Put newer rows (or ones missing in between) in their place.
+    @discardableResult
+    private func addNewer(_ add: [FeedRow]) -> Bool {
+        var seen = Set(rows.map(\.id))
+        let new = add.filter { seen.insert($0.id).inserted }
+        guard !new.isEmpty else { return false }
+        var next = (rows + new).enumerated()
+            .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
+            .map(\.element)
         if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
         rows = next
+        paged = true
+        return true
     }
 
     private func jumpToLatest() {
@@ -310,14 +458,20 @@ struct FeedView: View {
         olderState = .idle
         travelUntil = nil
         travelFetching = false
+        paged = false
+        paging.newer?.cancel()
+        paging.solid = nil
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
         scrollToken &+= 1
+        fill()
     }
 
     /// Keep the current window in place until the first explicit time step.
     private func freezeTimeline() {
         travelUntil = UInt64(Date().timeIntervalSince1970)
         atLatest = false
+        // the filling for "latest" that was running no longer applies
+        if filling != nil { fill() }
     }
 
     /// Go back by the configured period from what is shown now.
@@ -327,14 +481,15 @@ struct FeedView: View {
         let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
         let t = base > step ? base - step : 0
         travelUntil = t
+        paged = false
+        paging.touched = false
+        paging.solid = nil
+        paging.newer?.cancel()
         showTravel(t)
-        // relays may have more around that time than the cache
-        if rows.count < Int(Self.pageSize) || (rows.last?.createdAt ?? 0) + step < t {
-            travelFetching = model.engine.loadOlderFeed(name: feed, before: t + 1)
-            if travelFetching {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 11) { travelFetching = false }
-            }
-        }
+        travelFetching = true
+        fill()
+        // at the same time, so the list goes on to newer posts right away
+        loadNewer(ahead: true)
     }
 
     /// Show the page that ends at `t` (inclusive), scrolled to its bottom.
@@ -361,6 +516,7 @@ struct FeedList: UIViewRepresentable {
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     var scrollToken = 0
+    var paging: Paging?
     let onReply: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
@@ -422,8 +578,8 @@ struct FeedList: UIViewRepresentable {
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: top ? UICollectionView.elementKindSectionFooter : UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
-            let state = co?.olderState ?? .idle
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+            co?.historyCell = cell
+            co?.showHistoryState()
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -456,14 +612,22 @@ struct FeedList: UIViewRepresentable {
         co.openSearch = openSearch
         co.openNote = openNote
         co.followsLatest = followsLatest
+        co.paging = paging
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
-        if co.olderState != olderState || co.locale != locale {
+        if co.olderState != olderState {
+            co.olderState = olderState
+            // only the history row: reloading the section would rebuild every row on
+            // screen, in the middle of scrolling
+            co.showHistoryState()
+        }
+        if co.locale != locale {
             co.locale = locale
             co.jumpButton?.configuration?.title = co.newestFirst ? L("↑ 最新へ") : L("↓ 最新へ")
-            co.olderState = olderState
             if let ds = co.dataSource, !co.ids.isEmpty {
-                var snap = ds.snapshot(); snap.reloadSections([0]); ds.apply(snap, animatingDifferences: false)
+                var snap = ds.snapshot()
+                snap.reloadSections([0])
+                ds.apply(snap, animatingDifferences: false)
             }
         }
         let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -506,6 +670,8 @@ struct FeedList: UIViewRepresentable {
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0]); snap.appendItems(ids)
         if relayout { snap.reconfigureItems(ids) } else if !changed.isEmpty { snap.reconfigureItems(changed) }
+        // newer rows added below the travel point: stay, do not follow them down
+        if !first, !followsLatest, !top { (view as? KeepBottomContainer)?.unpin() }
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
@@ -525,6 +691,7 @@ struct FeedList: UIViewRepresentable {
             }
             co.updateJump()
         }
+        if !changed.isEmpty { cv.layoutVisibleCellsAgain() }
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {
@@ -562,8 +729,16 @@ struct FeedList: UIViewRepresentable {
             if let t = target { openNote(t) }
         }
 
+        weak var paging: Paging?
+        weak var historyCell: UICollectionViewListCell?
+        func showHistoryState() {
+            let state = olderState
+            historyCell?.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+        }
+
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
+            if sv.userScrolling { paging?.touched = true }
             guard !applying, !ids.isEmpty else { return }
             let nearTop = sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5
             let nearBottom = sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5
@@ -571,7 +746,8 @@ struct FeedList: UIViewRepresentable {
             let nearOlder = newestFirst ? nearBottom : nearTop
             let nearNewer = newestFirst ? nearTop : nearBottom
             if nearOlder { DispatchQueue.main.async { self.onTop?() } }
-            if nearNewer, !followsLatest { DispatchQueue.main.async { self.onBottom?() } }
+            // by hand only: right after a jump the list stays where it went
+            if nearNewer, !followsLatest, sv.userScrolling { DispatchQueue.main.async { self.onBottom?() } }
             updateJump()
         }
 
@@ -706,7 +882,7 @@ struct FeedRowView: View {
                     }
                     ContentWarningCover(id: id, reason: original.map(\.contentWarning) ?? r.contentWarning, onAccent: outgoing) {
                         RichContent(segments: segments, fontSize: settings.bodySize,
-                                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent, foldID: id)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if original == nil, r.kind == 1068 { PollCard(id: r.id).frame(minWidth: 200) }
@@ -775,7 +951,7 @@ struct FeedRowView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
                 ContentWarningCover(id: o.id, reason: o.contentWarning) {
-                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent, foldID: o.id)
                 }
                 if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                 HStack(spacing: 28) {
@@ -818,7 +994,7 @@ struct FeedRowView: View {
                 if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
                 if !r.segments.isEmpty {
                     ContentWarningCover(id: r.id, reason: r.kind == 1 || r.kind == 42 ? r.contentWarning : nil) {
-                        RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                        RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent, foldID: r.id)
                     }
                 }
                 if r.kind == 1068 { PollCard(id: r.id) }

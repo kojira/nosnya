@@ -132,7 +132,7 @@ fn global_feed_live() {
     }
     assert!(!rows.is_empty());
     let oldest = rows.first().unwrap().created_at;
-    e.clone().load_older_feed("global".into(), oldest);
+    e.load_history("global".into(), oldest);
     std::thread::sleep(Duration::from_secs(6));
     let older = e.feed("global".into(), 50, Some(oldest));
     println!("older than {oldest}: {}", older.len());

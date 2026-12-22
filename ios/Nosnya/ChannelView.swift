@@ -25,6 +25,11 @@ struct ChannelView: View {
     /// true while the window ends at the newest message (new messages are appended)
     @State private var atLatest = true
     @State private var olderState: OlderState = .idle
+    /// asking the relays for what is missing between the messages on screen
+    @State private var filling: Task<Void, Never>?
+    /// older messages were loaded since the channel was opened
+    @State private var paged = false
+    private var history: String { "ch:\(channelId)" }
     @State private var version = ""
     @State private var showInfo = false
     /// name and icon from the stored metadata (after an edit), else the ones we were opened with
@@ -126,8 +131,11 @@ struct ChannelView: View {
             refreshMeta()
             model.engine.openChannel(channelId: channelId)
             reload()
+            fill()
         }
-        .onDisappear { model.engine.closeChannel(channelId: channelId) }
+        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeChannel(channelId: channelId) }
+        // messages from while the app was away
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
         .onChange(of: model.tick) { _, _ in reload() }
     }
@@ -236,7 +244,11 @@ struct ChannelView: View {
         version = v
         if messages.isEmpty || mutesChanged {
             let before = atLatest ? nil : messages.last.map { $0.createdAt + 1 }
-            messages = model.engine.messages(channelId: channelId, limit: max(Self.pageSize, UInt32(messages.count)), before: before)
+            if let first = messages.first {
+                messages = model.engine.messagesPage(channelId: channelId, limit: max(Self.pageSize, UInt32(messages.count)), before: before ?? History.now, floor: first.createdAt)
+            } else {
+                messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before)
+            }
             return
         }
         if atLatest {
@@ -258,7 +270,6 @@ struct ChannelView: View {
         // messages deleted by their authors (NIP-09) leave the list at once
         let gone = Set(model.engine.deletedAmong(ids: messages.map(\.id)))
         if !gone.isEmpty { messages.removeAll { gone.contains($0.id) } }
-        if olderState == .fetching { olderState = .idle; loadOlder() }
     }
 
     /// Re-read the visible range so names/pictures that arrived later are applied,
@@ -270,35 +281,72 @@ struct ChannelView: View {
         return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
     }
 
-    /// Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays.
-    private func loadOlder() {
-        guard olderState != .none, let first = messages.first else { return }
-        let older = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: first.createdAt)
-        // same-second messages: before is exclusive, so pick up the rest of that second
-        let sameSecond = model.engine.messagesAfter(channelId: channelId, after: first.createdAt - 1, limit: 200)
-            .filter { $0.createdAt == first.createdAt }
-        var seen = Set(messages.map(\.id))
-        let add = (older + sameSecond).filter { seen.insert($0.id).inserted }
-        if add.isEmpty {
-            if olderState == .idle {
-                olderState = model.engine.loadOlderMessages(channelId: channelId, before: first.createdAt) ? .fetching : .none
-                if olderState == .fetching {
-                    // relays answered with nothing new: stop after a timeout
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
-                        if olderState == .fetching, model.engine.messages(channelId: channelId, limit: 1, before: messages.first?.createdAt ?? 0).isEmpty {
-                            olderState = model.engine.loadOlderMessages(channelId: channelId, before: messages.first?.createdAt ?? 0) ? .idle : .none
-                        }
-                    }
-                }
+    /// Messages the relays have but the device misses, from the newest down to the
+    /// oldest one on screen.
+    private func fill() {
+        guard atLatest else { return }
+        let top = History.present
+        let engine = model.engine
+        filling?.cancel()
+        filling = Task {
+            let floor = await History.fill(engine, history, top: top, oldest: { messages.first?.createdAt }) { floor in
+                !paged && engine.messagesPage(channelId: channelId, limit: 30, before: top, floor: floor).count >= 30
             }
-            return
+            guard !Task.isCancelled else { return }
+            filling = nil
+            guard let floor, atLatest else { return }
+            // messages below a hole that was too long to fill are loaded again by scrolling
+            let from = messages.isEmpty ? floor : max(floor, messages.first?.createdAt ?? 0)
+            let limit = !paged && messages.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
+            let next = engine.messagesPage(channelId: channelId, limit: limit, before: History.now, floor: from)
+            if !next.isEmpty, next.map(\.id) != messages.map(\.id) { messages = next }
         }
+    }
+
+    /// Stored messages just above the oldest one, only as far as there are no holes.
+    private func showOlder(floor: UInt64) -> Bool {
+        guard let first = messages.first else { return false }
+        var seen = Set(messages.map(\.id))
+        // the rest of the same second too
+        let same = model.engine.messagesPage(channelId: channelId, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
+        let add = (model.engine.messagesPage(channelId: channelId, limit: Self.pageSize, before: first.createdAt, floor: floor) + same).filter { seen.insert($0.id).inserted }
+        guard !add.isEmpty else { return false }
         var next = add.sorted { $0.createdAt < $1.createdAt } + messages
         if next.count > Self.window {
             next.removeLast(next.count - Self.window)
             atLatest = false
         }
         messages = next
+        paged = true
+        return true
+    }
+
+    private func loadOlder() {
+        guard olderState == .idle, filling == nil, let first = messages.first else { return }
+        // (a post dated in the future: relays answer up to now)
+        let before = min(first.createdAt + 1, History.present)
+        let floor = model.engine.historyCovered(name: history, before: before)
+        if floor < before, showOlder(floor: floor) { return }
+        if floor == 0 { olderState = .none; return }
+        olderState = .fetching
+        Task {
+            // a stretch without messages to show: keep going back
+            for _ in 0..<8 {
+                let floor = model.engine.historyCovered(name: history, before: before)
+                let ok = await History.load(model.engine, history, before: floor)
+                guard olderState == .fetching, messages.first?.id == first.id else {
+                    if olderState == .fetching { olderState = .idle }
+                    return
+                }
+                // offline: what is stored is all there is to show
+                let offline = !ok && model.engine.connectedRelays() == 0
+                let reached = offline ? 0 : model.engine.historyCovered(name: history, before: before)
+                if reached < before, showOlder(floor: reached) { break }
+                if !ok { break }
+                if reached == 0 { olderState = .none; return }
+            }
+            olderState = .idle
+        }
     }
 
     /// Append a newer page when the window does not reach the latest message.
@@ -321,8 +369,10 @@ struct ChannelView: View {
     private func jumpToLatest() {
         atLatest = true
         olderState = .idle
+        paged = false
         messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: nil)
         scrollToken &+= 1
+        fill()
     }
 }
 
@@ -422,8 +472,8 @@ struct MessageList: UIViewRepresentable {
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
-            let state = co?.olderState ?? .idle
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+            co?.historyCell = cell
+            co?.showHistoryState()
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -482,10 +532,15 @@ struct MessageList: UIViewRepresentable {
         co.followsLatest = followsLatest
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
-        if co.olderState != olderState || co.locale != locale {
+        if co.olderState != olderState {
+            co.olderState = olderState
+            // only the history row: reloading the section would rebuild every row on
+            // screen, in the middle of scrolling
+            co.showHistoryState()
+        }
+        if co.locale != locale {
             co.locale = locale
             co.jumpButton?.configuration?.title = L("↓ 最新へ")
-            co.olderState = olderState
             if let ds = co.dataSource, !co.ids.isEmpty {
                 var snap = ds.snapshot()
                 snap.reloadSections([0])
@@ -547,6 +602,7 @@ struct MessageList: UIViewRepresentable {
             }
             co.updateJump()
         }
+        if !changedRows.isEmpty { cv.layoutVisibleCellsAgain() }
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {
@@ -575,6 +631,12 @@ struct MessageList: UIViewRepresentable {
         var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
         var blurImages = false
+
+        weak var historyCell: UICollectionViewListCell?
+        func showHistoryState() {
+            let state = olderState
+            historyCell?.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+        }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
@@ -641,6 +703,8 @@ struct HistoryHeader: View {
             }
             Spacer()
         }
+        // the same height in every state, so rows do not move when it changes
+        .frame(minHeight: 24)
         .padding(.vertical, 10)
     }
 }
@@ -719,7 +783,7 @@ struct MessageRow: View {
         }
         ContentWarningCover(id: m.id, reason: m.contentWarning, onAccent: outgoing) {
             RichContent(segments: m.segments, fontSize: settings.bodySize,
-                        foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                        foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent, foldID: m.id)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

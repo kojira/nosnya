@@ -45,16 +45,11 @@ impl Engine {
 
 impl Engine {
     fn request_work_reactions(&self, ids: &[String], addresses: &[String]) {
-        let (want_e, want_a): (Vec<String>, Vec<String>) = {
+        self.follow_reactions(ids);
+        let want_a: Vec<String> = {
             let mut asked = self.asked_notes.lock().unwrap();
-            (
-                ids.iter().filter(|i| asked.insert(format!("rx:{i}"))).cloned().collect(),
-                addresses.iter().filter(|a| asked.insert(format!("rxa:{a}"))).cloned().collect(),
-            )
+            addresses.iter().filter(|a| asked.insert(format!("rxa:{a}"))).cloned().collect()
         };
-        for chunk in want_e.chunks(150) {
-            self.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
-        }
         for chunk in want_a.chunks(150) {
             self.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#a": chunk}).to_string()]);
         }
