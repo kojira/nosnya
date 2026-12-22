@@ -24,7 +24,7 @@ android {
     buildTypes {
         release {
             // R8: smaller and faster code; keep rules for JNA / UniFFI in proguard-rules.pro.
-            // Baseline Profile: src/main/baseline-prof.txt (start-up and both feeds).
+            // A Baseline Profile (profileinstaller) comes in a later phase.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
