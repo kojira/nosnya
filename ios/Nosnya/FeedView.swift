@@ -881,7 +881,7 @@ struct FeedRowView: View {
                     }
                     ContentWarningCover(id: id, reason: original.map(\.contentWarning) ?? r.contentWarning, onAccent: outgoing) {
                         RichContent(segments: segments, fontSize: settings.bodySize,
-                                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                                    foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent, foldID: id)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if original == nil, r.kind == 1068 { PollCard(id: r.id).frame(minWidth: 200) }
@@ -950,7 +950,7 @@ struct FeedRowView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
                 }
                 ContentWarningCover(id: o.id, reason: o.contentWarning) {
-                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                    RichContent(segments: o.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent, foldID: o.id)
                 }
                 if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                 HStack(spacing: 28) {
@@ -993,7 +993,7 @@ struct FeedRowView: View {
                 if let action { Text(action).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary) }
                 if !r.segments.isEmpty {
                     ContentWarningCover(id: r.id, reason: r.kind == 1 || r.kind == 42 ? r.contentWarning : nil) {
-                        RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent)
+                        RichContent(segments: r.segments, fontSize: settings.bodySize, foreground: .primary, linkColor: Theme.accent, foldID: r.id)
                     }
                 }
                 if r.kind == 1068 { PollCard(id: r.id) }

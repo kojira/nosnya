@@ -779,7 +779,7 @@ struct MessageRow: View {
         }
         ContentWarningCover(id: m.id, reason: m.contentWarning, onAccent: outgoing) {
             RichContent(segments: m.segments, fontSize: settings.bodySize,
-                        foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent)
+                        foreground: outgoing ? .white : .primary, linkColor: outgoing ? .white : Theme.accent, foldID: m.id)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
