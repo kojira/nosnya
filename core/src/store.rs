@@ -4,6 +4,8 @@
 //! validates signatures on its ingester threads and drops duplicates.
 //! Reads return small owned structs for the UI, never whole events.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nostrdb::{Config, Filter, Ndb, Note, Transaction};
@@ -24,6 +26,14 @@ pub enum StoreError {
 
 pub struct Store {
     ndb: Ndb,
+    /// the follow list last asked for with `follow_set`
+    follow_set: Mutex<Option<FollowSet>>,
+}
+
+struct FollowSet {
+    /// id of the kind 3 event it was read from
+    event: [u8; 32],
+    pubkeys: Arc<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +94,7 @@ impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)? })
+        Ok(Self { ndb: Ndb::new(dir, &cfg)?, follow_set: Mutex::new(None) })
     }
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
@@ -373,6 +383,25 @@ impl Store {
             .and_then(|v| v.into_iter().last())
             .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("p")).filter_map(|t| t.get(1).cloned()).filter(|p| p.len() == 64).collect())
             .unwrap_or_default()
+    }
+
+    /// `follows` as a set, read again only when a newer kind 3 is stored: rows ask
+    /// for it one by one, and reading a thousand tags each time is slow.
+    pub fn follow_set(&self, pubkey: &str) -> Arc<HashSet<String>> {
+        let newest = || -> Option<[u8; 32]> {
+            let pk: [u8; 32] = hex::decode(pubkey).ok()?.try_into().ok()?;
+            let txn = Transaction::new(&self.ndb).ok()?;
+            let f = Filter::new_with_capacity(1).kinds([3]).authors([&pk]).limit(1).build();
+            let found = self.ndb.query(&txn, &[f], 1).ok()?;
+            found.first().map(|r| *r.note.id())
+        };
+        let Some(event) = newest() else { return Arc::default() };
+        if let Some(c) = self.follow_set.lock().unwrap().as_ref().filter(|c| c.event == event) {
+            return c.pubkeys.clone();
+        }
+        let pubkeys: Arc<HashSet<String>> = Arc::new(self.follows(pubkey).into_iter().collect());
+        *self.follow_set.lock().unwrap() = Some(FollowSet { event, pubkeys: pubkeys.clone() });
+        pubkeys
     }
 
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
@@ -837,6 +866,27 @@ mod tests {
             store.ingest_relay_message(&relay_msg(&d)).unwrap();
             assert!(store.wait_for(&serde_json::json!({"ids": [d.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
             assert_eq!(store.is_deleted(&id, &a.public_key().to_hex()), deleted);
+        }
+    }
+
+    #[test]
+    fn follow_set_follows_the_newest_list() {
+        let store = Store::open(&tmpdir("follows"), 64 * 1024 * 1024).unwrap();
+        let (a, b) = (Keys::generate(), Keys::generate());
+        let friends: Vec<String> = (0..3).map(|_| Keys::generate().public_key().to_hex()).collect();
+        let (pa, pb) = (a.public_key().to_hex(), b.public_key().to_hex());
+        assert!(store.follow_set(&pa).is_empty());
+        // a longer list, then a shorter one (unfollow), then another account's
+        for (t, k, who) in [(1u64, &a, &friends[..2]), (2, &a, &friends[2..]), (3, &b, &friends[..1])] {
+            let e = EventBuilder::new(Kind::ContactList, "").tags(who.iter().map(|p| Tag::parse(["p", p]).unwrap())).custom_created_at(Timestamp::from(1_700_000_000 + t)).finalize(k).unwrap();
+            store.ingest_relay_message(&relay_msg(&e)).unwrap();
+            assert!(store.wait_for(&serde_json::json!({"ids": [e.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
+            for _ in 0..2 {
+                assert_eq!(*store.follow_set(&k.public_key().to_hex()), who.iter().cloned().collect::<HashSet<_>>());
+            }
+        }
+        for p in [&pa, &pb, &pa] {
+            assert_eq!(*store.follow_set(p), store.follows(p).into_iter().collect::<HashSet<_>>());
         }
     }
 

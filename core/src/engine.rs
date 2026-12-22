@@ -3246,7 +3246,7 @@ impl Engine {
     fn stranger_link_filter(&self) -> impl Fn(&str, u32, &str, &[Vec<String>]) -> bool {
         let on = self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire);
         let me = self.my_pubkey();
-        let follows: std::collections::HashSet<String> = me.as_ref().map(|m| self.store.follows(m).into_iter().collect()).unwrap_or_default();
+        let follows = me.as_ref().map(|m| self.store.follow_set(m)).unwrap_or_default();
         move |pubkey: &str, kind: u32, content: &str, tags: &[Vec<String>]| -> bool {
             if !on || kind != 1 || me.as_deref() == Some(pubkey) || follows.contains(pubkey) {
                 return false;
