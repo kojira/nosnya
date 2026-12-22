@@ -10,23 +10,34 @@ struct SendButton: View {
     let send: () -> Void
     /// called with the reason ("" = none) once the user confirms the warning
     let sendWarned: (String) -> Void
+    /// opens the poll composer; the menu offers it only when given (new posts on the home timeline)
+    var pollAction: (() -> Void)? = nil
     @State private var asking = false
 
     var body: some View {
         Menu {
             Button { asking = true } label: { Label("注意書きをつけて送る", systemImage: "exclamationmark.triangle") }
+                .disabled(disabled)
+            if let poll = pollAction {
+                Button { poll() } label: { Label("投票を作る", systemImage: "chart.bar.doc.horizontal") }
+            }
         } label: {
             Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 38, height: 38).background(Circle().fill(Theme.accent))
         } primaryAction: {
-            send()
+            if !disabled { send() }
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .disabled(disabled)
+        // with a poll in the menu, an empty composer still opens it on a long press
+        .opacity(disabled && pollAction != nil ? 0.5 : 1)
+        .disabled(disabled && pollAction == nil)
         .accessibilityLabel("送信")
-        .accessibilityHint("長押しで注意書きをつけて送る")
-        .accessibilityAction(named: Text("注意書きをつけて送る")) { asking = true }
+        .accessibilityHint(pollAction == nil ? "長押しで注意書きをつけて送る" : "長押しで注意書きをつけて送る、または投票を作る")
+        .accessibilityAction(named: Text("注意書きをつけて送る")) { if !disabled { asking = true } }
+        .accessibilityActions {
+            if let poll = pollAction { Button("投票を作る") { poll() } }
+        }
         .sheet(isPresented: $asking) {
             ContentWarningSheet { reason in asking = false; sendWarned(reason) }
                 .presentationDetents([.medium])

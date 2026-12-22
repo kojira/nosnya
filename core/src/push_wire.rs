@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 
 pub const REQUEST: u16 = 24781;
 pub const RESPONSE: u16 = 24782;
+/// First hex digits of a muted key compared by the server.
+pub const MUTED_PREFIX_LEN: usize = 16;
+pub const MUTED_MAX: usize = 1000;
 pub const RELAYS: [&str; 3] = [
     "wss://x.kojira.io/",
     "wss://n.kojira.io/",
@@ -26,6 +29,9 @@ pub struct Settings {
     /// Author hex -> opt-in bits: 1 replies, 2 public chat. Ordinary posts always included.
     #[serde(default)]
     pub authors: std::collections::BTreeMap<String, u8>,
+    /// First 16 hex digits of muted authors' keys, newest first; absent on legacy apps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_prefixes: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

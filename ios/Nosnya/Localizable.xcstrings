@@ -5838,13 +5838,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nosnya Terms of Use\n\nNosnya is a client for the decentralized Nostr network. Posts are signed with your key and sent to the relays (Nostr servers) you choose. The developer does not control storage or deletion of posts.\n\nProhibited conduct\nNosnya has zero tolerance for objectionable content or abusive behavior. Do not use Nosnya to:\n• Post or share material involving child sexual exploitation or other illegal content\n• Harass, threaten, discriminate, or incite violence\n• Distribute spam, scams or malware\n• Impersonate others\n\nContent controls\n• Mute (block) users from the ⋯ menu on posts or messages or from their profile. Their posts, messages and in-app notifications will be hidden. Save mutes locally or to the Nostr mute list shared with other clients.\n• Report from the same menu. Reports are sent via NIP-56. Curators aim to review illegal content reports within 24 hours and hide confirmed violations in the app.\n• Adult channels are hidden unless enabled in Settings.\n\nPrivacy\n• On supported builds, push notifications for replies, mentions, reactions and reposts are on by default. Once you sign in with an account that can post and allow notifications in iOS, your public key, device token, language and selected channels, authors and keywords are sent encrypted to the notification service. The service tracks unread counts and sends public post previews and reactions via Apple without storing post text. When notification images are enabled, Apple receives public image URLs and image hosts can see your IP address. Your mute list is not shared, so muted users may still trigger push alerts. Turning off push in Settings requests deregistration.\n• Your private key is stored only in this device’s Keychain and is not sent elsewhere.\n• The developer does not collect usage data or track you for advertising.\n• Posts, reactions and follows are public. Synced mute entries are encrypted to your own key. Previously public copies may remain on relays.\n• Images are uploaded to the Blossom server you choose.\n\nContact\nUse the GitHub Issues link below."
+            "value": "Nosnya Terms of Use\n\nNosnya is an app for Nostr, a social network. Unlike X (Twitter), Nostr has no company running it. Your posts go to servers called \"relays\", run by many different people around the world, and reach others from there.\n\n• Instead of an account, you use a \"key\". It works like a password: if you lose it, it cannot be recovered, and anyone who learns it can pose as you. Keep it safe.\n• The Nosnya developer does not run the relays and cannot delete or restore your posts for you.\n\nProhibited conduct\nDo not use Nosnya to do any of the following. Objectionable content and abusive behavior are not tolerated.\n• Post or spread child sexual exploitation material or other illegal content\n• Harass, threaten or discriminate against others, or incite violence\n• Distribute spam, scams or malware\n• Pretend to be someone else\n\nIf you see something you don't want to see\n• Mute (block) a person from the ⋯ menu on a post or message, or from their profile. You will no longer see their posts, messages or notifications.\n• Report from the same menu. Reports of illegal content are reviewed, aiming for within 24 hours, and confirmed violations are hidden in Nosnya.\n\nPrivacy\n• Your key is stored only on this device. Nosnya never sends it anywhere.\n• The Nosnya developer does not collect how you use the app or track you for advertising.\n• Posts, reactions and follows are public; anyone can see them. Even after you delete something, some relays may keep it for a while.\n• Pictures are uploaded to the picture server you choose.\n\nNotifications (iPhone)\n• Nosnya notifies you of replies, mentions, reactions and reposts.\n• When you allow notifications, your public key (your ID on Nostr), this device's notification address, your language, and the channels, people and keywords you chose to be notified about are registered, encrypted, with the Nosnya notification server.\n• The notification server does not store post text.\n• To show a picture in a notification, the device fetches it directly from the picture's server, which sees the device's IP address.\n• You do not get notifications from people you muted. For this, the public keys of the people you muted (including mutes kept only on this device) are also registered, encrypted, with the notification server.\n• Turning notifications off in Settings removes the registration.\n\nContact\nhttps://github.com/kojira/nosnya/issues"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "のすにゃ 利用規約\n\nのすにゃは、分散型のネットワーク Nostr を読み書きするためのアプリです。投稿はあなたの鍵で署名され、あなたが選んだリレー（Nostr のサーバー）に送られます。のすにゃの開発者は、投稿を保存したり、消したりする立場にはありません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は許容されません（zero tolerance）。\n・児童の性的な搾取にあたる内容、違法な内容の投稿や共有\n・他人への嫌がらせ、脅迫、差別、暴力をあおる内容\n・スパム、詐欺、マルウェアの配布\n・他人へのなりすまし\n\n見たくないものへの対処\n・投稿やメッセージの「⋯」、またはプロフィールから、相手をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、アプリ内通知は表示されません。ミュートは、この端末だけに保存するか、Nostr のミュートリスト（ほかのアプリと共通）に入れるかを選べます。\n・同じメニューから通報できます。通報は Nostr の通報（NIP-56）として送られます。違法な内容の通報はキュレーターが 24 時間以内を目安に確認し、該当するものはアプリ上で表示されなくします。\n・成人向けのチャンネルは、設定でオンにしない限り表示されません。\n\nプライバシー\n・プッシュ通知に対応した版では、返信・メンション・リアクション・リポストの通知は初期設定でオンです。投稿できるアカウントでログインし、iOSで通知を許可すると、公開鍵、端末の通知先、言語、個別に選んだチャンネル・投稿者・キーワードを暗号化して通知サーバーに登録します。通知サーバーは未読数を管理し、公開投稿の冒頭やリアクションをApple経由で通知します。本文は保存しません。通知画像の自動取得時はAppleに公開画像URLが、配信元に端末のIPアドレスが伝わります。ミュートリストは送信しないため、ミュート中の相手からもプッシュ通知が届く場合があります。設定でオフにすると登録を解除します。\n・のすにゃは、あなたの秘密鍵を端末のキーチェーンにだけ保存し、外に送りません。\n・のすにゃの開発者は、利用状況の収集や広告のための追跡をしていません。\n・投稿、リアクション、フォローなどは公開されます。同期するミュートは自分宛てに暗号化します。過去の公開データはリレーに残る場合があります。\n・画像は、あなたが選んだ Blossom サーバーにアップロードされます。\n\n問い合わせ\n下のリンク（GitHub Issues）からお知らせください。"
+            "value": "のすにゃ 利用規約\n\nのすにゃは、Nostrという SNS を使うためのアプリです。Nostr には、X（旧 Twitter）のような運営会社がありません。投稿は「リレー」と呼ばれる、世界中のいろいろな人が動かしているサーバーに送られて、そこからほかの人に届きます。\n\n・アカウントの代わりに「鍵」を使います。鍵はパスワードのようなもので、なくすと元に戻せず、人に知られると成りすまされます。大切に保管してください。\n・のすにゃの開発者は、リレーを運営していません。送った投稿を代わりに消したり、元に戻したりすることはできません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は一切許容しません。\n・児童の性的な搾取にあたる内容や、違法な内容を投稿したり広めたりすること\n・他人への嫌がらせ、脅し、差別、暴力をあおること\n・スパム、詐欺、ウイルスなどの配布\n・他人のふりをすること\n\n見たくないものがあったら\n・投稿やメッセージの「⋯」、または相手のプロフィールから、その人をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されなくなります。\n・同じメニューから通報できます。違法な内容の通報は、24 時間以内を目安に確認し、該当するものはのすにゃで表示されないようにします。\n\nプライバシー\n・鍵は、この端末の中にだけ保存します。のすにゃが鍵を外に送ることはありません。\n・のすにゃの開発者は、あなたの使い方を集めたり、広告のために追跡したりしていません。\n・投稿、リアクション、フォローは、誰でも見られる形で公開されます。消しても、リレーによってはしばらく残ることがあります。\n・画像は、あなたが選んだ画像用のサーバーにアップロードされます。\n\n通知（iPhone）\n・返信、メンション、リアクション、リポストがあったときに、通知でお知らせします。\n・通知を許可すると、のすにゃの通知サーバーに、あなたの公開鍵（Nostr での ID）、この端末への通知の宛先、言語、通知を選んだチャンネル・人・キーワードを暗号化して登録します。\n・通知サーバーは、投稿の本文を保存しません。\n・通知に画像を出すときは、端末が画像のサーバーから直接取ってきます。そのサーバーには、端末の IP アドレスが伝わります。\n・ミュートした人からの通知は届きません。そのために、ミュートした人の公開鍵も暗号化して通知サーバーに登録します（この端末だけのミュートも含みます）。\n・設定で通知をオフにすると、登録を消します。\n\n問い合わせ\nhttps://github.com/kojira/nosnya/issues"
           }
         }
       }
@@ -16385,6 +16385,329 @@
           "stringUnit": {
             "state": "translated",
             "value": "まだ投票はありません"
+          }
+        }
+      }
+    },
+    "投票を作る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a poll"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投票を作る"
+          }
+        }
+      }
+    },
+    "長押しで注意書きをつけて送る、または投票を作る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long press to send with a content warning or create a poll"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長押しで注意書きをつけて送る、または投票を作る"
+          }
+        }
+      }
+    },
+    "質問": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "質問"
+          }
+        }
+      }
+    },
+    "選択肢 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Option %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択肢 %@"
+          }
+        }
+      }
+    },
+    "選択肢 %@ を消す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove option %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択肢 %@ を消す"
+          }
+        }
+      }
+    },
+    "カスタム": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタム"
+          }
+        }
+      }
+    },
+    "日時": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date and time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日時"
+          }
+        }
+      }
+    },
+    "締め切り %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ends %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "締め切り %@"
+          }
+        }
+      }
+    },
+    "選択肢を足す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an option"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択肢を足す"
+          }
+        }
+      }
+    },
+    "選択肢": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Options"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択肢"
+          }
+        }
+      }
+    },
+    "同じ選択肢があります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two options are the same"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ選択肢があります"
+          }
+        }
+      }
+    },
+    "締め切り": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ends"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "締め切り"
+          }
+        }
+      }
+    },
+    "3 日": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 days"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 日"
+          }
+        }
+      }
+    },
+    "7 日": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 days"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 日"
+          }
+        }
+      }
+    },
+    "この投票を送りますか？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send this poll?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この投票を送りますか？"
+          }
+        }
+      }
+    },
+    "質問を入力してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a question"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "質問を入力してください"
+          }
+        }
+      }
+    },
+    "選択肢は 2〜10 個にしてください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A poll needs 2 to 10 options"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択肢は 2〜10 個にしてください"
+          }
+        }
+      }
+    },
+    "空の選択肢があります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An option is empty"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空の選択肢があります"
+          }
+        }
+      }
+    },
+    "締め切りが過ぎています": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The end time has already passed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "締め切りが過ぎています"
           }
         }
       }

@@ -8,6 +8,8 @@ mod private_mutes;
 mod push;
 mod polls;
 mod watched;
+mod history;
+mod live_reactions;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
@@ -494,13 +496,15 @@ pub struct Engine {
     index_gen: std::sync::atomic::AtomicU64,
     /// oldest point the relays were asked about for the channel list
     list_cursor: Mutex<Option<u64>>,
-    /// channel id -> oldest point the relays were asked about (None = no more)
-    history_cursor: Mutex<HashMap<String, Option<u64>>>,
+    /// parts of each list the relays were asked about in this session
+    history: Mutex<HashMap<String, history::Spans>>,
     loading: Mutex<std::collections::HashSet<String>>,
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
     asked_notes: Mutex<std::collections::HashSet<String>>,
+    /// posts shown lately, whose reactions we keep receiving
+    live_reactions: Arc<Mutex<live_reactions::LiveReactions>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
     /// events handed to the remote signer and not yet signed
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
@@ -536,6 +540,7 @@ pub struct Engine {
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
+    push_muted_cache: Mutex<Option<(u64, String)>>,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
     /// device-only mutes (never published): JSON file in the data directory
@@ -667,11 +672,12 @@ impl Engine {
             index: Mutex::new(Default::default()),
             index_gen: std::sync::atomic::AtomicU64::new(0),
             list_cursor: Mutex::new(None),
-            history_cursor: Mutex::new(HashMap::new()),
+            history: Default::default(),
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
             asked_notes: Mutex::new(Default::default()),
+            live_reactions: Default::default(),
             pending_connect: Mutex::new(None),
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
@@ -695,6 +701,7 @@ impl Engine {
             illegal_cache: Mutex::new(None),
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
+            push_muted_cache: Mutex::new(None),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
@@ -1036,6 +1043,11 @@ impl Engine {
     /// Synchronize one installation using only the three push relays.
     pub fn push_sync(&self, service: String, secret: String, body: String, challenge: Option<String>, account: Option<String>) -> Result<String, NosnyaError> {
         self.sync_installation(&service, &secret, body, challenge, account)
+    }
+
+    /// Changes when the muted people added to push settings change; include it in the resend check.
+    pub fn push_muted_revision(&self) -> String {
+        self.muted_revision_for_push()
     }
 
     // ---- chat ----
@@ -1417,30 +1429,6 @@ impl Engine {
         self.to_rows(rows)
     }
 
-    /// Ask relays for messages older than `before` in this channel. The result
-    /// lands in nostrdb; the UI pages it in with `messages(before:)`.
-    /// Returns false when relays have no older messages.
-    pub fn load_older_messages(self: Arc<Self>, channel_id: String, before: u64) -> bool {
-        let key = format!("h:{channel_id}");
-        if let Some(None) = self.history_cursor.lock().unwrap().get(&channel_id) {
-            return false;
-        }
-        if !self.loading.lock().unwrap().insert(key.clone()) {
-            return true;
-        }
-        let me = self.clone();
-        self.rt.spawn(async move {
-            let f = serde_json::json!({"kinds": [42], "#e": [channel_id], "until": before, "limit": 200}).to_string();
-            let (n, oldest) = me.pool.query(&[f], Duration::from_secs(10)).await;
-            // n counts the boundary message too (relays treat until as inclusive)
-            let more = n > 1;
-            me.history_cursor.lock().unwrap().insert(channel_id.clone(), if more { oldest } else { None });
-            me.loading.lock().unwrap().remove(&key);
-            me.fetch_missing_meta();
-        });
-        true
-    }
-
     /// Subscribe to one channel's messages and fetch older ones.
     pub fn open_channel(&self, channel_id: String) {
         let f1 = self.with_since(serde_json::json!({"kinds": [42], "#e": [channel_id], "limit": 200}));
@@ -1551,31 +1539,6 @@ impl Engine {
 
     pub fn close_feed(&self, name: String) {
         self.pool.unsubscribe(&format!("feed-{name}"));
-    }
-
-    /// Ask relays for feed rows older than `before`. Returns false when there are none.
-    pub fn load_older_feed(self: Arc<Self>, name: String, before: u64) -> bool {
-        let key = format!("f:{name}");
-        if let Some(None) = self.history_cursor.lock().unwrap().get(&key) {
-            if self.store.feed(&self.feed_filter(&name).unwrap_or_default(), 1, Some(before)).map(|v| v.is_empty()).unwrap_or(true) {
-                return false;
-            }
-        }
-        if !self.loading.lock().unwrap().insert(key.clone()) {
-            return true;
-        }
-        let me = self.clone();
-        self.rt.spawn(async move {
-            if let Some(mut f) = me.feed_filter(&name) {
-                f["until"] = before.into();
-                f["limit"] = 200.into();
-                let (n, oldest) = me.pool.query(&[f.to_string()], Duration::from_secs(10)).await;
-                me.history_cursor.lock().unwrap().insert(key.clone(), if n > 1 { oldest } else { None });
-            }
-            me.loading.lock().unwrap().remove(&key);
-            me.fetch_missing_meta();
-        });
-        true
     }
 
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
@@ -1869,6 +1832,7 @@ impl Engine {
 
     /// Reaction counts for one note.
     pub fn note_reactions(&self, id: String) -> Vec<ReactionCount> {
+        self.follow_reactions(std::slice::from_ref(&id));
         self.reaction_counts(std::slice::from_ref(&id)).remove(&id).unwrap_or_default()
     }
 
@@ -3893,6 +3857,7 @@ impl Engine {
         let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
         // reactions for the whole page in one query (shared counting)
         let mut by_target = self.reaction_counts(&ids);
+        self.follow_reactions(&ids);
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         let mutes = self.mutes();
         // NIP-09: deletions by the authors of this page, in one query
@@ -5121,14 +5086,7 @@ impl PipeReactions for Vec<FeedRow> {
             return self;
         }
         let mut by = e.reaction_counts(&ids);
-        // ask relays once per note
-        let want: Vec<String> = {
-            let mut asked = e.asked_notes.lock().unwrap();
-            ids.iter().filter(|i| asked.insert(format!("rx:{i}"))).cloned().collect()
-        };
-        for chunk in want.chunks(150) {
-            e.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
-        }
+        e.follow_reactions(&ids);
         for r in &mut self {
             if let Some(t) = target(r) {
                 if let Some(v) = by.remove(&t) {

@@ -17,8 +17,9 @@
 
 ## プッシュ通知（iOS）
 - 返信・メンション・リアクション・リポストの通知は初期設定でオンです。投稿できるアカウントでログインし、通知を許可すると、公開鍵、端末の通知先、言語、個別に選んだチャンネル・投稿者・キーワードを暗号化して通知サーバーに登録します。
-- 通知サーバーは未読数を管理し、公開投稿の冒頭やリアクションを Apple 経由で通知します。本文は保存しません。登録語は通知サービスで復号して照合し、該当する投稿の ID と時刻を端末ごとに直近 100 件・最長 7 日保持します。
+- 通知サーバーは、公開投稿の冒頭（最大 160 文字）やリアクションを Apple の通知の仕組みを通して端末に送ります。通知の文面は Apple を経由します。通知サーバーは本文を保存しません。登録語は通知サービスで復号して照合し、該当する投稿の ID と時刻を端末ごとに直近 100 件・最長 7 日保持します。
 - 通知画像の自動取得時は、Apple に公開画像の URL が、配信元に端末の IP アドレスが伝わります。
+- ミュートした人からは通知が届かないように、ミュートした人の公開鍵も暗号化して登録します（端末だけのミュートも含みます）。
 - 設定でオフにすると登録を解除します。
 - Android 版には、今はプッシュ通知がありません。
 
@@ -50,8 +51,9 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 
 ## Push notifications (iOS)
 - Notifications for replies, mentions, reactions and reposts are on by default. When you sign in with an account that can post and allow notifications, your public key, the device's push token, language, and the channels, authors and keywords you chose are registered, encrypted, with the notification server.
-- The server keeps unread counts and sends the start of public posts and reactions through Apple. It does not store post text. Keywords are decrypted in the notification service for matching, and the IDs and times of matching posts are kept per device, up to the latest 100 and at most 7 days.
+- The server sends the start of a public post (up to 160 characters) or the reaction to the device through Apple's notification service, so the notification text passes through Apple. It does not store post text. Keywords are decrypted in the notification service for matching, and the IDs and times of matching posts are kept per device, up to the latest 100 and at most 7 days.
 - When notification pictures are fetched, Apple sees the public picture URL and the host sees the device's IP address.
+- So that people you muted cannot notify you, their public keys are registered too, encrypted (including mutes kept only on the device).
 - Turning notifications off in Settings removes the registration.
 - The Android version has no push notifications at present.
 

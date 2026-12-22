@@ -101,6 +101,7 @@ final class PushNotifications: ObservableObject {
     private var syncing = false
     private var generation = 0
     private var lastRegistration: String?
+    private var sentMutedRevision: String?
     private var requestingToken = false
 
     private func random() -> String {
@@ -292,6 +293,13 @@ final class PushNotifications: ObservableObject {
         refresh()
     }
 
+    /// Core adds muted people to the settings; resend when they change.
+    func mutesMaybeChanged() {
+        guard confirmed, !syncing, let engine = AppModel.shared?.engine,
+              engine.pushMutedRevision() != sentMutedRevision else { return }
+        sync()
+    }
+
     func registered(_ data: Data) {
         guard enabled, authorized, account != nil, account == signedInOwner else { return }
         requestingToken = false
@@ -338,7 +346,9 @@ final class PushNotifications: ObservableObject {
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
             let watches = authors.keys.sorted().map { "\($0):\(authors[$0] ?? 0)" }
             let rules = keywords.keys.sorted().map { "keyword:\($0):\(keywords[$0] == true)" }
-            let state = ([owner, token, language, String(images)] + channels.sorted() + watches + rules).joined(separator: "\n")
+            let muted = engine.pushMutedRevision()
+            sentMutedRevision = muted
+            let state = ([owner, token, language, String(images), muted] + channels.sorted() + watches + rules).joined(separator: "\n")
             if lastRegistration == state { confirmed = true; refreshInbox(); flushRead(); return }
             let handle = session ?? random()
             session = handle
