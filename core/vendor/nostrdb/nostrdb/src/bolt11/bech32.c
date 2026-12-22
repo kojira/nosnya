@@ -42,7 +42,17 @@ static uint32_t bech32_final_constant(bech32_encoding enc) {
     assert(0);
 }
 
-const char bech32_charset[] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+/* a table of bytes, not a C string: no terminating zero is wanted */
+#if defined(__has_attribute)
+#if __has_attribute(nonstring)
+#define NDB_NONSTRING __attribute__((nonstring))
+#endif
+#endif
+#ifndef NDB_NONSTRING
+#define NDB_NONSTRING
+#endif
+
+const char bech32_charset[] NDB_NONSTRING = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
 const int8_t bech32_charset_rev[128] = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,

@@ -7,6 +7,17 @@
 #include <sys/types.h>
 #ifdef _MSC_VER
 #include <BaseTsd.h>
+
+/* a table of bytes, not a C string: no terminating zero is wanted */
+#if defined(__has_attribute)
+#if __has_attribute(nonstring)
+#define NDB_NONSTRING __attribute__((nonstring))
+#endif
+#endif
+#ifndef NDB_NONSTRING
+#define NDB_NONSTRING
+#endif
+
 typedef SSIZE_T ssize_t;
 #endif
 
@@ -15,8 +26,8 @@ typedef SSIZE_T ssize_t;
  * base64_maps_t - structure to hold maps for encode/decode
  */
 typedef struct {
-	char encode_map[64];
-	signed char decode_map[256];
+	char encode_map[64] NDB_NONSTRING;
+	signed char decode_map[256] NDB_NONSTRING;
 } base64_maps_t;
 
 /**
