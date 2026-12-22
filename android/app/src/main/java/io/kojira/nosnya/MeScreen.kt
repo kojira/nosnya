@@ -50,14 +50,16 @@ import androidx.compose.ui.unit.dp
 fun MeTab(model: AppModel) {
     val stack = model.meStack
     val npub = model.npub
+    // the nsec of a key just made here, shown at once; never in the saved state (SecretKeyRow shows it later)
+    var newNsec by remember { mutableStateOf<String?>(null) }
     if (npub != null) {
         val me = remember(npub) { model.engine.myPubkey() ?: npub }
         PostStackHost(model, model.profileStack) {
             when (val top = stack.top) {
                 null -> key(npub) { ProfileScreen(model, me, model.profileStack, onSettings = { stack.push(MeRoute.Settings) }) }
                 MeRoute.Settings -> {
-                    BackHandler { stack.pop() }
-                    MeScreen(model, onBack = { stack.pop() }, onEditProfile = { model.profileStack.push(PostRoute.EditProfile) }) {}
+                    BackHandler { newNsec = null; stack.pop() }
+                    MeScreen(model, newNsec, onLogout = { newNsec = null }, onBack = { newNsec = null; stack.pop() }, onEditProfile = { model.profileStack.push(PostRoute.EditProfile) }) {}
                 }
                 else -> MeRouteScreen(model, top)
             }
@@ -65,7 +67,8 @@ fun MeTab(model: AppModel) {
         return
     }
     when (val top = stack.top) {
-        null -> MeScreen(model) { stack.push(MeRoute.RemoteLogin) }
+        // a new key: on to the settings, where it is shown to be written down
+        null -> MeScreen(model, onCreated = { newNsec = it; stack.push(MeRoute.Settings) }) { stack.push(MeRoute.RemoteLogin) }
         else -> MeRouteScreen(model, top)
     }
 }
@@ -92,9 +95,10 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfile: () -> Unit = {}, openRemote: () -> Unit) {
-    // the nsec of a key just made here, shown at once; never in the saved state (SecretKeyRow shows it later)
-    var newNsec by remember { mutableStateOf<String?>(null) }
+private fun MeScreen(
+    model: AppModel, newNsec: String? = null, onLogout: () -> Unit = {}, onBack: (() -> Unit)? = null, onEditProfile: () -> Unit = {}, onCreated: (String) -> Unit = {},
+    openRemote: () -> Unit,
+) {
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         if (onBack != null) BackTopBar(stringResource(R.string.settings), onBack)
@@ -105,12 +109,12 @@ private fun MeScreen(model: AppModel, onBack: (() -> Unit)? = null, onEditProfil
             if (npub != null) {
                 AccountSection(model, npub, newNsec, onEditProfile) {
                     model.logout()
-                    newNsec = null
+                    onLogout()
                     model.meStack.routes.clear()
                     model.profileStack.routes.clear()
                 }
             } else {
-                LoginSections(model, error, onError = { error = it }, onCreated = { newNsec = it }, openRemote = openRemote)
+                LoginSections(model, error, onError = { error = it }, onCreated = onCreated, openRemote = openRemote)
             }
             if (npub != null) {
                 FormSection(footer = stringResource(R.string.yo_footer)) {
