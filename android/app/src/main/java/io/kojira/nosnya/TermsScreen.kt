@@ -43,8 +43,6 @@ fun TermsScreen(onBack: () -> Unit) {
     Scaffold(topBar = { BackTopBar(stringResource(R.string.terms_privacy), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text(termsText(), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.icons_credit), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.labelLarge)
-            Text(stringResource(R.string.phosphor_license), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

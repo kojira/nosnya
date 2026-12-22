@@ -62,6 +62,7 @@ sealed interface MeRoute {
     data object RemoteLogin : MeRoute
     data object Display : MeRoute
     data object Terms : MeRoute
+    data object Licenses : MeRoute
     data object Media : MeRoute
     data object Relays : MeRoute
     data object Cache : MeRoute

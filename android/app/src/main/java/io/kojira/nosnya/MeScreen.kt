@@ -83,6 +83,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.RemoteLogin -> RemoteLoginScreen(model, back)
         MeRoute.Display -> DisplaySettingsScreen(model, back)
         MeRoute.Terms -> TermsScreen(back)
+        MeRoute.Licenses -> LicensesScreen(back)
         MeRoute.Media -> MediaSettingsScreen(model, back)
         MeRoute.Relays -> RelayListScreen(model, back)
         MeRoute.Cache -> CacheSettingsScreen(model, back)
@@ -132,6 +133,7 @@ private fun MeScreen(
             }
             FormSection {
                 NavRow(stringResource(R.string.terms_privacy), Ph.FileText) { model.meStack.push(MeRoute.Terms) }
+                NavRow(stringResource(R.string.licenses), Ph.Article) { model.meStack.push(MeRoute.Licenses) }
                 LabeledRow(stringResource(R.string.version), "${BuildConfig.VERSION_NAME}（build ${BuildConfig.VERSION_CODE}）")
                 LabeledRow(stringResource(R.string.core_version), uniffi.nosnya_core.coreVersion())
             }

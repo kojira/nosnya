@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Phosphor Icons 2.1.1 (MIT, https://phosphoricons.com), Regular and Fill, the in-app icons
  * closest to the SF Symbols iOS uses. Only the shapes the app uses, each the path of the
- * original 256×256 SVG; the license is shown with the terms (R.string.phosphor_license).
+ * original 256×256 SVG; the license is in Settings → Licenses (scripts/licenses.py).
  */
 object Ph {
     val ArrowBendUpLeft: ImageVector by lazy { icon("arrow-bend-up-left", "M232,200a8,8,0,0,1-16,0,88.1,88.1,0,0,0-88-88H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,61.66L51.31,96H128A104.11,104.11,0,0,1,232,200Z", autoMirror = true) }
