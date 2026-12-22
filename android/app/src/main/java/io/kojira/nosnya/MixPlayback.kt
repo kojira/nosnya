@@ -69,7 +69,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
     var barFrames by remember { mutableDoubleStateOf(1.0) }
     var animated by remember { mutableStateOf(false) }
     var frame by remember { mutableDoubleStateOf(0.0) }
-    LaunchedEffect(model.tick) { version = model.engine.creativeVersion() }
+    OnCoreChange(model) { version = model.engine.creativeVersion() }
     LaunchedEffect(version, scenes, song) {
         val (m, l) = withContext(Dispatchers.IO) {
             val e = model.engine

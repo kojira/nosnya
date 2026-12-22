@@ -71,7 +71,7 @@ fun PaletteLibrary(model: AppModel, book: PaletteBook, currentColor: String?, st
     var sharing by remember { mutableStateOf<PublicPalette?>(null) }
     val canPost = book.owner.isNotEmpty() && model.canPost
     var version by remember { mutableStateOf(0uL) }
-    LaunchedEffect(model.tick) { version = model.engine.paletteVersion() }
+    OnCoreChange(model) { version = model.engine.paletteVersion() }
     LaunchedEffect(page) { if (page == 1) model.read { it.requestPalettes() } }
     LaunchedEffect(page, version) { publicRows = model.read { it.publicPalettes() } }
     val rows = when (page) {

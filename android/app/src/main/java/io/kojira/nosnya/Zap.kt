@@ -11,7 +11,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +72,7 @@ fun ZapButton(pubkey: String, noteId: String?, name: String) {
     val model = LocalAppModel.current
     var total by remember(noteId) { mutableStateOf<ZapTotal?>(null) }
     if (noteId != null) {
-        LaunchedEffect(noteId, model.tick / 8) { total = model.read { it.noteZaps(noteId) } }
+        OnCoreChange(model, noteId, slow = true) { val t = model.read { it.noteZaps(noteId) }; if (t != total) total = t }
     }
     val mine = total?.mine == true
     val color = if (mine) Theme.zap(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant

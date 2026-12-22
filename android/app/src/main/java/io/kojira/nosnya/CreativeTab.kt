@@ -122,7 +122,7 @@ private fun DrawingGallery(model: AppModel, stack: NavStack<PostRoute>) {
     }
     // the gallery shows again after a pushed screen: drafts may have changed
     LaunchedEffect(stack.top == null) { if (stack.top == null) { drafts = DrawDrafts.list(); scores = if (owner.isEmpty()) emptyList() else StudioDraft.load(owner) } }
-    LaunchedEffect(model.tick) { version = model.engine.creativeVersion() }
+    OnCoreChange(model) { version = model.engine.creativeVersion() }
     LaunchedEffect(owner, version, requested) {
         val request = requested
         if (!request) delay(220)

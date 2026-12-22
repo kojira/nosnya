@@ -88,19 +88,19 @@ fun DrawingScreen(model: AppModel, pubkey: String, identifier: String, stack: Na
     var tree by remember { mutableStateOf<Pair<String, List<DrawNode>>?>(null) }
     fun replay() { if (!playing && total > 0) { playing = true; replayRun++ } }
     LaunchedEffect(address) { model.read { it.openDrawingFamily(address) } }
-    LaunchedEffect(model.tick) {
+    OnCoreChange(model) {
         mixVersion = model.engine.creativeVersion()
         val v = model.engine.drawingFamilyVersion(address)
-        if (v == version) return@LaunchedEffect
+        if (v == version) return@OnCoreChange
         // the version is kept only once the drawing is read, so a family still arriving is read again
-        val r = model.read { it.drawing(pubkey, identifier) } ?: return@LaunchedEffect
+        val r = model.read { it.drawing(pubkey, identifier) } ?: return@OnCoreChange
         val first = row == null
         row = r
         path = model.read { it.drawingPath(address) }
         family = model.read { it.drawingFamily(address) }
         canAdd = model.read { it.canAddToDrawing(address) }
         val (merged, own) = withContext(Dispatchers.Default) { model.engine.drawingMerged(address) to drawDecode(r.content) }
-        merged ?: return@LaunchedEffect
+        merged ?: return@OnCoreChange
         version = v
         val changed = drawing?.layers?.size != merged.layers.size
         drawing = merged

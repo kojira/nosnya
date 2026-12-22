@@ -3246,7 +3246,7 @@ impl Engine {
     fn stranger_link_filter(&self) -> impl Fn(&str, u32, &str, &[Vec<String>]) -> bool {
         let on = self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire);
         let me = self.my_pubkey();
-        let follows: std::collections::HashSet<String> = me.as_ref().map(|m| self.store.follows(m).into_iter().collect()).unwrap_or_default();
+        let follows = me.as_ref().map(|m| self.store.follow_set(m)).unwrap_or_default();
         move |pubkey: &str, kind: u32, content: &str, tags: &[Vec<String>]| -> bool {
             if !on || kind != 1 || me.as_deref() == Some(pubkey) || follows.contains(pubkey) {
                 return false;
@@ -3302,7 +3302,7 @@ impl Engine {
 
     /// NIP-09: the author published a kind 5 naming this event.
     fn is_deleted(&self, id: &str, author: &str) -> bool {
-        self.store.count(&serde_json::json!({"kinds": [5], "authors": [author], "#e": [id], "limit": 1}).to_string(), 1) > 0
+        self.store.is_deleted(id, author)
     }
 
     fn publish_quote(&self, channel: Option<EventId>, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
@@ -3613,7 +3613,7 @@ impl Engine {
             for n in &rows {
                 for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
                     if let Some(id) = t.get(1).filter(|id| id.len() == 64) {
-                        if !asked.contains(id) && self.store.count(&serde_json::json!({"ids": [id]}).to_string(), 1) == 0 {
+                        if !asked.contains(id) && !self.store.has_note(id) {
                             asked.insert(id.clone());
                             want.push(id.clone());
                         }

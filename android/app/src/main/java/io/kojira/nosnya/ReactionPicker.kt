@@ -67,7 +67,7 @@ fun EmojiPicker(onDismiss: () -> Unit, keepOpen: Boolean = false, header: @Compo
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { groups = withContext(Dispatchers.IO) { EmojiCatalog.groups(context) } }
-    LaunchedEffect(model.tick) { val n = model.read { it.myEmojis() }; if (n != custom) custom = n }
+    OnCoreChange(model) { val n = model.read { it.myEmojis() }; if (n != custom) custom = n }
     LaunchedEffect(query, groups) {
         hits = withContext(Dispatchers.Default) { EmojiCatalog.search(groups, query.trim(':', ' ')) }
     }

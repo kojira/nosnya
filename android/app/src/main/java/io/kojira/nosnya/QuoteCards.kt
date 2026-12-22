@@ -59,7 +59,7 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
     val actions = LocalRichTextActions.current
     var note by remember(id) { mutableStateOf<FeedRow?>(null) }
     var waited by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(id, model.tick) {
+    OnCoreChange(model, id) {
         if (note == null || note?.muted == true) model.read { it.quotedNote(id, relays) }?.let { note = it }
     }
     LaunchedEffect(id) { delay(10_000); if (note == null) waited = true }

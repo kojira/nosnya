@@ -4,6 +4,8 @@
 //! validates signatures on its ingester threads and drops duplicates.
 //! Reads return small owned structs for the UI, never whole events.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nostrdb::{Config, Filter, Ndb, Note, Transaction};
@@ -24,6 +26,14 @@ pub enum StoreError {
 
 pub struct Store {
     ndb: Ndb,
+    /// the follow list last asked for with `follow_set`
+    follow_set: Mutex<Option<FollowSet>>,
+}
+
+struct FollowSet {
+    /// id of the kind 3 event it was read from
+    event: [u8; 32],
+    pubkeys: Arc<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +94,7 @@ impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)? })
+        Ok(Self { ndb: Ndb::new(dir, &cfg)?, follow_set: Mutex::new(None) })
     }
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
@@ -152,6 +162,9 @@ impl Store {
     /// Generic "chat feed" query: newest `limit` notes matching `base` (a filter
     /// JSON object without limit/until/since), oldest first. `before` exclusive.
     pub fn feed(&self, base: &serde_json::Value, limit: u32, before: Option<u64>) -> Result<Vec<FeedNote>, StoreError> {
+        if let (Some(id), None) = (only_id(base), before) {
+            return Ok(self.note(id).into_iter().take(limit as usize).collect());
+        }
         // nostrdb fills `limit` kind by kind, so with several kinds the newest
         // of a later kind (e.g. reposts after notes) can be cut off: query each
         // kind on its own and keep the newest `limit` overall.
@@ -174,6 +187,14 @@ impl Store {
         Ok(all.into_iter().skip(skip).map(FeedNote::from).collect())
     }
 
+    /// One note by id, without building a query.
+    pub fn note(&self, id: &str) -> Option<FeedNote> {
+        let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let n = self.ndb.get_note_by_id(&txn, &id).ok()?;
+        Some(OwnedNote::from(&n).into())
+    }
+
     pub fn has_note(&self, id: &str) -> bool {
         let Some(id): Option<[u8; 32]> = hex::decode(id).ok().and_then(|v| v.try_into().ok()) else { return false };
         let Ok(txn) = Transaction::new(&self.ndb) else { return false };
@@ -181,54 +202,83 @@ impl Store {
         found
     }
 
+    /// NIP-09: `author` published a kind 5 naming `id`. Asked for every row of
+    /// every list, so the filter is built directly instead of parsed from JSON.
+    pub fn is_deleted(&self, id: &str, author: &str) -> bool {
+        let Some(pk): Option<[u8; 32]> = hex::decode(author).ok().and_then(|v| v.try_into().ok()) else { return false };
+        let Some(e): Option<[u8; 32]> = hex::decode(id).ok().and_then(|v| v.try_into().ok()) else { return false };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return false };
+        let f = Filter::new_with_capacity(1).kinds([5]).authors([&pk]).event(&e).limit(1).build();
+        self.ndb.query(&txn, &[f], 1).map(|v| !v.is_empty()).unwrap_or(false)
+    }
+
+    /// `base` as one parsed filter per kind (see `feed`), each with `limit`.
+    fn kind_filters(&self, base: &serde_json::Value, limit: u32) -> Result<Vec<Filter>, StoreError> {
+        let mut f = base.clone();
+        f["limit"] = limit.into();
+        let kinds = base.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
+        if kinds.len() < 2 {
+            return Ok(vec![Filter::from_json(&f.to_string())?]);
+        }
+        kinds
+            .into_iter()
+            .map(|k| {
+                f["kinds"] = serde_json::json!([k]);
+                Ok(Filter::from_json(&f.to_string())?)
+            })
+            .collect()
+    }
+
     /// Notes after `after` (exclusive) for a feed, oldest first, without gaps.
     pub fn feed_after(&self, base: &serde_json::Value, after: u64, limit: u32, now: u64) -> Result<Vec<FeedNote>, StoreError> {
-        let count = |until: u64| -> usize {
-            let mut f = base.clone();
-            f["since"] = (after + 1).into();
-            f["until"] = until.into();
-            f["limit"] = (limit + 1).into();
-            self.count(&f.to_string(), limit as i32 + 1)
-        };
-        let mut good = 0u64;
-        let mut span = 64u64;
-        loop {
-            let until = after + 1 + span;
-            if count(until) > limit as usize {
-                break;
-            }
-            good = span;
-            if until > now + 60 {
-                break;
-            }
-            span *= 2;
-        }
-        if good == 0 {
-            span = 32;
-            while span > 1 && count(after + 1 + span) > limit as usize {
-                span /= 2;
-            }
-            good = span;
+        let txn = Transaction::new(&self.ndb)?;
+        // Usually everything up to now fits: ask for that at once.
+        // `whole` is where the loop below would end.
+        let mut whole = 64u64;
+        while after + 1 + whole <= now + 60 {
+            whole *= 2;
         }
         let mut f = base.clone();
         f["since"] = (after + 1).into();
-        f["until"] = (after + 1 + good).into();
-        // the window holds at most `limit` notes in total, so per-kind queries get them all
-        let kinds = base.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
-        let mut all: Vec<OwnedNote> = vec![];
-        if kinds.len() > 1 {
-            for k in kinds {
-                let mut g = f.clone();
-                g["kinds"] = serde_json::json!([k]);
-                g["limit"] = limit.into();
-                all.extend(self.query_json(&g.to_string(), limit as i32)?);
+        f["until"] = (after + 1 + whole).into();
+        // The queries below differ only in `until`: the filters are parsed once,
+        // which is slow with a thousand authors.
+        let mut filters = self.kind_filters(&f, limit + 1)?;
+        let mut up_to = |until: u64| -> Result<Vec<nostrdb::QueryResult<'_>>, StoreError> {
+            filters = std::mem::take(&mut filters).into_iter().map(|f| f.until_mut(until)).collect();
+            let mut all = vec![];
+            for f in &filters {
+                all.extend(self.ndb.query(&txn, std::slice::from_ref(f), limit as i32 + 1)?);
             }
-            all.sort_by_key(|n| n.created_at);
-            all.truncate(limit as usize);
-        } else {
-            f["limit"] = limit.into();
-            all = self.query_json(&f.to_string(), limit as i32)?;
+            Ok(all)
+        };
+        let mut found = up_to(after + 1 + whole)?;
+        if found.len() > limit as usize {
+            let mut good = 0u64;
+            let mut span = 64u64;
+            loop {
+                let until = after + 1 + span;
+                if up_to(until)?.len() > limit as usize {
+                    break;
+                }
+                good = span;
+                if until > now + 60 {
+                    break;
+                }
+                span *= 2;
+            }
+            if good == 0 {
+                span = 32;
+                while span > 1 && up_to(after + 1 + span)?.len() > limit as usize {
+                    span /= 2;
+                }
+                good = span;
+            }
+            found = up_to(after + 1 + good)?;
         }
+        let mut all: Vec<OwnedNote> = found.iter().map(|r| OwnedNote::from(&r.note)).collect();
+        all.sort_by_key(|n| n.created_at);
+        all.truncate(limit as usize);
         Ok(all.into_iter().map(FeedNote::from).collect())
     }
 
@@ -333,6 +383,25 @@ impl Store {
             .and_then(|v| v.into_iter().last())
             .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("p")).filter_map(|t| t.get(1).cloned()).filter(|p| p.len() == 64).collect())
             .unwrap_or_default()
+    }
+
+    /// `follows` as a set, read again only when a newer kind 3 is stored: rows ask
+    /// for it one by one, and reading a thousand tags each time is slow.
+    pub fn follow_set(&self, pubkey: &str) -> Arc<HashSet<String>> {
+        let newest = || -> Option<[u8; 32]> {
+            let pk: [u8; 32] = hex::decode(pubkey).ok()?.try_into().ok()?;
+            let txn = Transaction::new(&self.ndb).ok()?;
+            let f = Filter::new_with_capacity(1).kinds([3]).authors([&pk]).limit(1).build();
+            let found = self.ndb.query(&txn, &[f], 1).ok()?;
+            found.first().map(|r| *r.note.id())
+        };
+        let Some(event) = newest() else { return Arc::default() };
+        if let Some(c) = self.follow_set.lock().unwrap().as_ref().filter(|c| c.event == event) {
+            return c.pubkeys.clone();
+        }
+        let pubkeys: Arc<HashSet<String>> = Arc::new(self.follows(pubkey).into_iter().collect());
+        *self.follow_set.lock().unwrap() = Some(FollowSet { event, pubkeys: pubkeys.clone() });
+        pubkeys
     }
 
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
@@ -614,6 +683,15 @@ pub struct FeedNote {
     pub tags: Vec<Vec<String>>,
 }
 
+/// The id when `base` is just `{"ids": [id]}`.
+fn only_id(base: &serde_json::Value) -> Option<&str> {
+    let o = base.as_object().filter(|o| o.len() == 1)?;
+    match o.get("ids")?.as_array()?.as_slice() {
+        [id] => id.as_str(),
+        _ => None,
+    }
+}
+
 impl From<OwnedNote> for FeedNote {
     fn from(n: OwnedNote) -> Self {
         Self { id: n.id, pubkey: n.pubkey, created_at: n.created_at, kind: n.kind, content: n.content, tags: n.tags }
@@ -767,6 +845,85 @@ mod tests {
 
     fn relay_msg(e: &Event) -> String {
         format!("[\"EVENT\",\"s\",{}]", e.as_json())
+    }
+
+    #[test]
+    fn note_by_id_and_deletion() {
+        let store = Store::open(&tmpdir("byid"), 64 * 1024 * 1024).unwrap();
+        let (a, b) = (Keys::generate(), Keys::generate());
+        let n = EventBuilder::new(Kind::TextNote, "hi").finalize(&a).unwrap();
+        let id = n.id.to_hex();
+        let ids = serde_json::json!({"ids": [id]});
+        assert!(store.feed(&ids, 1, None).unwrap().is_empty() && !store.has_note(&id));
+        store.ingest_relay_message(&relay_msg(&n)).unwrap();
+        assert!(store.wait_for(&ids.to_string(), 1, Duration::from_secs(5)));
+        assert!(store.has_note(&id) && !store.has_note("zz"));
+        assert_eq!(store.feed(&ids, 1, None).unwrap()[0].content, "hi");
+        assert!(store.feed(&ids, 0, None).unwrap().is_empty());
+        // someone else's kind 5 does not count, the author's does
+        for (k, deleted) in [(&b, false), (&a, true)] {
+            let d = EventBuilder::new(Kind::EventDeletion, "").tag(Tag::parse(["e", &id]).unwrap()).finalize(k).unwrap();
+            store.ingest_relay_message(&relay_msg(&d)).unwrap();
+            assert!(store.wait_for(&serde_json::json!({"ids": [d.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
+            assert_eq!(store.is_deleted(&id, &a.public_key().to_hex()), deleted);
+        }
+    }
+
+    #[test]
+    fn follow_set_follows_the_newest_list() {
+        let store = Store::open(&tmpdir("follows"), 64 * 1024 * 1024).unwrap();
+        let (a, b) = (Keys::generate(), Keys::generate());
+        let friends: Vec<String> = (0..3).map(|_| Keys::generate().public_key().to_hex()).collect();
+        let (pa, pb) = (a.public_key().to_hex(), b.public_key().to_hex());
+        assert!(store.follow_set(&pa).is_empty());
+        // a longer list, then a shorter one (unfollow), then another account's
+        for (t, k, who) in [(1u64, &a, &friends[..2]), (2, &a, &friends[2..]), (3, &b, &friends[..1])] {
+            let e = EventBuilder::new(Kind::ContactList, "").tags(who.iter().map(|p| Tag::parse(["p", p]).unwrap())).custom_created_at(Timestamp::from(1_700_000_000 + t)).finalize(k).unwrap();
+            store.ingest_relay_message(&relay_msg(&e)).unwrap();
+            assert!(store.wait_for(&serde_json::json!({"ids": [e.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
+            for _ in 0..2 {
+                assert_eq!(*store.follow_set(&k.public_key().to_hex()), who.iter().cloned().collect::<HashSet<_>>());
+            }
+        }
+        for p in [&pa, &pb, &pa] {
+            assert_eq!(*store.follow_set(p), store.follows(p).into_iter().collect::<HashSet<_>>());
+        }
+    }
+
+    #[test]
+    fn feed_after_has_no_gaps() {
+        let store = Store::open(&tmpdir("after"), 64 * 1024 * 1024).unwrap();
+        let k = Keys::generate();
+        let base_t = 1_700_000_000u64;
+        // two kinds, three posts of each kind per 10 s (same second)
+        let mut want: Vec<(u64, String)> = vec![];
+        for i in 0..120u64 {
+            let t = base_t + i / 6 * 10;
+            let kind = if i % 2 == 0 { Kind::TextNote } else { Kind::Repost };
+            let e = EventBuilder::new(kind, format!("n{i}")).custom_created_at(Timestamp::from(t)).finalize(&k).unwrap();
+            store.ingest_relay_message(&relay_msg(&e)).unwrap();
+            want.push((t, e.id.to_hex()));
+        }
+        let base = serde_json::json!({"kinds": [1, 6], "authors": [k.public_key().to_hex()]});
+        assert!(store.wait_for(&base.to_string(), 120, Duration::from_secs(5)));
+        let now = base_t + 1000;
+        for limit in [6u32, 10, 50, 119, 120, 500] {
+            for after in [base_t - 1, base_t, base_t + 95, base_t + 190, base_t + 500] {
+                let got = store.feed_after(&base, after, limit, now).unwrap();
+                let all: Vec<_> = want.iter().filter(|(t, _)| *t > after).collect();
+                assert!(got.windows(2).all(|w| w[0].created_at <= w[1].created_at));
+                assert!(got.len() <= limit as usize);
+                assert_eq!(got.is_empty(), all.is_empty(), "limit {limit} after {after}");
+                if all.len() <= limit as usize {
+                    assert_eq!(got.len(), all.len(), "limit {limit} after {after}");
+                }
+                // nothing skipped: every post up to the last one returned is there
+                let last = got.last().map_or(0, |n| n.created_at);
+                let ids: std::collections::HashSet<_> = got.iter().map(|n| n.id.clone()).collect();
+                assert_eq!(ids.len(), got.len());
+                assert!(all.iter().filter(|(t, _)| *t <= last).all(|(_, id)| ids.contains(id)), "limit {limit} after {after}");
+            }
+        }
     }
 
     #[test]
