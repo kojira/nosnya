@@ -11,3 +11,7 @@ Copy of the `nostrdb` 0.9.0 crate (https://github.com/damus-io/nostrdb-rs), with
 - Files that are not needed for building (tests, samples, documents, libsodium sources) removed.
 
 `tests/membuf.rs` in `core` measures the effect.
+
+## License
+
+MIT, see `LICENSE` and `nostrdb/LICENSE`. The author, William Casarin, changed the license file from GPL to MIT on 2024-05-28 (nostrdb-rs commit 31ea02a, "switch to MIT license"), and the published 0.9.0 crate contains the MIT text. `license = "GPL-3.0-or-later"` in its `Cargo.toml` appears to be a leftover (upstream pull request 62 corrects it, not merged yet); that field is kept as published. The bundled libraries keep their own license files and copyright notices.
