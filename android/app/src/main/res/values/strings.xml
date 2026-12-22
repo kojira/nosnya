@@ -216,6 +216,8 @@
     <string name="view_profile_json">View profile JSON</string>
     <string name="edit_profile">Edit profile</string>
     <string name="read_more">Read more</string>
+    <string name="show_more">Show more</string>
+    <string name="show_less">Show less</string>
     <string name="birthday_today">%1$s (Birthday today! 🎉)</string>
     <string name="following_title">Following</string>
     <string name="followed_order">Followed order</string>
