@@ -543,6 +543,7 @@ struct MessageList: UIViewRepresentable {
             }
             co.updateJump()
         }
+        if !changedRows.isEmpty { cv.layoutVisibleCellsAgain() }
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {

@@ -524,6 +524,7 @@ struct FeedList: UIViewRepresentable {
             }
             co.updateJump()
         }
+        if !changed.isEmpty { cv.layoutVisibleCellsAgain() }
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {

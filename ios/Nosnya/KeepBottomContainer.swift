@@ -116,6 +116,16 @@ extension UICollectionView {
         scrollToItem(at: ip, at: pos, animated: animated)
     }
 
+    /// After reconfiguring rows: a hosted cell whose height changed gets its new
+    /// size, but SwiftUI may leave the added part (reaction chips) undrawn until
+    /// something else updates the cell. Lay the visible cells out once more.
+    func layoutVisibleCellsAgain() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for c in self.visibleCells { c.contentView.setNeedsLayout(); c.setNeedsLayout() }
+        }
+    }
+
     /// Scroll to the last item of section 0, if there is one.
     func scrollToLastItem(animated: Bool) {
         (superview as? KeepBottomContainer)?.pinToBottom()
