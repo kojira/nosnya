@@ -273,44 +273,52 @@ struct InlineText: View {
     }
 
     private func build(_ segments: [Segment]) -> Text {
-        var t = Text("")
+        var parts: [Text] = []
         for (i, s) in segments.enumerated() {
             switch s {
             case let .text(text):
                 // drop the newline right before a trailing image
                 let trimmed = isOnlyImagesAfter(i, in: segments) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
-                t = t + Text(trimmed)
+                parts.append(Text(trimmed))
             case let .link(url):
                 var a = AttributedString(shortURL(url))
                 a.link = URL(string: url)
-                t = t + Text(a).foregroundColor(linkColor)
+                parts.append(Text(a).foregroundColor(linkColor))
             case .image, .video, .song:
                 break
             case let .emoji(code, url):
                 if let img = emoji[url] {
                     let h = fontSize * 1.3
                     let w = img.size.height > 0 ? h * img.size.width / img.size.height : h
-                    t = t + Text(Image(uiImage: resized(img, w: w, h: h))).baselineOffset(-fontSize * 0.25)
+                    parts.append(Text(Image(uiImage: resized(img, w: w, h: h))).baselineOffset(-fontSize * 0.25))
                 } else {
-                    t = t + Text(":\(code):").foregroundColor(.secondary)
+                    parts.append(Text(":\(code):").foregroundColor(.secondary))
                 }
             case let .mention(pubkey, label):
                 var a = AttributedString("@\(label)")
                 a.link = URL(string: "\(Self.mentionScheme)://\(pubkey)")
-                t = t + Text(a).foregroundColor(linkColor).bold()
+                parts.append(Text(a).foregroundColor(linkColor).bold())
             case let .quote(id, _):
-                if showQuoteInline { t = t + Text("note:\(id.prefix(8))…").foregroundColor(linkColor) }
+                if showQuoteInline { parts.append(Text("note:\(id.prefix(8))…").foregroundColor(linkColor)) }
             case let .addr(kind, _, identifier, _):
-                if showQuoteInline { t = t + Text("\(kind):\(identifier)").foregroundColor(linkColor) }
+                if showQuoteInline { parts.append(Text("\(kind):\(identifier)").foregroundColor(linkColor)) }
             case let .hashtag(tag):
                 var a = AttributedString("#\(tag)")
                 var c = URLComponents(); c.scheme = Self.hashtagScheme; c.host = "tag"
                 c.queryItems = [URLQueryItem(name: "t", value: tag)]
                 a.link = c.url
-                t = t + Text(a).foregroundColor(linkColor)
+                parts.append(Text(a).foregroundColor(linkColor))
             }
         }
-        return t
+        return Self.joined(parts[...])
+    }
+
+    /// Joins in halves: SwiftUI resolves joined texts recursively, so a chain made one by
+    /// one overflows the stack on posts with very many emoji, links or mentions.
+    private static func joined(_ parts: ArraySlice<Text>) -> Text {
+        guard parts.count > 1 else { return parts.first ?? Text(verbatim: "") }
+        let middle = parts.startIndex + parts.count / 2
+        return joined(parts[..<middle]) + joined(parts[middle...])
     }
 
     private func isOnlyImagesAfter(_ i: Int, in segments: [Segment]) -> Bool {
