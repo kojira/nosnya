@@ -28,6 +28,30 @@ class PostCut private constructor(val blocks: List<EmojiLines.Block>, val more: 
         /** width of an inline custom emoji, in ems */
         private const val EMOJI_EM = 1.3f
 
+        /** Surely no more than [FULL_LINES] lines, told without laying anything out. */
+        fun isShort(segments: List<Segment>, lineEm: Float): Boolean {
+            // a bubble is narrower, and wrapping between words can leave up to half of the lines empty
+            val perLine = (lineEm - 5f) / 2
+            var lines = 1f
+            for (s in segments) {
+                when (s) {
+                    is Segment.Text -> {
+                        if (s.text.length > perLine * FULL_LINES) return false
+                        lines += s.text.length / perLine + s.text.count { it == '\n' }
+                    }
+                    is Segment.Link -> lines += shortUrl(s.url).length / perLine
+                    is Segment.Emoji -> lines += EMOJI_EM / perLine
+                    is Segment.Mention -> lines += (s.label.length + 1) / perLine
+                    is Segment.Hashtag -> lines += (s.tag.length + 1) / perLine
+                    is Segment.Quote -> lines += 14 / perLine
+                    is Segment.Addr -> lines += (s.identifier.length + 6) / perLine
+                    is Segment.Image, is Segment.Video, is Segment.Song -> {}
+                }
+                if (lines > FULL_LINES) return false
+            }
+            return true
+        }
+
         /** `lineEm`: at least as many ems as fit on one line */
         fun of(segments: List<Segment>, lineEm: Float, mark: String = ""): PostCut {
             val all = EmojiLines.splitLines(withoutBlankEnd(segments), MAX_LINES_WITH_BLANKS + 1)

@@ -14,6 +14,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +46,10 @@ val LocalRichTextActions = compositionLocalOf { RichTextActions() }
  * mentions, hashtags and custom emoji in one Text, then image thumbnails, a link
  * card, the quoted notes (one card, or several side by side) and naddr cards.
  * Shared by chat and the timeline. `shorten`: only the start of a very long text (quote cards).
+ * `foldId`: the post, where a long text is folded behind "Show more" (lists).
  */
 @Composable
-fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, depth: Int = 0, settings: Settings, shorten: Boolean = false) {
+fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, depth: Int = 0, settings: Settings, shorten: Boolean = false, foldId: String? = null) {
     val quotes = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Quote>()
     val images = segments.filterIsInstance<Segment.Image>().map { it.url }
     val videos = segments.filterIsInstance<Segment.Video>()
@@ -57,7 +59,8 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
         (segments.firstOrNull() as? Segment.Song)?.let { key(it.id) { SongCard(fixedId = it.id) } }
         if (hasText(segments, depth)) {
             val text = trimmedForQuotes(segments, depth)
-            if (shorten) ShortenedText(text, fontSize, foreground, linkColor, showQuoteInline = depth > 0)
+            if (foldId != null) key(foldId) { FoldedText(foldId, text, fontSize, foreground, linkColor, showQuoteInline = depth > 0) }
+            else if (shorten) ShortenedText(text, fontSize, foreground, linkColor, showQuoteInline = depth > 0)
             else InlineText(text, fontSize, foreground, linkColor, showQuoteInline = depth > 0)
         }
         // images and videos in the order the post has them
@@ -135,7 +138,10 @@ fun InlineBlocks(blocks: List<EmojiLines.Block>, fontSize: Float, foreground: Co
 
 /** One Text from inline segments. */
 @Composable
-private fun InlineRun(segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean, maxLines: Int) {
+fun InlineRun(
+    segments: List<Segment>, fontSize: Float, foreground: Color, linkColor: Color, showQuoteInline: Boolean, maxLines: Int,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+) {
     val actions = LocalRichTextActions.current
     val linkStyle = TextLinkStyles(SpanStyle(color = linkColor))
     val text = remember(segments, linkColor, showQuoteInline) {
@@ -167,7 +173,7 @@ private fun InlineRun(segments: List<Segment>, fontSize: Float, foreground: Colo
             }
         }
     }
-    Text(text, color = foreground, inlineContent = inline, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize.sp))
+    Text(text, color = foreground, inlineContent = inline, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = onTextLayout, style = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize.sp))
 }
 
 private fun onlyMediaAfter(i: Int, segments: List<Segment>): Boolean {
