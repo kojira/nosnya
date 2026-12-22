@@ -254,7 +254,7 @@ impl Engine {
         ids.sort();
         ids.dedup();
         for _ in 0..30 {
-            ids.retain(|i| self.store.note(i).is_none());
+            ids.retain(|i| !self.store.has_note(i));
             if ids.is_empty() {
                 return;
             }
