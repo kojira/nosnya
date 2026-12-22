@@ -9,6 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,7 +24,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.ImageLoader
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.serviceLoaderEnabled
 import coil3.decode.Decoder
 import coil3.fetch.SourceFetchResult
@@ -92,13 +97,15 @@ fun RemoteImage(url: String?, size: Dp, shape: Shape, placeholder: @Composable (
         if (url.isNullOrEmpty()) {
             placeholder()
         } else {
-            SubcomposeAsyncImage(
+            // not SubcomposeAsyncImage: a subcomposition per icon is slow in a scrolling list
+            var loaded by remember(url) { mutableStateOf(false) }
+            if (!loaded) placeholder()
+            AsyncImage(
                 model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(size),
-                loading = { placeholder() },
-                error = { placeholder() },
+                onState = { loaded = it is AsyncImagePainter.State.Success },
             )
         }
     }
