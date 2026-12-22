@@ -25,7 +25,7 @@ class AppModel(context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private var started = false
 
-    /** bumped on every change notification; screens reload when it moves */
+    /** bumped on every change notification; screens reload when it moves, through [OnCoreChange] */
     var tick by mutableIntStateOf(0)
         private set
 

@@ -40,7 +40,7 @@ fun YoListScreen(model: AppModel, stack: NavStack<PostRoute>, onBack: () -> Unit
     var incoming by rememberSaveable { mutableStateOf(true) }
     var rows by remember { mutableStateOf<List<YoRow>>(emptyList()) }
     LaunchedEffect(Unit) { model.read { it.openYos() } }
-    LaunchedEffect(incoming, model.tick) { rows = model.read { it.yos(incoming, 200u) } }
+    OnCoreChange(model, incoming) { rows = model.read { it.yos(incoming, 200u) } }
     Scaffold(topBar = { BackTopBar("Yo", onBack) }) { inner ->
         LazyColumn(Modifier.fillMaxSize().padding(inner)) {
             item {

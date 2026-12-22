@@ -51,8 +51,8 @@ fun FollowersScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>,
     val asker = rememberProfileAsker(engine)
     val messages = followMessages()
 
-    LaunchedEffect(token, model.tick, version) {
-        val r = model.read { e -> e.followersVersion(token).let { v -> if (v == version) null else v to e.followers(token) } } ?: return@LaunchedEffect
+    OnCoreChange(model, token, version) {
+        val r = model.read { e -> e.followersVersion(token).let { v -> if (v == version) null else v to e.followers(token) } } ?: return@OnCoreChange
         version = r.first
         following.removeAll(r.second.items.filter { it.followedByMe }.map { it.pubkey }.toSet())
         if (r.second != page) page = r.second

@@ -82,7 +82,7 @@ fun FollowListScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>
         if (mine) model.read { it.refreshMyFollows() }
         if (editable) undo = model.read { it.followUndo() }
     }
-    LaunchedEffect(pubkey, model.tick) {
+    OnCoreChange(model, pubkey) {
         val r = model.read { e -> e.followListVersion(pubkey).let { v -> if (v == version) null else v to e.followList(pubkey) } }
         if (r != null) { version = r.first; list = r.second }
     }

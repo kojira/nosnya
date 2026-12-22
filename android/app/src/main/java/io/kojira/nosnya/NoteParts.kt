@@ -14,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +66,7 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     var recipient by remember(n.id) { mutableStateOf<Pair<String, String>?>(null) }
     var summary by remember(n.id) { mutableStateOf<AddrSummary?>(null) }
-    LaunchedEffect(n.id, model.tick) {
+    OnCoreChange(model, n.id) {
         val r = model.read { e -> e.eventRecipient(n.id)?.let { it to e.authorName(it) } }
         if (r != recipient) recipient = r
         if (n.kind != 7u && n.kind != 0u && !n.isYo) {

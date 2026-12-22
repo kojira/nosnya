@@ -80,7 +80,7 @@ fun FeedScreen(
             .onFailure { status = coreMessage(it) }
             .isSuccess
     }
-    LaunchedEffect(model.tick) { window.reload() }
+    OnCoreChange(model) { window.reload() }
     if (tabTag == TAB_TIMELINE) {
         // switched on / off by a long press on the tab
         LaunchedEffect(settings.tabReselect) {

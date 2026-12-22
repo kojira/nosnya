@@ -36,7 +36,7 @@ fun AddrCard(addr: Segment.Addr, settings: Settings) {
     val key = addr.kind.toString() + ":" + addr.pubkey + ":" + addr.identifier
     var ev by remember(key) { mutableStateOf<AddrEvent?>(null) }
     var waited by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key, model.tick) {
+    OnCoreChange(model, key) {
         if (ev == null) model.read { it.addressable(addr.kind, addr.pubkey, addr.identifier, addr.relays) }?.let { ev = it }
     }
     LaunchedEffect(key) { delay(10_000); if (ev == null) waited = true }

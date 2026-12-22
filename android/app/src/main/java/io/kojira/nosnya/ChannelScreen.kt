@@ -76,7 +76,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
         list.open()
         onDispose { list.close(); engine.closeChannel(id) }
     }
-    LaunchedEffect(model.tick) { list.reload() }
+    OnCoreChange(model) { list.reload() }
     OnAppReturn { list.fill() }
 
     Scaffold(topBar = {

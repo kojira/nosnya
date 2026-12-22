@@ -24,7 +24,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +71,7 @@ fun MuteSettingsScreen(model: AppModel, onBack: () -> Unit) {
             reload()
         }
     }
-    LaunchedEffect(model.tick, model.npub) { reload() }
+    OnCoreChange(model, model.npub) { reload() }
 
     Scaffold(topBar = { BackTopBar(stringResource(R.string.mute), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState())) {

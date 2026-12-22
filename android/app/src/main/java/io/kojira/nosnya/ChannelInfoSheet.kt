@@ -55,7 +55,7 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
     var curation by remember { mutableStateOf(false) }
     var curationStatus by remember { mutableStateOf<String?>(null) }
     // not while the edit screen is open: it keeps the values it was opened with
-    LaunchedEffect(model.tick, editing) { if (editing == null) detail = model.read { it.channelDetail(channelId) } }
+    OnCoreChange(model, editing) { if (editing == null) detail = model.read { it.channelDetail(channelId) } }
     LaunchedEffect(copied) { if (copied != null) { kotlinx.coroutines.delay(2000); copied = null } }
     val canAct = model.canPost
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

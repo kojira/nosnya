@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +56,8 @@ fun FollowSearchSheet(model: AppModel, following: Set<String>, onDismiss: () -> 
         token = model.engine.search(q, "people", null)
         focus.clearFocus()
     }
-    LaunchedEffect(token, model.tick) {
-        val t = token ?: return@LaunchedEffect
+    OnCoreChange(model, token) {
+        val t = token ?: return@OnCoreChange
         val r = model.read { it.searchPeople(t) }
         if (r.items != people) people = r.items
         done = r.done

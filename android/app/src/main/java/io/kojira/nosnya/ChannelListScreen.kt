@@ -77,12 +77,12 @@ private fun ChannelListScreen(model: AppModel, listState: LazyListState, open: (
     val settings = model.settings
     val searching = query.isNotBlank()
     val visible = { c: ChannelRow -> settings.showAdultChannels || !c.nsfw }
-    LaunchedEffect(model.tick, mode, model.npub) {
+    OnCoreChange(model, mode, model.npub) {
         joined = model.read { it.joinedChannels() }
         if (mode == MODE_NEW) newOnes = model.read { it.newChannels(30u, 200u, settings.showAdultChannels) }
         categories = model.read { it.channelCategories() }
     }
-    LaunchedEffect(query, model.tick) { found = if (searching) model.read { it.searchChannels(query, 200u) } else emptyList() }
+    OnCoreChange(model, query) { found = if (searching) model.read { it.searchChannels(query, 200u) } else emptyList() }
     val openChannel = { c: ChannelRow -> open(ChatRoute.Channel(c.id, c.name, c.picture.ifEmpty { null })) }
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
@@ -152,7 +152,7 @@ private fun ChannelListScreen(model: AppModel, listState: LazyListState, open: (
 private fun CategoryChannelsScreen(model: AppModel, category: String, onOpen: (ChatRoute) -> Unit, onBack: () -> Unit) {
     var rows by remember { mutableStateOf(emptyList<ChannelRow>()) }
     val settings = model.settings
-    LaunchedEffect(model.tick, category) { rows = model.read { it.channelsInCategory(category, settings.showAdultChannels) } }
+    OnCoreChange(model, category) { rows = model.read { it.channelsInCategory(category, settings.showAdultChannels) } }
     Scaffold(topBar = { BackTopBar(categoryLabel(category), onBack) }) { inner ->
         LazyColumn(Modifier.fillMaxSize().padding(inner)) {
             if (category == ADULT_CATEGORY) {

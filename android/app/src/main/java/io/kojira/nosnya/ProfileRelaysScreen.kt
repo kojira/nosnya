@@ -72,7 +72,7 @@ fun ProfileRelaysScreen(model: AppModel, pubkey: String, isMe: Boolean, stack: N
     val canEdit = !isMe && model.canPost
 
     LaunchedEffect(Unit) { model.read { it.fetchMyRelayList() } }
-    LaunchedEffect(pubkey, model.tick, version) {
+    OnCoreChange(model, pubkey, version) {
         val l = model.read { it.profileRelays(pubkey) }.orEmpty()
         if (l != relays) relays = l
     }

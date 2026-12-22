@@ -73,7 +73,7 @@ fun SongDetailScreen(model: AppModel, id: String, stack: NavStack<PostRoute>, on
         history.firstOrNull()?.takeIf { it.allowed }?.let { root -> model.read { it.openSong(token, root.owner, root.identifier, emptyList()) } }
         refresh()
     }
-    LaunchedEffect(model.tick) { version = model.engine.creativeVersion() }
+    OnCoreChange(model) { version = model.engine.creativeVersion() }
     LaunchedEffect(version) { if (version > 0uL) refresh() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
