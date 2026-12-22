@@ -8,6 +8,7 @@ mod private_mutes;
 mod push;
 mod polls;
 mod watched;
+mod live_reactions;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
@@ -501,6 +502,8 @@ pub struct Engine {
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
     asked_notes: Mutex<std::collections::HashSet<String>>,
+    /// posts shown lately, whose reactions we keep receiving
+    live_reactions: Arc<Mutex<live_reactions::LiveReactions>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
     /// events handed to the remote signer and not yet signed
     signing_arc: Arc<std::sync::atomic::AtomicUsize>,
@@ -673,6 +676,7 @@ impl Engine {
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
             asked_notes: Mutex::new(Default::default()),
+            live_reactions: Default::default(),
             pending_connect: Mutex::new(None),
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
@@ -1876,6 +1880,7 @@ impl Engine {
 
     /// Reaction counts for one note.
     pub fn note_reactions(&self, id: String) -> Vec<ReactionCount> {
+        self.follow_reactions(std::slice::from_ref(&id));
         self.reaction_counts(std::slice::from_ref(&id)).remove(&id).unwrap_or_default()
     }
 
@@ -3900,6 +3905,7 @@ impl Engine {
         let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
         // reactions for the whole page in one query (shared counting)
         let mut by_target = self.reaction_counts(&ids);
+        self.follow_reactions(&ids);
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         let mutes = self.mutes();
         // NIP-09: deletions by the authors of this page, in one query
@@ -5128,14 +5134,7 @@ impl PipeReactions for Vec<FeedRow> {
             return self;
         }
         let mut by = e.reaction_counts(&ids);
-        // ask relays once per note
-        let want: Vec<String> = {
-            let mut asked = e.asked_notes.lock().unwrap();
-            ids.iter().filter(|i| asked.insert(format!("rx:{i}"))).cloned().collect()
-        };
-        for chunk in want.chunks(150) {
-            e.pool.request_once("rx", &[serde_json::json!({"kinds": [7], "#e": chunk}).to_string()]);
-        }
+        e.follow_reactions(&ids);
         for r in &mut self {
             if let Some(t) = target(r) {
                 if let Some(v) = by.remove(&t) {
