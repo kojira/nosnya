@@ -56,7 +56,7 @@ fn live_cluster_and_chat() {
         let o = e.messages(id.clone(), 1, None).len();
         let _ = o;
         let t = e.messages(id.clone(), 100_000, None).first().unwrap().created_at;
-        e.clone().load_older_messages(id.clone(), t);
+        e.load_history(format!("ch:{id}"), t);
         std::thread::sleep(Duration::from_secs(5));
     }
     let m1 = e.messages(id.clone(), 100_000, None);
@@ -361,7 +361,7 @@ fn live_reply_with_root_only_shows_parent() {
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
     std::thread::sleep(Duration::from_secs(4));
     e.open_feed(feed.clone());
-    let _ = e.clone().load_older_feed(feed.clone(), 1796830000);
+    let _ = e.load_history(feed.clone(), 1796830000);
     std::thread::sleep(Duration::from_secs(10));
     let _ = e.feed(feed.clone(), 300, None);
     std::thread::sleep(Duration::from_secs(4));

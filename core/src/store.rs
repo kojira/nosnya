@@ -174,6 +174,13 @@ impl Store {
         Ok(all.into_iter().skip(skip).map(FeedNote::from).collect())
     }
 
+    pub fn has_note(&self, id: &str) -> bool {
+        let Some(id): Option<[u8; 32]> = hex::decode(id).ok().and_then(|v| v.try_into().ok()) else { return false };
+        let Ok(txn) = Transaction::new(&self.ndb) else { return false };
+        let found = self.ndb.get_note_by_id(&txn, &id).is_ok();
+        found
+    }
+
     /// Notes after `after` (exclusive) for a feed, oldest first, without gaps.
     pub fn feed_after(&self, base: &serde_json::Value, after: u64, limit: u32, now: u64) -> Result<Vec<FeedNote>, StoreError> {
         let count = |until: u64| -> usize {
