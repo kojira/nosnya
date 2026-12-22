@@ -109,7 +109,7 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
                     (if (o == null) r.targetContent else o.replyToContent)?.takeIf { it.isNotEmpty() }?.let { ReplyPreviewBar(it, settings, outgoing, 3) }
                     ContentWarningCover(ref.id, if (o == null) r.contentWarning else o.contentWarning, settings, onAccent = outgoing) {
                         val fg = if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface
-                        RichContent(o?.segments ?: r.segments, settings.bodySize, fg, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings)
+                        RichContent(o?.segments ?: r.segments, settings.bodySize, fg, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings, foldId = ref.id)
                     }
                     if (o == null && r.kind == 1068u) PollCard(r.id, settings, Modifier.widthIn(min = 200.dp))
                 }
