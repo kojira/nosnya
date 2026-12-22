@@ -513,7 +513,7 @@ struct DrawingView: View {
         .onCoreChange { mixVersion = model.engine.creativeVersion() }
         .task(id: row?.id) { if let row { model.engine.requestMixSources(ids: [row.id]) } }
         .task(id: "\(row?.id ?? ""):\(mixVersion)") { music = row.flatMap { model.engine.mixSource(id: $0.id) } }
-        .onAppear { model.engine.openDrawingFamily(address: address); load() }
+        .onAppear { MemLog.shared.mark("drawing"); model.engine.openDrawingFamily(address: address); load() }
         .onCoreChange { load() }
     }
 
