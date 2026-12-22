@@ -72,11 +72,12 @@ struct Pen {
         glow.lay(over: cg, adding: mode == .plusLighter)
     }
 
-    /// The small bitmap for light and a full-size one to enlarge it into.
+    /// The small bitmap for light, and the same stretched sideways only: the rows between are
+    /// worked out while adding, so no full-size copy is kept.
     final class Glow {
         let cg: CGContext
-        private let wide: UnsafeMutableRawPointer
-        private let row: Int, height: Int
+        private let wide: UnsafeMutablePointer<UInt8>
+        private let row: Int, width: Int, height: Int
 
         /// `full`: the picture's bitmap, `size` in points.
         init?(size: CGSize, full: CGContext) {
@@ -84,27 +85,53 @@ struct Pen {
             guard let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: Pen.space,
                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
             self.cg = cg
-            row = full.bytesPerRow; height = full.height
-            wide = .allocate(byteCount: row * height, alignment: 64)
+            width = full.width; height = full.height; row = full.width * 4
+            wide = .allocate(capacity: row * h)
             cg.translateBy(x: 0, y: CGFloat(h)); cg.scaleBy(x: CGFloat(w) / size.width, y: -CGFloat(h) / size.height)
         }
 
         deinit { wide.deallocate() }
 
         func lay(over full: CGContext, adding: Bool) {
-            guard let base = full.data, full.bytesPerRow == row, full.height == height else { return }
+            guard let base = full.data?.assumingMemoryBound(to: UInt8.self), full.width == width, full.height == height else { return }
             var small = vImage_Buffer(data: cg.data, height: vImagePixelCount(cg.height), width: vImagePixelCount(cg.width), rowBytes: cg.bytesPerRow)
-            var light = vImage_Buffer(data: wide, height: vImagePixelCount(height), width: vImagePixelCount(full.width), rowBytes: row)
-            var picture = vImage_Buffer(data: base, height: light.height, width: light.width, rowBytes: row)
-            let flags = vImage_Flags(kvImageDoNotTile)
-            vImageScale_ARGB8888(&small, &light, nil, flags)
-            guard adding else { vImagePremultipliedAlphaBlend_BGRA8888(&light, &picture, &picture, flags); return }
-            // added light: every channel up to full (a plain loop, which compiles to vector code)
-            let count = row * height
-            let a = wide.assumingMemoryBound(to: UInt8.self), b = base.assumingMemoryBound(to: UInt8.self)
+            var light = vImage_Buffer(data: wide, height: small.height, width: vImagePixelCount(width), rowBytes: row)
+            vImageScale_ARGB8888(&small, &light, nil, vImage_Flags(kvImageDoNotTile))
+            let step = Float(cg.height) / Float(height), last = cg.height - 1
+            for y in 0..<height {
+                let at = min(max((Float(y) + 0.5) * step - 0.5, 0), Float(last)), top = Int(at)
+                let a = wide + top * row, b = wide + min(top + 1, last) * row
+                let k = UInt16((at - Float(top)) * 255), out = base + y * full.bytesPerRow
+                adding ? Self.add(a, b, k, to: out, count: row) : Self.cover(a, b, k, to: out, count: row)
+            }
+        }
+
+        // Plain loops with unchecked sums, which compile to vector code. Nothing overflows:
+        // the two shares add up to 256.
+
+        /// Added light: every channel up to full.
+        private static func add(_ a: UnsafePointer<UInt8>, _ b: UnsafePointer<UInt8>, _ k: UInt16, to out: UnsafeMutablePointer<UInt8>, count: Int) {
+            let j = 256 &- k
             for i in 0..<count {
-                let sum = a[i] &+ b[i]
-                b[i] = sum < a[i] ? 255 : sum
+                let light = UInt8(truncatingIfNeeded: (UInt16(a[i]) &* j &+ UInt16(b[i]) &* k) &>> 8)
+                let sum = light &+ out[i]
+                out[i] = sum < light ? 255 : sum
+            }
+        }
+
+        /// Premultiplied colour over the picture.
+        private static func cover(_ a: UnsafePointer<UInt8>, _ b: UnsafePointer<UInt8>, _ k: UInt16, to out: UnsafeMutablePointer<UInt8>, count: Int) {
+            let j = 256 &- k
+            a.withMemoryRebound(to: SIMD4<UInt8>.self, capacity: count / 4) { a in
+                b.withMemoryRebound(to: SIMD4<UInt8>.self, capacity: count / 4) { b in
+                    out.withMemoryRebound(to: SIMD4<UInt8>.self, capacity: count / 4) { out in
+                        for x in 0..<(count / 4) {
+                            let light = (SIMD4<UInt16>(truncatingIfNeeded: a[x]) &* j &+ SIMD4<UInt16>(truncatingIfNeeded: b[x]) &* k) &>> 8
+                            let under = SIMD4<UInt16>(truncatingIfNeeded: out[x]) &* (255 &- light.w) &+ 128
+                            out[x] = SIMD4<UInt8>(truncatingIfNeeded: light &+ ((under &+ (under &>> 8)) &>> 8))
+                        }
+                    }
+                }
             }
         }
     }
@@ -226,7 +253,13 @@ final class SongPictureView: UIView {
                 }
                 let missed = self.again
                 self.again = false
-                if missed, self.link == nil { self.draw() }
+                guard self.link == nil else { return }
+                if surface == nil {
+                    // both bitmaps are on screen: a still picture has no next frame, so try again
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.draw() }
+                } else if missed {
+                    self.draw()
+                }
             }
         }
     }
@@ -280,13 +313,13 @@ final class SongPictureView: UIView {
             return surface
         }
 
-        /// A bitmap the screen is not reading; a third one only when both are taken.
+        /// A bitmap the screen is not reading; none when both are taken, which skips the frame.
         private func free(width: Int, height: Int) -> IOSurface? {
             for i in surfaces.indices {
                 let s = surfaces[(turn + 1 + i) % surfaces.count]
                 if !s.isInUse { turn = (turn + 1 + i) % surfaces.count; return s }
             }
-            guard surfaces.count < 3 else { return nil }
+            guard surfaces.count < 2 else { return nil }
             let row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4)
             guard let s = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4, .bytesPerRow: row,
                                                  .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
