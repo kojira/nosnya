@@ -78,6 +78,9 @@ final class KeepBottomContainer: UIView {
 
     /// the app scrolled to the latest itself (jump button, new post)
     func pinToBottom() { pinned = true }
+
+    /// rows were added below, but the list does not follow the latest
+    func unpin() { pinned = false }
 }
 
 extension UICollectionViewCompositionalLayout {

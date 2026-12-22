@@ -281,7 +281,7 @@ struct ChannelView: View {
     /// oldest one on screen.
     private func fill() {
         guard atLatest else { return }
-        let top = History.now
+        let top = History.present
         let engine = model.engine
         filling?.cancel()
         filling = Task {
@@ -319,7 +319,8 @@ struct ChannelView: View {
 
     private func loadOlder() {
         guard olderState == .idle, filling == nil, let first = messages.first else { return }
-        let before = first.createdAt + 1
+        // (a post dated in the future: relays answer up to now)
+        let before = min(first.createdAt + 1, History.present)
         let floor = model.engine.historyCovered(name: history, before: before)
         if floor < before, showOlder(floor: floor) { return }
         if floor == 0 { olderState = .none; return }
@@ -467,8 +468,8 @@ struct MessageList: UIViewRepresentable {
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
-            let state = co?.olderState ?? .idle
-            cell.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+            co?.historyCell = cell
+            co?.showHistoryState()
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
@@ -527,10 +528,15 @@ struct MessageList: UIViewRepresentable {
         co.followsLatest = followsLatest
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
-        if co.olderState != olderState || co.locale != locale {
+        if co.olderState != olderState {
+            co.olderState = olderState
+            // only the history row: reloading the section would rebuild every row on
+            // screen, in the middle of scrolling
+            co.showHistoryState()
+        }
+        if co.locale != locale {
             co.locale = locale
             co.jumpButton?.configuration?.title = L("↓ 最新へ")
-            co.olderState = olderState
             if let ds = co.dataSource, !co.ids.isEmpty {
                 var snap = ds.snapshot()
                 snap.reloadSections([0])
@@ -622,6 +628,12 @@ struct MessageList: UIViewRepresentable {
         var openNote = OpenNoteAction { _, _ in }
         var blurImages = false
 
+        weak var historyCell: UICollectionViewListCell?
+        func showHistoryState() {
+            let state = olderState
+            historyCell?.contentConfiguration = UIHostingConfiguration { HistoryHeader(state: state).environment(\.locale, Settings.shared.language.locale) }
+        }
+
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
             guard !applying, !ids.isEmpty else { return }
@@ -687,6 +699,8 @@ struct HistoryHeader: View {
             }
             Spacer()
         }
+        // the same height in every state, so rows do not move when it changes
+        .frame(minHeight: 24)
         .padding(.vertical, 10)
     }
 }

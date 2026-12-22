@@ -38,6 +38,16 @@ impl Spans {
     fn down_from(&self, before: u64) -> u64 {
         self.0.iter().find(|s| s.0 < before && before <= s.1).map_or(before, |s| s.0)
     }
+
+    /// Up to where (exclusive) everything after `after` is known (`after + 1`: nothing is).
+    fn up_from(&self, after: u64) -> u64 {
+        self.0.iter().find(|s| s.0 <= after + 1 && after + 1 < s.1).map_or(after + 1, |s| s.1)
+    }
+
+    /// Where the next known stretch above `after` starts.
+    fn next_above(&self, after: u64) -> Option<u64> {
+        self.0.iter().map(|s| s.0).filter(|from| *from > after + 1).min()
+    }
 }
 
 /// How far back a page that ends before `before` is complete: the relay that got
@@ -74,6 +84,7 @@ impl Engine {
         if before == 0 {
             return true;
         }
+        let asked_at = Timestamp::now().as_secs();
         let key = self.history_key(&name);
         let Some(filters) = self.history_filters(&name, before) else { return false };
         let outside = name.strip_prefix("user:").map(|p| self.outside_relays_of(p)).unwrap_or_default();
@@ -95,10 +106,69 @@ impl Engine {
             a
         });
         let Some(from) = covered(&answers, before) else { return false };
+        // what is posted from now on is not known yet
+        let before = before.min(asked_at + 1);
         self.wait_stored(answers);
         self.history.lock().unwrap().entry(key).or_default().add(from, before);
         self.fetch_missing_meta();
         true
+    }
+
+    /// Up to where (exclusive) the list is known to have no holes, going up from
+    /// `after` (exclusive). `after + 1`: not asked yet.
+    pub fn history_covered_after(&self, name: String, after: u64) -> u64 {
+        self.history.lock().unwrap().get(&self.history_key(&name)).map_or(after + 1, |s| s.up_from(after))
+    }
+
+    /// Ask relays for the `span` seconds just after `after`. Relays answer newest
+    /// first, so the stretch is filled from its top down. Blocks. False when it
+    /// could not be filled (what arrived is kept for the next try).
+    pub fn load_history_after(&self, name: String, after: u64, span: u64) -> bool {
+        let from = self.history_covered_after(name.clone(), after);
+        let next = self.history.lock().unwrap().get(&self.history_key(&name)).and_then(|s| s.next_above(from - 1));
+        let top = (from + span.max(60)).min(Timestamp::now().as_secs() + 1).min(next.unwrap_or(u64::MAX));
+        if top <= from {
+            return true;
+        }
+        for _ in 0..12 {
+            if self.history_covered(name.clone(), top) <= from {
+                return true;
+            }
+            if !self.load_history(name.clone(), top) {
+                return false;
+            }
+        }
+        self.history_covered(name, top) <= from
+    }
+
+    /// Stored rows of a feed after `after` and before `ceil` (both exclusive),
+    /// oldest first: the oldest page of them that has anything to show.
+    pub fn feed_page_after(&self, name: String, limit: u32, after: u64, ceil: u64) -> Vec<FeedRow> {
+        let Some(base) = self.feed_filter(&name) else { return vec![] };
+        // the store hands out the newest first: halve the stretch until it fits a page
+        let (mut lo, mut hi, mut top) = (after, ceil, ceil);
+        while lo + 1 < hi {
+            let mut raw = if name == "notifications" {
+                self.notification_notes(&base, limit + 1, Some(hi), None)
+            } else {
+                self.store.feed(&base, limit + 1, Some(hi)).unwrap_or_default()
+            };
+            raw.retain(|n| n.created_at > lo && n.created_at < hi);
+            if raw.len() > limit as usize && hi - lo > 2 {
+                top = hi;
+                hi = lo + 1 + (hi - lo - 1) / 2;
+                continue;
+            }
+            let rows = if raw.is_empty() { vec![] } else { self.render_feed(&name, raw) };
+            if !rows.is_empty() {
+                return rows;
+            }
+            // nothing to show here: go on above it
+            lo = hi - 1;
+            hi = if hi < top { top } else { ceil };
+            top = ceil.max(hi);
+        }
+        vec![]
     }
 
     /// Stored rows of a feed from `floor` up to `before` (exclusive), oldest
@@ -229,6 +299,8 @@ mod tests {
         s.add(80, 100);
         s.add(20, 40);
         assert_eq!((s.down_from(100), s.down_from(90), s.down_from(80), s.down_from(60), s.down_from(101)), (80, 80, 80, 60, 101));
+        assert_eq!((s.up_from(19), s.up_from(30), s.up_from(39), s.up_from(60), s.up_from(99)), (40, 40, 40, 61, 100));
+        assert_eq!((s.next_above(39), s.next_above(5), s.next_above(90)), (Some(80), Some(20), None));
         s.add(40, 80);
         assert_eq!(s.down_from(100), 20);
         s.add(0, 25);

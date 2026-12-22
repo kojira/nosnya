@@ -4,13 +4,21 @@ import Foundation
 /// down to where the relays have answered for (core `history.rs`).
 @MainActor
 enum History {
+    /// for showing: posts from slightly fast clocks too
     static var now: UInt64 { UInt64(Date().timeIntervalSince1970) + 60 }
+    /// for asking: relays can only answer up to this moment
+    static var present: UInt64 { UInt64(Date().timeIntervalSince1970) + 1 }
 
     /// Ask the relays for the part just before `before`. False: no relay answered.
     static func load(_ engine: Engine, _ name: String, before: UInt64) async -> Bool {
+        await away { engine.loadHistory(name: name, before: before) }
+    }
+
+    /// Run a blocking core call without holding up scrolling (nor one of Swift's
+    /// few shared threads: some of them take seconds).
+    static func away<T>(_ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { c in
-            // blocks for seconds: not on one of Swift's few shared threads
-            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: engine.loadHistory(name: name, before: before)) }
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: work()) }
         }
     }
 
@@ -25,4 +33,10 @@ enum History {
         }
         return floor
     }
+}
+
+/// Which end of a list is being extended. Not observed: changing it draws nothing.
+final class Paging {
+    var older = false
+    var newer = false
 }

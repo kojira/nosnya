@@ -105,5 +105,26 @@ fn going_back_has_no_holes() {
         println!("{p}: {} of {N} after asking {asked} times", got.len());
         assert_eq!(got, want);
     }
+    // from a point in the past up to now, from a fresh start (nothing asked yet)
+    drop(e);
+    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    e.set_fallback_relays(urls[1..].to_vec());
+    e.configure_cluster(false);
+    e.clone().start();
+    let (mut after, mut got, mut asked) = (now - 100 - 700 * 60, vec![], 0);
+    while after < now {
+        let up = e.history_covered_after(user.clone(), after);
+        if up == after + 1 {
+            assert!(e.load_history_after(user.clone(), after, 100 * 60));
+            asked += 1;
+            assert!(asked < 40, "moves on");
+            continue;
+        }
+        let page = e.feed_page_after(user.clone(), 100, after, up);
+        after = page.last().map_or(up - 1, |r| r.created_at);
+        got.extend(page.into_iter().map(|r| r.content));
+    }
+    println!("up to now: {} of 700 after asking {asked} times", got.len());
+    assert_eq!(got, (0..700).rev().map(|i| format!("n{i}")).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(&dir);
 }
