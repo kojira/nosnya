@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.FeedRow
@@ -44,8 +45,13 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     /** rows were added at either end since the list was opened */
     private var paged = false
     private var loadingOlder = false
+    private var newer: Job? = null
     /** the user scrolled since the last step back in time */
     @Volatile private var touched = false
+    /** time travel: rows up to here have no holes (null: all of them) */
+    private var solid: ULong? = null
+    /** how far one step back goes, in seconds */
+    private var travelStep = 3600uL
 
     private fun run(work: suspend () -> Unit) {
         scope.launch(SERIAL) { work() }
@@ -54,6 +60,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     private fun page(limit: UInt, before: ULong?) = readable(engine.feed(feed, limit, before))
     /** stored rows from `floor` up to `before` (exclusive) */
     private fun pageDownTo(floor: ULong, limit: UInt, before: ULong) = readable(engine.feedPage(feed, limit, before, floor))
+    /** stored rows after `after` and before `ceil`, the oldest page of them */
+    private fun pageUpTo(ceil: ULong, after: ULong) = readable(engine.feedPageAfter(feed, PAGE_SIZE, after, ceil))
     private fun pageAfter(after: ULong, limit: UInt) = readable(engine.feedAfter(feed, after, limit))
 
     /** reply / target lines name the people mentioned instead of showing nostr:npub… */
@@ -158,6 +166,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             if (page.isEmpty() || next.map { it.id } == rows.map { it.id }) return@launch
             val newEnd = settle && next.last().id != rows.lastOrNull()?.id
             show(next, scroll = newEnd)
+            if (newEnd) loadNewerNow(ahead = true)
         }
     }
 
@@ -216,18 +225,106 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         }
     }
 
-    fun loadNewer() = run {
-        // while time-travelling the page ends at the travel point: no paging forward
-        if (atLatest || travelUntil != null) return@run
-        val last = rows.lastOrNull() ?: return@run
-        val newer = pageAfter(last.createdAt, PAGE_SIZE)
-        val same = pageAfter(last.createdAt - 1u, 200u).filter { it.createdAt == last.createdAt }
+    /** Going on to newer posts, from a travel point or after scrolling far back. */
+    fun loadNewer() = run { loadNewerNow(ahead = false) }
+
+    /** `ahead`: right after a jump, before the user scrolls: stays in time travel even when there is nothing newer. */
+    private fun loadNewerNow(ahead: Boolean) {
+        if (atLatest || (!ahead && newer != null)) return
+        val end = rows.lastOrNull()?.createdAt ?: return
+        newer?.cancel()
+        if (ahead) solid = travelUntil
+        // ask for about as long a stretch as a page took so far
+        val span = maxOf(600uL, end - rows[maxOf(0, rows.size - PAGE_SIZE.toInt())].createdAt)
+        newer = scope.launch(SERIAL) {
+            try {
+                goOn(ahead, span)
+            } finally {
+                // (a cancelled run leaves the state to the one that replaced it)
+                if (newer === coroutineContext.job) {
+                    newer = null
+                    if (filling == null) travelFetching = false
+                }
+            }
+        }
+    }
+
+    private suspend fun goOn(ahead: Boolean, firstSpan: ULong) {
+        var span = firstSpan
+        val t = travelUntil
+        if (ahead && t != null) {
+            // what the device has can be scrolled to at once; holes are filled below
+            val stored = History.away { pageUpTo(minOf(t + travelStep, History.now), t) }
+            if (atLatest) return
+            addNewer(stored)
+        }
+        var asked = 0
+        // known to have nothing to show up to here: go on from there, not from the last row again
+        var quiet = 0uL
+        var end = 0uL
+        while (asked < 12) {
+            if (atLatest) return
+            val last = rows.lastOrNull()?.createdAt ?: return
+            // (rows were taken off the new end meanwhile)
+            if (last < end) quiet = 0u
+            end = last
+            // up to here the rows on screen have no holes
+            val base = maxOf(minOf(solid ?: last, last), quiet)
+            var up = engine.historyCoveredAfter(feed, base)
+            // up to a moment ago: the live subscription has the rest
+            val latest = up + 60u >= History.present
+            if (latest) up = History.now
+            if (up > base + 1u) {
+                val ceil = up
+                // the rest of the same second too
+                val page = History.away { pageDownTo(base, 200u, base + 1u) + pageUpTo(ceil, base) }
+                if (atLatest) return
+                val reached = page.lastOrNull()?.createdAt?.takeIf { it > base }
+                solid = reached ?: (up - 1u)
+                addNewer(page)
+                if (reached != null) {
+                    if (reached > last) return
+                    continue
+                }
+                quiet = up - 1u
+                if (latest) {
+                    // nothing newer than the last row: follow the latest again
+                    if (!ahead) followLatest()
+                    return
+                }
+                continue
+            }
+            travelFetching = true
+            asked += 1
+            val stretch = span
+            val ok = History.away { engine.loadHistoryAfter(feed, base, stretch) }
+            if (atLatest) return
+            if (!ok) {
+                // offline: go on with what is stored
+                if (engine.connectedRelays() != 0u) return
+                val page = History.away { pageUpTo(History.now, last) }
+                if (!atLatest && !addNewer(page) && !ahead) followLatest()
+                return
+            }
+            span = minOf(span * 2u, 365uL * 86_400u)
+        }
+    }
+
+    private fun followLatest() {
+        travelUntil = null
+        atLatest = true
+    }
+
+    /** Put newer rows (or ones missing in between) in their place. */
+    private fun addNewer(add: List<FeedRow>): Boolean {
         val seen = rows.mapTo(HashSet()) { it.id }
-        val add = (same + newer).filter { seen.add(it.id) }
-        if (add.isEmpty() || newer.size < PAGE_SIZE.toInt()) atLatest = true
-        var next = rows + add
+        val new = add.filter { seen.add(it.id) }
+        if (new.isEmpty()) return false
+        var next = (rows + new).sortedBy { it.createdAt }
         if (next.size > WINDOW) { next = next.drop(next.size - WINDOW); if (olderState == OlderState.NONE) olderState = OlderState.IDLE }
         rows = next
+        paged = true
+        return true
     }
 
     /** `awaitMine`: after posting, scroll again when our note arrives. */
@@ -238,6 +335,9 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         travelUntil = null
         travelFetching = false
         paged = false
+        newer?.cancel()
+        newer = null
+        solid = null
         val latest = page(PAGE_SIZE, null)
         Snapshot.withMutableSnapshot { rows = latest; scrollTo = ScrollTo(null) }
         fillNow()
@@ -255,13 +355,18 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     fun travelBack(minutes: Int) = run {
         val step = maxOf(5, minutes).toULong() * 60u
         val base = travelUntil ?: History.seconds()
+        travelStep = step
         val t = if (base > step) base - step else 0u
         travelUntil = t
         paged = false
         touched = false
+        solid = null
+        newer?.cancel()
         showTravel(t)
         travelFetching = true
         fillNow()
+        // at the same time, so the list goes on to newer posts right away
+        loadNewerNow(ahead = true)
     }
 
     /** Show the page that ends at `t` (inclusive), scrolled to its newest row. */
