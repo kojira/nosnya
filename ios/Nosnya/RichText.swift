@@ -12,6 +12,8 @@ struct RichContent: View {
     @ObservedObject private var settings = Settings.shared
     /// nesting level of quote cards (quotes inside quotes are shown as links)
     var depth = 0
+    /// the post's id where long text is folded to a few lines (timelines and chat)
+    var foldID: String?
 
     private var addrs: [(UInt32, String, String, [String])] {
         depth > 0 ? [] : segments.compactMap { if case let .addr(k, p, d, r) = $0 { return (k, p, d, r) } else { return nil } }
@@ -36,7 +38,13 @@ struct RichContent: View {
         VStack(alignment: .leading, spacing: 6) {
             if case let .song(id)? = segments.first { SongCard(fixedID: id).id(id) }
             if hasText {
-                InlineText(segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                if let foldID {
+                    // the id gives a reused row the state of the post it now shows
+                    FoldedText(id: foldID, segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor).id(foldID)
+                } else {
+                    // cards show a few lines only: don't build the rest of a huge post
+                    InlineText(segments: depth > 0 ? TextFold.cut(segments).segments : trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                }
             }
             ForEach(Array(media.prefix(6).enumerated()), id: \.offset) { i, m in
                 if m.video {
@@ -221,20 +229,25 @@ struct InlineText: View {
         return out
     }
 
+    static let maxTiles = 24
+
     /// a line with at least one emoji and nothing but emoji and spaces
+    /// (a run too long for one row is ordinary text, so that it wraps)
     static func isEmojiOnly(_ line: [Segment]) -> Bool {
-        var any = false
+        var any = false, count = 0
         for s in line {
             switch s {
-            case .emoji: any = true
+            case .emoji: any = true; count += 1
             case let .text(t):
                 for ch in t where !ch.isWhitespace {
                     guard isEmojiChar(ch) else { return false }
-                    any = true
+                    any = true; count += 1
+                    if count > maxTiles { return false }
                 }
             case .image, .video: continue
             default: return false
             }
+            if count > maxTiles { return false }
         }
         return any
     }
@@ -775,6 +788,7 @@ struct LinkCard: View {
                     .frame(maxWidth: .infinity).frame(height: 130)
                     .overlay { OGImage(url: img) }
                     .clipped()
+                    .contentShape(Rectangle())
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(p.site).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -816,6 +830,7 @@ struct XPostCard: View {
                     .frame(maxWidth: .infinity).frame(height: 160)
                     .overlay { OGImage(url: photo) }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
             }
             HStack { Spacer(); Text("X で開く").font(.caption.bold()).foregroundStyle(.secondary) }
         }
@@ -850,6 +865,8 @@ private struct OGImage: View {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped()
             }
         }
+        // clipping only hides the parts of the picture outside the frame; they would still take taps
+        .allowsHitTesting(false)
         .task(id: url) { if image == nil { image = await ImageLoader.shared.image(url, px: Int(300 * scale)) } }
     }
 }
