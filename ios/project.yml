@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.48.13"
+    MARKETING_VERSION: "0.48.14"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Nosnya:
