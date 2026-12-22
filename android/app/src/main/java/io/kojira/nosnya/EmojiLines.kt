@@ -54,22 +54,26 @@ object EmojiLines {
         }
     }
 
-    /** a line with at least one emoji and nothing but emoji and spaces */
+    /** tiles do not wrap: a line with more emoji than this is ordinary text */
+    private const val MAX_TILES = 24
+
+    /** a line with at least one emoji (and no more than fit as tiles) and nothing but emoji and spaces */
     fun isEmojiOnly(line: List<Segment>): Boolean {
-        var any = false
+        var count = 0
         for (s in line) {
             when (s) {
-                is Segment.Emoji -> any = true
+                is Segment.Emoji -> count++
                 is Segment.Text -> for (ch in characters(s.text)) {
                     if (ch.isBlank()) continue
                     if (!isEmojiCharacter(ch)) return false
-                    any = true
+                    if (++count > MAX_TILES) return false
                 }
                 is Segment.Image, is Segment.Video -> continue
                 else -> return false
             }
+            if (count > MAX_TILES) return false
         }
-        return any
+        return count > 0
     }
 
     /** one user-perceived character (grapheme cluster) that is an emoji */
