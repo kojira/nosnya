@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import uniffi.nosnya_core.Message42
 
 /** A public chat channel (NIP-28): messages, composer, details and join / leave (iOS ChannelView). */
@@ -74,14 +73,11 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     DisposableEffect(id) {
         refreshMeta()
         engine.openChannel(id)
-        list.reload()
-        onDispose { engine.closeChannel(id) }
+        list.open()
+        onDispose { list.close(); engine.closeChannel(id) }
     }
     LaunchedEffect(model.tick) { list.reload() }
-    // relays answered with nothing new: stop after a timeout
-    LaunchedEffect(list.olderState) {
-        if (list.olderState == OlderState.FETCHING) { delay(11_000); list.olderTimedOut() }
-    }
+    OnAppReturn { list.fill() }
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(

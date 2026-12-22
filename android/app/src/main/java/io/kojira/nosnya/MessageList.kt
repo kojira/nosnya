@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -49,23 +50,26 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
             !(p != null && p.pubkey == m.pubkey && m.createdAt >= p.createdAt && m.createdAt - p.createdAt < 300u && m.replyTo == null)
         }
     }
-    val newestId = messages.lastOrNull()?.id
-    // follow new messages in while the newest one is on screen
-    LaunchedEffect(newestId) {
-        if (newestId != null && list.atLatest && state.firstVisibleItemIndex <= 1) state.scrollToItem(0)
-    }
     LaunchedEffect(list.scrollToken) { if (messages.isNotEmpty()) state.scrollToItem(0) }
     // paging: older near the top, newer near the bottom when the window is not at the latest
-    LaunchedEffect(state) {
-        snapshotFlow { state.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) to it.totalItemsCount } }
-            .collect { (last, total) -> if (total > 1 && last >= total - 8) list.loadOlder() }
+    LaunchedEffect(state, list) {
+        snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, state.layoutInfo.totalItemsCount, list.isFilling) }
+            .collect { (last, total, filling) -> if (!filling && total > 1 && last >= total - 8) list.loadOlder() }
     }
-    LaunchedEffect(state) {
+    LaunchedEffect(state, list) {
         snapshotFlow { state.firstVisibleItemIndex }.collect { if (it < 8) list.loadNewer() }
     }
+    val byHand = remember(state, list) {
+        ScrollByHand {
+            val total = state.layoutInfo.totalItemsCount
+            // again after a relay did not answer
+            if (total > 1 && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 8 && list.olderState == OlderState.IDLE) list.loadOlder()
+        }
+    }
+    ListPosition(state, list, messages, followsLatest = { list.atLatest }) { key -> rows.indexOfFirst { it.id == key } }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().keyboardTapDismiss(), state = state, reverseLayout = true) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = true) {
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
                 MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
@@ -87,7 +91,8 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
 /** Older history at the far end of a list (shared with feeds, as on iOS): nothing, fetching, or the start. */
 @Composable
 fun HistoryHeader(state: OlderState) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    // the same height in every state, so rows do not move when it changes
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).heightIn(min = 24.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         when (state) {
             OlderState.NONE -> Text(stringResource(R.string.channel_start), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OlderState.FETCHING -> {
@@ -95,7 +100,7 @@ fun HistoryHeader(state: OlderState) {
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.fetching_older), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OlderState.IDLE -> Spacer(Modifier.height(20.dp))
+            OlderState.IDLE -> {}
         }
     }
 }

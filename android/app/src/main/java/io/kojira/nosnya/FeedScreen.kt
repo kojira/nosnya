@@ -60,8 +60,9 @@ fun FeedScreen(
         engine.openFeed(feed)
         if (tabTag == TAB_TIMELINE && settings.tabReselect == 1) window.freeze()
         window.open()
-        onDispose { engine.closeFeed(feed) }
+        onDispose { window.close(); engine.closeFeed(feed) }
     }
+    OnAppReturn { window.fill() }
     var sheetOpen by remember { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
     fun send(text: String, warning: String?): Boolean {

@@ -16,14 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -49,26 +48,34 @@ fun FeedList(
         (if (grouped) groupNotifications(rows) else rows.map { FeedItem(it, listOf(it), grouped = false) }).asReversed()
     }
     val shownRows = rememberUpdatedState(newestFirstRows)
-    val newestId = rows.lastOrNull()?.id
-    // the first rows would otherwise keep the "history" item (the old end) in view
-    var placed by remember(window) { mutableStateOf(false) }
-    LaunchedEffect(newestId) {
-        if (newestId == null) return@LaunchedEffect
-        if (!placed || (window.atLatest && state.firstVisibleItemIndex <= 1)) state.scrollToItem(0)
-        placed = true
+    LaunchedEffect(window.scrollTo) {
+        if (rows.isEmpty()) return@LaunchedEffect
+        val target = window.scrollTo.id
+        // (rows newer than the travel point may be there already)
+        state.scrollToItem(maxOf(0, if (target == null) 0 else shownRows.value.indexOfFirst { it.key == target }))
     }
-    LaunchedEffect(window.scrollToken) { if (rows.isNotEmpty()) state.scrollToItem(0) }
+    ListPosition(state, window, rows, followsLatest = { window.atLatest }) { key ->
+        val i = newestFirstRows.indexOfFirst { it.key == key }
+        if (i >= 0 && header != null && newestFirst) i + 1 else i
+    }
     // paging: older near the far end, newer near index 0 while the window is not at the latest
-    LaunchedEffect(state) {
-        snapshotFlow { state.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) to it.totalItemsCount } }
-            .collect { (last, total) -> if (total > 1 && last >= total - 8) window.loadOlder() }
+    LaunchedEffect(state, window) {
+        snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, state.layoutInfo.totalItemsCount, window.isFilling) }
+            .collect { (last, total, filling) -> if (!filling && total > 1 && last >= total - 8) window.loadOlder() }
     }
-    LaunchedEffect(state) {
-        snapshotFlow { state.firstVisibleItemIndex }.collect { if (it < 8) window.loadNewer() }
+    val byHand = remember(state, window) {
+        ScrollByHand {
+            window.touch()
+            val total = state.layoutInfo.totalItemsCount
+            // again after a relay did not answer
+            if (total > 1 && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 8 && window.olderState == OlderState.IDLE) window.loadOlder()
+            // by hand only: right after a jump the list stays where it went
+            if (!window.atLatest && state.firstVisibleItemIndex < 8) window.loadNewer()
+        }
     }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().keyboardTapDismiss(), state = state, reverseLayout = !newestFirst) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst) {
             if (header != null && newestFirst) item(key = "header", contentType = "header") { header() }
             // the lambdas read the list through `shownRows`, not by capturing it: Compose keeps
             // item lambdas of earlier compositions, and each kept a whole old list (thousands of rows)

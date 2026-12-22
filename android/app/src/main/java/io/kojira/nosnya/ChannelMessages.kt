@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.Message42
@@ -17,9 +18,9 @@ enum class OlderState { IDLE, FETCHING, NONE }
 /**
  * The window of messages a channel screen shows and its paging (iOS ChannelView
  * reload / loadOlder / loadNewer / jumpToLatest): at most [WINDOW] messages, pages
- * of [PAGE_SIZE] from nostrdb, relays asked when nostrdb has nothing older.
- * Every read runs on one IO thread at a time, in call order; the screen only
- * observes the results.
+ * of [PAGE_SIZE] from nostrdb, shown only as far as the relays have answered for
+ * (see [History]). Every read runs on one IO thread at a time, in call order (while a
+ * relay is asked, other work goes on); the screen only observes the results.
  */
 class ChannelMessages(private val engine: Engine, private val channelId: String, private val scope: CoroutineScope) {
     var messages by mutableStateOf(emptyList<Message42>())
@@ -28,6 +29,13 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     var atLatest by mutableStateOf(true)
         private set
     var olderState by mutableStateOf(OlderState.IDLE)
+        private set
+    /** asking the relays for what is missing between the messages on screen */
+    private var filling by mutableStateOf<Job?>(null)
+    val isFilling: Boolean get() = filling != null
+    /** older messages were loaded since the channel was opened */
+    private var paged = false
+    private val history = "ch:$channelId"
     /** bumped to scroll to the newest message (after posting / jump to latest) */
     var scrollToken by mutableIntStateOf(0)
         private set
@@ -35,13 +43,23 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     private var awaitingMine = false
     private var version = ""
 
-    private fun run(work: () -> Unit) {
+    private fun run(work: suspend () -> Unit) {
         scope.launch(SERIAL) { work() }
     }
 
+    /** The channel came up. */
+    fun open() = run { reloadNow(); fillNow() }
+
     fun reload() = run { reloadNow() }
 
+    /** Back in the app: messages from while it was away. */
+    fun fill() = run { fillNow() }
+
+    /** The screen went away. */
+    fun close() = run { filling?.cancel(); filling = null }
+
     private fun pageOf(limit: UInt, before: ULong?) = readable(engine.messages(channelId, limit, before))
+    private fun pageDownTo(floor: ULong, limit: UInt, before: ULong) = readable(engine.messagesPage(channelId, limit, before, floor))
     private fun pageAfter(after: ULong, limit: UInt) = readable(engine.messagesAfter(channelId, after, limit))
 
     /** reply lines name the people mentioned instead of showing nostr:npub… */
@@ -60,7 +78,8 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         version = v
         if (messages.isEmpty() || mutesChanged) {
             val before = if (atLatest) null else messages.lastOrNull()?.let { it.createdAt + 1u }
-            messages = pageOf(maxOf(PAGE_SIZE, messages.size.toUInt()), before)
+            val first = messages.firstOrNull()
+            messages = if (first == null) pageOf(PAGE_SIZE, before) else pageDownTo(first.createdAt, maxOf(PAGE_SIZE, messages.size.toUInt()), before ?: History.now)
             return
         }
         if (atLatest) {
@@ -81,7 +100,6 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         // messages deleted by their authors (NIP-09) leave the list at once
         val gone = engine.deletedAmong(messages.map { it.id }).toSet()
         if (gone.isNotEmpty()) messages = messages.filter { it.id !in gone }
-        if (olderState == OlderState.FETCHING) { olderState = OlderState.IDLE; loadOlderNow() }
     }
 
     /** Re-read the visible range so late names / pictures and messages dated inside it appear. */
@@ -97,38 +115,66 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         return if (added.isEmpty()) rows else (rows + added).sortedBy { it.createdAt }
     }
 
-    /** Prepend an older page from nostrdb; if nostrdb has nothing older, ask relays. */
-    fun loadOlder() = run { loadOlderNow() }
-
-    private fun loadOlderNow() {
-        if (olderState == OlderState.NONE) return
-        val first = messages.firstOrNull() ?: return
-        val older = pageOf(PAGE_SIZE, first.createdAt)
-        // same-second messages: before is exclusive, so pick up the rest of that second
-        val sameSecond = pageAfter(first.createdAt - 1u, 200u).filter { it.createdAt == first.createdAt }
-        val seen = messages.mapTo(HashSet()) { it.id }
-        val add = (older + sameSecond).filter { seen.add(it.id) }
-        if (add.isEmpty()) {
-            if (olderState == OlderState.IDLE) {
-                olderState = if (engine.loadOlderMessages(channelId, first.createdAt)) OlderState.FETCHING else OlderState.NONE
+    /** Messages the relays have but the device misses, from the newest down to the oldest one on screen. */
+    private fun fillNow() {
+        if (!atLatest) return
+        val top = History.present
+        filling?.cancel()
+        filling = scope.launch(SERIAL) {
+            val floor = History.fill(engine, history, top, { messages.firstOrNull()?.createdAt }) { floor ->
+                !paged && engine.messagesPage(channelId, 30u, top, floor).size >= 30
             }
-            return
+            filling = null
+            if (floor == null || !atLatest) return@launch
+            // messages below a hole that was too long to fill are loaded again by scrolling
+            val from = maxOf(floor, messages.firstOrNull()?.createdAt ?: 0u)
+            val limit = if (!paged && messages.size <= PAGE_SIZE.toInt()) PAGE_SIZE else WINDOW.toUInt()
+            val next = pageDownTo(from, limit, History.now)
+            if (next.isNotEmpty() && next.map { it.id } != messages.map { it.id }) messages = next
         }
+    }
+
+    /** Stored messages just above the oldest one, only as far as there are no holes. */
+    private fun showOlder(floor: ULong): Boolean {
+        val first = messages.firstOrNull() ?: return false
+        val seen = messages.mapTo(HashSet()) { it.id }
+        // the rest of the same second too
+        val same = pageDownTo(first.createdAt, 200u, first.createdAt + 1u)
+        val add = (pageDownTo(floor, PAGE_SIZE, first.createdAt) + same).filter { seen.add(it.id) }
+        if (add.isEmpty()) return false
         var next = add.sortedBy { it.createdAt } + messages
         if (next.size > WINDOW) {
             next = next.take(WINDOW)
             atLatest = false
         }
         messages = next
+        paged = true
+        return true
     }
 
-    /** Relays answered with nothing new: stop asking (called after a timeout). */
-    fun olderTimedOut() = run {
-        if (olderState != OlderState.FETCHING) return@run
-        val first = messages.firstOrNull()?.createdAt ?: 0u
-        if (engine.messages(channelId, 1u, first).isEmpty()) {
-            olderState = if (engine.loadOlderMessages(channelId, first)) OlderState.IDLE else OlderState.NONE
+    /** Prepend an older page, asking the relays first where they have not been asked yet. */
+    fun loadOlder() = run {
+        if (olderState != OlderState.IDLE || filling != null) return@run
+        val first = messages.firstOrNull() ?: return@run
+        // (a post dated in the future: relays answer up to now)
+        val before = minOf(first.createdAt + 1u, History.present)
+        val floor = engine.historyCovered(history, before)
+        if (floor < before && showOlder(floor)) return@run
+        if (floor == 0uL) { olderState = OlderState.NONE; return@run }
+        olderState = OlderState.FETCHING
+        // a stretch without messages to show: keep going back
+        for (i in 0 until 8) {
+            val ok = History.load(engine, history, engine.historyCovered(history, before))
+            if (olderState != OlderState.FETCHING) return@run
+            if (messages.firstOrNull()?.id != first.id) break
+            // offline: what is stored is all there is to show
+            val offline = !ok && engine.connectedRelays() == 0u
+            val reached = if (offline) 0uL else engine.historyCovered(history, before)
+            if (reached < before && showOlder(reached)) break
+            if (!ok) break
+            if (reached == 0uL) { olderState = OlderState.NONE; return@run }
         }
+        olderState = OlderState.IDLE
     }
 
     /** Append a newer page when the window does not reach the latest message. */
@@ -153,8 +199,10 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         awaitingMine = awaitMine
         atLatest = true
         olderState = OlderState.IDLE
+        paged = false
         messages = pageOf(PAGE_SIZE, null)
         scrollToken += 1
+        fillNow()
     }
 
     companion object {
