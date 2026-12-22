@@ -3302,7 +3302,7 @@ impl Engine {
 
     /// NIP-09: the author published a kind 5 naming this event.
     fn is_deleted(&self, id: &str, author: &str) -> bool {
-        self.store.count(&serde_json::json!({"kinds": [5], "authors": [author], "#e": [id], "limit": 1}).to_string(), 1) > 0
+        self.store.is_deleted(id, author)
     }
 
     fn publish_quote(&self, channel: Option<EventId>, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
@@ -3613,7 +3613,7 @@ impl Engine {
             for n in &rows {
                 for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")) {
                     if let Some(id) = t.get(1).filter(|id| id.len() == 64) {
-                        if !asked.contains(id) && self.store.count(&serde_json::json!({"ids": [id]}).to_string(), 1) == 0 {
+                        if !asked.contains(id) && !self.store.has_note(id) {
                             asked.insert(id.clone());
                             want.push(id.clone());
                         }
