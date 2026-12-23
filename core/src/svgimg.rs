@@ -4,7 +4,8 @@
 //! time are estimated first (svglimit), so a hostile file cannot fetch anything
 //! or use much of either.
 
-use crate::svglimit;
+use crate::svglimit::{self, Fit, Limits};
+use resvg::tiny_skia::{Pixmap, Transform};
 use std::sync::Mutex;
 
 /// Largest SVG file accepted.
@@ -21,6 +22,16 @@ pub struct Rgba {
 /// Below this a picture that is too expensive is refused, not drawn smaller.
 const MIN_PX: u32 = 160;
 
+/// What the full-screen viewers ask for. Any other size, larger ones too, may
+/// come from a list, card or banner as wide as the screen, which shows pictures
+/// nobody chose to open.
+const FULL_SCREEN_PX: u32 = 2048;
+const IN_LISTS: Limits = Limits { memory: 19.8e6, nanos: 170e6 };
+const FULL_SCREEN: Limits = Limits { memory: 62e6, nanos: 420e6 };
+
+/// Ways to split a picture that takes too much memory as a whole.
+const PARTS: [u32; 5] = [2, 3, 4, 6, 8];
+
 /// One picture at a time, so that many of them do not add up.
 static DRAWING: Mutex<()> = Mutex::new(());
 
@@ -31,6 +42,7 @@ pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
     if svg.is_empty() || svg.len() > MAX_SVG {
         return None;
     }
+    let limits = if max_px == FULL_SCREEN_PX { FULL_SCREEN } else { IN_LISTS };
     let max_px = max_px.clamp(16, 2048);
     let opt = resvg::usvg::Options { resources_dir: None, ..Default::default() };
     // never load anything the file points at (files, URLs, embedded images)
@@ -49,16 +61,47 @@ pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
     if !(w > 0.0 && h > 0.0) {
         return None;
     }
-    let fit = |px: u32| {
+    let size = |px: u32| {
         let scale = (px as f32 / w.max(h)).min(16.0);
-        let (pw, ph) = (((w * scale).round() as u32).max(1), ((h * scale).round() as u32).max(1));
-        svglimit::can_draw(&tree, scale, pw, ph, used).then_some((scale, pw, ph))
+        (scale, ((w * scale).round() as u32).max(1), ((h * scale).round() as u32).max(1))
     };
-    let smallest = fit(max_px.min(MIN_PX))?;
-    let sizes = std::iter::successors(Some(max_px), |px| Some(px * 9 / 10)).take_while(|px| *px > MIN_PX);
-    let (scale, pw, ph) = sizes.into_iter().find_map(fit).unwrap_or(smallest);
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let fit = |px: u32, n: u32| {
+        let (scale, pw, ph) = size(px);
+        svglimit::can_draw(&tree, scale, (pw, ph), n, used, limits)
+    };
+    // whole, else in parts (nearly the same picture with less memory)
+    let parts = |px: u32| match fit(px, 1) {
+        Fit::Yes => Some(1),
+        Fit::TooSlow => None,
+        // more parts take longer, so stop at the first that is too slow
+        Fit::TooMuchMemory => PARTS.iter().map(|n| (*n, fit(px, *n))).find(|(_, f)| !matches!(f, Fit::TooMuchMemory)).filter(|(_, f)| matches!(f, Fit::Yes)).map(|(n, _)| n),
+    };
+    let (px, n) = match parts(max_px) {
+        Some(n) => (max_px, n),
+        // else smaller
+        None => {
+            let smallest = max_px.min(MIN_PX);
+            let n = parts(smallest)?;
+            let sizes = std::iter::successors(Some(max_px * 9 / 10), |px| Some(px * 9 / 10)).take_while(|px| *px > MIN_PX);
+            sizes.filter_map(|px| parts(px).map(|n| (px, n))).next().unwrap_or((smallest, n))
+        }
+    };
+    let (scale, pw, ph) = size(px);
+    let ts = Transform::from_scale(scale, scale);
+    let mut pixmap = Pixmap::new(pw, ph)?;
+    if n == 1 {
+        resvg::render(&tree, ts, &mut pixmap.as_mut());
+        return Some(Rgba { width: pw, height: ph, pixels: pixmap.take() });
+    }
+    let row = pw as usize * 4;
+    for (x, y, w, h) in svglimit::parts(pw, ph, n) {
+        let mut part = Pixmap::new(w, h)?;
+        resvg::render(&tree, ts.post_translate(-(x as f32), -(y as f32)), &mut part.as_mut());
+        let rows = pixmap.data_mut().chunks_exact_mut(row).skip(y as usize);
+        for (to, from) in rows.zip(part.data().chunks_exact(w as usize * 4)) {
+            to[x as usize * 4..][..from.len()].copy_from_slice(from);
+        }
+    }
     Some(Rgba { width: pw, height: ph, pixels: pixmap.take() })
 }
 
@@ -107,8 +150,18 @@ mod tests {
 
     #[test]
     fn expensive_pictures_are_drawn_smaller() {
-        let r = render_svg(svg(&"<circle cx='50' cy='50' r='40' opacity='.5'/>".repeat(20)), 2048).unwrap();
+        let r = render_svg(svg(&"<circle cx='50' cy='50' r='40' opacity='.5'/>".repeat(200)), 2048).unwrap();
         assert!((MIN_PX..1600).contains(&r.width), "{}", r.width);
+    }
+
+    /// Many layers at once: full size, and the same picture, with less memory.
+    #[test]
+    fn pictures_with_many_layers_are_drawn_in_parts() {
+        let shape = "<path d='M10 10h70v60h-70z' fill='red'/>";
+        let layers = svg(&format!("{}{shape}{}", "<g style='isolation:isolate'>".repeat(12), "</g>".repeat(12)));
+        let (r, plain) = (render_svg(layers, 1000).unwrap(), render_svg(svg(shape), 1000).unwrap());
+        assert_eq!((r.width, r.height), (1000, 1000));
+        assert!(r.pixels == plain.pixels);
     }
 
     #[test]

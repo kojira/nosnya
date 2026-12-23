@@ -65,6 +65,17 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.blake2]
 opt-level = 3
+# drawing SVG pictures: several times faster than optimized for size
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.filtra]
+opt-level = 3
+[profile.release.package.filtra_kernels]
+opt-level = 3
 
 # nostrdb 0.9.0 with less memory kept after large writes, see vendor/nostrdb/NOSNYA.md
 [patch.crates-io]
