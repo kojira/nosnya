@@ -38,13 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil3.compose.AsyncImage
 import kotlin.math.abs
 
 /**
@@ -73,7 +71,7 @@ fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
                 userScrollEnabled = !zoomed,
                 key = { it },
             ) { i ->
-                ZoomableImage(urls[i], onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
+                ZoomableImage(urls[i], shown = pager.settledPage == i, onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
             }
             AnimatedVisibility(chrome && drag == 0f, Modifier.safeDrawingPadding(), enter = fadeIn(), exit = fadeOut()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -96,7 +94,7 @@ fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
 
 /** One page: pinch / double-tap zoom (1×–5×), pan while zoomed; at 1× sideways swipes go to the pager. */
 @Composable
-private fun ZoomableImage(url: String, onZoomed: (Boolean) -> Unit, onTap: () -> Unit) {
+private fun ZoomableImage(url: String, shown: Boolean, onZoomed: (Boolean) -> Unit, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     fun set(s: Float, o: Offset) {
@@ -129,9 +127,6 @@ private fun ZoomableImage(url: String, onZoomed: (Boolean) -> Unit, onTap: () ->
             },
         contentAlignment = Alignment.Center,
     ) {
-        AsyncImage(
-            url, null, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-            contentScale = ContentScale.Fit,
-        )
+        OpenedImage(url, shown, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
     }
 }

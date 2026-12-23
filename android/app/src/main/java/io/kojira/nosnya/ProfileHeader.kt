@@ -237,7 +237,7 @@ private fun FieldRow(icon: androidx.compose.ui.graphics.vector.ImageVector, valu
 private fun FullImage(url: String, close: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = close), contentAlignment = Alignment.Center) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
+            OpenedImage(url, shown = true, Modifier.fillMaxSize())
         }
     }
 }

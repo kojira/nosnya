@@ -84,7 +84,7 @@ private class WhenAnimating(private val animated: Decoder.Factory) : Decoder.Fac
 }
 
 private const val DECODE_THREADS = 2
-private val decodeDispatcher = Executors.newFixedThreadPool(DECODE_THREADS) { r -> Thread(r, "image-decode") }.asCoroutineDispatcher()
+val decodeDispatcher = Executors.newFixedThreadPool(DECODE_THREADS) { r -> Thread(r, "image-decode") }.asCoroutineDispatcher()
 
 private val userAgent = Interceptor { chain ->
     chain.proceed(chain.request().newBuilder().header("User-Agent", "nosnya/${BuildConfig.VERSION_NAME} (Android)").build())
