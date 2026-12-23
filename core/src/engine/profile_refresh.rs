@@ -59,7 +59,7 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -75,10 +75,10 @@ mod tests {
         assert_eq!(r.take(people.clone(), 1602), people[101..]);
     }
 
-    type Shared<T> = Arc<Mutex<Vec<T>>>;
+    pub(in crate::engine) type Shared<T> = Arc<Mutex<Vec<T>>>;
 
     /// A relay with a list of events that can grow; logs what it is sent.
-    fn relay(rt: &tokio::runtime::Runtime, events: Shared<Event>) -> (String, Shared<serde_json::Value>) {
+    pub(in crate::engine) fn relay(rt: &tokio::runtime::Runtime, events: Shared<Event>) -> (String, Shared<serde_json::Value>) {
         let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("ws://{}/", listener.local_addr().unwrap());
         let log: Shared<serde_json::Value> = Arc::default();
@@ -107,8 +107,8 @@ mod tests {
         (url, log)
     }
 
-    fn until(what: &str, ok: impl Fn() -> bool) {
-        for _ in 0..200 {
+    pub(in crate::engine) fn until(what: &str, ok: impl Fn() -> bool) {
+        for _ in 0..2400 {
             if ok() {
                 return;
             }

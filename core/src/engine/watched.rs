@@ -126,7 +126,9 @@ impl Engine {
 
     pub(super) fn render_feed(&self, name: &str, notes: Vec<FeedNote>) -> Vec<FeedRow> {
         if name != "notifications" {
-            return self.feed_rows(notes);
+            let rows = self.feed_rows(notes);
+            self.fetch_mentioned_in(&rows);
+            return rows;
         }
         let watches = self.watches.lock().unwrap().clone();
         let watched: HashSet<_> = notes
@@ -135,6 +137,7 @@ impl Engine {
             .map(|n| n.id.clone())
             .collect();
         let mut rows = self.feed_rows(notes);
+        self.fetch_mentioned_in(&rows);
         for row in &mut rows {
             row.watched = watched.contains(&row.id);
         }
