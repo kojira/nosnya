@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import uniffi.nosnya_core.Engine
 
 /** Which tab a feed is the root of (re-tapping that tab acts on it). */
 const val TAB_TIMELINE = 1
@@ -62,7 +67,9 @@ fun FeedScreen(
         window.open()
         onDispose { window.close(); engine.closeFeed(feed) }
     }
-    OnAppReturn { window.fill() }
+    var returns by remember { mutableIntStateOf(0) }
+    OnAppReturn { window.fill(); returns++ }
+    if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
     var sheetOpen by remember { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
     fun send(text: String, warning: String?): Boolean {
@@ -137,6 +144,19 @@ fun FeedScreen(
         }
     }
     quoting?.let { QuoteSheet(model, it) { quoting = null } }
+}
+
+/**
+ * Home was opened or returned to: names and pictures on screen may have changed since
+ * (iOS FeedView.refreshNames). Waits for rows and a connection; the core limits how often it asks.
+ */
+private suspend fun refreshNames(engine: Engine, window: FeedWindow, list: LazyListState) {
+    repeat(20) { i ->
+        delay(1_000)
+        val shown = list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
+        val people = window.rows.filter { it.id in shown }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
+        if (people.isNotEmpty() && withContext(Dispatchers.IO) { engine.refreshProfiles(people, waitForAll = i < 5) }) return
+    }
 }
 
 /** "🕘 12:00 ごろ" over the list while time-travelling; tap returns to the latest. */
