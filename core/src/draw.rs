@@ -617,6 +617,10 @@ fn brotli_pack(b: &[u8]) -> Vec<u8> {
 }
 
 fn brotli_unpack(b: &[u8]) -> Option<Vec<u8>> {
+    // large window drawings are not accepted (the encoder never makes them)
+    if b.first().is_some_and(|h| h & 0x7f == 0x11) {
+        return None;
+    }
     let mut out = Vec::new();
     brotli::Decompressor::new(b, 4096).take(16 * 1024 * 1024).read_to_end(&mut out).ok()?;
     Some(out)
@@ -1105,6 +1109,32 @@ mod tests {
             assert!(!s.contains('"') && !s.contains('\\'));
             assert_eq!(z85_decode(&s).unwrap(), data, "len {n}");
         }
+    }
+
+    #[test]
+    fn unpack_refuses_large_window_and_keeps_the_size_limit() {
+        let pack = |data: &[u8], large_window: bool| {
+            let p = brotli::enc::BrotliEncoderParams { quality: 5, large_window, lgwin: if large_window { 25 } else { 22 }, ..Default::default() };
+            let mut out = vec![];
+            brotli::BrotliCompress(&mut &data[..], &mut out, &p).unwrap();
+            out
+        };
+        let bin = encode_bin(&vector(4, 30), LEVELS[0]);
+        assert_eq!(brotli_unpack(&pack(&bin, false)).unwrap(), bin);
+        assert_eq!(brotli_unpack(&brotli_pack(&bin)).unwrap(), bin);
+        let large = pack(&bin, true);
+        assert!(brotli_unpack(&large).is_none());
+        assert!(decode_content(&format!("{PREFIX}{}", z85_encode(&large))).is_none());
+        // every normal window size still opens
+        for lgwin in 10..=24 {
+            let p = brotli::enc::BrotliEncoderParams { quality: 5, lgwin, ..Default::default() };
+            let mut out = vec![];
+            brotli::BrotliCompress(&mut &bin[..], &mut out, &p).unwrap();
+            assert_eq!(brotli_unpack(&out).unwrap(), bin, "window {lgwin}");
+        }
+        // never more than 16 MB after unpacking
+        let long = pack(&vec![0u8; 17 * 1024 * 1024], false);
+        assert_eq!(brotli_unpack(&long).unwrap().len(), 16 * 1024 * 1024);
     }
 
     #[test]
