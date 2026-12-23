@@ -10,6 +10,7 @@ mod polls;
 mod watched;
 mod history;
 mod live_reactions;
+mod profile_refresh;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
@@ -503,6 +504,8 @@ pub struct Engine {
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
     asked_notes: Mutex<std::collections::HashSet<String>>,
+    /// people on screen whose profile was asked for again lately
+    profile_refresh: Arc<Mutex<profile_refresh::ProfileRefresh>>,
     /// posts shown lately, whose reactions we keep receiving
     live_reactions: Arc<Mutex<live_reactions::LiveReactions>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
@@ -678,6 +681,7 @@ impl Engine {
             asked_profiles: Mutex::new(Default::default()),
             asked_notes: Mutex::new(Default::default()),
             live_reactions: Default::default(),
+            profile_refresh: Default::default(),
             pending_connect: Mutex::new(None),
             signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
