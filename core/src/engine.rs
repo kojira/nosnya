@@ -10,6 +10,7 @@ mod polls;
 mod watched;
 mod history;
 mod live_reactions;
+mod mentions;
 mod profile_refresh;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
@@ -503,6 +504,8 @@ pub struct Engine {
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
     asked_profiles: Mutex<std::collections::HashSet<String>>,
+    /// those of them wanted while no relay was connected
+    waiting_profiles: Mutex<Vec<String>>,
     asked_notes: Mutex<std::collections::HashSet<String>>,
     /// people on screen whose profile was asked for again lately
     profile_refresh: Arc<Mutex<profile_refresh::ProfileRefresh>>,
@@ -679,6 +682,7 @@ impl Engine {
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
+            waiting_profiles: Default::default(),
             asked_notes: Mutex::new(Default::default()),
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
@@ -748,9 +752,11 @@ impl Engine {
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(100));
+                let mut online = None;
                 loop {
                     tick.tick().await;
                     let Some(e) = weak.upgrade() else { return };
+                    e.send_waiting_profiles(&mut online);
                     let notes = e.store.poll_channel_notes(msg_sub, 1024);
                     let msgs = notes.len();
                     let created = notes.iter().any(|n| n.is_create);
@@ -1735,6 +1741,7 @@ impl Engine {
             post_parent(n).as_deref() == Some(id.as_str()) && (n.kind != 42 || thread_root(&n.tags) == channel)
         }).collect();
         let mut out = self.feed_rows_any(rows);
+        self.fetch_mentioned_in(&out);
         // the post screen always shows reactions on replies (whatever the timeline setting)
         let mut by = self.reaction_counts(&out.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
         for r in &mut out {
@@ -1961,7 +1968,7 @@ impl Engine {
         }
         self.fetch_profiles(pks.iter().map(String::as_str));
         let n = (s.pages.max(1) * 100) as usize;
-        PeopleSearch { items: pks.into_iter().take(n).map(|p| self.profile(p)).collect(), done: s.done, exhausted: s.exhausted }
+        PeopleSearch { items: pks.into_iter().take(n).map(|p| self.profile_info(p)).collect(), done: s.done, exhausted: s.exhausted }
     }
 
     /// For a kind 42: the channel it belongs to.
@@ -2427,6 +2434,15 @@ impl Engine {
 
     /// Profile screen data. Fetches kind 0 / kind 3 from relays when missing.
     pub fn profile(&self, pubkey: String) -> Profile {
+        let p = self.profile_info(pubkey);
+        self.fetch_mentioned(std::iter::once(&p.about_segments[..]));
+        p
+    }
+}
+
+impl Engine {
+    /// `profile` without asking for the people named in it (for lists of people).
+    fn profile_info(&self, pubkey: String) -> Profile {
         let pk = match PublicKey::parse(&pubkey) {
             Ok(p) => p.to_hex(),
             Err(_) => pubkey.clone(),
@@ -2512,7 +2528,10 @@ impl Engine {
             pubkey: pk,
         }
     }
+}
 
+#[uniffi::export]
+impl Engine {
     /// Subscribe to a user's profile, follow list and recent notes.
     pub fn open_profile(&self, pubkey: String) {
         let key = format!("prof-{}", &pubkey[..12.min(pubkey.len())]);
@@ -2560,7 +2579,9 @@ impl Engine {
     pub fn quoted_note(&self, id: String, relays: Vec<String>) -> Option<FeedRow> {
         let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
         if let Some(n) = found {
-            return self.embedded_rows(vec![n]).into_iter().next();
+            let rows = self.embedded_rows(vec![n]);
+            self.fetch_mentioned_in(&rows);
+            return rows.into_iter().next();
         }
         {
             let mut asked = self.asked_notes.lock().unwrap();
@@ -3884,7 +3905,8 @@ impl Engine {
             }
             d
         };
-        rows.into_iter()
+        let out: Vec<Message42> = rows
+            .into_iter()
             .filter(|m| !deleted.contains(&m.id))
             .filter(|m| !mutes.hides(&m.pubkey, &m.content))
             .map(|m| {
@@ -3920,7 +3942,9 @@ impl Engine {
             .collect::<Vec<Message42>>()
             .into_iter()
             .inspect(|m| self.prefetch_links(&m.segments))
-            .collect()
+            .collect();
+        self.fetch_mentioned(out.iter().rev().map(|m| &m.segments[..]));
+        out
     }
 
     /// Every relay in our NIP-65 list (people list many relays for a reason):
@@ -4014,6 +4038,11 @@ impl Engine {
 
     /// Ask relays for profiles (kind 0) of these authors that we do not have.
     fn fetch_profiles<'a>(&self, pubkeys: impl IntoIterator<Item = &'a str>) {
+        self.fetch_profiles_up_to(pubkeys, usize::MAX);
+    }
+
+    /// The same for at most `max` of them; the others do not count as asked.
+    fn fetch_profiles_up_to<'a>(&self, pubkeys: impl IntoIterator<Item = &'a str>, max: usize) {
         let mut want: Vec<String> = vec![];
         {
             let mut asked = self.asked_profiles.lock().unwrap();
@@ -4024,9 +4053,24 @@ impl Engine {
                 if p.len() == 64 && !asked.contains(p) && self.store.display_name(p).is_none() {
                     asked.insert(p.to_string());
                     want.push(p.to_string());
+                    if want.len() == max {
+                        break;
+                    }
                 }
             }
         }
+        if want.is_empty() {
+            return;
+        }
+        // one-shot requests only reach connected relays: keep these until there is one
+        if self.connected_relays() == 0 {
+            self.waiting_profiles.lock().unwrap().extend(want);
+            return;
+        }
+        self.ask_profiles(&want);
+    }
+
+    fn ask_profiles(&self, want: &[String]) {
         for chunk in want.chunks(200) {
             self.pool.request_once("prof", &[serde_json::json!({"kinds": [0], "authors": chunk}).to_string()]);
         }
