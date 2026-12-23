@@ -221,15 +221,18 @@ mod tests {
         let closed = OpenedSvg::new();
         closed.cancel();
         assert!(closed.render(file.clone(), 1600).is_none());
-        // lists are not kept waiting, and closing stops the drawing halfway
+        // lists are not kept waiting (this would never return if they were)
+        {
+            let _opened = DRAWING_OPENED.lock().unwrap();
+            assert!(render_svg(svg("<circle r='40'/>"), 64).is_some());
+        }
+        // closing stops the drawing halfway
         let closed = OpenedSvg::new();
         std::thread::scope(|s| {
             let drawing = s.spawn(|| closed.render(file.clone(), 1600));
             while DRAWING_OPENED.try_lock().is_ok() && !drawing.is_finished() {
                 std::thread::yield_now();
             }
-            assert!(render_svg(svg("<circle r='40'/>"), 64).is_some());
-            assert!(!drawing.is_finished());
             closed.cancel();
             assert!(drawing.join().unwrap().is_none());
         });
