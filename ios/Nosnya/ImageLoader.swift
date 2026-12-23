@@ -413,10 +413,11 @@ final class WaitBox: @unchecked Sendable {
 /// loaded before rows already scrolled past.
 actor AsyncGate {
     private let limit: Int
+    private let newestFirst: Bool
     private var running = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, newestFirst: Bool = true) { self.limit = limit; self.newestFirst = newestFirst }
 
     func wait() async {
         if running < limit { running += 1; return }
@@ -424,6 +425,6 @@ actor AsyncGate {
     }
 
     func signal() {
-        if waiters.isEmpty { running -= 1 } else { waiters.removeLast().resume() }
+        if waiters.isEmpty { running -= 1 } else { (newestFirst ? waiters.removeLast() : waiters.removeFirst()).resume() }
     }
 }
