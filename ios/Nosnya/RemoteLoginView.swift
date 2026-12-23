@@ -115,14 +115,14 @@ struct SigningBanner: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let st = model.engine.signingStatus()
+        let st = model.signing
         Group {
             if st.waiting > 0 {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text(L("署名アプリで承認してください（%@ 件）", st.waiting)).font(.footnote)
                     Spacer()
-                    if let u = model.engine.signerAuthUrl().flatMap(URL.init(string:)) {
+                    if let u = model.signerAuthURL.flatMap(URL.init(string:)) {
                         Link(L("開く"), destination: u).font(.footnote.bold())
                     }
                 }
@@ -131,6 +131,5 @@ struct SigningBanner: View {
             }
         }
         .padding(.horizontal, 14)
-        .id(model.tick)
     }
 }

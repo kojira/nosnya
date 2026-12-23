@@ -136,7 +136,7 @@ struct WorkReactions: View {
                 .accessibilityLabel(L("リアクションを付ける"))
             }
         }
-        .onChange(of: model.tick) { _, _ in version = model.engine.reactionsVersion() }
+        .onCoreChange { version = model.engine.reactionsVersion() }
         .task(id: "\(id):\(version)") {
             let engine = model.engine, target = id
             let found = await Task.detached { engine.workReactions(ids: [target])[target] ?? [] }.value

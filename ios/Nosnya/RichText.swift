@@ -774,7 +774,7 @@ struct LinkCard: View {
             }
         }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if preview == nil { load() } }
+        .onCoreChange { if preview == nil { load() } }
     }
 
     private func load() {
@@ -974,7 +974,7 @@ struct QuoteCard: View {
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { openNote(id) }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if note == nil || note?.muted == true { load() } }
+        .onCoreChange { if note == nil || note?.muted == true { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
     }
 
@@ -1066,7 +1066,7 @@ struct AddrCard: View {
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { if let e = ev { openNote(e.id) } }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in if ev == nil { load() } }
+        .onCoreChange { if ev == nil { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if ev == nil { waited = true } }
     }
 

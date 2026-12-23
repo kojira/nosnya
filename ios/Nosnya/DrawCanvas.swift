@@ -608,6 +608,7 @@ enum DrawRender {
         let scale = maxSide / CGFloat(max(d.width, d.height))
         let size = CGSize(width: CGFloat(d.width) * scale, height: CGFloat(d.height) * scale)
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        fmt.preferredRange = .standard // drawings are plain sRGB; wide colour would double the size
         return UIGraphicsImageRenderer(size: size, format: fmt).image { c in
             if pixelSharp && d.layers.allSatisfy({ $0.pixels != nil }) { c.cgContext.setShouldAntialias(false) }
             c.cgContext.scaleBy(x: scale, y: scale)

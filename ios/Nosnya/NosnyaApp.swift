@@ -74,7 +74,7 @@ struct RootView: View {
                 model.reactionTarget = ReactionTarget(noteId: String(repeating: "a", count: 64), author: String(repeating: "b", count: 64))
             }
         }
-        .onChange(of: model.tick) { _, _ in refreshUnread(); push.mutesMaybeChanged() }
+        .onCoreChange { refreshUnread(); push.mutesMaybeChanged() }
         .onChange(of: model.npub, initial: true) { _, _ in
             refreshUnread(); refreshPush()
             if reopenedScore == nil { reopenedScore = StudioDraft.reopened(model.engine.myPubkey() ?? "") }

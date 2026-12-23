@@ -66,3 +66,7 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.blake2]
 opt-level = 3
+
+# nostrdb 0.9.0 with less memory kept after large writes, see vendor/nostrdb/NOSNYA.md
+[patch.crates-io]
+nostrdb = { path = "vendor/nostrdb" }

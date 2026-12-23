@@ -66,7 +66,7 @@ struct SearchView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: author == nil ? L("検索") : L("%@さんの投稿を検索", authorName ?? ""))
         .onSubmit(of: .search, run)
         .onChange(of: mode) { _, _ in if !query.isEmpty { run() } }
-        .onChange(of: model.tick) { _, _ in refresh() }
+        .onCoreChange { refresh() }
         .navigationTitle(author == nil ? L("検索") : L("投稿を検索"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

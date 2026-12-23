@@ -97,7 +97,7 @@ struct ChannelListView: View {
             }
         }
         .onAppear { MemLog.shared.mark("chat-list"); reload(force: true) }
-        .onChange(of: model.tick) { _, _ in reload(force: false) }
+        .onCoreChange { reload(force: false) }
         .onChange(of: model.npub) { _, _ in reload(force: true) }
         .onChange(of: mode) { _, _ in reload(force: true) }
     }
@@ -228,7 +228,7 @@ struct CategoryChannelsView: View {
             ChannelView(channelId: id, name: ch?.name ?? "", picture: ch?.picture.isEmpty == false ? ch?.picture : nil)
         }
         .onAppear { reload(true) }
-        .onChange(of: model.tick) { _, _ in reload(false) }
+        .onCoreChange { reload(false) }
     }
 
     private func reload(_ force: Bool) {

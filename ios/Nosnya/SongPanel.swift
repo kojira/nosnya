@@ -3,6 +3,8 @@ import SwiftUI
 /// Notes of an sfx-song score for the overview roll, in beats.
 struct SongRollNotes {
     struct Note { let track: Int; let start: Double; let length: Double; let pitch: Double }
+    /// tells one loaded score from another
+    let id = UUID()
     var notes: [Note] = []
     var beats: Double = 0
     var bpm: Double = 120
@@ -26,6 +28,15 @@ struct SongRollNotes {
         }
         let pitches = notes.map(\.pitch).filter { $0 >= 0 }
         if let lo = pitches.min(), let hi = pitches.max() { low = lo - 1; high = max(hi + 1, lo + 12) }
+    }
+
+    /// Where a note sits in a picture of the whole song; noise runs along the bottom.
+    func rect(_ n: Note, in size: CGSize) -> CGRect {
+        guard beats > 0 else { return .zero }
+        let row = size.height / CGFloat(high - low + 1)
+        let y = n.pitch < 0 ? size.height - row : size.height - CGFloat(n.pitch - low + 1) * row
+        return CGRect(x: CGFloat(n.start / beats) * size.width, y: y,
+                      width: max(1, CGFloat(n.length / beats) * size.width - 0.5), height: max(1.5, row - 0.5))
     }
 
     /// MIDI number of a step's pitch (Hz or a note name); 0 for a rest.
@@ -53,30 +64,34 @@ struct SongRollOverview: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { _ in
+        let dark = scheme == .dark, roll = roll, active = active
+        let colors = (0..<8).map { Ink(trackColor($0), dark: dark) }
+        let lineColor = Ink(dark ? .white : Theme.accent, dark: dark)
+        SongPicture(rate: active ? 30 : 0, backdropKey: "\(roll.id) \(dark)", backdrop: { pen, size in
+            for n in roll.notes {
+                let rect = roll.rect(n, in: size)
+                pen.fill(Path(roundedRect: rect, cornerRadius: min(1.5, rect.height / 2)),
+                         with: .color(colors[n.track % 8].opacity(n.pitch < 0 ? 0.4 : 0.72)))
+            }
+        }) {
             let at = progress()
-            Canvas { ctx, size in
+            return { pen, size in
                 guard roll.beats > 0 else { return }
-                let dark = scheme == .dark, beat = at * roll.beats
-                let row = size.height / CGFloat(roll.high - roll.low + 1)
-                var lit: [(CGRect, Color)] = []
-                for n in roll.notes {
-                    let y = n.pitch < 0 ? size.height - row : size.height - CGFloat(n.pitch - roll.low + 1) * row
-                    let rect = CGRect(x: CGFloat(n.start / roll.beats) * size.width, y: y,
-                                      width: max(1, CGFloat(n.length / roll.beats) * size.width - 0.5), height: max(1.5, row - 0.5))
-                    let sounding = active && n.start <= beat && beat < n.start + n.length
-                    let color = trackColor(n.track)
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: min(1.5, rect.height / 2)),
-                             with: .color(color.opacity(sounding ? 1 : (n.pitch < 0 ? 0.4 : 0.72))))
-                    if sounding { lit.append((rect, color)) }
+                let beat = at * roll.beats
+                var lit: [(CGRect, Ink)] = []
+                if active {
+                    for n in roll.notes where n.start <= beat && beat < n.start + n.length {
+                        let rect = roll.rect(n, in: size), color = colors[n.track % 8]
+                        pen.fill(Path(roundedRect: rect, cornerRadius: min(1.5, rect.height / 2)), with: .color(color))
+                        lit.append((rect, color))
+                    }
                 }
-                let x = CGFloat(at) * size.width
-                let line = Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height))
-                SpectrumDraw.glowing(ctx, SpectrumPalette(dark: dark), radius: 5) { c, spread in
+                let line = Path(CGRect(x: CGFloat(at) * size.width - 0.75, y: 0, width: 1.5, height: size.height))
+                SpectrumDraw.glowing(pen, SpectrumPalette(dark: dark), radius: 5) { c, spread in
                     for (rect, color) in lit {
                         c.fill(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color), spread: spread)
                     }
-                    c.fill(line, with: .color(dark ? .white : Theme.accent), spread: spread)
+                    c.fill(line, with: .color(lineColor), spread: spread)
                 }
             }
         }

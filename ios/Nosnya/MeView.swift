@@ -97,6 +97,7 @@ struct MeView: View {
                 }
                 Section {
                     NavigationLink { TermsView() } label: { Label("利用規約とプライバシー", systemImage: "doc.text") }
+                    NavigationLink { LicensesView() } label: { Label("ライセンス", systemImage: "doc.plaintext") }
                     LabeledContent("バージョン", value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")（build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")）")
                     LabeledContent("のすにゃ core", value: coreVersion())
                     MemoryRow()

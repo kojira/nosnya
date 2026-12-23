@@ -43,7 +43,7 @@ struct ClusterView: View {
         .navigationTitle("クラスタ")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private func reload() { info = model.engine.clusterInfo() }

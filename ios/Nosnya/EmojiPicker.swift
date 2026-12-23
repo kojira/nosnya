@@ -120,7 +120,7 @@ struct EmojiPicker: View {
             recent = settings.recentReactions
             if let q = UserDefaults.standard.string(forKey: "testEmojiQuery") { query = q }  // UI test hook
         }
-        .onChange(of: model.tick) { _, _ in
+        .onCoreChange {
             let n = model.engine.myEmojis()
             if n != custom { custom = n }
         }
