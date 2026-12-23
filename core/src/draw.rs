@@ -40,6 +40,8 @@ use std::io::{Read, Write};
 pub const MAX_CONTENT: usize = 100 * 1024;
 pub const PREFIX: &str = "nd:";
 pub const MAX_LAYERS: usize = 8;
+/// most strokes read from one drawing (all layers together)
+const MAX_STROKES: usize = 200_000;
 const VERSION: u8 = 1;
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -474,7 +476,7 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
             }
             0x02 => {
                 let n = s.var()? as usize;
-                if n > 65_536 {
+                if styles.len().saturating_add(n) > 65_536 {
                     return None;
                 }
                 for _ in 0..n {
@@ -486,7 +488,7 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
             }
             0x03 => {
                 let n = s.var()? as usize;
-                if n > 64 {
+                if d.layers.len().saturating_add(n) > 64 {
                     return None;
                 }
                 for _ in 0..n {
@@ -513,14 +515,13 @@ fn decode_bin(b: &[u8]) -> Option<Drawing> {
     let (mut t, mut rx, mut ry) = (Rd::new(table), Rd::new(xs), Rd::new(ys));
     let mut prev = (0i32, 0i32);
     let mut budget: usize = 2_000_000; // total points guard
+    let mut strokes_left = MAX_STROKES;
     for (li, f) in flags.iter().enumerate() {
         if f & 2 != 0 {
             continue;
         }
         let n = t.var()? as usize;
-        if n > 1_000_000 {
-            return None;
-        }
+        strokes_left = strokes_left.checked_sub(n)?;
         let mut sis = Vec::with_capacity(n.min(65_536));
         for _ in 0..n {
             sis.push(t.var()? as usize);
@@ -1135,6 +1136,38 @@ mod tests {
         // never more than 16 MB after unpacking
         let long = pack(&vec![0u8; 17 * 1024 * 1024], false);
         assert_eq!(brotli_unpack(&long).unwrap().len(), 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn limits_count_the_whole_drawing() {
+        // one layer / style per section, repeated: the total counts
+        let repeated = |tag: u8, body: &[u8], times: usize| {
+            let mut bin = b"ND\x01".to_vec();
+            (0..times).for_each(|_| section(tag, body, &mut bin));
+            // an empty stroke table for the layers
+            section(0x04, &[0; 64], &mut bin);
+            decode_bin(&bin)
+        };
+        let layer = [1, 1, 255, 0, 0, 0, 0, 0];
+        assert_eq!(repeated(0x03, &layer, 64).unwrap().layers.len(), 64);
+        assert!(repeated(0x03, &layer, 65).is_none());
+        let style = [1, 0, 0, 0, 4, 255];
+        assert!(repeated(0x02, &style, 65_536).is_some());
+        assert!(repeated(0x02, &style, 65_537).is_none());
+        // strokes of all layers together
+        let strokes = |per_layer: usize| {
+            let mut bin = b"ND\x01".to_vec();
+            section(0x03, &[2, 1, 255, 0, 0, 0, 0, 0, 1, 255, 0, 0, 0, 0, 0], &mut bin);
+            let mut table = vec![];
+            for _ in 0..2 {
+                put(per_layer as u32, &mut table);
+                table.resize(table.len() + per_layer * 2, 0);
+            }
+            section(0x04, &table, &mut bin);
+            decode_bin(&bin)
+        };
+        assert!(strokes(MAX_STROKES / 2).is_some());
+        assert!(strokes(MAX_STROKES / 2 + 1).is_none());
     }
 
     #[test]
