@@ -3749,10 +3749,11 @@ impl Engine {
     /// NIP-92 `imeta` tags for media we uploaded that appear in `content`.
     fn imeta_tags(&self, content: &str) -> Vec<Tag> {
         let media = self.media.lock().unwrap();
-        media
-            .values()
-            .filter(|b| content.contains(&b.url))
-            .filter_map(|b| {
+        // in the order the post has them (the map has none)
+        let mut used: Vec<_> = media.values().filter_map(|b| content.find(&b.url).map(|at| (at, b))).collect();
+        used.sort_by_key(|(at, _)| *at);
+        used.into_iter()
+            .filter_map(|(_, b)| {
                 // some servers report "video/mp4; codecs=..." : NIP-92 wants the bare type
                 let m = b.mime.split(';').next().unwrap_or(&b.mime).trim();
                 Tag::parse(["imeta", format!("url {}", b.url).as_str(), format!("m {m}").as_str(), format!("x {}", b.sha256).as_str(), format!("size {}", b.size).as_str()]).ok()
@@ -5132,6 +5133,21 @@ mod profile_relay_tests {
 #[cfg(test)]
 mod quote_media_tests {
     use super::*;
+
+    #[test]
+    fn ten_uploads_are_described_in_the_order_of_the_post() {
+        let dir = std::env::temp_dir().join(format!("nosnya-ten-media-{}", Keys::generate().public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let urls: Vec<String> = (0..10).map(|i| format!("https://example.invalid/{i}.webp")).collect();
+        for url in urls.iter().rev() {
+            e.media.lock().unwrap().insert(url.clone(), crate::blossom::UploadedBlob {
+                url: url.clone(), mime: "image/webp".into(), sha256: crate::blossom::sha256_hex(url.as_bytes()), size: 42,
+            });
+        }
+        let tags = e.imeta_tags(&format!("text\n{}", urls.join("\n")));
+        let described: Vec<String> = tags.iter().map(|t| t.as_slice()[1].clone()).collect();
+        assert_eq!(described, urls.iter().map(|u| format!("url {u}")).collect::<Vec<_>>());
+    }
 
     #[test]
     fn media_only_quote_preserves_order_metadata_and_notification_choice() {
