@@ -59,8 +59,14 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
     val actions = LocalRichTextActions.current
     var note by remember(id) { mutableStateOf<FeedRow?>(null) }
     var waited by remember(id) { mutableStateOf(false) }
+    val names = remember(id) { NamesSeen() }
     OnCoreChange(model, id) {
-        if (note == null || note?.muted == true) model.read { it.quotedNote(id, relays) }?.let { note = it }
+        // once shown, read again when names or pictures may have changed (people named in the text too);
+        // the version also moves with channel messages, not with other posts or reactions
+        model.read { e ->
+            val version = e.channelsVersion()
+            if (note == null || note?.muted == true || version != names.version) e.quotedNote(id, relays)?.also { names.version = version } else null
+        }?.let { note = it }
     }
     LaunchedEffect(id) { delay(10_000); if (note == null) waited = true }
     Box(modifier.fillMaxWidth().card().clickable { actions.openNote(id) }.padding(10.dp)) {
@@ -82,6 +88,9 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
         }
     }
 }
+
+/** `channelsVersion` when a card was last read (not state: changing it redraws nothing). */
+private class NamesSeen { @Volatile var version: ULong? = null }
 
 @Composable
 private fun Quoted(n: FeedRow, depth: Int, settings: Settings) {
