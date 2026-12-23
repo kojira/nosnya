@@ -226,16 +226,20 @@ mod tests {
             let _opened = DRAWING_OPENED.lock().unwrap();
             assert!(render_svg(svg("<circle r='40'/>"), 64).is_some());
         }
-        // closing stops the drawing halfway
-        let closed = OpenedSvg::new();
-        std::thread::scope(|s| {
-            let drawing = s.spawn(|| closed.render(file.clone(), 1600));
-            while DRAWING_OPENED.try_lock().is_ok() && !drawing.is_finished() {
-                std::thread::yield_now();
-            }
-            closed.cancel();
-            assert!(drawing.join().unwrap().is_none());
-        });
+        // closing stops the drawing at any part, the last one too
+        let checks = std::cell::Cell::new(0);
+        let until = |n: u32| {
+            checks.set(0);
+            render(&file, 1600, OPENED, OPENED_IN_PARTS, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= n
+            })
+        };
+        assert!(until(u32::MAX).is_some());
+        let last = checks.get();
+        assert!(last > 4, "drawn in parts");
+        assert!(until(last).is_none());
+        assert!(until(last / 2).is_none());
     }
 
     #[test]
