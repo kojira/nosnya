@@ -35,22 +35,27 @@ struct RichContent: View {
             }
         }
         let links = segments.compactMap { if case let .link(url) = $0 { return url } else { return nil } }
+        let text = media.count > MediaGrid.stacked ? Self.withoutTrailingMedia(trimmedForQuotes) : trimmedForQuotes
         VStack(alignment: .leading, spacing: 6) {
             if case let .song(id)? = segments.first { SongCard(fixedID: id).id(id) }
             if hasText {
                 if let foldID {
                     // the id gives a reused row the state of the post it now shows
-                    FoldedText(id: foldID, segments: trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor).id(foldID)
+                    FoldedText(id: foldID, segments: text, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor).id(foldID)
                 } else {
                     // cards show a few lines only: don't build the rest of a huge post
-                    InlineText(segments: depth > 0 ? TextFold.cut(segments).segments : trimmedForQuotes, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
+                    InlineText(segments: depth > 0 ? TextFold.cut(text).segments : text, showQuoteInline: depth > 0, fontSize: fontSize, foreground: foreground, linkColor: linkColor)
                 }
             }
-            ForEach(Array(media.prefix(6).enumerated()), id: \.offset) { i, m in
-                if m.video {
-                    InlineVideo(url: m.url, all: media, index: i)
-                } else {
-                    InlineImage(url: m.url, media: media, index: i)
+            if media.count > MediaGrid.stacked {
+                MediaGrid(media: media)
+            } else {
+                ForEach(Array(media.enumerated()), id: \.offset) { i, m in
+                    if m.video {
+                        InlineVideo(url: m.url, all: media, index: i)
+                    } else {
+                        InlineImage(url: m.url, media: media, index: i)
+                    }
                 }
             }
             // one card for the first link, like most clients
@@ -87,6 +92,22 @@ struct RichContent: View {
         while case let .text(t)? = out.last {
             let tt = t.trimmingCharacters(in: .whitespacesAndNewlines)
             if tt.isEmpty { out.removeLast() } else { out[out.count - 1] = .text(text: tt); break }
+        }
+        return out
+    }
+
+    /// the pictures at the end of a post leave one line break each behind
+    private static func withoutTrailingMedia(_ segments: [Segment]) -> [Segment] {
+        var out = segments
+        while let last = out.last {
+            switch last {
+            case .image, .video: out.removeLast()
+            case let .text(t):
+                let end = t.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+                out.removeLast()
+                if !end.isEmpty { return out + [.text(text: end)] }
+            default: return out
+            }
         }
         return out
     }
@@ -421,6 +442,89 @@ struct InlineImage: View {
     }
 }
 
+/// Many pictures and videos of one post: two columns of squares, as wide as one
+/// picture. Its height is known before anything loads. Tap opens full screen.
+struct MediaGrid: View {
+    /// up to this many are shown one below the other, in their own shape
+    static let stacked = 4
+    /// squares shown; the last one counts the rest
+    private static let shown = 10
+    private static let side: CGFloat = 118, gap: CGFloat = 4
+
+    let media: [MediaItem]
+    @Environment(\.blurImages) private var blurImages
+    @State private var revealed = false
+    @State private var opened: Opened?
+    private struct Opened: Identifiable { let id: Int }
+
+    var body: some View {
+        let count = min(media.count, Self.shown)
+        VStack(alignment: .leading, spacing: Self.gap) {
+            ForEach(Array(stride(from: 0, to: count, by: 2)), id: \.self) { row in
+                HStack(spacing: Self.gap) {
+                    ForEach(row..<min(row + 2, count), id: \.self) { i in tile(i, last: i == count - 1) }
+                }
+            }
+        }
+        .fullScreenCover(item: $opened) { ImageGallery(media: media, start: $0.id) }
+    }
+
+    private func tile(_ i: Int, last: Bool) -> some View {
+        MediaTile(item: media[i])
+            .frame(width: Self.side, height: Self.side)
+            .blur(radius: blurImages && !revealed ? 24 : 0)
+            .overlay {
+                if blurImages && !revealed {
+                    Image(systemName: "eye.slash").foregroundStyle(.white)
+                } else if last, media.count > Self.shown {
+                    Color.black.opacity(0.5).overlay(Text("+\(media.count - Self.shown)").font(.title2.bold()).foregroundStyle(.white))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+            .onTapGesture { if blurImages && !revealed { withAnimation { revealed = true } } else { opened = Opened(id: i) } }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(i + 1) / \(media.count)")
+            .accessibilityAddTraits([.isButton, .isImage])
+    }
+}
+
+/// One square of `MediaGrid`: a still picture, cut to fill it.
+private struct MediaTile: View {
+    let item: MediaItem
+    @State private var image: UIImage?
+    @State private var failed = false
+    @Environment(\.displayScale) private var scale
+    private var px: Int { Int(160 * scale) }
+
+    var body: some View {
+        Color(.tertiarySystemFill)
+            .overlay {
+                if let image = image ?? (item.video ? nil : ImageLoader.shared.cached(item.url, px: px)) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else if failed {
+                    Image(systemName: "photo").foregroundStyle(.secondary)
+                } else if !item.video {
+                    ProgressView()
+                }
+            }
+            .overlay {
+                if item.video {
+                    Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.white.opacity(0.9)).shadow(radius: 6)
+                }
+            }
+            .clipped()
+            .task(id: item) {
+                if item.video {
+                    if URL(string: item.url)?.pathExtension.lowercased() != "webm" { image = await VideoPoster.shared.poster(item.url) }
+                } else {
+                    image = await ImageLoader.shared.image(item.url, px: px, few: true)
+                    failed = image == nil && !Task.isCancelled
+                }
+            }
+    }
+}
+
 /// Full-screen viewer (UIKit, so the gestures cooperate):
 /// - swipe left / right between the post's images
 /// - pinch in / out and double-tap to zoom; pan while zoomed
@@ -512,7 +616,13 @@ final class PagerView: UIScrollView, UIScrollViewDelegate {
         startIndex = min(max(0, start), max(0, p.count - 1))
         current = startIndex
         laidOutFor = .zero
+        loadNear()
         setNeedsLayout()
+    }
+
+    /// only the page on screen and the ones beside it hold a picture
+    private func loadNear() {
+        for (j, p) in pages.enumerated() { p.setNear(abs(j - current) <= 1) }
     }
 
     override func layoutSubviews() {
@@ -555,6 +665,7 @@ final class PagerView: UIScrollView, UIScrollViewDelegate {
             current = i
             onPage?(i)
             for (j, p) in pages.enumerated() where j != i { p.resetZoom() }
+            if !closed { loadNear() }
             activate()
         }
     }
@@ -610,6 +721,8 @@ class GalleryPage: UIView, UIGestureRecognizerDelegate {
     /// the page became / stopped being the one on screen
     func enter() {}
     func leave() {}
+    /// the page is on screen or beside it / further away
+    func setNear(_ near: Bool) {}
     func relayout() {}
     func resetZoom() {}
     /// may the close swipe start now (e.g. not while zoomed in the middle)
@@ -685,11 +798,20 @@ final class ZoomPage: GalleryPage, UIScrollViewDelegate {
         single.require(toFail: double)
         addGestureRecognizer(single)
         installDismissPan()
+    }
 
-        task = Task { [weak self] in
-            guard let self else { return }
-            let img = await ImageLoader.shared.image(url, px: 2048, animated: true, opened: true)
-            await MainActor.run {
+    override func setNear(_ near: Bool) {
+        if !near {
+            task?.cancel()
+            task = nil
+            loaded = false
+            first = nil
+            imageView.image = nil
+            spinner.startAnimating()
+        } else if task == nil {
+            task = Task { [weak self, url] in
+                let img = await ImageLoader.shared.image(url, px: 2048, animated: true, opened: true)
+                guard let self, !Task.isCancelled else { return }
                 self.first = img
                 self.loaded = true
                 if img != nil { self.spinner.stopAnimating() }
