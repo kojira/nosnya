@@ -1108,6 +1108,8 @@ struct QuoteCard: View {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openNote) private var openNote
     @State private var note: FeedRow?
+    /// the core's names when `note` was read
+    @State private var names: UInt64 = 0
     @State private var waited = false
 
     var body: some View {
@@ -1134,7 +1136,8 @@ struct QuoteCard: View {
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { openNote(id) }
         .onAppear(perform: load)
-        .onCoreChange { if note == nil || note?.muted == true { load() } }
+        // a name (the author's, or one in the text) may arrive after the note
+        .onCoreChange { if note == nil || note?.muted == true || names != model.engine.namesVersion() { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
     }
 
@@ -1161,7 +1164,9 @@ struct QuoteCard: View {
     }
 
     private func load() {
-        if let n = model.engine.quotedNote(id: id, relays: relays) { note = n }
+        let v = model.engine.namesVersion()
+        if v != names { names = v }
+        if let n = model.engine.quotedNote(id: id, relays: relays), n != note { note = n }
     }
 }
 
