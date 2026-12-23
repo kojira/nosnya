@@ -226,7 +226,9 @@ mod tests {
             let _opened = DRAWING_OPENED.lock().unwrap();
             assert!(render_svg(svg("<circle r='40'/>"), 64).is_some());
         }
-        // closing stops the drawing at any part, the last one too
+        // a picture drawn in parts stops at any of them, the last one too
+        let layers = 12;
+        let file = svg(&format!("{}<path d='M10 10h70v60h-70z'/>{}", "<g style='isolation:isolate'>".repeat(layers), "</g>".repeat(layers)));
         let checks = std::cell::Cell::new(0);
         let until = |n: u32| {
             checks.set(0);
