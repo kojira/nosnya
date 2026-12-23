@@ -1,0 +1,178 @@
+//! Names and pictures of the people on screen are asked for again now and then,
+//! so a changed profile shows without opening it.
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use super::*;
+
+/// Seconds before the same person is asked about again.
+const EVERY: u64 = 600;
+const MAX_PEOPLE: usize = 100;
+
+/// Who was asked about, and when (unix seconds; keeps counting while the app sleeps).
+#[derive(Default)]
+pub(crate) struct ProfileRefresh(HashMap<String, u64>);
+
+impl ProfileRefresh {
+    /// Those to ask about now; they count as asked from here on.
+    fn take(&mut self, people: Vec<String>, now: u64) -> Vec<String> {
+        self.0.retain(|_, at| now.abs_diff(*at) < EVERY);
+        let mut seen = HashSet::new();
+        let due: Vec<String> = people
+            .into_iter()
+            .filter(|p| p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit()) && !self.0.contains_key(p) && seen.insert(p.clone()))
+            .take(MAX_PEOPLE)
+            .collect();
+        self.0.extend(due.iter().map(|p| (p.clone(), now)));
+        due
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The people on screen (hex pubkeys): ask the relays once, in the background,
+    /// for their current profiles. Changes arrive like any other profile.
+    /// False when nothing was asked (try again later): no relay is connected, or
+    /// with `wait_for_all` some are still connecting (the fastest one alone may
+    /// have an old profile).
+    pub fn refresh_profiles(&self, pubkeys: Vec<String>, wait_for_all: bool) -> bool {
+        if self.connected_relays() == 0 || (wait_for_all && self.pool.statuses().iter().any(|s| s.state == ConnState::Connecting)) {
+            return false;
+        }
+        let due = self.profile_refresh.lock().unwrap().take(pubkeys, Timestamp::now().as_secs());
+        if due.is_empty() {
+            return true;
+        }
+        let (pool, asked) = (self.pool.clone(), self.profile_refresh.clone());
+        self.rt.spawn(async move {
+            let f = serde_json::json!({"kinds": [0], "authors": due}).to_string();
+            let (_, _, answered) = pool.query_eose(&[f], Duration::from_secs(10)).await;
+            if answered == 0 {
+                let mut asked = asked.lock().unwrap();
+                for p in &due {
+                    asked.0.remove(p);
+                }
+            }
+        });
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    #[test]
+    fn once_in_ten_minutes_and_at_most_100() {
+        let people: Vec<String> = (0..150).map(|i| format!("{i:064x}")).collect();
+        let mut r = ProfileRefresh::default();
+        assert_eq!(r.take(vec![people[0].clone(), people[0].clone(), "x".into(), "z".repeat(64)], 1000), people[..1]);
+        assert!(r.take(people[..1].to_vec(), 1599).is_empty());
+        assert_eq!(r.take(people[..1].to_vec(), 1600), people[..1]);
+        assert_eq!(r.take(people.clone(), 1601), people[1..101]);
+        assert_eq!(r.take(people.clone(), 1602), people[101..]);
+    }
+
+    type Shared<T> = Arc<Mutex<Vec<T>>>;
+
+    /// A relay with a list of events that can grow; logs what it is sent.
+    fn relay(rt: &tokio::runtime::Runtime, events: Shared<Event>) -> (String, Shared<serde_json::Value>) {
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let log: Shared<serde_json::Value> = Arc::default();
+        let got = log.clone();
+        rt.spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let (events, got) = (events.clone(), got.clone());
+                tokio::spawn(async move {
+                    let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                    while let Some(Ok(Message::Text(t))) = ws.next().await {
+                        let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+                        got.lock().unwrap().push(v.clone());
+                        if v[0] != "REQ" {
+                            continue;
+                        }
+                        let filters: Vec<Filter> = v.as_array().unwrap()[2..].iter().map(|f| Filter::from_json(f.to_string()).unwrap()).collect();
+                        let hits: Vec<Event> = events.lock().unwrap().iter().filter(|e| filters.iter().any(|f| f.match_event(e, MatchEventOptions::new()))).cloned().collect();
+                        for e in hits {
+                            let _ = ws.send(Message::text(format!("[\"EVENT\",{},{}]", v[1], e.as_json()))).await;
+                        }
+                        let _ = ws.send(Message::text(format!("[\"EOSE\",{}]", v[1]))).await;
+                    }
+                });
+            }
+        });
+        (url, log)
+    }
+
+    fn until(what: &str, ok: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("{what}");
+    }
+
+    #[test]
+    fn a_changed_profile_reaches_the_rows_and_an_old_one_does_not() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let who = Keys::generate();
+        let pk = who.public_key().to_hex();
+        let now = Timestamp::now().as_secs();
+        let profile = |name: &str, at: u64| {
+            let c = serde_json::json!({"name": name, "picture": format!("https://example.com/{name}.png")}).to_string();
+            EventBuilder::new(Kind::Metadata, c).custom_created_at(Timestamp::from(at)).finalize(&who).unwrap()
+        };
+        let note = EventBuilder::new(Kind::TextNote, "hi").custom_created_at(Timestamp::from(now - 50)).finalize(&who).unwrap();
+        let events: Shared<Event> = Arc::new(Mutex::new(vec![]));
+        let (url, log) = relay(&rt, events.clone());
+
+        let dir = std::env::temp_dir().join(format!("nosnya-profile-refresh-{pk}"));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.configure_cluster(false);
+        // not connected: nothing is asked, and nobody counts as asked
+        assert!(!e.refresh_profiles(vec![pk.clone()], true));
+        assert!(e.profile_refresh.lock().unwrap().0.is_empty());
+
+        e.set_fallback_relays(vec![url]);
+        e.clone().start();
+        until("connected", || e.connected_relays() == 1);
+        for ev in [&note, &profile("before", now - 40)] {
+            e.store.ingest_from(&format!("[\"EVENT\",\"x\",{}]", ev.as_json()), "").unwrap();
+        }
+        let shown = || e.feed(format!("user:{pk}"), 10, None).first().map(|r| (r.author.clone(), r.picture.clone().unwrap_or_default()));
+        let is = |name: &str| shown() == Some((name.to_string(), format!("https://example.com/{name}.png")));
+        until("first name", || is("before"));
+
+        let asked = || log.lock().unwrap().iter().filter(|v| v[0] == "REQ" && v[2]["kinds"] == serde_json::json!([0]) && v[2]["authors"] == serde_json::json!([pk])).map(|v| v[1].clone()).collect::<Vec<_>>();
+        let closed = |id: &serde_json::Value| log.lock().unwrap().iter().any(|v| v[0] == "CLOSE" && v[1] == *id);
+        let version = e.feed_version(format!("user:{pk}"));
+        events.lock().unwrap().push(profile("after", now - 10));
+        assert!(e.refresh_profiles(vec![pk.clone()], true));
+        until("new name and picture", || is("after"));
+        assert_ne!(e.feed_version(format!("user:{pk}")), version, "the list is told to redraw");
+        assert_eq!(e.profile(pk.clone()).name, "after");
+        until("closed once answered", || asked().len() == 1 && closed(&asked()[0]));
+
+        // again right away: not asked
+        assert!(e.refresh_profiles(vec![pk.clone()], true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(asked().len(), 1);
+
+        // a relay that only has an older profile
+        *events.lock().unwrap() = vec![profile("ancient", now - 1000)];
+        e.profile_refresh.lock().unwrap().0.clear();
+        assert!(e.refresh_profiles(vec![pk.clone()], true));
+        let stored = serde_json::json!({"kinds": [0], "authors": [pk]});
+        until("the old one was stored", || e.store.feed(&stored, 10, None).unwrap().iter().any(|n| n.created_at == now - 1000));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(is("after"), "{:?}", shown());
+        assert_eq!(e.profile(pk.clone()).name, "after");
+        drop(e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

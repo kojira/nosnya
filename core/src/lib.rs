@@ -17,6 +17,7 @@ mod push_wire;
 pub mod store;
 pub mod song;
 pub mod svgimg;
+mod svglimit;
 pub mod tls;
 pub mod webp;
 pub mod yo;

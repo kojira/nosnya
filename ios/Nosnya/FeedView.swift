@@ -33,6 +33,8 @@ struct FeedView: View {
     @State private var travelFetching = false
     /// asking the relays for what is missing between the rows on screen
     @State private var filling: Task<Void, Never>?
+    /// asking for the current profiles of the people on screen
+    @State private var renaming: Task<Void, Never>?
     /// older rows were loaded since the list was opened
     @State private var paged = false
     @State private var paging = Paging()
@@ -119,10 +121,11 @@ struct FeedView: View {
             olderState = .idle
             reload()
             fill()
+            refreshNames()
         }
-        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeFeed(name: feed) }
+        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; model.engine.closeFeed(name: feed) }
         // posts from while the app was away
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill(); refreshNames() }
         .onChange(of: settings.tabReselect) { _, mode in
             guard tabTag == 1 else { return }
             if mode == 1 {
@@ -315,6 +318,21 @@ struct FeedView: View {
             let newEnd = settle && next.last?.id != rows.last?.id
             rows = next
             if newEnd { scrollToken &+= 1; loadNewer(ahead: true) }
+        }
+    }
+
+    /// Home was opened or returned to: names and pictures on screen may have changed
+    /// since. Waits for rows and a connection; the core limits how often it asks.
+    private func refreshNames() {
+        guard tabTag == 1 else { return }
+        renaming?.cancel()
+        renaming = Task {
+            for i in 0..<20 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                let people = paging.visibleAuthors?() ?? []
+                if !people.isEmpty, model.engine.refreshProfiles(pubkeys: people, waitForAll: i < 5) { return }
+            }
         }
     }
 
@@ -613,6 +631,7 @@ struct FeedList: UIViewRepresentable {
         co.openNote = openNote
         co.followsLatest = followsLatest
         co.paging = paging
+        paging?.visibleAuthors = { [weak co] in co?.visibleAuthors() ?? [] }
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {
@@ -728,6 +747,13 @@ struct FeedList: UIViewRepresentable {
             // A Yo points at a profile (kind 0), so it opens the Yo event itself.
             let target = r.isYo ? r.id : ((r.kind == 6 || r.kind == 16 || r.kind == 7 || r.kind == 9735) ? r.target : r.id)
             if let t = target { openNote(t) }
+        }
+
+        /// Everyone whose name or picture is on screen as an author.
+        func visibleAuthors() -> [String] {
+            guard let cv, cv.window != nil else { return [] }
+            return cv.indexPathsForVisibleItems.filter { $0.item < ids.count }.compactMap { byId[ids[$0.item]] }
+                .flatMap { [$0.pubkey] + ($0.reposted.map { [$0.pubkey] } ?? []) }
         }
 
         weak var paging: Paging?
