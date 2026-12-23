@@ -63,6 +63,7 @@ actor ImageLoader {
     }
     /// at most 6 downloads at a time (opening the emoji picker starts hundreds)
     private let gate = AsyncGate(limit: 8)
+    private static let fewAtATime = AsyncGate(limit: 2)
     private var dir: URL { diskDir }
     nonisolated private let diskDir: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("img")
@@ -104,7 +105,8 @@ actor ImageLoader {
     /// enough to stay within a memory budget per image.
     /// `opened`: the user opened it full screen. An SVG comes smaller at first;
     /// ask `openedSVG` for the sharp one afterwards.
-    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false) async -> UIImage? {
+    /// `few`: one of many pictures shown together, decoded two at a time.
+    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false) async -> UIImage? {
         // data: URLs can be very long: key them by a hash
         let id = Self.cacheID(url)
         let key = opened ? Self.openedKey(url, animated) : "\(animated ? "a" : "")\(px)|\(id)"
@@ -149,7 +151,10 @@ actor ImageLoader {
             let svg = opened && Self.isSVG(data)
             // even when it cannot be drawn quickly: `openedSVG` has more time
             if svg { try? data.write(to: file, options: .atomic) }
-            guard let img = decode(data) else { return nil }
+            if few { await Self.fewAtATime.wait() }
+            let made = decode(data)
+            if few { await Self.fewAtATime.signal() }
+            guard let img = made else { return nil }
             if svg {
                 // the file itself is kept, to be drawn sharp
             } else if img.images != nil {
@@ -408,10 +413,11 @@ final class WaitBox: @unchecked Sendable {
 /// loaded before rows already scrolled past.
 actor AsyncGate {
     private let limit: Int
+    private let newestFirst: Bool
     private var running = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, newestFirst: Bool = true) { self.limit = limit; self.newestFirst = newestFirst }
 
     func wait() async {
         if running < limit { running += 1; return }
@@ -419,6 +425,6 @@ actor AsyncGate {
     }
 
     func signal() {
-        if waiters.isEmpty { running -= 1 } else { waiters.removeLast().resume() }
+        if waiters.isEmpty { running -= 1 } else { (newestFirst ? waiters.removeLast() : waiters.removeFirst()).resume() }
     }
 }

@@ -68,6 +68,20 @@ struct PhotoMarkup {
     }
 }
 
+extension PhotoMarkup {
+    /// the finished picture at the size of `photo`'s drawing units
+    func image(of photo: CGImage) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let px = outputPixels(scale: 1)
+        var ok = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: px.width, height: px.height), format: format).image {
+            ok = export(photo, in: $0.cgContext, scale: 1)
+        }
+        return ok ? image : nil
+    }
+}
+
 /// The photo editor's three modes.
 enum PhotoEditMode: String, CaseIterable, Identifiable {
     case draw, crop, stamp
@@ -287,15 +301,7 @@ struct PhotoEditor: View {
 
     private func finish() {
         guard let photo = doc.photo else { return }
-        let markup = doc.markup
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let px = markup.outputPixels(scale: 1)
-        var ok = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: px.width, height: px.height), format: format).image {
-            ok = markup.export(photo, in: $0.cgContext, scale: 1)
-        }
-        guard ok else { failed = true; return }
+        guard let image = doc.markup.image(of: photo) else { failed = true; return }
         doc.selectedStamp = nil
         save(doc, image)
         dismiss()
