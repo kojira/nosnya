@@ -45,14 +45,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.abs
 
+@Composable
+fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) = ImageGallery(urls.map { MediaItem(it, video = false) }, start, onClose)
+
 /**
- * Full-screen viewer for a post's images (iOS ImageGallery): swipe sideways
+ * Full-screen viewer for a post's images and videos (iOS ImageGallery): swipe sideways
  * between them, pinch or double-tap to zoom and pan while zoomed, swipe up or
  * down to close, single tap toggles the counter and ×.
  */
+@JvmName("MediaGallery")
 @Composable
-fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
-    val pager = rememberPagerState(initialPage = start.coerceIn(0, (urls.size - 1).coerceAtLeast(0))) { urls.size }
+fun ImageGallery(media: List<MediaItem>, start: Int, onClose: () -> Unit) {
+    val pager = rememberPagerState(initialPage = start.coerceIn(0, (media.size - 1).coerceAtLeast(0))) { media.size }
     var chrome by remember { mutableStateOf(true) }
     var drag by remember { mutableFloatStateOf(0f) }
     var zoomed by remember { mutableStateOf(false) }
@@ -71,13 +75,18 @@ fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
                 userScrollEnabled = !zoomed,
                 key = { it },
             ) { i ->
-                ZoomableImage(urls[i], shown = pager.settledPage == i, onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
+                if (media[i].video) {
+                    // only the page being looked at plays
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (pager.settledPage == i) VideoPlayer(media[i].url, muted = false, 0L, Modifier.fillMaxSize(), controls = true) {}
+                    }
+                } else ZoomableImage(media[i].url, shown = pager.settledPage == i, onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
             }
             AnimatedVisibility(chrome && drag == 0f, Modifier.safeDrawingPadding(), enter = fadeIn(), exit = fadeOut()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (urls.size > 1) {
+                    if (media.size > 1) {
                         Text(
-                            "${pager.currentPage + 1} / ${urls.size}", color = Color.White, fontWeight = FontWeight.Bold,
+                            "${pager.currentPage + 1} / ${media.size}", color = Color.White, fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.background(Color.White.copy(alpha = 0.18f), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
                         )

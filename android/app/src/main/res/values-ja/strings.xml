@@ -181,6 +181,8 @@
     <string name="remove_photo">写真を外す</string>
     <string name="uploading">アップロード中</string>
     <string name="checking">確認中</string>
+    <string name="image_place">画像 %1$s</string>
+    <string name="video_place">動画 %1$s</string>
     <string name="image_conversion_failed">画像を変換できませんでした</string>
     <string name="remove_failed_attachments">失敗した添付を取り外してから投稿してください。</string>
     <string name="emoji_faces">顔</string>

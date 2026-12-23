@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -95,11 +94,11 @@ fun InlineVideo(url: String) {
 /** An ExoPlayer for one URL, looping, released when it leaves the composition (keeps the position). */
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayer(url: String, muted: Boolean, start: Long, modifier: Modifier, controls: Boolean = false, onStop: (Long) -> Unit) {
+fun VideoPlayer(url: String, muted: Boolean, start: Long, modifier: Modifier, controls: Boolean = false, onStop: (Long) -> Unit) {
     val context = LocalContext.current
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(url))
+            setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
             repeatMode = Player.REPEAT_MODE_ONE
             seekTo(start)
             prepare()

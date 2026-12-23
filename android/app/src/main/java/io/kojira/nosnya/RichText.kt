@@ -53,20 +53,27 @@ fun RichContent(segments: List<Segment>, fontSize: Float, foreground: Color, lin
     val quotes = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Quote>()
     val images = segments.filterIsInstance<Segment.Image>().map { it.url }
     val videos = segments.filterIsInstance<Segment.Video>()
+    // images and videos in the order the post has them
+    val media = segments.mapNotNull {
+        when (it) {
+            is Segment.Image -> MediaItem(it.url, video = false)
+            is Segment.Video -> MediaItem(it.url, video = true)
+            else -> null
+        }
+    }
+    val grid = media.size > GRID_ABOVE
     val links = segments.filterIsInstance<Segment.Link>().map { it.url }
     val addrs = if (depth > 0) emptyList() else segments.filterIsInstance<Segment.Addr>()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         (segments.firstOrNull() as? Segment.Song)?.let { key(it.id) { SongCard(fixedId = it.id) } }
         if (hasText(segments, depth)) {
-            val text = trimmedForQuotes(segments, depth)
+            val text = trimmedForQuotes(segments, depth).let { if (grid) withoutTrailingMedia(it) else it }
             if (foldId != null) key(foldId) { FoldedText(foldId, text, fontSize, foreground, linkColor, showQuoteInline = depth > 0) }
             else if (shorten) ShortenedText(text, fontSize, foreground, linkColor, showQuoteInline = depth > 0)
             else InlineText(text, fontSize, foreground, linkColor, showQuoteInline = depth > 0)
         }
-        // images and videos in the order the post has them
-        segments.filter { it is Segment.Image || it is Segment.Video }.take(6).forEach {
-            if (it is Segment.Video) InlineVideo(it.url) else if (it is Segment.Image) InlineImage(it.url, images)
-        }
+        if (grid) MediaGrid(media)
+        else media.forEach { if (it.video) InlineVideo(it.url) else InlineImage(it.url, images) }
         // one card for the first link, like most clients
         if (settings.linkPreviews && images.isEmpty() && videos.isEmpty()) links.firstOrNull()?.let { LinkCard(it) }
         when {
@@ -96,6 +103,22 @@ private fun trimmedForQuotes(segments: List<Segment>, depth: Int): List<Segment>
         if (t.isEmpty()) out.removeAt(out.lastIndex) else { out[out.lastIndex] = Segment.Text(t); break }
     }
     return out
+}
+
+/** many pictures make a grid: the line breaks between their URLs are not part of the text */
+private fun withoutTrailingMedia(segments: List<Segment>): List<Segment> {
+    val out = segments.toMutableList()
+    while (true) {
+        when (val last = out.lastOrNull()) {
+            is Segment.Image, is Segment.Video -> out.removeAt(out.lastIndex)
+            is Segment.Text -> {
+                out.removeAt(out.lastIndex)
+                val end = last.text.trimEnd()
+                if (end.isNotEmpty()) return out + Segment.Text(end)
+            }
+            else -> return out
+        }
+    }
 }
 
 private fun hasText(segments: List<Segment>, depth: Int) = segments.any {
