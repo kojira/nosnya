@@ -61,10 +61,9 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
     var waited by remember(id) { mutableStateOf(false) }
     val names = remember(id) { NamesSeen() }
     OnCoreChange(model, id) {
-        // once shown, read again when names or pictures may have changed (people named in the text too);
-        // the version also moves with channel messages, not with other posts or reactions
+        // once shown, read again when names or pictures may have changed (people named in the text too)
         model.read { e ->
-            val version = e.channelsVersion()
+            val version = e.namesVersion()
             if (note == null || note?.muted == true || version != names.version) e.quotedNote(id, relays)?.also { names.version = version } else null
         }?.let { note = it }
     }
@@ -89,7 +88,7 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
     }
 }
 
-/** `channelsVersion` when a card was last read (not state: changing it redraws nothing). */
+/** `namesVersion` when a card was last read (not state: changing it redraws nothing). */
 private class NamesSeen { @Volatile var version: ULong? = null }
 
 @Composable
