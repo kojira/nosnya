@@ -427,7 +427,10 @@ private struct AttachmentViewer: View {
             }
         }
         .task {
-            if !a.isVideo, a.large == nil, let u = a.url { full = await ImageLoader.shared.image(u, px: 2048) }
+            if !a.isVideo, a.large == nil, let u = a.url {
+                full = await ImageLoader.shared.image(u, px: 2048, opened: true)
+                if let sharp = await ImageLoader.shared.openedSVG(u, px: 2048), !Task.isCancelled { full = sharp }
+            }
         }
     }
 }

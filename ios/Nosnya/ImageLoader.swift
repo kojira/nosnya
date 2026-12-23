@@ -102,10 +102,12 @@ actor ImageLoader {
     /// `animated`: keep every frame of a GIF / APNG / animated WebP (as an
     /// animated UIImage, shown with `AnimatedImage`). Frames are decoded small
     /// enough to stay within a memory budget per image.
-    func image(_ url: String, px: Int, animated: Bool = false) async -> UIImage? {
+    /// `opened`: the user opened it full screen. An SVG comes smaller at first;
+    /// ask `openedSVG` for the sharp one afterwards.
+    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false) async -> UIImage? {
         // data: URLs can be very long: key them by a hash
         let id = Self.cacheID(url)
-        let key = "\(animated ? "a" : "")\(px)|\(id)"
+        let key = opened ? Self.openedKey(url, animated) : "\(animated ? "a" : "")\(px)|\(id)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await wait(t, key) }
         // stable across launches (String.hashValue is randomized per process)
@@ -116,11 +118,12 @@ actor ImageLoader {
         let t = Task<UIImage?, Never>.detached(priority: .utility) {
             // decode straight to bitmap at the target size (UIImage(data:) decodes lazily,
             // keeping the file data and a full-size bitmap around)
-            if let d = try? Data(contentsOf: file), let img = Self.downsample(d, maxPixel: px, animated: animated) { return img }
+            let decode = { (d: Data) in Self.downsample(d, maxPixel: opened && Self.isSVG(d) ? min(px, 1024) : px, animated: animated) }
+            if let d = try? Data(contentsOf: file), let img = decode(d) { return img }
             // data: URLs (e.g. a base64 picture written into a profile): no download
             if url.hasPrefix("data:") {
-                guard let data = Self.dataURL(url), let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
-                return img
+                guard let data = Self.dataURL(url) else { return nil }
+                return decode(data)
             }
             await gate.wait()
             defer { Task { await gate.signal() } }
@@ -142,8 +145,14 @@ actor ImageLoader {
                 got = data
                 break
             }
-            guard let data = got, let img = Self.downsample(data, maxPixel: px, animated: animated) else { return nil }
-            if img.images != nil {
+            guard let data = got else { return nil }
+            let svg = opened && Self.isSVG(data)
+            // even when it cannot be drawn quickly: `openedSVG` has more time
+            if svg { try? data.write(to: file, options: .atomic) }
+            guard let img = decode(data) else { return nil }
+            if svg {
+                // the file itself is kept, to be drawn sharp
+            } else if img.images != nil {
                 // keep the original so the animation can be decoded again
                 try? data.write(to: file, options: .atomic)
             } else if let jpg = img.jpegData(compressionQuality: 0.85) {
@@ -157,6 +166,30 @@ actor ImageLoader {
         // or not anyone is still waiting (a skipped load can be asked again later)
         Task { let img = await t.value; self.finish(key, t, img) }
         return await wait(t, key)
+    }
+
+    private static func openedKey(_ url: String, _ animated: Bool) -> String { "opened\(animated ? "a" : "")|\(cacheID(url))" }
+    /// one opened picture is drawn at a time, away from the threads lists load on
+    private static let openedQueue = DispatchQueue(label: "opened-svg", qos: .userInitiated)
+
+    /// The sharp picture of an SVG the user opened full screen, after
+    /// `image(_:px:animated:opened:)` got the file. May take seconds; stops when
+    /// the task is cancelled. nil when it is not an SVG.
+    nonisolated func openedSVG(_ url: String, px: Int, animated: Bool = false) async -> UIImage? {
+        let name = SHA256.hash(data: Data(Self.openedKey(url, animated).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let file = diskDir.appendingPathComponent(name)
+        let drawing = OpenedSvg()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                Self.openedQueue.async {
+                    guard let data = url.hasPrefix("data:") ? Self.dataURL(url) : try? Data(contentsOf: file), Self.isSVG(data) else {
+                        return c.resume(returning: nil)
+                    }
+                    // ready for the screen, so that showing it does not hold up a gesture
+                    c.resume(returning: drawing.render(svg: data, maxPx: UInt32(px)).flatMap(Self.picture)?.preparingForDisplay())
+                }
+            }
+        } onCancel: { drawing.cancel() }
     }
 
     private func finish(_ key: String, _ t: Task<UIImage?, Never>, _ img: UIImage?) {
@@ -209,9 +242,18 @@ actor ImageLoader {
 
     /// SVG (ImageIO cannot read it): rendered in Rust (resvg), nothing external loaded
     private static func svg(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard isSVG(data) else { return nil }
+        return renderSvg(svg: data, maxPx: UInt32(maxPixel)).flatMap(picture)
+    }
+
+    private static func isSVG(_ data: Data) -> Bool {
         let head = String(decoding: data.prefix(1024), as: UTF8.self).lowercased()
-        guard head.contains("<svg") || head.contains("<?xml") else { return nil }
-        guard let r = renderSvg(svg: data, maxPx: UInt32(maxPixel)) else { return nil }
+        // a photo may have XML in its metadata
+        guard head.first(where: { !$0.isWhitespace && $0 != "\u{FEFF}" }) == "<" else { return false }
+        return head.contains("<svg") || head.contains("<?xml")
+    }
+
+    private static func picture(_ r: Rgba) -> UIImage? {
         let w = Int(r.width), h = Int(r.height)
         guard let provider = CGDataProvider(data: r.pixels as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
