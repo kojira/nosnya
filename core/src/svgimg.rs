@@ -7,6 +7,8 @@
 use crate::svglimit::{self, Fit, Limits};
 use resvg::tiny_skia::{Pixmap, Transform};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// Largest SVG file accepted.
 const MAX_SVG: usize = 2 * 1024 * 1024;
@@ -22,35 +24,72 @@ pub struct Rgba {
 /// Below this a picture that is too expensive is refused, not drawn smaller.
 const MIN_PX: u32 = 160;
 
-/// What the full-screen viewers ask for. Any other size, larger ones too, may
-/// come from a list, card or banner as wide as the screen, which shows pictures
-/// nobody chose to open.
-const FULL_SCREEN_PX: u32 = 2048;
+/// Lists, cards and banners show pictures nobody chose to open.
 const IN_LISTS: Limits = Limits { memory: 19.8e6, nanos: 170e6 };
-const FULL_SCREEN: Limits = Limits { memory: 62e6, nanos: 420e6 };
+/// One picture the user opened: as a whole it cannot be stopped, so it has to be
+/// quick; in parts it may take longer.
+const OPENED: Limits = Limits { memory: 62e6, nanos: 420e6 };
+const OPENED_IN_PARTS: Limits = Limits { memory: 62e6, nanos: 3e9 };
+/// Give up on an opened picture after this long (a slow phone, a wrong estimate).
+const LONGEST: Duration = Duration::from_secs(15);
 
 /// Ways to split a picture that takes too much memory as a whole.
 const PARTS: [u32; 5] = [2, 3, 4, 6, 8];
 
-/// One picture at a time, so that many of them do not add up.
+/// One picture at a time, so that many of them do not add up. An opened picture
+/// has its own turn: lists do not wait for it.
 static DRAWING: Mutex<()> = Mutex::new(());
+static DRAWING_OPENED: Mutex<()> = Mutex::new(());
 
 /// Render `svg` (bytes of the file) to fit within `max_px` x `max_px`: smaller
 /// when that size would take too much memory or time, None when any size would.
+/// For a picture the user opened see `OpenedSvg`.
 #[uniffi::export]
 pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
-    if svg.is_empty() || svg.len() > MAX_SVG {
+    let _one = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
+    render(&svg, max_px, IN_LISTS, IN_LISTS, &|| false)
+}
+
+/// One SVG picture the user opened full screen. It may take seconds, so show
+/// `render_svg`'s picture first, call `render` away from the main thread, and
+/// `cancel` when the viewer closes. Never for pictures in lists.
+#[derive(uniffi::Object, Default)]
+pub struct OpenedSvg {
+    cancelled: AtomicBool,
+}
+
+#[uniffi::export]
+impl OpenedSvg {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stops `render` at the next part, also when it has not started yet.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// As `render_svg`, with more memory and much more time. None when cancelled.
+    pub fn render(&self, svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
+        let _one = DRAWING_OPENED.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        render(&svg, max_px, OPENED, OPENED_IN_PARTS, &|| self.cancelled.load(Ordering::Relaxed) || started.elapsed() > LONGEST)
+    }
+}
+
+/// `whole` and `split`: the limits for drawing at once and in parts.
+fn render(svg: &[u8], max_px: u32, whole: Limits, split: Limits, stop: &dyn Fn() -> bool) -> Option<Rgba> {
+    if svg.is_empty() || svg.len() > MAX_SVG || stop() {
         return None;
     }
-    let limits = if max_px == FULL_SCREEN_PX { FULL_SCREEN } else { IN_LISTS };
     let max_px = max_px.clamp(16, 2048);
     let opt = resvg::usvg::Options { resources_dir: None, ..Default::default() };
     // never load anything the file points at (files, URLs, embedded images)
     let resolvers = resvg::usvg::Resolvers {
         image_href: resvg::usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _, _| None), resolve_string: Box::new(|_, _, _| None) },
     };
-    let text = std::str::from_utf8(&svg).ok()?;
-    let _one = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
+    let text = std::str::from_utf8(svg).ok()?;
     let (tree, used) = {
         let xml = svglimit::parse(text)?;
         let used = svglimit::converted_size(&xml)?;
@@ -67,14 +106,17 @@ pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
     };
     let fit = |px: u32, n: u32| {
         let (scale, pw, ph) = size(px);
-        svglimit::can_draw(&tree, scale, (pw, ph), n, used, limits)
+        svglimit::can_draw(&tree, scale, (pw, ph), n, used, if n == 1 { whole } else { split })
     };
     // whole, else in parts (nearly the same picture with less memory)
     let parts = |px: u32| match fit(px, 1) {
         Fit::Yes => Some(1),
-        Fit::TooSlow => None,
+        Fit::TooSlow if split.nanos <= whole.nanos => None,
         // more parts take longer, so stop at the first that is too slow
-        Fit::TooMuchMemory => PARTS.iter().map(|n| (*n, fit(px, *n))).find(|(_, f)| !matches!(f, Fit::TooMuchMemory)).filter(|(_, f)| matches!(f, Fit::Yes)).map(|(n, _)| n),
+        _ => {
+            let mut tried = PARTS.iter().take_while(|_| !stop()).map(|n| (*n, fit(px, *n)));
+            tried.find(|(_, f)| !matches!(f, Fit::TooMuchMemory)).filter(|(_, f)| matches!(f, Fit::Yes)).map(|(n, _)| n)
+        }
     };
     let (px, n) = match parts(max_px) {
         Some(n) => (max_px, n),
@@ -82,10 +124,13 @@ pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
         None => {
             let smallest = max_px.min(MIN_PX);
             let n = parts(smallest)?;
-            let sizes = std::iter::successors(Some(max_px * 9 / 10), |px| Some(px * 9 / 10)).take_while(|px| *px > MIN_PX);
+            let sizes = std::iter::successors(Some(max_px * 9 / 10), |px| Some(px * 9 / 10)).take_while(|px| *px > MIN_PX && !stop());
             sizes.filter_map(|px| parts(px).map(|n| (px, n))).next().unwrap_or((smallest, n))
         }
     };
+    if stop() {
+        return None;
+    }
     let (scale, pw, ph) = size(px);
     let ts = Transform::from_scale(scale, scale);
     let mut pixmap = Pixmap::new(pw, ph)?;
@@ -95,6 +140,9 @@ pub fn render_svg(svg: Vec<u8>, max_px: u32) -> Option<Rgba> {
     }
     let row = pw as usize * 4;
     for (x, y, w, h) in svglimit::parts(pw, ph, n) {
+        if stop() {
+            return None;
+        }
         let mut part = Pixmap::new(w, h)?;
         resvg::render(&tree, ts.post_translate(-(x as f32), -(y as f32)), &mut part.as_mut());
         let rows = pixmap.data_mut().chunks_exact_mut(row).skip(y as usize);
@@ -162,6 +210,29 @@ mod tests {
         let (r, plain) = (render_svg(layers, 1000).unwrap(), render_svg(svg(shape), 1000).unwrap());
         assert_eq!((r.width, r.height), (1000, 1000));
         assert!(r.pixels == plain.pixels);
+    }
+
+    /// Layers that take a while: smaller in lists, full size once opened.
+    #[test]
+    fn opened_pictures_keep_their_size_until_cancelled() {
+        let file = svg(&"<circle cx='50' cy='50' r='40' fill='red' opacity='.5'/>".repeat(30));
+        assert!(render_svg(file.clone(), 1600).unwrap().width < 1600);
+        assert_eq!(OpenedSvg::new().render(file.clone(), 1600).unwrap().width, 1600);
+        let closed = OpenedSvg::new();
+        closed.cancel();
+        assert!(closed.render(file.clone(), 1600).is_none());
+        // lists are not kept waiting, and closing stops the drawing halfway
+        let closed = OpenedSvg::new();
+        std::thread::scope(|s| {
+            let drawing = s.spawn(|| closed.render(file.clone(), 1600));
+            while DRAWING_OPENED.try_lock().is_ok() && !drawing.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(render_svg(svg("<circle r='40'/>"), 64).is_some());
+            assert!(!drawing.is_finished());
+            closed.cancel();
+            assert!(drawing.join().unwrap().is_none());
+        });
     }
 
     #[test]
