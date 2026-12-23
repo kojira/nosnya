@@ -324,9 +324,12 @@ struct ZapButton: View {
             .foregroundStyle(total?.mine == true ? Theme.zap : .secondary)
         }
         .accessibilityLabel("Zap")
-        .task(id: model.tick / 8) {
-            if let id = noteId { let t = model.engine.noteZaps(id: id); if t != total { total = t } }
-        }
+        .onAppear(perform: load)
+        .onReceive(model.slowChanges) { load() }
+    }
+
+    private func load() {
+        if let id = noteId { let t = model.engine.noteZaps(id: id); if t != total { total = t } }
     }
 
     static func short(_ s: UInt64) -> String {

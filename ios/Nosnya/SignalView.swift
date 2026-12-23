@@ -15,7 +15,7 @@ struct SignalButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(L("リレー接続 %@/%@", connected, total))
         .onAppear { info = model.engine.clusterInfo() }
-        .onChange(of: model.tick) { _, _ in
+        .onCoreChange {
             let n = model.engine.clusterInfo()
             if n != info { info = n }
         }
@@ -81,6 +81,7 @@ struct SignalBars: View {
 struct RelayStatusSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var unsent: UInt32 = 0
     @State private var info: ClusterInfo?
 
     var body: some View {
@@ -116,7 +117,6 @@ struct RelayStatusSheet: View {
                         ForEach(others, id: \.url) { RelayRowView(r: $0) }
                     }
                 }
-                let unsent = model.engine.unsentCount()
                 if unsent > 0 {
                     Section { Label(L("送信待ち %@ 件（つながったら自動で送ります）", unsent), systemImage: "tray.and.arrow.up").font(.footnote) }
                 }
@@ -129,7 +129,14 @@ struct RelayStatusSheet: View {
         .navigationTitle("リレー接続")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
-        .onAppear { info = model.engine.clusterInfo() }
-        .onChange(of: model.tick) { _, _ in info = model.engine.clusterInfo() }
+        .onAppear(perform: load)
+        .onCoreChange { load() }
+    }
+
+    private func load() {
+        let n = model.engine.clusterInfo()
+        if n != info { info = n }
+        let u = model.engine.unsentCount()
+        if u != unsent { unsent = u }
     }
 }

@@ -15,7 +15,7 @@ struct NosnyaApp: App {
                 .preferredColorScheme(settings.appearance.scheme)
                 .tint(Theme.accent)
                 .modifier(ReactionPickerHost(model: model, settings: settings))
-                .modifier(TermsGate())
+                .modifier(OnboardingGate(model: model))
                 // back in the foreground: retry relays that gave up while we were away
                 .onChange(of: phase) { _, p in if p == .active { model.engine.retryRelays() } }
                 .sheet(isPresented: $model.showRelaySheet) { NavigationStack { RelayStatusSheet() }.environmentObject(model).environmentObject(settings) }
@@ -74,7 +74,7 @@ struct RootView: View {
                 model.reactionTarget = ReactionTarget(noteId: String(repeating: "a", count: 64), author: String(repeating: "b", count: 64))
             }
         }
-        .onChange(of: model.tick) { _, _ in refreshUnread(); push.mutesMaybeChanged() }
+        .onCoreChange { refreshUnread(); push.mutesMaybeChanged() }
         .onChange(of: model.npub, initial: true) { _, _ in
             refreshUnread(); refreshPush()
             if reopenedScore == nil { reopenedScore = StudioDraft.reopened(model.engine.myPubkey() ?? "") }

@@ -81,6 +81,9 @@ struct ChannelView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { showInfo = true } label: { Label(L("チャンネルの詳細"), systemImage: "info.circle") }
+                    if model.npub == nil {
+                        Button { model.askToStart = true } label: { Label(L("このチャンネルに参加する"), systemImage: "plus.circle") }
+                    }
                     if model.npub != nil && model.engine.signerKind() != "readonly" {
                         Button { toggleJoin() } label: {
                             Label(joined ? L("チャンネルから抜ける") : L("このチャンネルに参加する"), systemImage: joined ? "minus.circle" : "plus.circle")
@@ -134,7 +137,7 @@ struct ChannelView: View {
         // messages from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private var composer: some View {
@@ -169,6 +172,7 @@ struct ChannelView: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .disabled(tray.sending)
+        .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
     }
@@ -382,7 +386,7 @@ struct ClusterChip: View {
             if let info { chip(info) }
         }
         .onAppear { info = model.engine.clusterInfo() }
-        .onChange(of: model.tick) { _, _ in
+        .onCoreChange {
             let n = model.engine.clusterInfo()
             if n != info { info = n }
         }

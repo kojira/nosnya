@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/xcode-env.sh
 xcodebuild -version 2>/dev/null | sed -n 1p || true
+echo "== license list (scripts/licenses.py ios)"
+scripts/licenses.py ios --check
 echo "== clippy (no warnings)"
 (cd core && cargo clippy --all-targets --quiet -- -D warnings)
 echo "== cargo test"

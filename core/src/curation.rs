@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const NS_CATEGORY: &str = "nosnya.category";
 pub const NS_CW: &str = "content-warning";
+/// Onboarding channels: `["L","nosnya.featured"], ["l",<"default"|"ja"|"en">,"nosnya.featured"], ["e",<kind 40 id>]...`
+/// (tag order = display order).
+pub const NS_FEATURED: &str = "nosnya.featured";
 
 /// Curators whose labels are trusted (kojira, のすにゃキュレーター).
 pub const CURATORS: [&str; 2] = [
@@ -116,6 +119,36 @@ pub fn fold(events: &[(String, u64, Vec<Vec<String>>)]) -> HashMap<String, Chann
     out
 }
 
+/// Channel ids a curator featured under `value` ("default", "ja", "en"), in tag order.
+/// Only the newest label per curator and value counts; with several curators the newer list comes first.
+pub fn featured(events: &[(String, u64, Vec<Vec<String>>)], value: &str) -> Vec<String> {
+    let mut latest: HashMap<&str, (u64, Vec<String>)> = HashMap::new();
+    for (author, at, tags) in events {
+        if !CURATORS.contains(&author.as_str()) {
+            continue;
+        }
+        let has_ns = tags.iter().any(|t| t.first().map(String::as_str) == Some("L") && t.get(1).map(String::as_str) == Some(NS_FEATURED));
+        let has_value = tags.iter().any(|t| t.first().map(String::as_str) == Some("l") && t.get(1).map(String::as_str) == Some(value) && t.get(2).map(String::as_str) == Some(NS_FEATURED));
+        if !has_ns || !has_value {
+            continue;
+        }
+        if latest.get(author.as_str()).is_some_and(|(a, _)| *a >= *at) {
+            continue;
+        }
+        let ids = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e")).filter_map(|t| t.get(1)).filter(|x| x.len() == 64).cloned().collect();
+        latest.insert(author.as_str(), (*at, ids));
+    }
+    let mut lists: Vec<(u64, Vec<String>)> = latest.into_values().collect();
+    lists.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let mut out: Vec<String> = vec![];
+    for id in lists.into_iter().flat_map(|(_, ids)| ids) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
 /// Tags of a category label by the user (or curator) for one channel.
 /// `category = None` clears the user's category (empty label value is ignored by readers).
 pub fn category_label_tags(channel_id: &str, category: Option<&str>) -> Vec<Vec<String>> {
@@ -163,6 +196,36 @@ mod tests {
         assert!(fold(&[cw(CURATORS[0])])[&a].is_nsfw());
         assert!(!fold(&[cw(&"1".repeat(64)), cw(&"2".repeat(64))])[&a].is_nsfw());
         assert!(fold(&[cw(&"1".repeat(64)), cw(&"2".repeat(64)), cw(&"3".repeat(64))])[&a].is_nsfw());
+    }
+
+    fn feat(author: &str, at: u64, value: &str, ids: &[&str]) -> (String, u64, Vec<Vec<String>>) {
+        let mut t = vec![vec!["L".to_string(), NS_FEATURED.to_string()], vec!["l".to_string(), value.to_string(), NS_FEATURED.to_string()]];
+        t.extend(ids.iter().map(|i| vec!["e".to_string(), i.to_string()]));
+        (author.to_string(), at, t)
+    }
+
+    #[test]
+    fn featured_only_from_curators_newest_in_tag_order() {
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let stranger = "1".repeat(64);
+        let events = vec![
+            feat(CURATORS[0], 1, "ja", &[&a]),
+            feat(CURATORS[0], 3, "ja", &[&c, &b]),
+            feat(CURATORS[0], 2, "ja", &[&a, &b]),
+            feat(CURATORS[0], 5, "en", &[&a]),
+            feat(&stranger, 9, "ja", &[&a]),
+            feat(CURATORS[1], 4, "default", &[&a]),
+        ];
+        assert_eq!(featured(&events, "ja"), vec![c.clone(), b.clone()], "newest label, tag order");
+        assert_eq!(featured(&events, "en"), vec![a.clone()]);
+        assert_eq!(featured(&events, "default"), vec![a.clone()]);
+        assert!(featured(&[feat(&stranger, 1, "default", &[&a])], "default").is_empty(), "strangers are ignored");
+        // the namespace must be there too
+        let no_ns = (CURATORS[0].to_string(), 1, vec![vec!["l".to_string(), "ja".to_string(), NS_FEATURED.to_string()], vec!["e".to_string(), a.clone()]]);
+        assert!(featured(&[no_ns], "ja").is_empty());
+        // two curators: newer list first, no duplicates
+        let two = vec![feat(CURATORS[0], 1, "ja", &[&a, &b]), feat(CURATORS[1], 2, "ja", &[&c, &a])];
+        assert_eq!(featured(&two, "ja"), vec![c, a, b]);
     }
 
     #[test]

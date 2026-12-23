@@ -74,7 +74,7 @@ struct FollowersView: View {
             MemLog.shared.mark("followers")
             reload()
         }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     @ViewBuilder private func row(_ f: Follower) -> some View {

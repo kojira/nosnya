@@ -12,12 +12,11 @@ struct SpectrumView: View {
 
     var body: some View {
         // 30 fps while playing (also on ProMotion screens), 8 fps while idle
-        SwiftUI.TimelineView(.animation(minimumInterval: active ? 1 / 30 : 1 / 8)) { context in
-            let now = context.date.timeIntervalSinceReferenceDate
+        SongPicture(rate: active ? 30 : 8) { [active, effect, scene, spectrum, scheme] in
             let levels = active ? spectrum.levels(at: ProcessInfo.processInfo.systemUptime) : []
-            let frame = scene.step(levels: levels, playing: active, effect: effect, now: now)
+            let frame = scene.step(levels: levels, playing: active, effect: effect, now: Date().timeIntervalSinceReferenceDate)
             let palette = SpectrumPalette(dark: scheme == .dark)
-            Canvas { ctx, size in SpectrumDraw.draw(effect, frame, in: ctx, size: size, palette: palette) }
+            return { pen, size in SpectrumDraw.draw(effect, frame, in: pen, size: size, palette: palette) }
         }
         .background(Color(.secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 14))

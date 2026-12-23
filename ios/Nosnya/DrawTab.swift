@@ -234,7 +234,7 @@ private struct DrawingGallery: View {
         .onDisappear { model.engine.closeDrawings(); stopGalleryPlayback() }
         .onChange(of: phase) { _, p in if p != .active { stopGalleryPlayback() } }
         .onChange(of: owner) { _, _ in rows = []; refresh() }
-        .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
+        .onCoreChange { version = model.engine.creativeVersion() }
         .task(id: "\(owner):\(version):\(requested)") {
             let engine = model.engine, user = owner, request = requested
             if !request { try? await Task.sleep(for: .milliseconds(220)) }

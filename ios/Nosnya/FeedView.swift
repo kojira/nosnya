@@ -135,7 +135,7 @@ struct FeedView: View {
             guard t == tabTag else { return }
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
         .onChange(of: model.npub) { _, _ in rows = []; version = ""; paged = false; olderState = .idle; model.engine.openFeed(name: feed); reload(); fill() }
     }
 
@@ -172,6 +172,7 @@ struct FeedView: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .disabled(tray.sending)
+        .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
         // a new reply starts clean (no message left from the last one)
@@ -630,7 +631,8 @@ struct FeedList: UIViewRepresentable {
             }
         }
         let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let chrono = rows.map(\.id).reduce(into: [String]()) { acc, id in if acc.last != id && !acc.contains(id) { acc.append(id) } }
+        var seen = Set<String>()
+        let chrono = rows.map(\.id).filter { seen.insert($0).inserted }
         let top = co.newestFirst
         // the header (profile) is redrawn whenever the parent passes a new one
         co.header = header

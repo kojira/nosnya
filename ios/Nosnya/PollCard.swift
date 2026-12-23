@@ -43,7 +43,7 @@ struct PollCard: View {
             }
         }
         .onAppear(perform: load)
-        .onChange(of: model.tick) { _, _ in load() }
+        .onCoreChange { load() }
     }
 
     private func load() {
@@ -221,6 +221,8 @@ struct PollVotersView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var poll: Poll?
     @State private var voters: [PollVoter] = []
+    @State private var names: [String: Person] = [:]
+    private struct Person: Equatable { let name: String; let picture: String? }
 
     var body: some View {
         List {
@@ -247,15 +249,15 @@ struct PollVotersView: View {
         }
         .navigationTitle("投票した人").navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private func person(_ v: PollVoter) -> some View {
-        let name = model.engine.authorName(pubkey: v.pubkey)
+        let name = names[v.pubkey]?.name ?? ""
         let mine = v.pubkey == model.engine.myPubkey()
         return Button { dismiss(); openProfile(v.pubkey) } label: {
             HStack(spacing: 10) {
-                RemoteImage(url: model.engine.authorPicture(pubkey: v.pubkey), size: 32) { Theme.color(for: v.pubkey) }.clipShape(Circle())
+                RemoteImage(url: names[v.pubkey]?.picture, size: 32) { Theme.color(for: v.pubkey) }.clipShape(Circle())
                 Text(mine ? L("%@（自分）", name) : name).font(.subheadline.bold()).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(TimeFormat.absolute(v.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -268,6 +270,9 @@ struct PollVotersView: View {
     private func reload() {
         if let p = model.engine.poll(id: pollId), p != poll { poll = p }
         let v = model.engine.pollVoters(id: pollId)
+        let n = Dictionary(v.map { ($0.pubkey, Person(name: model.engine.authorName(pubkey: $0.pubkey), picture: model.engine.authorPicture(pubkey: $0.pubkey))) },
+                           uniquingKeysWith: { a, _ in a })
+        if n != names { names = n }
         if v != voters { voters = v }
     }
 }

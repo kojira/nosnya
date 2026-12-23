@@ -126,6 +126,7 @@ struct PaletteLibrary: View {
 
     @State private var editing: SavedPalette?
     @State private var publicRows: [PublicPalette] = []
+    @State private var version: UInt64 = 0
     @State private var message: String?
     @State private var sending = false
     @State private var removal: SavedPalette?
@@ -166,7 +167,10 @@ struct PaletteLibrary: View {
             if page == 1 { model.engine.requestPalettes() }
             reload()
         }
-        .onChange(of: model.engine.paletteVersion()) { _, _ in reload() }
+        .onCoreChange {
+            let v = model.engine.paletteVersion()
+            if v != version { version = v; reload() }
+        }
         .refreshable { model.engine.requestPalettes(); reload() }
         .sheet(item: $editing) { p in
             PaletteEditor(value: p, current: currentColor ?? p.colors.first ?? "#000000") { value in
@@ -330,6 +334,7 @@ struct PaletteCard: View {
     let relays: [String]
     @EnvironmentObject private var model: AppModel
     @State private var palette: PublicPalette?
+    @State private var version: UInt64 = 0
     @State private var drawing = false
     @State private var route: NewDrawingRoute?
     var body: some View {
@@ -348,7 +353,10 @@ struct PaletteCard: View {
             model.engine.requestPalette(pubkey: pubkey, identifier: identifier, relays: relays)
             load()
         }
-        .onChange(of: model.engine.paletteVersion()) { _, _ in load() }
+        .onCoreChange {
+            let v = model.engine.paletteVersion()
+            if v != version { version = v; load() }
+        }
         .sheet(isPresented: $drawing, onDismiss: { route = nil }) {
             if let route {
                 NavigationStack {

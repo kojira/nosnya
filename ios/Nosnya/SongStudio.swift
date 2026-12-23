@@ -62,13 +62,14 @@ struct StudioDetail: View {
         .navigationDestination(item: $route) { r in
             DrawEditor(doc: DrawDocument(pixelGrid: r.pixel ? r.grid : nil).withSong(id)).id(r.id)
         }
-        .onChange(of: model.tick) { _, _ in version = model.engine.creativeVersion() }
+        .onCoreChange { version = model.engine.creativeVersion() }
         .task(id: version) {
             history = model.engine.scoreHistory(id: id)
             scenes = model.engine.scoreScenes(id: id)
             refreshPermission()
         }
         .onChange(of: phase) { _, p in if p != .active { stop() } }
+        .onAppear { MemLog.shared.mark("song") }
         .onDisappear { stop(); model.engine.closeSong(token: token) }
         .fullScreenCover(item: $edit) { draft in NavigationStack { StudioEditor(owner: owner, draft: draft, startWithLyrics: lyricsFirst) } }
     }

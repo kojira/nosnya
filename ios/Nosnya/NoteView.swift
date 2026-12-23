@@ -35,6 +35,9 @@ struct NoteView: View {
     @State private var replies: [FeedRow] = []
     @State private var reactions: [ReactionCount] = []
     @State private var seenOn: [String] = []
+    /// who a reaction / Yo is addressed to, and what an unknown event says
+    @State private var target: (String, String)?
+    @State private var summary: AddrSummary?
     @State private var text = ""
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
@@ -111,7 +114,7 @@ struct NoteView: View {
             reload()
         }
         .onDisappear { model.engine.closeThread(id: id) }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     private func reload() {
@@ -127,6 +130,12 @@ struct NoteView: View {
         if rx != reactions { reactions = rx }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
+        // only the event page (not a post) shows these
+        guard let n, Self.isEventLike(n) else { return }
+        let t = targetPerson(n)
+        if t?.0 != target?.0 || t?.1 != target?.1 { target = t }
+        let a = model.engine.eventSummary(id: n.id)
+        if a != summary { summary = a }
     }
 
     /// The note itself, large.
@@ -189,14 +198,14 @@ struct NoteView: View {
                     Text("プロフィールの更新").font(.headline)
                 } else if case let .song(id)? = n.segments.first {
                     SongCard(fixedID: id).id(id)
-                } else if let a = model.engine.eventSummary(id: n.id) {
+                } else if let a = summary {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(a.title).font(.headline)
                         if !a.summary.isEmpty { Text(a.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(6) }
                     }
                 }
             }
-            if let to = targetPerson(n) {
+            if let to = target {
                 Button { openProfile(to.0) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
@@ -287,6 +296,7 @@ struct NoteView: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
         }
         .disabled(tray.sending)
+        .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
     }

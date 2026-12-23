@@ -141,10 +141,28 @@ struct ModerationMenu: View {
     let name: String
     let noteId: String?
     var text: String = ""
-    @EnvironmentObject var model: AppModel
 
     var body: some View {
         Menu {
+            ModerationMenuItems(pubkey: pubkey, name: name, noteId: noteId, text: text)
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
+        }
+        .accessibilityLabel("その他")
+    }
+}
+
+/// The items ask the core several things (signer, relays, the note itself). As a
+/// view of their own they do that when the menu opens, not for every list cell.
+private struct ModerationMenuItems: View {
+    let pubkey: String
+    let name: String
+    let noteId: String?
+    let text: String
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Group {
             if !text.isEmpty {
                 Button { UIPasteboard.general.string = text } label: { Label("テキストをコピー", systemImage: "doc.on.doc") }
             }
@@ -171,17 +189,10 @@ struct ModerationMenu: View {
                 }
             }
             if canPublish && !notMe, noteId != nil {
-                Button(role: .destructive) { confirmDelete = true } label: { Label("この投稿を消す", systemImage: "trash") }
+                Button(role: .destructive) { if let noteId { DeletePost.confirm(noteId) } } label: { Label("この投稿を消す", systemImage: "trash") }
             }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
         }
-        .accessibilityLabel("その他")
-        .confirmationDialog("この投稿を消しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("消す", role: .destructive) { if let id = noteId { DeletePost.run(id, model: model) } }
-        } message: { Text(DeletePost.note) }
     }
-    @State private var confirmDelete = false
 
     private var notMe: Bool { pubkey != model.engine.myPubkey() }
     private var canPublish: Bool { model.npub != nil && model.engine.signerKind() != "readonly" }
@@ -192,7 +203,8 @@ struct DeleteTarget: Identifiable { let id: String }
 /// Deleting my own post (NIP-09).
 enum DeletePost {
     static var note: String { L("リレーに削除をお願いします（NIP-09）。対応していないリレーやアプリ、すでに見た人の端末には残ることがあります。") }
-    /// from long-press menus: asks first (AppModel shows the dialog)
+    /// Asks first. The app root shows the dialog: one per list cell made
+    /// scrolling noticeably slower.
     @MainActor static func confirm(_ id: String) { AppModel.shared?.deleteTarget = DeleteTarget(id: id) }
 
     @MainActor static func run(_ id: String, model: AppModel) {
@@ -363,29 +375,6 @@ enum Terms {
     }
 }
 
-/// First launch: agree to the terms before using the app.
-struct TermsGate: ViewModifier {
-    @AppStorage("termsAccepted") private var accepted = 0
-
-    func body(content: Content) -> some View {
-        content.fullScreenCover(isPresented: Binding(get: { accepted < Terms.version }, set: { _ in })) {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    ScrollView { Text(Terms.linked).font(.callout).padding() }
-                    Button { accepted = Terms.version } label: {
-                        Text("同意してはじめる").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent).tint(Theme.accent).padding()
-                }
-                .navigationTitle("利用規約").navigationBarTitleDisplayMode(.inline)
-                .background(Color(.systemBackground))
-            }
-            .presentationBackground(Color(.systemBackground))
-            .interactiveDismissDisabled()
-        }
-    }
-}
-
 // MARK: - Reactions on posts (Discord-style chips) and who reacted
 
 /// One chip per kind of reaction with its count (a custom emoji is the same
@@ -552,7 +541,7 @@ struct ReactorsView: View {
         }
         .navigationTitle("リアクションした人").navigationBarTitleDisplayMode(.inline)
         .onAppear { selected = focus; reload() }
-        .onChange(of: model.tick) { _, _ in reload() }
+        .onCoreChange { reload() }
     }
 
     /// (id, reaction, url, person), newest first
