@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -87,7 +86,7 @@ private fun MediaTile(item: MediaItem, place: String, hidden: Boolean, more: Int
         if (!item.video) {
             key(attempt) {
                 AsyncImage(
-                    item.url, null, Modifier.fillMaxSize().blur(if (hidden) 24.dp else 0.dp), contentScale = ContentScale.Crop,
+                    item.url, null, Modifier.fillMaxSize().concealed(hidden), contentScale = ContentScale.Crop,
                     onState = { state = it },
                 )
             }

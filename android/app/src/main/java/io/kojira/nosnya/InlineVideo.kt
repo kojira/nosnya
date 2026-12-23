@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +54,7 @@ fun InlineVideo(url: String) {
     val play = stringResource(R.string.play_video)
     Box(
         Modifier.widthIn(max = 300.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color.Black)
-            .blur(if (blur && !revealed) 24.dp else 0.dp)
+            .concealed(blur && !revealed)
             .clickable(enabled = !playing) { if (blur && !revealed) revealed = true else playing = true },
         contentAlignment = Alignment.Center,
     ) {

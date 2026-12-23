@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -81,7 +80,7 @@ fun InlineImage(url: String, gallery: List<String> = listOf(url)) {
                 Modifier.clip(ThumbnailShape).clickable { if (blur && !revealed) revealed = true else full = true },
                 contentAlignment = Alignment.Center,
             ) {
-                scope.SubcomposeAsyncImageContent(Modifier.blur(if (blur && !revealed) 24.dp else 0.dp))
+                scope.SubcomposeAsyncImageContent(Modifier.concealed(blur && !revealed))
                 if (blur && !revealed) Text(stringResource(R.string.tap_to_reveal), color = Color.White, fontWeight = FontWeight.Bold)
                 if (st.result.image.asDrawable(context.resources) is Animatable) PlayBadge(Modifier.align(Alignment.BottomStart))
             }
