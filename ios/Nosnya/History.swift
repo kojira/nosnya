@@ -45,4 +45,6 @@ final class Paging {
     var touched = false
     /// time travel: rows up to here have no holes (nil: all of them)
     var solid: UInt64?
+    /// the authors on screen now, set by the list
+    var visibleAuthors: (() -> [String])?
 }
