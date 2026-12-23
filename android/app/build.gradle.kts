@@ -116,6 +116,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.0")
     // attached videos: re-encoded on the device to H.264 MP4 (≤ 720p) before upload
     implementation("androidx.media3:media3-transformer:1.5.0")
+    // media3 asks for an older Guava; keep it at a version with the CVE-2026-102554 fix
+    constraints { implementation("com.google.guava:guava:33.7.2-android") }
     // QR code of the NIP-46 nostrconnect:// URI
     implementation("com.google.zxing:core:3.5.3")
     // UniFFI calls the core through JNA

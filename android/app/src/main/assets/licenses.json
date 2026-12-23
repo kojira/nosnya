@@ -941,7 +941,7 @@
 },
 {
 "name": "com.google.guava:failureaccess",
-"version": "1.0.2",
+"version": "1.0.3",
 "license": "Apache-2.0",
 "url": "",
 "texts": [
@@ -950,7 +950,7 @@
 },
 {
 "name": "com.google.guava:guava",
-"version": "33.3.1-android",
+"version": "33.7.2-android",
 "license": "Apache-2.0",
 "url": "https://github.com/google/guava",
 "texts": [
@@ -1829,6 +1829,15 @@
 "version": "23.0.0",
 "license": "Apache-2.0",
 "url": "https://github.com/JetBrains/java-annotations",
+"texts": [
+36
+]
+},
+{
+"name": "org.jspecify:jspecify",
+"version": "1.0.1",
+"license": "Apache-2.0",
+"url": "https://jspecify.dev/",
 "texts": [
 36
 ]
