@@ -23,6 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,7 +75,7 @@ fun ComposeSheet(
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var asking by remember { mutableStateOf(false) }
-    val tray = remember { AttachmentTray() }
+    val tray = rememberAttachmentTray()
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
@@ -79,16 +83,18 @@ fun ComposeSheet(
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val recipientNow by rememberUpdatedState(replyTo?.id)
     fun submit(warning: String?) {
         val submitted = field.text
+        val recipient = replyTo?.id
         if (submitted.isBlank() && tray.items.isEmpty()) return
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
             }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!tray.sending) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberSheetState(tray), properties = sheetProperties(tray)) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDismiss, enabled = !tray.sending) { Text(stringResource(R.string.close)) }
@@ -131,3 +137,12 @@ fun ComposeSheet(
     }
     if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
 }
+
+/** A sheet with a tray stays open while its photos upload: no swipe, tap outside or back (iOS interactiveDismissDisabled). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberSheetState(tray: AttachmentTray): SheetState =
+    rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !tray.sending })
+
+@OptIn(ExperimentalMaterial3Api::class)
+fun sheetProperties(tray: AttachmentTray) = ModalBottomSheetProperties(shouldDismissOnBackPress = !tray.sending)

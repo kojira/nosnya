@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +65,7 @@ import kotlinx.coroutines.launch
  * `loggedOutHint` when not; a new `focusKey` puts the cursor in the field.
  * `mentionContext`: people in this conversation, suggested first for `@`;
  * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
+ * `replyId`: the post `replyLine` is about; if another is chosen while photos upload, nothing is sent.
  * `send` returns true when the post went out (the text is then cleared).
  * `onPollSent`: given for new posts on the home timeline, the send button's long press
  * also offers a poll, starting from the text; once it went out the composer is cleared.
@@ -72,7 +74,7 @@ import kotlinx.coroutines.launch
 fun Composer(
     model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
     loggedOutHint: String = stringResource(R.string.post_needs_key), focusKey: Int = 0,
-    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, onPollSent: (() -> Unit)? = null, send: (String, String?) -> Boolean,
+    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, replyId: String? = null, onPollSent: (() -> Unit)? = null, send: (String, String?) -> Boolean,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
@@ -87,18 +89,20 @@ fun Composer(
     val settings = model.settings
     val loggedIn = model.npub != null
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val tray = remember { AttachmentTray() }
+    val tray = rememberAttachmentTray()
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
-    // photos are uploaded first, in order; the post goes out only with all of them (iOS tray.submit)
+    val recipientNow by rememberUpdatedState(replyId)
+    // photos are uploaded first; the post goes out only with all of them (iOS tray.submit)
     fun submit(warning: String?) {
         if (text.isBlank() && tray.items.isEmpty()) return
         val submitted = text
+        val recipient = replyId
         focus.clearFocus()
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
             }
         }
     }

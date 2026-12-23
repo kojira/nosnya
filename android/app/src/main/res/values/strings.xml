@@ -181,6 +181,8 @@
     <string name="remove_photo">Remove photo</string>
     <string name="uploading">Uploading</string>
     <string name="checking">Checking</string>
+    <string name="uploaded">Uploaded</string>
+    <string name="try_again">Try again</string>
     <string name="image_place">Image %1$s</string>
     <string name="video_place">Video %1$s</string>
     <string name="image_conversion_failed">Image conversion failed</string>

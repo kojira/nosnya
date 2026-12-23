@@ -63,13 +63,12 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val icon = remember { AttachmentTray() }
-    val banner = remember { AttachmentTray() }
+    val icon = rememberAttachmentTray()
+    val banner = rememberAttachmentTray()
     val uploading = (icon.items + banner.items).any { it.url == null && it.error == null }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val labels = uploadLabels()
-    val couldNotLoad = stringResource(R.string.could_not_load)
     val messages = followMessages()
 
     LaunchedEffect(Unit) {
@@ -77,7 +76,7 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
         loaded = true
     }
     fun picker(tray: AttachmentTray) = { uri: Uri? ->
-        if (uri != null) scope.launch { tray.replace(uri, model, context, labels, couldNotLoad) }
+        if (uri != null) scope.launch { tray.replace(uri, model, context, labels) }
     }
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), picker(icon))
     val pickBanner = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), picker(banner))

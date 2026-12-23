@@ -1,5 +1,7 @@
 package io.kojira.nosnya
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -24,7 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,8 +41,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,20 +54,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The photo button of a composer: the system photo picker for photos and videos, up to 4 in all (iOS AttachButton). */
+/** The photo button of a composer: the system photo picker for photos and videos, up to [AttachmentTray.MAX] in all (iOS AttachButton). */
 @Composable
 fun AttachButton(model: AppModel, tray: AttachmentTray) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val couldNotLoad = stringResource(R.string.could_not_load)
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentTray.MAX)) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) scope.launch { tray.add(uris, context, couldNotLoad) }
-    }
-    val enabled = model.canPost && tray.items.size < AttachmentTray.MAX && !tray.sending
+    fun add(uris: List<Uri>) { if (uris.isNotEmpty()) scope.launch { tray.add(uris, context) } }
+    val left = AttachmentTray.MAX - tray.items.size
+    // (the contract for several wants at least two)
+    val several = remember(left) { PickInOrder(maxOf(2, left)) }
+    val pick = rememberLauncherForActivityResult(several) { add(it) }
+    val pickOne = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { add(listOfNotNull(it)) }
+    val enabled = model.canPost && left > 0 && !tray.sending
     Box(
         Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.attach_photo)) {
-                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                (if (left == 1) pickOne else pick).launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -67,45 +78,83 @@ fun AttachButton(model: AppModel, tray: AttachmentTray) {
     }
 }
 
-/** Thumbnails above the text field; × removes one (iOS AttachmentStrip). */
+/** The picker numbers the picks and returns them in that order, where the system's picker can (iOS selectionBehavior .ordered). */
+private class PickInOrder(max: Int) : ActivityResultContracts.PickMultipleVisualMedia(max) {
+    // MediaStore.EXTRA_PICK_IMAGES_IN_ORDER, newer than our minSdk; other pickers ignore it
+    override fun createIntent(context: Context, input: PickVisualMediaRequest): Intent =
+        super.createIntent(context, input).putExtra("android.provider.extra.PICK_IMAGES_IN_ORDER", true)
+}
+
+private val THUMB = 84.dp
+private val THUMB_GAP = 10.dp
+
+/** Thumbnails above the text field, scrolling sideways; × removes one, also while sending; tap a failed one to try it again (iOS AttachmentStrip). */
 @Composable
 fun AttachmentStrip(tray: AttachmentTray) {
     if (tray.items.isEmpty()) return
+    val model = LocalAppModel.current
     val context = LocalContext.current
+    val labels = uploadLabels()
     var editing by remember { mutableStateOf<PhotoEditDoc?>(null) }
     var editingFor by remember { mutableStateOf<Attachment?>(null) }
     val scope = rememberCoroutineScope()
     fun edit(a: Attachment) {
-        a.edits?.let { editing = it; editingFor = a; return }
         scope.launch {
             val photo = withContext(Dispatchers.IO) { ImageCompressor.decode(context.contentResolver, a.uri, AttachmentTray.EDIT_PX) } ?: return@launch
+            if (tray.sending) return@launch
             editingFor = a
-            editing = PhotoEditDoc(photo)
+            editing = a.edits?.also { it.photo = photo } ?: PhotoEditDoc(photo)
         }
     }
     val doc = editing
     val target = editingFor
     if (doc != null && target != null) {
         PhotoEditor(doc, onCancel = { editing = null }) { image -> tray.apply(doc, image, target); editing = null }
+        // the edits stay, the decoded photo goes
+        DisposableEffect(doc) { onDispose { doc.dropPhoto() } }
     }
-    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            tray.items.forEach { a -> AttachmentThumb(a, enabled = !tray.sending, onEdit = { edit(a) }) { tray.remove(a) } }
+    val scroll = rememberScrollState()
+    val step = with(LocalDensity.current) { (THUMB + THUMB_GAP).roundToPx() }
+    // while sending, follow the one being uploaded; afterwards, show the one that failed
+    val follow = tray.items.indexOfFirst { if (tray.sending) it.status != null else it.error != null }
+    LaunchedEffect(follow, tray.sending) {
+        if (follow < 0) return@LaunchedEffect
+        val end = (follow + 1) * step - scroll.viewportSize + step / 2
+        if (scroll.value > follow * step) scroll.animateScrollTo(follow * step) else if (scroll.value < end) scroll.animateScrollTo(end)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.horizontalScroll(scroll).padding(start = 14.dp, end = 14.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(THUMB_GAP)) {
+            tray.items.forEachIndexed { i, a ->
+                key(a) {
+                    AttachmentThumb(
+                        a, "${i + 1} / ${tray.items.size}", tray.sending, onEdit = { edit(a) },
+                        onRetry = { scope.launch { tray.retry(a, model, context, labels) } },
+                    ) { tray.remove(a) }
+                }
+            }
         }
-        tray.uploadError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        tray.uploadError?.let {
+            Text(it, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
+        }
     }
 }
 
+/** `place`: "3 / 10", read out with what it is doing. */
 @Composable
-private fun AttachmentThumb(a: Attachment, enabled: Boolean, onEdit: () -> Unit, onRemove: () -> Unit) {
+private fun AttachmentThumb(a: Attachment, place: String, sending: Boolean, onEdit: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
+    val failed = a.error != null
+    val label = listOfNotNull(place, a.error ?: a.status ?: if (a.url != null) stringResource(R.string.uploaded) else null).joinToString(", ")
     Box {
-        Box(Modifier.size(84.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(THUMB).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .semantics { contentDescription = label }
+                .then(if (failed) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.try_again), onClick = onRetry) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
             val p = a.preview
             if (p != null) {
                 Image(p.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else if (a.error == null) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
             when {
                 a.busy -> Column(
@@ -113,28 +162,35 @@ private fun AttachmentThumb(a: Attachment, enabled: Boolean, onEdit: () -> Unit,
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    a.status?.let { Text(it, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                    a.status?.let { Text(it, Modifier.clearAndSetSemantics {}, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                 }
-                a.error != null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                    Icon(Ph.WarningFill, a.error, tint = Color(0xFFFFCC00))
+                failed -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                    Icon(Ph.ArrowClockwise, null, Modifier.size(26.dp), tint = Color(0xFFFFCC00))
                 }
-                a.isVideo -> VideoLength(a.seconds, Modifier.align(Alignment.BottomStart))
+                // waiting for its turn
+                sending && a.url == null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            }
+            if (a.isVideo && !a.busy) VideoLength(a.seconds, Modifier.align(Alignment.BottomStart))
+            if (a.url != null) {
+                Icon(
+                    Ph.CheckCircleFill, null,
+                    Modifier.align(Alignment.BottomEnd).padding(4.dp).size(20.dp).background(Color.White, CircleShape), tint = Theme.ok(false),
+                )
             }
         }
-        if (enabled && a.editable && !a.busy && a.error == null && a.preview != null) {
+        if (!sending && a.editable && !a.busy && !failed) {
             Box(
                 Modifier.align(Alignment.BottomStart).padding(4.dp).size(34.dp).clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onEdit),
                 contentAlignment = Alignment.Center,
             ) { Icon(Ph.PencilSimpleFill, stringResource(R.string.photo_edit), Modifier.size(18.dp), tint = Color.White) }
         }
-        if (enabled) {
-            Icon(
-                Ph.XCircleFill, stringResource(R.string.remove_photo),
-                Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(Color.White).clickable(onClick = onRemove),
-                tint = Color.Black.copy(alpha = 0.7f),
-            )
-        }
+        Icon(
+            Ph.XCircleFill, stringResource(R.string.remove_photo),
+            Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(Color.White)
+                .clickable(role = Role.Button, onClick = onRemove),
+            tint = Color.Black.copy(alpha = 0.7f),
+        )
     }
 }
 

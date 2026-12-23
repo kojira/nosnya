@@ -18,7 +18,12 @@ enum class PhotoTool { Pen, Eraser, Fill, Mosaic, Stamp }
  * markup with undo / redo (50 steps), and the tool settings. Kept on the
  * attachment so a second edit continues where the first stopped.
  */
-class PhotoEditDoc(val photo: Bitmap) {
+class PhotoEditDoc(photo: Bitmap) {
+    /** decoded for as long as the editor is open */
+    var photo by mutableStateOf(photo)
+    /** the edits stay with the attachment, not the photo (megabytes each) */
+    fun dropPhoto() { photo = Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8) }
+
     var markup by mutableStateOf(PhotoMarkup(photo.width.toFloat(), photo.height.toFloat()))
         private set
     var tool by mutableStateOf(PhotoTool.Pen)

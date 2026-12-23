@@ -125,7 +125,7 @@ fun FeedScreen(
             val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
             Composer(
                 model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
-                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true,
+                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true, replyId = replyTo?.id,
                 // a poll is a new post: not offered while replying
                 onPollSent = if (composer && replyTo == null) ({ status = null; window.jumpToLatest(awaitMine = true) }) else null,
             ) { text, warning -> send(text, warning) }

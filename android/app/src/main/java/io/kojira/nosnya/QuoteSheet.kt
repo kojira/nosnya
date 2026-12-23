@@ -14,7 +14,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +49,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val settings = model.settings
     val focus = remember { FocusRequester() }
-    val tray = remember { AttachmentTray() }
+    val tray = rememberAttachmentTray()
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
@@ -64,10 +63,10 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
             .onSuccess { close() }
             .onFailure { error = coreMessage(it) }
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberSheetState(tray), properties = sheetProperties(tray)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = close) { Text(stringResource(R.string.stop)) }
+                TextButton(onClick = close, enabled = !tray.sending) { Text(stringResource(R.string.stop)) }
                 Text(stringResource(R.string.quote), Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Button(onClick = {
                     val submitted = text
