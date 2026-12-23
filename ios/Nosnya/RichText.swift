@@ -654,6 +654,11 @@ final class ZoomPage: GalleryPage, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .large)
     private var task: Task<Void, Never>?
+    /// an SVG is first shown smaller, and drawn sharp while its page is on screen
+    private var sharpen: Task<Void, Never>?
+    private var first: UIImage?
+    private var loaded = false
+    private var onScreen = false
     override var movingView: UIView { zoom }
 
     init(url: String) {
@@ -683,17 +688,44 @@ final class ZoomPage: GalleryPage, UIScrollViewDelegate {
 
         task = Task { [weak self] in
             guard let self else { return }
-            let img = await ImageLoader.shared.image(url, px: 2048, animated: true)
+            let img = await ImageLoader.shared.image(url, px: 2048, animated: true, opened: true)
             await MainActor.run {
-                self.spinner.stopAnimating()
+                self.first = img
+                self.loaded = true
+                if img != nil { self.spinner.stopAnimating() }
                 self.imageView.image = img
                 self.relayout()
+                self.sharpenIfShown()
             }
         }
     }
 
+    override func enter() { onScreen = true; sharpenIfShown() }
+
+    override func leave() {
+        onScreen = false
+        sharpen?.cancel()
+        sharpen = nil
+        // only the page on screen keeps a large bitmap (when closing, it slides away as it is)
+        if imageView.image !== first, (superview as? PagerView)?.closed != true { imageView.image = first }
+    }
+
+    private func sharpenIfShown() {
+        guard loaded, onScreen, sharpen == nil else { return }
+        sharpen = Task { [weak self, url] in
+            let img = await ImageLoader.shared.openedSVG(url, px: 2048, animated: true)
+            guard let self, !Task.isCancelled else { return }
+            self.spinner.stopAnimating()
+            guard let img else { return }
+            let empty = self.imageView.image == nil
+            self.imageView.image = img
+            // the same shape in the same place: zoom and position stay
+            if empty { self.relayout() } else { self.limitZoom() }
+        }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
-    deinit { task?.cancel() }
+    deinit { task?.cancel(); sharpen?.cancel() }
 
     private var laidOut: CGSize = .zero
     override func layoutSubviews() {
@@ -711,7 +743,13 @@ final class ZoomPage: GalleryPage, UIScrollViewDelegate {
         imageView.frame = CGRect(origin: .zero, size: size)
         zoom.contentSize = size
         center()
-        // allow zooming until the image's own pixels fill the screen, at least 3x
+        limitZoom()
+    }
+
+    /// allow zooming until the image's own pixels fill the screen, at least 3x
+    private func limitZoom() {
+        guard let img = imageView.image, img.size.width > 0, bounds.width > 0 else { return }
+        let s = min(bounds.width / img.size.width, bounds.height / img.size.height)
         zoom.maximumZoomScale = max(3, min(8, 1 / s * 2))
     }
 

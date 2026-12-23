@@ -31,6 +31,9 @@ rustls-platform-verifier = "0.7"
 # drawings: brotli for the stroke format (measured best with LZMA, pure Rust)
 brotli = { version = "8", default-features = false, features = ["std"] }
 resvg = { version = "0.51.0", default-features = false }
+# parts of resvg, named to check a file before drawing it (same versions as resvg uses)
+simplecss = "0.2"
+filtra_types = { version = "0.1", default-features = false }
 argon2 = "0.5"
 unicode-normalization = "0.1"
 
@@ -65,6 +68,17 @@ opt-level = 3
 [profile.release.package.argon2]
 opt-level = 3
 [profile.release.package.blake2]
+opt-level = 3
+# drawing SVG pictures: several times faster than optimized for size
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.filtra]
+opt-level = 3
+[profile.release.package.filtra_kernels]
 opt-level = 3
 
 # nostrdb 0.9.0 with less memory kept after large writes, see vendor/nostrdb/NOSNYA.md
