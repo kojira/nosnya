@@ -10,6 +10,7 @@ pub mod draw;
 pub mod curation;
 pub mod disk_cache;
 pub mod keyderive;
+pub mod nip05;
 pub mod nip46;
 pub mod ogp;
 pub mod discovery;

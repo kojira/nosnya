@@ -124,12 +124,13 @@ pub async fn connect_ws(url: &str) -> Result<(Ws, tokio_tungstenite::tungstenite
 /// TLS sessions are reused (a new agent per request redoes the full handshake
 /// and certificate check every time). TLS goes through `client_config()`.
 fn shared_agent(cell: &'static OnceLock<ureq::Agent>, config: fn(ureq::config::ConfigBuilder<ureq::typestate::AgentScope>) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope>) -> ureq::Agent {
+    cell.get_or_init(|| agent(config(ureq::Agent::config_builder()).build(), ureq::unversioned::resolver::DefaultResolver::default())).clone()
+}
+
+fn agent(config: ureq::config::Config, resolver: impl ureq::unversioned::resolver::Resolver) -> ureq::Agent {
     use ureq::unversioned::transport::{ConnectProxyConnector, Connector, TcpConnector};
-    cell.get_or_init(|| {
-        let connector = ().chain(ConnectProxyConnector::default()).chain(TcpConnector::default()).chain(ureq_rustls::SharedConfigConnector);
-        ureq::Agent::with_parts(config(ureq::Agent::config_builder()).build(), connector, ureq::unversioned::resolver::DefaultResolver::default())
-    })
-    .clone()
+    let connector = ().chain(ConnectProxyConnector::default()).chain(TcpConnector::default()).chain(ureq_rustls::SharedConfigConnector);
+    ureq::Agent::with_parts(config, connector, resolver)
 }
 
 /// Link previews: 8 s, and the crawler User-Agent many sites (YouTube, X)
@@ -145,10 +146,17 @@ pub fn x_embed_agent() -> ureq::Agent {
     shared_agent(&AGENT, |b| b.timeout_global(Some(Duration::from_secs(8))))
 }
 
-/// NIP-05 lookups: 8 s, no redirects.
+/// NIP-05 lookups of an address the user typed: no redirects. The caller sets the time limit.
 pub fn nip05_agent() -> ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    shared_agent(&AGENT, |b| b.timeout_global(Some(Duration::from_secs(8))).max_redirects(0))
+    shared_agent(&AGENT, |b| b.max_redirects(0))
+}
+
+/// The same for addresses other people wrote; `resolver` decides where it may connect.
+/// No proxy: it would look the name up itself, past that check.
+pub fn nip05_public_agent(resolver: impl ureq::unversioned::resolver::Resolver) -> ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| agent(ureq::Agent::config_builder().max_redirects(0).proxy(None).build(), resolver)).clone()
 }
 
 /// Relay NIP-11 documents: 6 s.

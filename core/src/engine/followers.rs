@@ -29,6 +29,8 @@ pub struct Follower {
     pub username: String,
     pub picture: Option<String>,
     pub nip05: String,
+    /// result of an earlier check, if any
+    pub nip05_state: crate::nip05::Nip05State,
     /// first line of the about text
     pub about: String,
     pub followed_by_me: bool,
@@ -278,6 +280,7 @@ impl Engine {
                     profile_name: if info.display_name.trim().is_empty() { info.name.clone() } else { info.display_name.clone() },
                     username: info.name,
                     picture: if info.picture.is_empty() { None } else { Some(info.picture) },
+                    nip05_state: self.nip05_state(&p, &info.nip05),
                     nip05: info.nip05,
                     about: info.about.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect(),
                     followed_by_me: mine.contains(&p),
@@ -292,7 +295,7 @@ impl Engine {
     pub fn followers_version(&self, token: u64) -> String {
         let g = self.follower_session(token).map(|s| s.gen.load(Ordering::Acquire)).unwrap_or(0);
         let me = self.my_pubkey().and_then(|me| self.store.contact_list(&me)).map(|l| l.2).unwrap_or(0);
-        format!("{g}:{}:{me}", self.meta_gen.load(Ordering::Acquire))
+        format!("{g}:{}:{}:{me}", self.nip05.gen(), self.meta_gen.load(Ordering::Acquire))
     }
 
     /// The list screen closed: stop fetching and forget what was found.

@@ -1,8 +1,8 @@
-//! NIP-65 delivery of signed public notes and channel messages.
+//! NIP-65 delivery of signed public notes, channel messages and badges.
 use super::RelayPool;
 use crate::{cluster::normalize_relay_url, store::FeedNote};
 use futures_util::{stream, SinkExt, StreamExt};
-use nostr::prelude::{Event, Kind};
+use nostr::prelude::Event;
 use std::{collections::BTreeSet, net::IpAddr, sync::Arc, time::Duration};
 use tokio::{net::{lookup_host, TcpStream}, sync::Semaphore, time::{sleep, timeout}};
 use tokio_tungstenite::{client_async_tls_with_config, tungstenite::Message, Connector};
@@ -31,7 +31,7 @@ fn destinations(list: &FeedNote, direction: &str) -> Urls {
 
 impl RelayPool {
     pub(crate) fn publish_signed(self: &Arc<Self>, event: &Event, json: &str) -> Vec<String> {
-        if !matches!(event.kind, Kind::TextNote | Kind::ChannelMessage) {
+        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10008 | 30008 | 30009) {
             return self.publish(json);
         }
         let list = self.store.relay_metadata(&event.pubkey.to_hex());
@@ -135,7 +135,7 @@ impl RelayPool {
     }
 }
 
-fn public_ip(ip: IpAddr) -> bool {
+pub(crate) fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let [a, b, c, _] = ip.octets();

@@ -1,0 +1,81 @@
+# Zapstore listing for the Android app. Paths are relative to this file.
+repository: https://github.com/kojira/nosnya
+
+# Only Android releases (tag android-v*). iOS releases must never match.
+release_filter: '^android-v[0-9]'
+match: '^nosnya-[0-9].*\.apk$'
+# Android releases are marked as pre-releases on GitHub. This makes zsp read them;
+# channel keeps them on the normal channel.
+prerelease_channel: beta
+channel: main
+
+name: Nosnya
+summary: Nostr のチャットと SNS、お絵描き、作曲 / Chat, social posts, drawing and music on Nostr
+# Zapstore has one description field, so it holds Japanese first, then English.
+description: |
+  (English follows Japanese.)
+
+  のすにゃは、Nostr（ノストル）という SNS を使うためのアプリです。Nostr には、運営会社がありません。投稿は「リレー」と呼ばれる、いろいろな人が動かしているサーバーを通して届きます。
+
+  **できること**
+
+  - チャット：話題ごとのチャンネルを探して、参加したり、自分で作ったりできます
+  - タイムライン：フォローした人の投稿を読み、返信、引用、リアクションができます
+  - 写真と動画：投稿やチャットに付けられます
+  - お絵描き：ドット絵やペンの絵を描いて公開し、ほかの人の絵に描き足せます
+  - 作曲：音を並べて短い曲を作り、絵と組み合わせられます
+
+  **はじめての方へ**
+
+  最初に使い方の案内が出ます。アカウントを作らずに、見るだけで始めることもできます。日本語と英語、明るい画面と暗い画面を選べます。
+
+  **知っておいてほしいこと**
+
+  - 投稿は公開され、だれでも読めます。消すように頼んでも、リレーによっては残ることがあります
+  - 秘密鍵はアカウントそのものです。なくすと元に戻せないので、必ず控えてください。鍵は端末の中に暗号化して保存し、外に送りません
+  - 広告や、利用状況の収集はありません
+  - Android 版には、今はプッシュ通知がありません。通知はアプリを開いて確認します
+
+  Android 10 以降、64 ビット（arm64）の端末で使えます。
+
+  ---
+
+  Nosnya is an app for Nostr, a social network that no single company runs. Your posts travel through servers called relays, which are run by many different people.
+
+  **What you can do**
+
+  - Chat: find channels by topic, join them, or create your own
+  - Timeline: read posts from people you follow, then reply, quote and react
+  - Photos and videos: attach them to posts and chat messages
+  - Drawing: make pixel art or pen drawings, publish them, and add to other people's drawings
+  - Music: arrange notes into short songs and pair them with drawings
+
+  **New to Nostr?**
+
+  A short introduction appears when you first open the app. You can look around without creating an account. Choose Japanese or English, and a light or dark screen.
+
+  **Good to know**
+
+  - Posts are public and anyone can read them. You can ask for a post to be deleted, but some relays may keep it
+  - Your secret key is your account. It cannot be recovered if you lose it, so keep a copy. It is stored encrypted on your device and never sent anywhere
+  - No ads and no usage tracking
+  - The Android version has no push notifications at present. Open the app to see your notifications
+
+  Requires Android 10 or later on a 64-bit (arm64) device.
+license: MIT
+tags:
+  - nostr
+  - social
+  - chat
+  - drawing
+  - music
+icon: ./ios/Nosnya/Assets.xcassets/AppIcon.appiconset/icon.png
+# Use only the text and icon above. Nothing is filled in from GitHub.
+metadata_sources: []
+# Screenshots, in listing order. Already uploaded to Zapstore.
+images:
+  - https://cdn.zapstore.dev/31d5521f3251d447577ded8688bb92797d571b4e37588c07950f7857958a53a2.webp
+  - https://cdn.zapstore.dev/de2f26bf0122981c9780a39cdfe1937f399802f4b621fea7ee7f7f1bdace0c43.webp
+  - https://cdn.zapstore.dev/c388421904f0ff2085a56b4cfe20471c8abb0de9e1b19fa529f99061beab8a01.webp
+  - https://cdn.zapstore.dev/8596af01a69c8145a1cc7d2affc7e5a9da33e044f0884cbfbee09d83f3043321.webp
+  - https://cdn.zapstore.dev/03db5c38753e1d5468ede3e830360423975807132258207199726205d63ae330.webp

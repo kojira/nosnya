@@ -1,7 +1,7 @@
 use super::*;
 use axum::{routing::post, Json, Router};
 use futures_util::{SinkExt, StreamExt};
-use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
 use serde_json::{json, Value};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -11,6 +11,12 @@ use tokio::{
 };
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
+fn now() -> u64 {
+    Timestamp::now().as_secs()
+}
+fn millis() -> u64 {
+    clock::Clock::default().millis()
+}
 fn app(cap: usize) -> (App, mpsc::Receiver<delivery::Job>) {
     let (queue, rx) = mpsc::channel(cap);
     (
@@ -1042,6 +1048,12 @@ fn muted_table_is_added_to_an_existing_database() {
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM muted", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM clock_alert", [], |r| r
+            .get::<_, i64>(0))
             .unwrap(),
         0
     );

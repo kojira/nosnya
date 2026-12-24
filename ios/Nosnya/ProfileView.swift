@@ -183,6 +183,11 @@ struct ProfileView: View {
     /// relays in their NIP-65 list (nil when it is not known)
     @State private var relayCount: Int?
     @State private var muteState = ""
+    @State private var badges: [ProfileBadge] = []
+    @State private var openedBadge: ProfileBadge?
+    @State private var choosingBadges = false
+    @State private var givingBadge = false
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -211,6 +216,9 @@ struct ProfileView: View {
                                 naming = PetnameTarget(pubkey: p.pubkey, name: p.profileName.isEmpty ? p.name : p.profileName, petname: p.petname ?? "")
                             } label: { Label("呼び名", systemImage: "character.cursor.ibeam") }
                         }
+                        if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                            Button { givingBadge = true } label: { Label(L("バッジを贈る"), systemImage: "gift") }
+                        }
                         if !p.isMe {
                             Divider()
                             let state = muteState
@@ -238,6 +246,7 @@ struct ProfileView: View {
         }
         .onAppear {
             model.engine.openProfile(pubkey: pubkey)
+            model.engine.openBadges(pubkey: pubkey)
             reload()
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
@@ -252,6 +261,13 @@ struct ProfileView: View {
         .navigationDestination(isPresented: $showingRelays) {
             ProfileRelaysView(pubkey: pubkey, isMe: p?.isMe ?? false)
         }
+        .navigationDestination(isPresented: $choosingBadges) {
+            OwnBadgesView().environment(\.openProfile, openProfile)
+        }
+        .sheet(isPresented: $givingBadge) {
+            if let p { NavigationStack { MadeBadgesView(person: p) }.environmentObject(model).environmentObject(settings) }
+        }
+        .sheet(item: $openedBadge) { BadgeSheet(badge: $0).environment(\.openProfile, openProfile) }
         .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
         .fullScreenCover(item: $viewer) { v in ImageGallery(urls: v.urls, start: v.start) }
         // their birthday: cats float up (once per opening of the profile)
@@ -275,6 +291,8 @@ struct ProfileView: View {
         if ms != muteState { muteState = ms }
         let rc = model.engine.profileRelays(pubkey: pubkey)?.count
         if rc != relayCount { relayCount = rc }
+        let bs = model.engine.profileBadges(pubkey: pubkey, px: UInt32(BadgeRow.size * displayScale))
+        if bs != badges { badges = bs }
         // UI test hook: -testFollowTap YES presses フォロー once
         if UserDefaults.standard.bool(forKey: "testFollowTap"), !Self.testFollowTapped, !n.isMe, model.npub != nil,
            model.engine.profile(pubkey: model.engine.myPubkey() ?? "").following != nil {
@@ -337,7 +355,7 @@ struct ProfileView: View {
                         Text("@\(p.username)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if !p.nip05.isEmpty {
-                        Text(p.nip05.hasPrefix("_@") ? String(p.nip05.dropFirst(2)) : p.nip05).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Nip05Label(address: p.nip05, state: p.nip05State, prominent: true).font(.footnote)
                     }
                     Button {
                         UIPasteboard.general.string = p.npub
@@ -396,6 +414,8 @@ struct ProfileView: View {
                     .disabled(busy || pendingFollow != nil)
                 }
             }
+            BadgeRow(badges: badges, open: { openedBadge = $0 },
+                     choose: p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" ? { choosingBadges = true } : nil)
             if !p.aboutSegments.isEmpty {
                 // the whole about text: links stay links, no OG card in the profile
                 let long = p.about.count > 280 || p.about.filter({ $0 == "\n" }).count > 10

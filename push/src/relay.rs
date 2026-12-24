@@ -29,7 +29,7 @@ impl App {
             json!(["REQ","control",{"kinds":[REQUEST],"#p":[self.keys.public_key().to_hex()]}])
                 .to_string(),
         ];
-        let since = now().saturating_sub(120);
+        let since = self.clock.now().saturating_sub(WINDOW);
         self.keyword_filters(&db, &mut requests, since)?;
         for group in authors.chunks(200) {
             requests.push(json!(["REQ",format!("a{}",requests.len()),{"kinds":[1,42],"authors":group,"since":since},{"kinds":[0],"authors":group}]).to_string());
@@ -44,14 +44,14 @@ impl App {
     }
     /// Only query indexed destinations present on this event. Never wait for APNs here.
     pub(super) fn receive(&self, event: Event) -> rusqlite::Result<usize> {
-        let t = now();
+        let t = self.clock.now();
         let created = event.created_at.as_secs();
         if event.kind.as_u16() == 3 {
             self.contacts(&event)?;
             return Ok(0);
         }
         if event.kind.as_u16() == 0 {
-            if created <= t + 10
+            if created <= t + WINDOW
                 && !event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
                 && event.verify().is_ok()
             {
@@ -67,8 +67,8 @@ impl App {
         }
         if !matches!(event.kind.as_u16(), 1 | 6 | 7 | 16 | 42)
             || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
-            || created < t.saturating_sub(120)
-            || created > t + 10
+            || created < t.saturating_sub(WINDOW)
+            || created > t + WINDOW
             || event.verify().is_err()
         {
             return Ok(0);
@@ -111,9 +111,11 @@ impl App {
         let tx = db.transaction()?;
         let event_id = event.id.to_hex();
         tx.execute("DELETE FROM seen WHERE expires<?", [t])?;
+        // Remember the event for as long as its own time stays acceptable, plus
+        // ten minutes in case a correction moves this clock back.
         if tx.execute(
             "INSERT OR IGNORE INTO seen VALUES(?,?)",
-            params![event_id, t + 135],
+            params![event_id, created + WINDOW + 600],
         )? == 0
         {
             return Ok(0);
@@ -125,7 +127,7 @@ impl App {
         let media = media::Media::new(&event);
         let preview = delivery::Preview::new(&event, media.is_none());
         let reactor = (kind == 7 && media.is_some()).then_some(event.pubkey);
-        let received = millis();
+        let received = self.clock.millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
             "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key) FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
