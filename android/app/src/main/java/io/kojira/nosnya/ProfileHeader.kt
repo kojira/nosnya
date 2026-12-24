@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import uniffi.nosnya_core.Profile
+import uniffi.nosnya_core.ProfileBadge
 
 /**
  * The top of a profile (iOS ProfileView.header): banner and icon, names, follow
@@ -59,7 +60,7 @@ import uniffi.nosnya_core.Profile
  */
 @Composable
 fun ProfileHeader(
-    model: AppModel, p: Profile, busy: Boolean, error: String?, relayCount: Int?,
+    model: AppModel, p: Profile, badges: List<ProfileBadge>, busy: Boolean, error: String?, relayCount: Int?, onBadge: (ProfileBadge) -> Unit,
     onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
@@ -94,6 +95,7 @@ fun ProfileHeader(
             if (p.nip05.isNotEmpty()) Nip05Label(p.nip05, p.nip05State, prominent = true)
             NpubChip(p.npub)
             Buttons(model, p, busy, onFollow, onEdit)
+            BadgeRow(badges, onBadge)
             if (p.aboutSegments.isNotEmpty()) About(model, p)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 p.following?.let { CountLink(pluralStringResource(R.plurals.following_count, it.toInt(), it.toInt()), onFollows) }

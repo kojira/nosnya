@@ -23,11 +23,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.FollowEdit
 import uniffi.nosnya_core.Profile
+import uniffi.nosnya_core.ProfileBadge
 
 /**
  * Someone's profile (iOS ProfileView): the header scrolls away with their posts,
@@ -47,10 +49,15 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     var celebrated by remember { mutableStateOf(false) }
     // relays in their NIP-65 list (null when it is not known)
     var relayCount by remember(pubkey) { mutableStateOf<Int?>(null) }
+    var badges by remember(pubkey) { mutableStateOf(emptyList<ProfileBadge>()) }
+    var openedBadge by rememberSaveable(pubkey) { mutableStateOf<String?>(null) }
+    val badgePx = with(LocalDensity.current) { BADGE_ROW_SIZE.roundToPx() }.toUInt()
+    val actions = LocalRichTextActions.current
     val scope = rememberCoroutineScope()
 
     DisposableEffect(pubkey) {
         engine.openProfile(pubkey)
+        engine.openBadges(pubkey)
         onDispose { engine.closeProfile(pubkey) }
     }
     OnCoreChange(model, pubkey) {
@@ -58,6 +65,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
         if (n != p) p = n
         val rc = model.read { it.profileRelays(pubkey)?.size }
         if (rc != relayCount) relayCount = rc
+        val bs = model.read { it.profileBadges(pubkey, badgePx) }
+        if (bs != badges) badges = bs
     }
     val messages = followMessages()
     // follow / unfollow: editFollows asks the relays for our newest list first, then
@@ -98,7 +107,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                 val profile = p
                 if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else {
                     ProfileHeader(
-                        model, profile, busy, error, relayCount,
+                        model, profile, badges, busy, error, relayCount, onBadge = { openedBadge = it.id },
                         onFollow = { toggleFollow(profile) },
                         onEdit = { stack.push(PostRoute.EditProfile) },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },
@@ -114,6 +123,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     }
     LaunchedEffect(p?.birthdayToday) { if (p?.birthdayToday == true && !celebrated) { celebrated = true; celebration += 1 } }
     LaunchedEffect(celebration) { if (celebration > 0) { delay(6000); celebration = 0 } }
+    badges.find { it.id == openedBadge && it.ready }?.let { b -> BadgeSheet(b, actions.openProfile) { openedBadge = null } }
     showJson?.let { id -> EventJsonSheet(model, id) { showJson = null } }
 }
 

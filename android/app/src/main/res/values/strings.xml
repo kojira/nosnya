@@ -955,4 +955,6 @@
     <string name="ob_profile_failed">Your profile could not be sent. You can fill it in later in Edit profile.</string>
     <string name="nip05_match">This domain lists this public key</string>
     <string name="nip05_mismatch">This domain does not list this public key</string>
+    <string name="badge_named">Badge: %s</string>
+    <string name="badge_issuer">Issued by</string>
 </resources>

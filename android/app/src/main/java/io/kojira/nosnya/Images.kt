@@ -23,12 +23,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.Extras
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.serviceLoaderEnabled
 import coil3.decode.Decoder
 import coil3.fetch.SourceFetchResult
+import coil3.getExtra
+import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
@@ -80,7 +83,17 @@ private const val IMAGE_CACHE_MAX_BYTES = 300L * 1024 * 1024
 /** Animated decoders only while the system animates (iOS stops AnimatedImage under Reduce Motion). */
 private class WhenAnimating(private val animated: Decoder.Factory) : Decoder.Factory {
     override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? =
-        if (ValueAnimator.areAnimatorsEnabled()) animated.create(result, options, imageLoader) else null
+        if (ValueAnimator.areAnimatorsEnabled() && !options.getExtra(stillKey)) animated.create(result, options, imageLoader) else null
+}
+
+private val stillKey = Extras.Key(default = false)
+
+/** Only the first frame of an animated picture (small pictures in rows and grids). */
+fun ImageRequest.Builder.still(on: Boolean): ImageRequest.Builder = apply {
+    if (on) {
+        extras[stillKey] = true
+        memoryCacheKeyExtra("still", "1")
+    }
 }
 
 private const val DECODE_THREADS = 2

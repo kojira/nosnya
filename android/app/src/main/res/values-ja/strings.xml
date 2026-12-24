@@ -939,4 +939,6 @@
     <string name="ob_profile_failed">プロフィールを送れませんでした。あとから「プロフィールを編集」で入れられます。</string>
     <string name="nip05_match">このドメインはこの公開鍵を載せています</string>
     <string name="nip05_mismatch">このドメインはこの公開鍵を載せていません</string>
+    <string name="badge_named">バッジ: %s</string>
+    <string name="badge_issuer">発行者</string>
 </resources>
