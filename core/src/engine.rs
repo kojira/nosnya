@@ -1,6 +1,7 @@
 //! The object Swift talks to. Owns the tokio runtime, nostrdb and the relay
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
+mod badges;
 mod followers;
 mod cache;
 mod follows;
@@ -561,6 +562,7 @@ pub struct Engine {
     private_mutes: private_mutes::PrivateMutes,
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
+    badges: Arc<badges::BadgeState>,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
     /// app container directory (nostrdb, link cards, small JSON files)
@@ -722,6 +724,7 @@ impl Engine {
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
+            badges: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -756,6 +759,7 @@ impl Engine {
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
+            let badge_sub = engine.store.subscribe_kinds(&[8, 10008, 30008, 30009])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -836,6 +840,10 @@ impl Engine {
                     }
                     if e.store.poll_new(rx_sub, 1024) > 0 {
                         e.rx_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                    if e.store.poll_new(badge_sub, 1024) > 0 {
+                        e.badges.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                     if msgs + meta + notes_n > 0 {
                         dirty.store(true, std::sync::atomic::Ordering::Release);
