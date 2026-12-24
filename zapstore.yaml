@@ -72,3 +72,10 @@ tags:
 icon: ./ios/Nosnya/Assets.xcassets/AppIcon.appiconset/icon.png
 # Use only the text and icon above. Nothing is filled in from GitHub.
 metadata_sources: []
+# Screenshots, in listing order. Already uploaded to Zapstore.
+images:
+  - https://cdn.zapstore.dev/31d5521f3251d447577ded8688bb92797d571b4e37588c07950f7857958a53a2.webp
+  - https://cdn.zapstore.dev/de2f26bf0122981c9780a39cdfe1937f399802f4b621fea7ee7f7f1bdace0c43.webp
+  - https://cdn.zapstore.dev/c388421904f0ff2085a56b4cfe20471c8abb0de9e1b19fa529f99061beab8a01.webp
+  - https://cdn.zapstore.dev/8596af01a69c8145a1cc7d2affc7e5a9da33e044f0884cbfbee09d83f3043321.webp
+  - https://cdn.zapstore.dev/03db5c38753e1d5468ede3e830360423975807132258207199726205d63ae330.webp
