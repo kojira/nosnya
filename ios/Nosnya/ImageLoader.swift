@@ -79,8 +79,8 @@ actor ImageLoader {
     }()
 
     /// `animated`: the key `image(_:px:animated:)` was called with
-    nonisolated func cached(_ url: String, px: Int, animated: Bool = false) -> UIImage? {
-        memory.object(forKey: "\(animated ? "a" : "")\(px)|\(Self.cacheID(url))" as NSString)
+    nonisolated func cached(_ url: String, px: Int, animated: Bool = false, alpha: Bool = false) -> UIImage? {
+        memory.object(forKey: "\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(Self.cacheID(url))" as NSString)
     }
 
     /// Memory, else the small already-resized file on disk (decoded now, on the
@@ -106,10 +106,11 @@ actor ImageLoader {
     /// `opened`: the user opened it full screen. An SVG comes smaller at first;
     /// ask `openedSVG` for the sharp one afterwards.
     /// `few`: one of many pictures shown together, decoded two at a time.
-    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false) async -> UIImage? {
+    /// `alpha`: transparent parts stay transparent in the disk cache too.
+    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false, alpha: Bool = false) async -> UIImage? {
         // data: URLs can be very long: key them by a hash
         let id = Self.cacheID(url)
-        let key = opened ? Self.openedKey(url, animated) : "\(animated ? "a" : "")\(px)|\(id)"
+        let key = opened ? Self.openedKey(url, animated) : "\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(id)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await wait(t, key) }
         // stable across launches (String.hashValue is randomized per process)
@@ -160,7 +161,7 @@ actor ImageLoader {
             } else if img.images != nil {
                 // keep the original so the animation can be decoded again
                 try? data.write(to: file, options: .atomic)
-            } else if let jpg = img.jpegData(compressionQuality: 0.85) {
+            } else if let jpg = alpha ? img.pngData() : img.jpegData(compressionQuality: 0.85) {
                 try? jpg.write(to: file, options: .atomic)
             }
             await ImageLoader.shared.wrote()
