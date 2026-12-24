@@ -11,6 +11,7 @@ mod watched;
 mod history;
 mod live_reactions;
 mod mentions;
+mod nip05;
 mod profile_refresh;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
@@ -141,6 +142,8 @@ pub struct Profile {
     pub banner: Option<String>,
     pub website: String,
     pub nip05: String,
+    /// whether the address's domain lists this key (checked when the profile is opened)
+    pub nip05_state: crate::nip05::Nip05State,
     pub lud16: String,
     /// has a lightning address (lud16 or lud06): show the zap button
     pub zappable: bool,
@@ -533,6 +536,9 @@ pub struct Engine {
     /// timelines show reaction counts (setting)
     feed_reactions: std::sync::atomic::AtomicBool,
     ogp: crate::ogp::Ogp,
+    nip05: crate::nip05::Checks,
+    /// people whose profile is open (hex pubkey): on how many screens, and the address checked
+    nip05_open: Mutex<HashMap<String, (u32, String)>>,
     /// set when a link preview finishes loading (picked up by the change ticker)
     dirty: Arc<std::sync::atomic::AtomicBool>,
     ogp_enabled: std::sync::atomic::AtomicBool,
@@ -699,6 +705,8 @@ impl Engine {
             awaited: Mutex::new(Default::default()),
             feed_reactions: std::sync::atomic::AtomicBool::new(true),
             ogp: crate::ogp::Ogp::with_dir(&format!("{data_dir}/ogp")),
+            nip05: crate::nip05::Checks::open(format!("{data_dir}/nip05.json")),
+            nip05_open: Mutex::default(),
             dirty: dirty.clone(),
             ogp_enabled: std::sync::atomic::AtomicBool::new(true),
             media: Mutex::new(HashMap::new()),
@@ -2436,6 +2444,7 @@ impl Engine {
     pub fn profile(&self, pubkey: String) -> Profile {
         let p = self.profile_info(pubkey);
         self.fetch_mentioned(std::iter::once(&p.about_segments[..]));
+        self.nip05_profile_read(&p);
         p
     }
 }
@@ -2518,6 +2527,7 @@ impl Engine {
             banner: opt(&info.banner),
             website: info.website.clone(),
             nip05: info.nip05.clone(),
+            nip05_state: self.nip05_state(&pk, &info.nip05),
             lud16: info.lud16.clone(),
             zappable: self.zap_address(pk.clone()).is_some(),
             following: if has_contacts { Some(contacts.len() as u32) } else { None },
@@ -2545,10 +2555,12 @@ impl Engine {
             ],
         );
         self.ask_profile_write_relays(&pubkey);
+        self.nip05_profile_opened(&pubkey);
     }
 
     pub fn close_profile(&self, pubkey: String) {
         self.pool.unsubscribe(&format!("prof-{}", &pubkey[..12.min(pubkey.len())]));
+        self.nip05_profile_closed(&pubkey);
     }
 
     /// Follow / unfollow: edits our newest kind 3 and republishes it.

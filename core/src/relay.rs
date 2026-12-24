@@ -13,6 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::store::Store;
 
 mod routing;
+pub(crate) use routing::public_ip;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {

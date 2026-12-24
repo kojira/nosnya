@@ -26,6 +26,8 @@ pub struct Followee {
     pub username: String,
     pub picture: Option<String>,
     pub nip05: String,
+    /// result of an earlier check, if any
+    pub nip05_state: crate::nip05::Nip05State,
     /// first line of the about text
     pub about: String,
     /// position in the list: higher = followed later
@@ -181,39 +183,16 @@ impl UndoRecord {
     }
 }
 
-/// `name@domain` (or `domain`, meaning `_@domain`) -> the NIP-05 lookup URL.
-fn nip05_url(addr: &str) -> Option<(String, String)> {
-    let addr = addr.trim().trim_start_matches("nostr:");
-    let (name, domain) = addr.split_once('@').unwrap_or(("_", addr));
-    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    if !ok(name) || !ok(domain) || !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
-        return None;
-    }
-    let name = name.to_lowercase();
-    let scheme = if domain.starts_with("127.0.0.1") || domain.starts_with("localhost") { "http" } else { "https" };
-    Some((format!("{scheme}://{domain}/.well-known/nostr.json?name={name}"), name))
-}
-
-/// The pubkey for a NIP-05 address (one bounded HTTPS lookup).
-fn resolve_nip05(addr: &str) -> Option<String> {
-    let (url, name) = nip05_url(addr)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).max_redirects(0).build().into();
-    let body = agent.get(&url).call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_string().ok()?;
-    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let pk = v.get("names")?.get(&name)?.as_str()?;
-    PublicKey::from_hex(pk).ok().map(|p| p.to_hex())
-}
-
 impl Engine {
     /// People search: a `name@domain` query is also looked up as NIP-05.
     pub(super) fn resolve_nip05_search(&self, token: u64, query: &str) {
-        if !query.contains('@') || nip05_url(query).is_none() {
+        if !query.contains('@') || crate::nip05::url(query).is_none() {
             return;
         }
         let (q, searches, store, pool, dirty) = (query.to_string(), self.searches.clone(), self.store.clone(), self.pool.clone(), self.dirty.clone());
         self.rt.spawn(async move {
-            let found = tokio::task::spawn_blocking(move || resolve_nip05(&q)).await.ok().flatten();
-            let Some(pk) = found else { return };
+            let found = tokio::task::spawn_blocking(move || crate::nip05::lookup(&q, crate::nip05::Reach::Any)).await;
+            let Ok(crate::nip05::Lookup::Found(pk)) = found else { return };
             if store.profile(&pk).is_none() {
                 pool.request_once("nip05", &[serde_json::json!({"kinds": [0], "authors": [pk], "limit": 1}).to_string()]);
             }
@@ -359,6 +338,7 @@ impl Engine {
                     profile_name,
                     username: info.name,
                     picture: if info.picture.is_empty() { None } else { Some(info.picture) },
+                    nip05_state: self.nip05_state(p, &info.nip05),
                     nip05: info.nip05,
                     about: info.about.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect(),
                     position: i as u32,
@@ -373,7 +353,7 @@ impl Engine {
     pub fn follow_list_version(&self, pubkey: String) -> String {
         let pk = PublicKey::parse(&pubkey).map(|p| p.to_hex()).unwrap_or(pubkey);
         let at = self.store.contact_list(&pk).map(|l| l.2).unwrap_or(0);
-        format!("{at}:{}:{}:{}", self.meta_gen.load(Ordering::Acquire), self.follows.gen.load(Ordering::Acquire), self.contacts_checked.load(Ordering::Acquire))
+        format!("{at}:{}:{}:{}:{}", self.nip05.gen(), self.meta_gen.load(Ordering::Acquire), self.follows.gen.load(Ordering::Acquire), self.contacts_checked.load(Ordering::Acquire))
     }
 
     /// Asks relays for the profiles of these people (the rows on screen) once.
@@ -616,15 +596,6 @@ mod tests {
         assert_eq!(list.items.len(), 1);
         assert_eq!(list.items[0].petname, None);
         assert_ne!(e.author_name(x), "their-name");
-    }
-
-    #[test]
-    fn nip05_addresses() {
-        assert_eq!(nip05_url("Bob@example.com").unwrap(), ("https://example.com/.well-known/nostr.json?name=bob".into(), "bob".into()));
-        assert_eq!(nip05_url("example.com").unwrap().1, "_");
-        assert!(nip05_url("bob").is_none());
-        assert!(nip05_url("a b@example.com").is_none());
-        assert!(nip05_url("bob@example.com/x").is_none());
     }
 
     #[test]
