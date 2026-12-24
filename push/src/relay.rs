@@ -29,7 +29,7 @@ impl App {
             json!(["REQ","control",{"kinds":[REQUEST],"#p":[self.keys.public_key().to_hex()]}])
                 .to_string(),
         ];
-        let since = self.clock.now().saturating_sub(120);
+        let since = self.clock.now().saturating_sub(WINDOW);
         self.keyword_filters(&db, &mut requests, since)?;
         for group in authors.chunks(200) {
             requests.push(json!(["REQ",format!("a{}",requests.len()),{"kinds":[1,42],"authors":group,"since":since},{"kinds":[0],"authors":group}]).to_string());
@@ -51,7 +51,7 @@ impl App {
             return Ok(0);
         }
         if event.kind.as_u16() == 0 {
-            if created <= t + 10
+            if created <= t + WINDOW
                 && !event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
                 && event.verify().is_ok()
             {
@@ -67,8 +67,8 @@ impl App {
         }
         if !matches!(event.kind.as_u16(), 1 | 6 | 7 | 16 | 42)
             || event.tags.iter().any(|tag| tag.as_slice()[0] == "h")
-            || created < t.saturating_sub(120)
-            || created > t + 10
+            || created < t.saturating_sub(WINDOW)
+            || created > t + WINDOW
             || event.verify().is_err()
         {
             return Ok(0);
@@ -111,9 +111,11 @@ impl App {
         let tx = db.transaction()?;
         let event_id = event.id.to_hex();
         tx.execute("DELETE FROM seen WHERE expires<?", [t])?;
+        // Remember the event for as long as its own time stays acceptable, plus
+        // ten minutes in case a correction moves this clock back.
         if tx.execute(
             "INSERT OR IGNORE INTO seen VALUES(?,?)",
-            params![event_id, t + 135],
+            params![event_id, created + WINDOW + 600],
         )? == 0
         {
             return Ok(0);

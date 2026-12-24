@@ -2,7 +2,7 @@
 //! and passed-in instants, never from waiting.
 use super::*;
 use clock::{agreed, measure, ntp, parse, Clock};
-use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag};
+use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag, Timestamp};
 use serde_json::json;
 use std::{sync::atomic::Ordering, time::Duration};
 use tokio::net::UdpSocket;
@@ -160,6 +160,8 @@ async fn posts_and_registrations_arrive_with_a_wrong_device_clock() {
     let owner = hash("owner");
     let servers = [server(Some(0), false).await, server(Some(5), false).await];
     for (skew, corrected) in [
+        (-25_000, false),
+        (25_000, false),
         (-25_000, true),
         (25_000, true),
         (-300_000, true),
@@ -202,4 +204,42 @@ async fn posts_and_registrations_arrive_with_a_wrong_device_clock() {
             "pending"
         );
     }
+}
+
+#[test]
+fn a_future_post_alerts_once_for_as_long_as_it_is_accepted() {
+    let (app, _rx) = app();
+    let owner = hash("owner");
+    device(&app, "k", &owner, "ja");
+    let start = app.clock.now();
+    let post = |ahead: u64| {
+        EventBuilder::new(Kind::TextNote, ahead.to_string())
+            .tag(Tag::parse(["p", &owner]).unwrap())
+            .custom_created_at(Timestamp::from(start + ahead))
+            .finalize(&Keys::generate())
+            .unwrap()
+    };
+    assert_eq!(app.receive(post(180)).unwrap(), 0);
+    let early = post(115);
+    assert_eq!(app.receive(early.clone()).unwrap(), 1);
+    for later in [0, 134, 136, 200, 233] {
+        app.clock.correct(later * 1000);
+        assert_eq!(app.receive(early.clone()).unwrap(), 0, "after {later}s");
+    }
+    // Long after, the memory is dropped and the post itself is too old.
+    app.clock.correct(1_000_000);
+    assert_eq!(app.receive(early).unwrap(), 0);
+    let current = EventBuilder::new(Kind::TextNote, "later")
+        .tag(Tag::parse(["p", &owner]).unwrap())
+        .custom_created_at(Timestamp::from(app.clock.now()))
+        .finalize(&Keys::generate())
+        .unwrap();
+    assert_eq!(app.receive(current).unwrap(), 1);
+    let seen: i64 = app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT count(*) FROM seen", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(seen, 1);
 }

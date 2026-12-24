@@ -38,6 +38,10 @@ const TEST_RELAYS: [&str; 3] = [
     "ws://127.0.0.1:17883/",
 ];
 
+/// Posts are current for two minutes either way. The future side keeps them
+/// arriving when this clock is slow and could not be corrected.
+const WINDOW: u64 = 120;
+
 fn hash(data: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(data))
 }

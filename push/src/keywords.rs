@@ -98,7 +98,7 @@ impl App {
     pub(super) fn contacts(&self, ev: &Event) -> Result<()> {
         let pk = ev.pubkey.to_hex();
         let at = ev.created_at.as_secs();
-        if at > self.clock.now() + 10
+        if at > self.clock.now() + WINDOW
             || ev.tags.iter().any(|tag| tag.as_slice()[0] == "h")
             || ev.verify().is_err()
         {
