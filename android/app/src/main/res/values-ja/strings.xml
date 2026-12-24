@@ -941,4 +941,16 @@
     <string name="nip05_mismatch">このドメインはこの公開鍵を載せていません</string>
     <string name="badge_named">バッジ: %s</string>
     <string name="badge_issuer">発行者</string>
+    <string name="badges">バッジ</string>
+    <string name="badges_choose">バッジを選ぶ</string>
+    <string name="badges_worn">付けている</string>
+    <string name="badge_not_worn">付けていない</string>
+    <string name="badges_worn_none">まだ付けていません</string>
+    <string name="badges_received">もらったけれど付けていない</string>
+    <string name="badges_not_shown">確かめられないか、ミュート中のため、プロフィールに出ていないバッジ</string>
+    <string name="badge_details">詳しく見る</string>
+    <string name="badge_err_not_read">今付けているバッジをリレーで確かめられませんでした。変更は保存していません。もう一度試してください</string>
+    <string name="badge_err_changed">保存している間に、別の端末でバッジが変わりました。もう一度保存してください</string>
+    <string name="badge_err_too_big">バッジの一覧が大きすぎて保存できません</string>
+    <string name="badge_err_unwearable">このバッジは付けられません</string>
 </resources>

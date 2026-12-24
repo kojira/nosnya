@@ -49,6 +49,9 @@ class AppModel(private val context: Context) {
     /** the Zap sheet, presented from the root (iOS zapTarget) */
     var zapTarget by mutableStateOf<ZapTarget?>(null)
 
+    /** badge changes not saved yet; here so that they outlive a rotation */
+    val badgeChanges = BadgeChanges(this)
+
     /** the first-launch screens, or "how to start" for someone who tried to write without an account (iOS OnboardingGate) */
     var onboarding by mutableStateOf<OnboardingFlow?>(null)
         private set

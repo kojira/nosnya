@@ -30,6 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -55,10 +62,11 @@ val BADGE_ROW_SIZE = 36.dp
 /**
  * Badges (NIP-58) someone chose to show, in one row that scrolls sideways (iOS BadgeRow).
  * Entries still being looked for hold their place, so nothing moves when they arrive.
+ * `choose`: on our own profile, opens the screen for choosing them.
  */
 @Composable
-fun BadgeRow(badges: List<ProfileBadge>, open: (ProfileBadge) -> Unit) {
-    if (badges.isEmpty()) return
+fun BadgeRow(badges: List<ProfileBadge>, open: (ProfileBadge) -> Unit, choose: (() -> Unit)? = null) {
+    if (badges.isEmpty() && choose == null) return
     LazyRow(
         Modifier.bleed(16.dp).fillMaxWidth().height(48.dp),
         contentPadding = PaddingValues(horizontal = 12.dp),
@@ -75,6 +83,13 @@ fun BadgeRow(badges: List<ProfileBadge>, open: (ProfileBadge) -> Unit) {
                 Box(Modifier.size(BADGE_ROW_SIZE + 8.dp, 48.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) { BadgeBlank(BADGE_ROW_SIZE) }
             }
         }
+        if (choose != null) item(key = "choose") {
+            Box(Modifier.size(BADGE_ROW_SIZE + 8.dp, 48.dp).clickable(role = Role.Button, onClick = choose), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(BADGE_ROW_SIZE).dashedOutline(MaterialTheme.colorScheme.outline, BADGE_ROW_SIZE / 2), contentAlignment = Alignment.Center) {
+                    Icon(Ph.Medal, stringResource(R.string.badges_choose), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 
@@ -83,6 +98,15 @@ private fun Modifier.bleed(by: Dp) = layout { measurable, constraints ->
     val extra = by.roundToPx() * 2
     val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))
     layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
+}
+
+/** A dashed line around a place where something can be added. */
+fun Modifier.dashedOutline(color: Color, radius: Dp) = drawBehind {
+    val w = 1.dp.toPx()
+    drawRoundRect(
+        color, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(radius.toPx()),
+        style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+    )
 }
 
 @Composable

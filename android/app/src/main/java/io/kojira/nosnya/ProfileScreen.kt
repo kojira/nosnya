@@ -108,6 +108,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                 if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else {
                     ProfileHeader(
                         model, profile, badges, busy, error, relayCount, onBadge = { openedBadge = it.id },
+                        onChooseBadges = { stack.push(PostRoute.OwnBadges) },
                         onFollow = { toggleFollow(profile) },
                         onEdit = { stack.push(PostRoute.EditProfile) },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },

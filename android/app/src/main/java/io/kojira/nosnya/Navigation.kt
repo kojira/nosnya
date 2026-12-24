@@ -27,6 +27,8 @@ sealed interface PostRoute {
     /** my relay list editor, from my own profile's relays */
     data object EditRelays : PostRoute
     data object EditProfile : PostRoute
+    /** the badges I wear and was given (iOS OwnBadgesView) */
+    data object OwnBadges : PostRoute
     data object Yo : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
     data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute

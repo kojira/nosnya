@@ -957,4 +957,16 @@
     <string name="nip05_mismatch">This domain does not list this public key</string>
     <string name="badge_named">Badge: %s</string>
     <string name="badge_issuer">Issued by</string>
+    <string name="badges">Badges</string>
+    <string name="badges_choose">Choose badges</string>
+    <string name="badges_worn">Wearing</string>
+    <string name="badge_not_worn">Not wearing</string>
+    <string name="badges_worn_none">None yet</string>
+    <string name="badges_received">Received, not wearing</string>
+    <string name="badges_not_shown">Not on your profile: can\'t be checked, or the issuer is muted</string>
+    <string name="badge_details">Details</string>
+    <string name="badge_err_not_read">Couldn\'t check your current badges on the relays. Your changes were not saved. Please try again.</string>
+    <string name="badge_err_changed">Your badges changed on another device while saving. Please save again.</string>
+    <string name="badge_err_too_big">Your badge list is too large to save.</string>
+    <string name="badge_err_unwearable">This badge can\'t be worn.</string>
 </resources>
