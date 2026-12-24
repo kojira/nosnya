@@ -77,7 +77,7 @@ fun FollowSearchSheet(model: AppModel, following: Set<String>, onDismiss: () -> 
             if (token == null) item(key = "hint", contentType = "note") { Footnote(stringResource(R.string.add_people_hint)) }
             items(people.filter { !it.isMe }, key = { it.pubkey }, contentType = { "person" }) { p ->
                 val on = p.pubkey in following || p.pubkey in added
-                PersonRow(p.pubkey, p.name, null, p.picture, p.nip05, model.settings, onClick = {}) {
+                PersonRow(p.pubkey, p.name, null, p.picture, "", model.settings, nip05 = p.nip05, nip05State = p.nip05State, onClick = {}) {
                     if (on) FilledTonalButton(onClick = {}, enabled = false) { Text(stringResource(R.string.following)) }
                     else Button(onClick = { added.add(p.pubkey); onAdd(p) }) { Text(stringResource(R.string.add)) }
                 }

@@ -953,4 +953,6 @@
     <string name="ob_mute_text">From “⋯” you can mute (block) and report. Muted people\'s posts are no longer shown.</string>
     <string name="ob_icon_failed">Your icon could not be uploaded. You can choose it later in Edit profile.</string>
     <string name="ob_profile_failed">Your profile could not be sent. You can fill it in later in Edit profile.</string>
+    <string name="nip05_match">This domain lists this public key</string>
+    <string name="nip05_mismatch">This domain does not list this public key</string>
 </resources>

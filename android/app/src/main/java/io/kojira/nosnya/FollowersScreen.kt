@@ -94,7 +94,7 @@ fun FollowersScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>,
                     LaunchedEffect(f.pubkey) { asker.appeared(f.pubkey, f.profileName.isNotEmpty()) }
                     PersonRow(
                         f.pubkey, f.petname ?: name, if (f.petname != null) name else null, f.picture, f.about.lineSequence().firstOrNull() ?: "", model.settings,
-                        onClick = { stack.push(PostRoute.Profile(f.pubkey)) },
+                        nip05 = f.nip05, nip05State = f.nip05State, onClick = { stack.push(PostRoute.Profile(f.pubkey)) },
                     ) {
                         if (canFollow && !f.followedByMe) {
                             if (f.pubkey in following) FilledTonalButton(onClick = {}, enabled = false) { Text(stringResource(R.string.awaiting_approval)) }

@@ -122,7 +122,7 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
             }
             FormSection(header = stringResource(R.string.links)) {
                 Field(p.website, stringResource(R.string.website), KeyboardType.Uri) { p = p.copy(website = it) }
-                Field(p.nip05, stringResource(R.string.nip05_hint), KeyboardType.Email) { p = p.copy(nip05 = it) }
+                Nip05Field(model, p.nip05) { p = p.copy(nip05 = it) }
                 Field(p.lud16, stringResource(R.string.lud16_hint), KeyboardType.Email) { p = p.copy(lud16 = it) }
             }
             BirthdaySection(p) { p = it }

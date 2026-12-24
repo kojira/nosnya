@@ -91,7 +91,7 @@ fun ProfileHeader(
                 )
             }
             if (p.username.isNotEmpty() && p.username != p.name) Small("@" + p.username)
-            if (p.nip05.isNotEmpty()) Small(p.nip05.removePrefix("_@"))
+            if (p.nip05.isNotEmpty()) Nip05Label(p.nip05, p.nip05State, prominent = true)
             NpubChip(p.npub)
             Buttons(model, p, busy, onFollow, onEdit)
             if (p.aboutSegments.isNotEmpty()) About(model, p)

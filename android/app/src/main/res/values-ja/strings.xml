@@ -937,4 +937,6 @@
     <string name="ob_mute_text">「⋯」から、ミュート（ブロック）と通報ができます。ミュートした人の投稿は出なくなります。</string>
     <string name="ob_icon_failed">アイコンを送れませんでした。あとから「プロフィールを編集」で選べます。</string>
     <string name="ob_profile_failed">プロフィールを送れませんでした。あとから「プロフィールを編集」で入れられます。</string>
+    <string name="nip05_match">このドメインはこの公開鍵を載せています</string>
+    <string name="nip05_mismatch">このドメインはこの公開鍵を載せていません</string>
 </resources>

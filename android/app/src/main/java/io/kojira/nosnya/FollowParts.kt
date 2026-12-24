@@ -32,13 +32,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import uniffi.nosnya_core.Engine
+import uniffi.nosnya_core.Nip05State
 
 /** One person in a follow / follower list (iOS PersonRowLabel); `trailing` holds its button. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PersonRow(
     pubkey: String, name: String, original: String?, picture: String?, about: String, settings: Settings,
-    dimmed: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit, trailing: @Composable RowScope.() -> Unit = {},
+    nip05: String = "", nip05State: Nip05State = Nip05State.UNCHECKED, dimmed: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit, trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
@@ -52,6 +53,7 @@ fun PersonRow(
                     Text(name, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (dimmed) secondary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f, fill = false))
                     if (original != null && original != name) Text(original, style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1)
                 }
+                if (nip05.isNotEmpty()) Nip05Label(nip05, nip05State)
                 if (about.isNotEmpty()) Text(about, style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

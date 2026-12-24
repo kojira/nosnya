@@ -202,7 +202,7 @@ private fun SearchPersonRow(p: Profile, settings: Settings, onClick: () -> Unit)
                 Text(p.name, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                 if (p.followedByMe) Text(stringResource(R.string.following_label), Modifier.padding(start = 6.dp), fontSize = 11.sp, color = secondary)
             }
-            if (p.nip05.isNotEmpty()) Text(p.nip05, fontSize = 12.sp, color = secondary, maxLines = 1)
+            if (p.nip05.isNotEmpty()) Nip05Label(p.nip05, p.nip05State)
             if (p.about.isNotEmpty()) Text(p.about, fontSize = 12.sp, color = secondary, maxLines = 2)
         }
     }

@@ -148,7 +148,7 @@ fun FollowListScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>
             LazyColumn(Modifier.weight(1f)) {
                 if (adding.isNotEmpty()) item(key = "adding", contentType = "header") { Footnote(stringResource(R.string.adding_section)) }
                 items(adding, key = { "add-" + it.pubkey }, contentType = { "person" }) { p ->
-                    PersonRow(p.pubkey, p.name, null, p.picture, p.about.lineSequence().firstOrNull() ?: "", model.settings, onClick = { stack.push(PostRoute.Profile(p.pubkey)) }) {
+                    PersonRow(p.pubkey, p.name, null, p.picture, p.about.lineSequence().firstOrNull() ?: "", model.settings, nip05 = p.nip05, nip05State = p.nip05State, onClick = { stack.push(PostRoute.Profile(p.pubkey)) }) {
                         FilledTonalButton(onClick = { adding.remove(p) }, enabled = !busy) { Text(stringResource(R.string.will_add)) }
                     }
                 }
@@ -165,7 +165,7 @@ fun FollowListScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>
                     LaunchedEffect(f.pubkey) { asker.appeared(f.pubkey, f.profileName.isNotEmpty()) }
                     PersonRow(
                         f.pubkey, pet ?: name, if (pet != null) name else null, f.picture, f.about.lineSequence().firstOrNull() ?: "", model.settings,
-                        dimmed = gone, onLongClick = if (editable && !gone && !selecting) ({ naming = f }) else null,
+                        nip05 = f.nip05, nip05State = f.nip05State, dimmed = gone, onLongClick = if (editable && !gone && !selecting) ({ naming = f }) else null,
                         onClick = {
                             if (!selecting) stack.push(PostRoute.Profile(f.pubkey))
                             else if (gone) removing.remove(f.pubkey)
