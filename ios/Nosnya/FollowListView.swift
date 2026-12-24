@@ -44,7 +44,7 @@ struct FollowListView: View {
             if !adding.isEmpty {
                 Section(L("追加する人")) {
                     ForEach(adding, id: \.pubkey) { p in
-                        row(pubkey: p.pubkey, name: p.name, original: nil, picture: p.picture, nip05: p.nip05, about: firstLine(p.about), adding: true)
+                        row(pubkey: p.pubkey, name: p.name, original: nil, picture: p.picture, nip05: p.nip05, nip05State: p.nip05State, about: firstLine(p.about), adding: true)
                     }
                 }
             }
@@ -57,7 +57,7 @@ struct FollowListView: View {
                 }
                 ForEach(shown, id: \.pubkey) { f in
                     let pet = petname(f)
-                    row(pubkey: f.pubkey, name: pet ?? display(f), original: pet != nil ? display(f) : nil, picture: f.picture, nip05: f.nip05, about: f.about, adding: false)
+                    row(pubkey: f.pubkey, name: pet ?? display(f), original: pet != nil ? display(f) : nil, picture: f.picture, nip05: f.nip05, nip05State: f.nip05State, about: f.about, adding: false)
                         .onAppear { appeared(f.pubkey) }
                 }
             }
@@ -154,14 +154,14 @@ struct FollowListView: View {
         }
     }
 
-    @ViewBuilder private func row(pubkey pk: String, name: String, original: String?, picture: String?, nip05: String, about: String, adding isNew: Bool) -> some View {
+    @ViewBuilder private func row(pubkey pk: String, name: String, original: String?, picture: String?, nip05: String, nip05State: Nip05State, about: String, adding isNew: Bool) -> some View {
         let gone = removing.contains(pk)
         HStack(spacing: 10) {
             if selecting && !isNew {
                 Image(systemName: selected.contains(pk) || gone ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(gone ? Color.secondary : Theme.accent)
             }
-            PersonRowLabel(pubkey: pk, name: name, original: original, picture: picture, nip05: nip05, about: about)
+            PersonRowLabel(pubkey: pk, name: name, original: original, picture: picture, nip05: nip05, nip05State: nip05State, about: about)
                 .opacity(gone ? 0.45 : 1)
             Spacer(minLength: 4)
             if editable && !selecting {
@@ -323,6 +323,7 @@ struct PersonRowLabel: View {
     let original: String?
     let picture: String?
     let nip05: String
+    let nip05State: Nip05State
     let about: String
     @EnvironmentObject var settings: Settings
 
@@ -337,7 +338,7 @@ struct PersonRowLabel: View {
                     Text(name).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     if let original, original != name { Text(original).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
-                if !nip05.isEmpty { Text(nip05.hasPrefix("_@") ? String(nip05.dropFirst(2)) : nip05).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !nip05.isEmpty { Nip05Label(address: nip05, state: nip05State).font(.caption) }
                 if !about.isEmpty { Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
@@ -389,6 +390,7 @@ struct PetnameSheet: View {
 
 /// People search (npub, nprofile, NIP-05, name) to add to the follow list.
 struct FollowSearchSheet: View {
+    /// already in the list
     let following: Set<String>
     let onAdd: (Profile) -> Void
     @EnvironmentObject var model: AppModel
@@ -411,7 +413,7 @@ struct FollowSearchSheet: View {
                         RemoteImage(url: p.picture, size: 36) { Theme.color(for: p.pubkey) }.clipShape(Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text(p.name).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                            if !p.nip05.isEmpty { Text(p.nip05).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            if !p.nip05.isEmpty { Nip05Label(address: p.nip05, state: p.nip05State).font(.caption) }
                         }
                         Spacer()
                         let on = following.contains(p.pubkey) || added.contains(p.pubkey)

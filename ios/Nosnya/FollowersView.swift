@@ -80,7 +80,7 @@ struct FollowersView: View {
     @ViewBuilder private func row(_ f: Follower) -> some View {
         let name = f.petname ?? display(f)
         HStack(spacing: 10) {
-            PersonRowLabel(pubkey: f.pubkey, name: name, original: f.petname != nil ? display(f) : nil, picture: f.picture, nip05: f.nip05, about: f.about)
+            PersonRowLabel(pubkey: f.pubkey, name: name, original: f.petname != nil ? display(f) : nil, picture: f.picture, nip05: f.nip05, nip05State: f.nip05State, about: f.about)
             Spacer(minLength: 4)
             if canFollow && !f.followedByMe {
                 let waiting = following.contains(f.pubkey)
