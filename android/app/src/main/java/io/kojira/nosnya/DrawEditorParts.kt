@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** iOS ColorSheet.palette */
@@ -73,10 +74,12 @@ fun LayerList(model: AppModel, doc: DrawDocument) {
                 }
                 Icon(if (l.pixels == null) Ph.Scribble else Ph.GridNine, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 val name = if (base) "${l.name}（${layerAuthor(model, l.author, me)}）" else l.name
-                Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 val count = l.pixels?.let { g -> g.cells.count { it.toInt() != 0 } } ?: l.strokes.count { it.paint.toInt() and 1 == 0 }
-                Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Box(Modifier.weight(1f))
+                // takes all the free width, so the controls line up whatever the name
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (!base) {
                     Slider(l.opacity, { doc.setOpacity(i, it) }, Modifier.width(80.dp), onValueChangeFinished = doc::opacityDone)
                     IconButton({ doc.moveLayer(i, 1) }, Modifier.size(32.dp), enabled = i < layers.size - 1) { Icon(Ph.CaretUp, stringResource(R.string.move_up)) }
