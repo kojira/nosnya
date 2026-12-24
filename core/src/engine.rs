@@ -1,6 +1,7 @@
 //! The object Swift talks to. Owns the tokio runtime, nostrdb and the relay
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
+mod badge_edit;
 mod badges;
 mod followers;
 mod cache;

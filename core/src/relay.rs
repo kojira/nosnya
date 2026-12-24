@@ -287,31 +287,43 @@ impl RelayPool {
             targets
         };
         if targets.is_empty() { return None; }
-        let filter = serde_json::json!({"kinds":[10000], "authors":[author], "limit":1});
-        let requests = targets.into_iter().map(|(tx, epoch)| {
-            let filter = &filter;
-            async move {
-                let id = format!("mute{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-                let (reply, mut rx) = mpsc::unbounded_channel();
-                self.pending.lock().unwrap().insert(id.clone(), reply);
-                let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["REQ","{id}",{filter}]"#)));
-                let result = tokio::time::timeout(Duration::from_secs(5), async {
-                    let mut events = Vec::new();
-                    loop {
-                        match rx.recv().await? {
-                            QueryReply::Mute(event) if events.len() < 4 => events.push(event),
-                            QueryReply::Eose => return Some(events),
-                            _ => return None,
-                        }
-                    }
-                }).await;
-                self.pending.lock().unwrap().remove(&id);
-                let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["CLOSE","{id}"]"#)));
-                result.ok().flatten()
-            }
-        });
+        let filter = serde_json::json!({"kinds":[10000], "authors":[author], "limit":1}).to_string();
+        let requests = targets.into_iter().map(|(tx, epoch)| self.raw_until_eose(tx, epoch, &filter, 4));
         let lists = futures_util::future::join_all(requests).await.into_iter().collect::<Option<Vec<_>>>()?;
         Some(lists.into_iter().flatten().collect())
+    }
+
+    /// The raw answer of one connected relay, only when it was complete (EOSE).
+    /// `filters` is comma-joined; more than `max` events is no answer.
+    pub async fn snapshot_of(&self, url: &str, filters: &str, max: usize) -> Option<Vec<String>> {
+        let (tx, epoch) = {
+            let relays = self.relays.lock().unwrap();
+            let h = relays.get(url)?;
+            let status = h.status.lock().unwrap();
+            if status.state != ConnState::Connected { return None; }
+            (h.tx.clone(), status.connection)
+        };
+        self.raw_until_eose(tx, epoch, filters, max).await
+    }
+
+    async fn raw_until_eose(&self, tx: mpsc::UnboundedSender<Cmd>, epoch: u64, filters: &str, max: usize) -> Option<Vec<String>> {
+        let id = format!("mute{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let (reply, mut rx) = mpsc::unbounded_channel();
+        self.pending.lock().unwrap().insert(id.clone(), reply);
+        let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["REQ","{id}",{filters}]"#)));
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut events = Vec::new();
+            loop {
+                match rx.recv().await? {
+                    QueryReply::Mute(event) if events.len() < max => events.push(event),
+                    QueryReply::Eose => return Some(events),
+                    _ => return None,
+                }
+            }
+        }).await;
+        self.pending.lock().unwrap().remove(&id);
+        let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["CLOSE","{id}"]"#)));
+        result.ok().flatten()
     }
 
     /// One-shot query to every connected relay; waits for EOSE from all of them

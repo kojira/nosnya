@@ -1,4 +1,5 @@
-//! Badges (NIP-58) someone chose to show on their profile: read only.
+//! Badges (NIP-58) someone chose to show on their profile: reading and checking
+//! (`badge_edit` changes our own list).
 //! The list is kind 10008, or the older kind 30008 with d = "profile_badges".
 //! Each entry is shown only when the issuer really awarded it to that person.
 use super::*;
@@ -8,12 +9,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio_tungstenite::tungstenite::Message;
 
-const KIND_AWARD: u32 = 8;
-const KIND_LIST: u32 = 10008;
-const KIND_SET: u32 = 30008;
-const KIND_DEFINITION: u32 = 30009;
+pub(super) const KIND_AWARD: u32 = 8;
+pub(super) const KIND_LIST: u32 = 10008;
+pub(super) const KIND_SET: u32 = 30008;
+pub(super) const KIND_DEFINITION: u32 = 30009;
 /// `d` of the older list; every other kind 30008 is a badge set
-const LEGACY_D: &str = "profile_badges";
+pub(super) const LEGACY_D: &str = "profile_badges";
 /// entries read from the top of a list
 const MAX_BADGES: usize = 100;
 /// the person's own write relays asked (those we are not connected to)
@@ -23,7 +24,7 @@ const OTHER_RELAYS: usize = 8;
 /// relays one missing badge is looked for on, at most
 const RELAYS_PER_BADGE: usize = 2;
 const CONNECTIONS_AT_ONCE: usize = 6;
-const POOL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const POOL_TIMEOUT: Duration = Duration::from_secs(5);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(6);
 const OUTSIDE_TIMEOUT: Duration = Duration::from_secs(12);
 /// seconds before badges nobody had are looked for again
@@ -31,8 +32,8 @@ const RETRY: u64 = 600;
 /// size of one definition filter, and messages read per relay
 const FILTER_BYTES: usize = 32 * 1024;
 const MESSAGES_MAX: usize = 1000;
-const NAME_MAX: usize = 80;
-const DESCRIPTION_MAX: usize = 1000;
+pub(super) const NAME_MAX: usize = 80;
+pub(super) const DESCRIPTION_MAX: usize = 1000;
 
 /// One badge of a profile, in the order its owner chose.
 #[derive(uniffi::Record, Clone, PartialEq, Debug)]
@@ -91,18 +92,18 @@ pub(super) struct BadgeRef {
     pub hints: Vec<String>,
 }
 
-fn is_hex64(s: &str) -> bool {
+pub(super) fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// `30009:<issuer>:<d>`; `d` may be empty or contain colons.
-fn definition_address(a: &str) -> Option<(String, String)> {
+pub(super) fn definition_address(a: &str) -> Option<(String, String)> {
     let mut parts = a.splitn(3, ':');
     let (kind, issuer, d) = (parts.next()?, parts.next()?, parts.next()?);
     (kind == "30009" && is_hex64(issuer)).then(|| (issuer.to_lowercase(), d.to_string()))
 }
 
-fn named<'a>(t: &'a [String], name: &str) -> Option<&'a str> {
+pub(super) fn named<'a>(t: &'a [String], name: &str) -> Option<&'a str> {
     (t.first().map(String::as_str) == Some(name)).then(|| t.get(1).map(String::as_str)).flatten()
 }
 
@@ -123,18 +124,18 @@ pub(super) fn badge_refs(tags: &[Vec<String>]) -> Vec<BadgeRef> {
 }
 
 /// The award is by the badge's issuer, for this badge, to this person.
-fn award_ok(award: &FeedNote, r: &BadgeRef, owner: &str) -> bool {
+pub(super) fn award_ok(award: &FeedNote, r: &BadgeRef, owner: &str) -> bool {
     award.kind == KIND_AWARD
         && award.pubkey == r.issuer
         && award.tags.iter().filter_map(|t| named(t, "a")).any(|a| definition_address(a).is_some_and(|(p, d)| p == r.issuer && d == r.d))
         && award.tags.iter().filter_map(|t| named(t, "p")).any(|p| p.eq_ignore_ascii_case(owner))
 }
 
-fn d_of(n: &FeedNote) -> &str {
+pub(super) fn d_of(n: &FeedNote) -> &str {
     n.tags.iter().find(|t| t.first().is_some_and(|k| k == "d")).and_then(|t| t.get(1)).map(String::as_str).unwrap_or("")
 }
 
-fn definition(store: &Store, issuer: &str, d: &str) -> Option<FeedNote> {
+pub(super) fn definition(store: &Store, issuer: &str, d: &str) -> Option<FeedNote> {
     let mut f = serde_json::json!({"kinds": [KIND_DEFINITION], "authors": [issuer]});
     // the tag index has no empty values, and keeps 64-digit hex another way
     let scan = d.is_empty() || is_hex64(d);
@@ -145,14 +146,14 @@ fn definition(store: &Store, issuer: &str, d: &str) -> Option<FeedNote> {
     found.into_iter().rev().find(|n| d_of(n) == d)
 }
 
-fn picture_url(s: &str) -> Option<String> {
+pub(super) fn picture_url(s: &str) -> Option<String> {
     let s = s.trim();
     let u = url::Url::parse(s).ok()?;
     (matches!(u.scheme(), "http" | "https") && s.len() <= 2000).then(|| s.to_string())
 }
 
 /// (picture for `px` pixels, large picture).
-fn pictures(tags: &[Vec<String>], px: u32) -> (Option<String>, Option<String>) {
+pub(super) fn pictures(tags: &[Vec<String>], px: u32) -> (Option<String>, Option<String>) {
     let image = tags.iter().filter_map(|t| named(t, "image")).find_map(picture_url);
     // (shorter side, url); the size is optional
     let thumbs: Vec<(Option<u32>, String)> = tags
@@ -180,12 +181,12 @@ fn pictures(tags: &[Vec<String>], px: u32) -> (Option<String>, Option<String>) {
 }
 
 /// Text by strangers on one line, without control characters.
-fn one_line(s: &str, max: usize) -> String {
+pub(super) fn one_line(s: &str, max: usize) -> String {
     let clean: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
-fn describe(tags: &[Vec<String>], name: &str) -> String {
+pub(super) fn describe(tags: &[Vec<String>], name: &str) -> String {
     tags.iter().find_map(|t| named(t, name)).unwrap_or("").to_string()
 }
 
@@ -197,17 +198,17 @@ pub(super) struct BadgeState {
     /// bumped when lists, awards or definitions arrive
     pub generation: AtomicU64,
     /// people whose badges are being fetched
-    running: Mutex<HashSet<String>>,
+    pub(super) running: Mutex<HashSet<String>>,
     /// person -> (list, when): everything in it was looked for
     looked: Mutex<HashMap<String, (String, u64)>>,
     cache: Mutex<Cache>,
+    pub(super) edit: badge_edit::EditState,
 }
 
-/// What the stored data still lacks for a list.
-fn missing(store: &Store, list: &FeedNote, owner: &str) -> Vec<(BadgeRef, bool, bool)> {
-    badge_refs(&list.tags)
-        .into_iter()
-        .take(MAX_BADGES)
+/// What the stored data still lacks for these entries.
+fn missing(store: &Store, refs: &[BadgeRef], owner: &str) -> Vec<(BadgeRef, bool, bool)> {
+    refs.iter()
+        .cloned()
         .filter_map(|r| {
             let award = store.note(&r.award);
             if award.as_ref().is_some_and(|a| !award_ok(a, &r, owner)) {
@@ -259,7 +260,7 @@ fn filters(missing: &[(BadgeRef, bool, bool)]) -> Vec<String> {
 }
 
 /// A relay address written by a stranger: only encrypted ones with a host name.
-fn stranger_relay(url: &str) -> Option<String> {
+pub(super) fn stranger_relay(url: &str) -> Option<String> {
     let url = cluster::normalize_relay_url(url)?;
     let u = url::Url::parse(&url).ok()?;
     let local_test = cfg!(test) && u.host_str() == Some("127.0.0.1");
@@ -321,23 +322,23 @@ async fn ask(url: &str, filters: &[String], store: &Store) {
     let _ = tokio::time::timeout(RELAY_TIMEOUT, work).await;
 }
 
-async fn ask_all(urls: Vec<String>, filters: &[String], store: &Store) {
+pub(super) async fn ask_all(urls: Vec<String>, filters: &[String], store: &Store) {
     let work = futures_util::stream::iter(urls).for_each_concurrent(CONNECTIONS_AT_ONCE, |u| async move { ask(&u, filters, store).await });
     let _ = tokio::time::timeout(OUTSIDE_TIMEOUT, work).await;
     settle().await;
 }
 
 /// nostrdb writes on its own threads, a moment after the answer.
-async fn settle() {
+pub(super) async fn settle() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 }
 
 /// One opening of a profile.
-struct Fetch {
-    owner: String,
-    store: Arc<Store>,
-    pool: Arc<RelayPool>,
-    state: Arc<BadgeState>,
+pub(super) struct Fetch {
+    pub owner: String,
+    pub store: Arc<Store>,
+    pub pool: Arc<RelayPool>,
+    pub state: Arc<BadgeState>,
 }
 
 impl Fetch {
@@ -350,8 +351,8 @@ impl Fetch {
         outside_write_relays(&list, &self.pool.urls(), PERSON_RELAYS)
     }
 
-    async fn run(&self) {
-        // at launch: wait for the first relays
+    /// At launch: waits for the first relays.
+    pub(super) async fn connected(&self) {
         for _ in 0..40 {
             let s = self.pool.statuses();
             let waiting = s.iter().any(|s| s.state == ConnState::Connecting);
@@ -360,6 +361,10 @@ impl Fetch {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    pub(super) async fn run(&self) {
+        self.connected().await;
         let asked = AtomicBool::new(false);
         let lists = async {
             let f = [
@@ -407,7 +412,18 @@ impl Fetch {
             return;
         }
         let refs: Vec<BadgeRef> = badge_refs(&list.tags).into_iter().take(MAX_BADGES).collect();
-        let lacking = missing(&self.store, list, &self.owner);
+        if self.fill(&refs).await {
+            let mut looked = self.state.looked.lock().unwrap();
+            if looked.len() >= 500 {
+                looked.clear();
+            }
+            looked.insert(self.owner.clone(), (list.id.clone(), now));
+        }
+    }
+
+    /// Asks for what these entries lack; true when a relay answered.
+    pub(super) async fn fill(&self, refs: &[BadgeRef]) -> bool {
+        let lacking = missing(&self.store, refs, &self.owner);
         let mut ask = filters(&lacking);
         let people: std::collections::BTreeSet<&str> = refs.iter().map(|r| r.issuer.as_str()).collect();
         let nameless: Vec<&str> = people.iter().copied().filter(|p| self.store.display_name(p).is_none()).collect();
@@ -420,11 +436,11 @@ impl Fetch {
             ask.push(serde_json::json!({"kinds": [10002], "authors": unrouted}).to_string());
         }
         if ask.is_empty() {
-            return;
+            return false;
         }
         let (_, _, answered) = self.pool.query_eose(&ask, POOL_TIMEOUT).await;
         settle().await;
-        let lacking = missing(&self.store, list, &self.owner);
+        let lacking = missing(&self.store, refs, &self.owner);
         if !lacking.is_empty() {
             let mut skip = self.pool.urls();
             let mut urls = self.person_relays();
@@ -439,18 +455,12 @@ impl Fetch {
             urls.extend(pick_relays(&wanted, &skip, OTHER_RELAYS));
             ask_all(urls, &filters(&lacking), &self.store).await;
         }
-        if answered > 0 {
-            let mut looked = self.state.looked.lock().unwrap();
-            if looked.len() >= 500 {
-                looked.clear();
-            }
-            looked.insert(self.owner.clone(), (list.id.clone(), now));
-        }
+        answered > 0
     }
 }
 
 /// Ends the "being fetched" state however the task ends.
-struct Running(Arc<BadgeState>, Arc<AtomicBool>, String);
+pub(super) struct Running(pub Arc<BadgeState>, pub Arc<AtomicBool>, pub String);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -503,47 +513,56 @@ impl Engine {
     }
 }
 
+pub(super) enum Checked {
+    Shown(ProfileBadge),
+    /// the award or the definition was not found
+    Unknown(ProfileBadge),
+    /// not really awarded, or muted
+    Refused,
+}
+
 impl Engine {
+    pub(super) fn checked_badge(&self, r: &BadgeRef, owner: &str, px: u32, mutes: &Mutes) -> Checked {
+        let award = self.store.note(&r.award);
+        if mutes.pubkeys.contains(&r.issuer) || award.as_ref().is_some_and(|a| !award_ok(a, r, owner)) {
+            return Checked::Refused;
+        }
+        let mut b = ProfileBadge {
+            id: format!("{}:{}", r.award, r.at),
+            ready: false,
+            name: String::new(),
+            description: String::new(),
+            thumb: None,
+            image: None,
+            issuer: r.issuer.clone(),
+            issuer_name: String::new(),
+            issuer_picture: None,
+        };
+        let Some(def) = award.and_then(|_| definition(&self.store, &r.issuer, &r.d)) else { return Checked::Unknown(b) };
+        b.ready = true;
+        let name = one_line(&describe(&def.tags, "name"), NAME_MAX);
+        b.name = if name.is_empty() { one_line(&r.d, NAME_MAX) } else { name };
+        b.description = describe(&def.tags, "description").trim().chars().take(DESCRIPTION_MAX).collect();
+        if mutes.hides(&r.issuer, &format!("{}\n{}", b.name, b.description)) {
+            return Checked::Refused;
+        }
+        (b.thumb, b.image) = pictures(&def.tags, px);
+        b.issuer_name = self.name_of(&r.issuer);
+        b.issuer_picture = self.picture_of(&r.issuer);
+        Checked::Shown(b)
+    }
+
     fn read_badges(&self, owner: &str, px: u32, loading: bool) -> Vec<ProfileBadge> {
         let lists = BadgeLists::load(&self.store, owner);
         let Some(list) = lists.shown() else { return vec![] };
         let mutes = self.mutes();
         let mut out = vec![];
         for r in badge_refs(&list.tags).into_iter().take(MAX_BADGES) {
-            if mutes.pubkeys.contains(&r.issuer) {
-                continue;
-            }
-            let award = self.store.note(&r.award);
-            if award.as_ref().is_some_and(|a| !award_ok(a, &r, owner)) {
-                continue;
-            }
-            let found = award.and_then(|_| definition(&self.store, &r.issuer, &r.d));
-            let mut b = ProfileBadge {
-                id: format!("{}:{}", r.award, r.at),
-                ready: found.is_some(),
-                name: String::new(),
-                description: String::new(),
-                thumb: None,
-                image: None,
-                issuer: r.issuer.clone(),
-                issuer_name: String::new(),
-                issuer_picture: None,
+            let b = match self.checked_badge(&r, owner, px, &mutes) {
+                Checked::Shown(b) => b,
+                Checked::Unknown(b) if loading => b,
+                _ => continue,
             };
-            match found {
-                Some(def) => {
-                    let name = one_line(&describe(&def.tags, "name"), NAME_MAX);
-                    b.name = if name.is_empty() { one_line(&r.d, NAME_MAX) } else { name };
-                    b.description = describe(&def.tags, "description").trim().chars().take(DESCRIPTION_MAX).collect();
-                    if mutes.hides(&r.issuer, &format!("{}\n{}", b.name, b.description)) {
-                        continue;
-                    }
-                    (b.thumb, b.image) = pictures(&def.tags, px);
-                    b.issuer_name = self.name_of(&r.issuer);
-                    b.issuer_picture = self.picture_of(&r.issuer);
-                }
-                None if loading => {}
-                None => continue,
-            }
             out.push(b);
         }
         out
@@ -551,40 +570,40 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::profile_refresh::tests::{relay, until, Shared};
     use super::*;
 
-    fn event(k: &Keys, kind: u32, tags: &[Vec<String>], at: u64) -> Event {
+    pub(in crate::engine) fn event(k: &Keys, kind: u32, tags: &[Vec<String>], at: u64) -> Event {
         let tags: Vec<Tag> = tags.iter().map(|t| Tag::parse(t.iter().map(String::as_str)).unwrap()).collect();
         EventBuilder::new(Kind::from(kind as u16), "").tags(tags).custom_created_at(Timestamp::from(at)).finalize(k).unwrap()
     }
 
-    fn t(v: &[&str]) -> Vec<String> {
+    pub(in crate::engine) fn t(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    fn hex_of(k: &Keys) -> String {
+    pub(in crate::engine) fn hex_of(k: &Keys) -> String {
         k.public_key().to_hex()
     }
 
-    fn address(k: &Keys, d: &str) -> String {
+    pub(in crate::engine) fn address(k: &Keys, d: &str) -> String {
         format!("30009:{}:{d}", hex_of(k))
     }
 
-    fn define(k: &Keys, d: &str, name: &str) -> Event {
+    pub(in crate::engine) fn define(k: &Keys, d: &str, name: &str) -> Event {
         event(k, 30009, &[t(&["d", d]), t(&["name", name]), t(&["image", "https://example.com/i.png"])], 100)
     }
 
-    fn award(k: &Keys, a: &str, to: &str) -> Event {
+    pub(in crate::engine) fn award(k: &Keys, a: &str, to: &str) -> Event {
         event(k, 8, &[t(&["a", a]), t(&["p", to])], 100)
     }
 
-    fn pair(a: &str, e: &Event) -> [Vec<String>; 2] {
+    pub(in crate::engine) fn pair(a: &str, e: &Event) -> [Vec<String>; 2] {
         [t(&["a", a]), t(&["e", &e.id.to_hex()])]
     }
 
-    fn engine(tag: &str) -> Arc<Engine> {
+    pub(in crate::engine) fn engine(tag: &str) -> Arc<Engine> {
         let dir = std::env::temp_dir().join(format!("nosnya-badges-{tag}-{}", Keys::generate().public_key()));
         let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
         e.set_fallback_relays(vec!["ws://127.0.0.1:1/".into()]);
@@ -592,7 +611,7 @@ mod tests {
         e
     }
 
-    fn put(e: &Engine, events: &[&Event]) {
+    pub(in crate::engine) fn put(e: &Engine, events: &[&Event]) {
         for ev in events {
             e.store.ingest_own_event(&ev.as_json()).unwrap();
             assert!(e.store.has_note(&ev.id.to_hex()));
@@ -601,7 +620,7 @@ mod tests {
         e.badges.generation.fetch_add(1, Ordering::AcqRel);
     }
 
-    fn names(e: &Engine, who: &str) -> Vec<String> {
+    pub(in crate::engine) fn names(e: &Engine, who: &str) -> Vec<String> {
         e.profile_badges(who.into(), 100).into_iter().map(|b| b.name).collect()
     }
 
