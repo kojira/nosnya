@@ -89,12 +89,12 @@ struct PickPeopleSheet: View {
         Group {
             if !pick.loaded {
                 VStack(spacing: 8) {
-                    ProgressView()
+                    RowSpinner()
                     if answered != nil { Text(L("フォロー一覧を読み込んでいます")).font(.footnote).foregroundStyle(.secondary) }
                 }
                 .frame(maxWidth: .infinity)
             } else if searching {
-                ProgressView().frame(maxWidth: .infinity)
+                RowSpinner().frame(maxWidth: .infinity)
             } else if none && answered == text {
                 VStack(spacing: 12) {
                     Text(!text.isEmpty ? L("見つかりませんでした") : everyone ? L("npub・nprofile・NIP-05・名前で探せます") : L("まだ誰もフォローしていません"))
@@ -164,5 +164,16 @@ struct PickPeopleSheet: View {
             model.engine.requestProfiles(pubkeys: Array(unnamed))
             unnamed = []
         }
+    }
+}
+
+/// A spinner for a List row. A plain ProgressView stays blank when its row is
+/// shown again, so a new one is made each time it appears.
+private struct RowSpinner: View {
+    @State private var shown = 0
+
+    var body: some View {
+        // onAppear stays outside the id: inside, each new spinner would make another
+        ZStack { ProgressView().id(shown) }.onAppear { shown += 1 }
     }
 }
