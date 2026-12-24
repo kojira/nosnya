@@ -13,6 +13,7 @@ struct OwnBadgesView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var opened: ProfileBadge?
+    @State private var showingMade = false
     @Environment(\.openProfile) private var openProfile
 
     private static let size: CGFloat = 64
@@ -56,6 +57,11 @@ struct OwnBadgesView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     if busy { ProgressView() } else { Button(L("保存"), action: save).bold() }
                 }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingMade = true } label: { Image(systemName: "gift") }
+                        .accessibilityLabel(L("バッジを作る・贈る"))
+                }
             }
         }
         .onAppear {
@@ -63,6 +69,7 @@ struct OwnBadgesView: View {
             reload()
         }
         .onCoreChange { reload() }
+        .navigationDestination(isPresented: $showingMade) { MadeBadgesView() }
         .sheet(item: $opened) { BadgeSheet(badge: $0).environment(\.openProfile, openProfile) }
     }
 

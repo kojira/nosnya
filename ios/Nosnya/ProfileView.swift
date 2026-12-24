@@ -186,6 +186,7 @@ struct ProfileView: View {
     @State private var badges: [ProfileBadge] = []
     @State private var openedBadge: ProfileBadge?
     @State private var choosingBadges = false
+    @State private var givingBadge = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openProfile) private var openProfile
 
@@ -214,6 +215,9 @@ struct ProfileView: View {
                             Button {
                                 naming = PetnameTarget(pubkey: p.pubkey, name: p.profileName.isEmpty ? p.name : p.profileName, petname: p.petname ?? "")
                             } label: { Label("呼び名", systemImage: "character.cursor.ibeam") }
+                        }
+                        if !p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                            Button { givingBadge = true } label: { Label(L("バッジを贈る"), systemImage: "gift") }
                         }
                         if !p.isMe {
                             Divider()
@@ -259,6 +263,9 @@ struct ProfileView: View {
         }
         .navigationDestination(isPresented: $choosingBadges) {
             OwnBadgesView().environment(\.openProfile, openProfile)
+        }
+        .sheet(isPresented: $givingBadge) {
+            if let p { NavigationStack { MadeBadgesView(person: p) }.environmentObject(model).environmentObject(settings) }
         }
         .sheet(item: $openedBadge) { BadgeSheet(badge: $0).environment(\.openProfile, openProfile) }
         .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
