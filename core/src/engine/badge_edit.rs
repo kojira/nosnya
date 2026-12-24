@@ -174,7 +174,7 @@ fn next_lists(lists: &BadgeLists, remove: &HashSet<String>, add: &[Pair]) -> Nex
     (current, form(lists.legacy.as_ref()))
 }
 
-fn note_of(ev: &Event) -> FeedNote {
+pub(super) fn note_of(ev: &Event) -> FeedNote {
     FeedNote {
         id: ev.id.to_hex(),
         pubkey: ev.pubkey.to_hex(),
@@ -496,22 +496,23 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::badges::tests::*;
     use super::super::profile_refresh::tests::{relay, until, Shared};
     use super::*;
+    pub(in crate::engine) use super::note_of;
 
-    struct World {
-        e: Arc<Engine>,
-        me: Keys,
-        issuer: Keys,
-        relay: Shared<Event>,
+    pub(in crate::engine) struct World {
+        pub e: Arc<Engine>,
+        pub me: Keys,
+        pub issuer: Keys,
+        pub relay: Shared<Event>,
         log: Shared<serde_json::Value>,
-        rt: tokio::runtime::Runtime,
+        pub rt: tokio::runtime::Runtime,
     }
 
     /// An engine logged in with a throwaway key, on one local relay.
-    fn world(tag: &str) -> World {
+    pub(in crate::engine) fn world(tag: &str) -> World {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let events: Shared<Event> = Arc::default();
         let (url, log) = relay(&rt, events.clone());
@@ -533,7 +534,7 @@ mod tests {
             pair(&a, &aw)
         }
         /// what another client wrote
-        fn list(&self, kind: u32, tags: &[Vec<String>], content: &str, at: u64) -> Event {
+        pub fn list(&self, kind: u32, tags: &[Vec<String>], content: &str, at: u64) -> Event {
             let tags: Vec<Tag> = tags.iter().map(|t| Tag::parse(t.iter().map(String::as_str)).unwrap()).collect();
             let ev = EventBuilder::new(Kind::from(kind as u16), content).tags(tags).custom_created_at(Timestamp::from(at)).finalize(&self.me).unwrap();
             self.relay.lock().unwrap().push(ev.clone());
@@ -543,7 +544,7 @@ mod tests {
             self.e.edit_badges(BadgeEdit { remove: remove.iter().map(|p| k(p)).collect(), add: add.iter().map(|p| k(p)).collect() })
         }
         /// events sent to the relay, oldest first
-        fn sent(&self) -> Vec<FeedNote> {
+        pub fn sent(&self) -> Vec<FeedNote> {
             std::thread::sleep(Duration::from_millis(200));
             let log = self.log.lock().unwrap();
             log.iter().filter(|v| v[0] == "EVENT").map(|v| note_of(&Event::from_json(v[1].to_string()).unwrap())).collect()

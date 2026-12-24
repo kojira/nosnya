@@ -2,6 +2,7 @@
 //! pool, runs cluster discovery, and exposes small records over UniFFI.
 
 mod badge_edit;
+mod badge_issue;
 mod badges;
 mod followers;
 mod cache;

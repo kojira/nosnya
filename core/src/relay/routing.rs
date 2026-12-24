@@ -1,4 +1,4 @@
-//! NIP-65 delivery of signed public notes, channel messages and badge lists.
+//! NIP-65 delivery of signed public notes, channel messages and badges.
 use super::RelayPool;
 use crate::{cluster::normalize_relay_url, store::FeedNote};
 use futures_util::{stream, SinkExt, StreamExt};
@@ -31,7 +31,7 @@ fn destinations(list: &FeedNote, direction: &str) -> Urls {
 
 impl RelayPool {
     pub(crate) fn publish_signed(self: &Arc<Self>, event: &Event, json: &str) -> Vec<String> {
-        if !matches!(event.kind.as_u16(), 1 | 42 | 10008 | 30008) {
+        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10008 | 30008 | 30009) {
             return self.publish(json);
         }
         let list = self.store.relay_metadata(&event.pubkey.to_hex());
