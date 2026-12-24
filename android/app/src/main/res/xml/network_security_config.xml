@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Certificate revocation lists (CRLs) are signed, and served over plain http only. Without
+        them the certificate check fails for certificates that name no OCSP server, and those
+        sites cannot be reached. Only the CRL hosts of authorities seen issuing such certificates
+        (relays, image hosts, often linked sites): Google Trust Services, Let's Encrypt, Certainly.
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">c.pki.goog</domain>
+        <domain includeSubdomains="true">c.lencr.org</domain>
+        <domain includeSubdomains="false">crls.certainly.com</domain>
+    </domain-config>
+</network-security-config>
