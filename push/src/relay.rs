@@ -29,7 +29,7 @@ impl App {
             json!(["REQ","control",{"kinds":[REQUEST],"#p":[self.keys.public_key().to_hex()]}])
                 .to_string(),
         ];
-        let since = now().saturating_sub(120);
+        let since = self.clock.now().saturating_sub(120);
         self.keyword_filters(&db, &mut requests, since)?;
         for group in authors.chunks(200) {
             requests.push(json!(["REQ",format!("a{}",requests.len()),{"kinds":[1,42],"authors":group,"since":since},{"kinds":[0],"authors":group}]).to_string());
@@ -44,7 +44,7 @@ impl App {
     }
     /// Only query indexed destinations present on this event. Never wait for APNs here.
     pub(super) fn receive(&self, event: Event) -> rusqlite::Result<usize> {
-        let t = now();
+        let t = self.clock.now();
         let created = event.created_at.as_secs();
         if event.kind.as_u16() == 3 {
             self.contacts(&event)?;
@@ -125,7 +125,7 @@ impl App {
         let media = media::Media::new(&event);
         let preview = delivery::Preview::new(&event, media.is_none());
         let reactor = (kind == 7 && media.is_some()).then_some(event.pubkey);
-        let received = millis();
+        let received = self.clock.millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
             "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key) FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key

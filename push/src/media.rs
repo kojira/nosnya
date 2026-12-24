@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Profiles {
+    clock: clock::Clock,
     entries: HashMap<String, Profile>,
     pending: HashMap<String, u64>,
 }
@@ -86,7 +87,7 @@ impl Media {
         let profile = profiles
             .entries
             .get(&self.author)
-            .filter(|p| p.until > now());
+            .filter(|p| p.until > profiles.clock.now());
         let avatar = profile.and_then(|p| p.picture.as_deref());
         if self.image.is_none() && avatar.is_none() {
             return;
@@ -105,15 +106,21 @@ impl Media {
     }
 }
 impl Profiles {
+    pub fn new(clock: clock::Clock) -> Self {
+        Self {
+            clock,
+            ..Default::default()
+        }
+    }
     pub fn name(&self, author: &str) -> Option<String> {
         self.entries
             .get(author)
-            .filter(|p| p.until > now())?
+            .filter(|p| p.until > self.clock.now())?
             .name
             .clone()
     }
     pub fn request(&mut self, pk: &str) -> bool {
-        let time = now();
+        let time = self.clock.now();
         if self.entries.get(pk).is_some_and(|p| p.until > time)
             || self.pending.get(pk).is_some_and(|t| *t > time)
         {
@@ -129,7 +136,7 @@ impl Profiles {
     pub fn accept(&mut self, event: &Event, watched: bool) {
         let pk = event.pubkey.to_hex();
         let at = event.created_at.as_secs();
-        let time = now();
+        let time = self.clock.now();
         if !watched && !self.cached(&pk) && self.pending.get(&pk).is_none_or(|t| *t <= time) {
             return;
         }
@@ -190,14 +197,19 @@ impl Profiles {
         self.pending.retain(|_, until| *until > time);
     }
     pub fn cached(&self, pk: &str) -> bool {
-        self.entries.get(pk).is_some_and(|p| p.until > now())
+        self.entries
+            .get(pk)
+            .is_some_and(|p| p.until > self.clock.now())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::prelude::{EventBuilder, FinalizeEvent, Kind};
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Timestamp};
+    fn now() -> u64 {
+        Timestamp::now().as_secs()
+    }
     #[test]
     fn signed_profiles_refresh_without_extending_stale_entries() {
         let (tx, _) = mpsc::channel(1);

@@ -101,10 +101,10 @@ struct Credentials {
     cached: Mutex<(u64, String)>,
 }
 impl Credentials {
-    fn jwt(&self) -> Option<String> {
+    fn jwt(&self, t: u64) -> Option<String> {
         let mut cache = self.cached.lock().unwrap();
-        let t = now();
-        if t.abs_diff(cache.0) > 2400 {
+        // Apple rejects a token from the future: issued before the clock was corrected.
+        if t.abs_diff(cache.0) > 2400 || t + 30 < cache.0 {
             let header = URL_SAFE_NO_PAD.encode(json!({"alg":"ES256","kid":self.kid}).to_string());
             let body = URL_SAFE_NO_PAD.encode(json!({"iss":self.team,"iat":t}).to_string());
             let data = format!("{header}.{body}");
@@ -200,7 +200,7 @@ impl Destination {
                     "SELECT 1 FROM cursor WHERE key=? AND digest=? AND challenge=? AND expires>=?",
                 )
                 .and_then(|mut stmt| {
-                    stmt.exists(params![job.key, job.revision, hash(&code), now()])
+                    stmt.exists(params![job.key, job.revision, hash(&code), app.clock.now()])
                 })
                 .unwrap_or(false)
             {
@@ -251,7 +251,9 @@ impl Destination {
             .header("apns-expiration", "0")
             .json(&payload);
         if let Some(auth) = &self.auth {
-            let Some(jwt) = auth.jwt() else { return };
+            let Some(jwt) = auth.jwt(app.clock.now()) else {
+                return;
+            };
             request = request.bearer_auth(jwt);
         }
         match request.send().await {
@@ -280,4 +282,33 @@ pub async fn dispatch(app: App, mut rx: mpsc::Receiver<Job>, dest: Destination) 
         workers.spawn(async move { dest.send(app, job).await });
     }
     workers.join_all().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn apns_token_is_renewed_when_a_correction_moves_time() {
+        let rng = SystemRandom::new();
+        let pem = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let auth = Credentials {
+            key: EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pem.as_ref(), &rng)
+                .unwrap(),
+            team: "team".into(),
+            kid: "kid".into(),
+            cached: Mutex::default(),
+        };
+        let issued = |t| {
+            let jwt = auth.jwt(t).unwrap();
+            let body = URL_SAFE_NO_PAD
+                .decode(jwt.split('.').nth(1).unwrap())
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["iat"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(issued(1_000_000), 1_000_000);
+        assert_eq!(issued(1_000_300), 1_000_000);
+        assert_eq!(issued(999_700), 999_700);
+    }
 }

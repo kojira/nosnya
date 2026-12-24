@@ -5,8 +5,8 @@ use rusqlite::{Result, Transaction};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub(super) fn cutoff() -> u64 {
-    now().saturating_sub(7 * 86400)
+pub(super) fn cutoff(now: u64) -> u64 {
+    now.saturating_sub(7 * 86400)
 }
 #[derive(Default)]
 pub(super) struct List {
@@ -69,7 +69,7 @@ impl App {
             "SELECT id FROM inbox WHERE key=? AND created>? ORDER BY created DESC,id LIMIT 100",
         )?;
         let values = query
-            .query_map(params![key, cutoff()], |r| r.get(0))?
+            .query_map(params![key, cutoff(self.clock.now())], |r| r.get(0))?
             .collect::<Result<Vec<_>>>()?;
         Ok(Some(values))
     }
@@ -98,7 +98,7 @@ impl App {
     pub(super) fn contacts(&self, ev: &Event) -> Result<()> {
         let pk = ev.pubkey.to_hex();
         let at = ev.created_at.as_secs();
-        if at > now() + 10
+        if at > self.clock.now() + 10
             || ev.tags.iter().any(|tag| tag.as_slice()[0] == "h")
             || ev.verify().is_err()
         {
