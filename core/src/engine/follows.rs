@@ -95,6 +95,8 @@ pub(super) struct FollowState {
     last_id: Mutex<Option<String>>,
     /// one edit at a time
     editing: Mutex<()>,
+    /// our follow list prepared for choosing people
+    pub(super) picks: Mutex<people_pick::PickCache>,
 }
 
 fn is_p(t: &[String]) -> bool {
@@ -423,10 +425,10 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn engine(tag: &str, me: &Keys) -> Arc<Engine> {
+    pub(in crate::engine) fn engine(tag: &str, me: &Keys) -> Arc<Engine> {
         let dir = std::env::temp_dir().join(format!("nosnya-follows-{tag}-{}", me.public_key()));
         let _ = std::fs::remove_dir_all(&dir);
         let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
@@ -440,7 +442,7 @@ mod tests {
         Keys::generate().public_key().to_hex()
     }
 
-    fn store_list(e: &Engine, me: &Keys, tags: &[Vec<&str>], content: &str, at: u64) {
+    pub(in crate::engine) fn store_list(e: &Engine, me: &Keys, tags: &[Vec<&str>], content: &str, at: u64) {
         let parsed: Vec<Tag> = tags.iter().map(|t| Tag::parse(t.iter().copied()).unwrap()).collect();
         let ev = EventBuilder::new(Kind::ContactList, content).tags(parsed).custom_created_at(Timestamp::from(at)).finalize(me).unwrap();
         e.store.ingest_own_event(&ev.as_json()).unwrap();

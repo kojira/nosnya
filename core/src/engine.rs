@@ -15,12 +15,14 @@ mod history;
 mod live_reactions;
 mod mentions;
 mod nip05;
+mod people_pick;
 mod profile_refresh;
 mod work_reactions;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
 pub mod studio;
 pub use followers::{Follower, FollowerPage};
+pub use people_pick::PeoplePick;
 pub use polls::{Poll, PollOption};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
 
