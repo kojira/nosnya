@@ -87,7 +87,7 @@ struct BadgePicture: View {
             image = nil
             failed = false
             for u in list {
-                image = await ImageLoader.shared.image(u, px: px, animated: animated, few: true, alpha: true)
+                image = await ImageLoader.shared.image(u, px: px, animated: animated, few: true, alpha: true, patient: false)
                 if image != nil || Task.isCancelled { return }
             }
             failed = true

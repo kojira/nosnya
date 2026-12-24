@@ -107,7 +107,8 @@ actor ImageLoader {
     /// ask `openedSVG` for the sharp one afterwards.
     /// `few`: one of many pictures shown together, decoded two at a time.
     /// `alpha`: transparent parts stay transparent in the disk cache too.
-    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false, alpha: Bool = false) async -> UIImage? {
+    /// `patient`: false gives up at once on a file the server says is not there.
+    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false, alpha: Bool = false, patient: Bool = true) async -> UIImage? {
         // data: URLs can be very long: key them by a hash
         let id = Self.cacheID(url)
         let key = opened ? Self.openedKey(url, animated) : "\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(id)"
@@ -143,7 +144,10 @@ actor ImageLoader {
                     if await ImageLoader.shared.unwanted(key) { return nil }
                 }
                 guard let (data, resp) = try? await session.data(from: u), let http = resp as? HTTPURLResponse else { continue }
-                if Self.isMissing(http) { continue }
+                if Self.isMissing(http) {
+                    if patient { continue }
+                    return nil
+                }
                 guard (200..<300).contains(http.statusCode) else { return nil }
                 got = data
                 break
