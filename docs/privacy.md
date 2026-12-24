@@ -13,6 +13,7 @@
 - 投稿、リアクション、フォロー、投票、リレーのリストなどは、あなたの鍵で署名して、あなたが選んだリレー（Nostr のサーバー）に送ります。これらは公開され、リレーの運営者やほかのアプリが見られます。同期するミュートは自分宛てに暗号化します。
 - 画像は、あなたが選んだ Blossom サーバーにアップロードします。
 - リレー、画像の配信元、リンク先のサイト（リンクのプレビュー）につなぐとき、相手に端末の IP アドレスが伝わります。
+- プロフィールを開くと、そこに書かれた NIP-05 アドレス（name@example.com）のドメインに、その名前の公開鍵を問い合わせます。相手に名前と端末の IP アドレスが伝わります。プロフィールの編集で入力したアドレスも同じです。
 - Zap では、相手のライトニングアドレスのサーバーに請求書を頼み、支払いはあなたのウォレットが行います。
 
 ## プッシュ通知（iOS）
@@ -47,6 +48,7 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - Posts, reactions, follows, poll votes, relay lists and the like are signed with your key and sent to the relays (Nostr servers) you choose. They are public; relay operators and other apps can see them. A synced mute list is encrypted to yourself.
 - Pictures are uploaded to the Blossom server you choose.
 - Relays, picture hosts and linked sites (for link previews) see your device's IP address when the app connects to them.
+- When you open a profile, the app asks the domain of its NIP-05 address (name@example.com) which public key that name has. The domain sees the name and your device's IP address. The same goes for an address you type when editing your profile.
 - For Zaps, the app asks the recipient's Lightning address server for an invoice; your wallet makes the payment.
 
 ## Push notifications (iOS)

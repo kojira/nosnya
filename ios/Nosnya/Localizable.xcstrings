@@ -2789,6 +2789,40 @@
       }
     }
   },
+  "このドメインはこの公開鍵を載せています": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "このドメインはこの公開鍵を載せています"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This domain lists this public key"
+        }
+      }
+    }
+  },
+  "このドメインはこの公開鍵を載せていません": {
+    "extractionState": "manual",
+    "localizations": {
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "このドメインはこの公開鍵を載せていません"
+        }
+      },
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "This domain does not list this public key"
+        }
+      }
+    }
+  },
   "%@のプロフィール": {
     "extractionState": "manual",
     "localizations": {

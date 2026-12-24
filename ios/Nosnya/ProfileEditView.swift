@@ -79,7 +79,7 @@ struct ProfileEditView: View {
                     }
                     Section("リンク") {
                         TextField("ウェブサイト", text: $p.website).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        TextField("NIP-05（name@example.com）", text: $p.nip05).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Nip05Field(engine: engine, address: $p.nip05)
                         TextField("ライトニング（lud16）", text: $p.lud16).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                     Section {

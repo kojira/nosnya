@@ -337,7 +337,7 @@ struct ProfileView: View {
                         Text("@\(p.username)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if !p.nip05.isEmpty {
-                        Text(p.nip05.hasPrefix("_@") ? String(p.nip05.dropFirst(2)) : p.nip05).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Nip05Label(address: p.nip05, state: p.nip05State, prominent: true).font(.footnote)
                     }
                     Button {
                         UIPasteboard.general.string = p.npub

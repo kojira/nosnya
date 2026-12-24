@@ -167,7 +167,7 @@ struct SearchView: View {
                     Text(p.name).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
                     if p.followedByMe { Text("フォロー中").font(.caption2).foregroundStyle(.secondary) }
                 }
-                if !p.nip05.isEmpty { Text(p.nip05).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !p.nip05.isEmpty { Nip05Label(address: p.nip05, state: p.nip05State).font(.caption) }
                 if !p.about.isEmpty { Text(p.about).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             }
         }
