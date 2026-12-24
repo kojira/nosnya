@@ -14,6 +14,8 @@ pub enum Preview {
     Text(String),
     Label(&'static str, &'static str),
     Author(String, Box<Preview>),
+    /// From the service itself, not about a post: Japanese and English.
+    Notice(String, String),
 }
 impl Preview {
     pub fn author(&self, name: String) -> Self {
@@ -73,6 +75,7 @@ impl Preview {
         match self {
             Self::Text(text) => text.clone(),
             Self::Label(j, e) => if ja { *j } else { *e }.into(),
+            Self::Notice(j, e) => if ja { j } else { e }.clone(),
             Self::Author(name, preview) => format!("{name}: {}", preview.alert(ja)),
             Self::Generic => if ja {
                 "新着があります"
@@ -181,6 +184,12 @@ impl Destination {
         }
     }
     async fn send(&self, app: App, job: Job) {
+        // A post is only worth showing now. A clock notice is sent once, so Apple
+        // may hold it for a day while the phone is offline.
+        let expiration = match job.preview {
+            Preview::Notice(..) => app.clock.now() + 86400,
+            _ => 0,
+        };
         let reactor = job.reactor.map(|pk| pk.to_hex());
         if let Some(pk) = reactor
             .as_ref()
@@ -209,6 +218,19 @@ impl Destination {
             (
                 token,
                 json!({"aps":{"alert":"Nosnya"},"pushNonce":job.event,"challenge":code}),
+            )
+        } else if let Preview::Notice(..) = job.preview {
+            let Ok((token, lang)) = app.db.lock().unwrap().query_row(
+                "SELECT token,lang FROM device WHERE key=? AND revision=?",
+                params![job.key, job.revision],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            ) else {
+                return;
+            };
+            // No event: a tap just opens the app. No badge: the icon keeps its count.
+            (
+                token,
+                json!({"aps":{"alert":job.preview.alert(lang=="ja"),"sound":"default"}}),
             )
         } else {
             let Ok((token, lang,session,badge,seen)) = app.db.lock().unwrap().query_row(
@@ -248,7 +270,7 @@ impl Destination {
             .post(format!("{}/3/device/{token}", self.base))
             .header("apns-topic", "io.kojira.nosnya")
             .header("apns-push-type", "alert")
-            .header("apns-expiration", "0")
+            .header("apns-expiration", expiration.to_string())
             .json(&payload);
         if let Some(auth) = &self.auth {
             let Some(jwt) = auth.jwt(app.clock.now()) else {

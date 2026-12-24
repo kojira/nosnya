@@ -178,14 +178,23 @@ pub(super) async fn check() -> bool {
     offset.is_some()
 }
 /// Runs beside the relays, which never wait for a measurement.
-pub(super) async fn run(app: App) {
+pub(super) async fn run(app: App, admin: Option<String>) {
     let servers = servers();
+    let mut alarm = alarm::Alarm::new(Instant::now());
     loop {
         let found = measure(&app.clock, &servers, LIMIT).await;
-        if let Some(offset) = found {
+        let line = if let Some(offset) = found {
             if app.clock.correct(offset) {
                 app.notify();
             }
+            alarm
+                .measured(&app, admin.as_deref(), offset, Instant::now())
+                .unwrap_or_else(|_| Some("clock alert failed".into()))
+        } else {
+            alarm.failed(Instant::now())
+        };
+        if let Some(line) = line {
+            eprintln!("{line}");
         }
         app.clock
             .wait(if found.is_some() { INTERVAL } else { RETRY })

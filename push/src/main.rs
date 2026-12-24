@@ -1,4 +1,5 @@
 //! Outbound relay subscriptions and APNs only. No inbound server.
+mod alarm;
 mod clock;
 mod delivery;
 mod envelope;
@@ -84,6 +85,7 @@ impl App {
  CREATE TABLE IF NOT EXISTS keyword(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,limited INTEGER,started INTEGER,PRIMARY KEY(key,word));
  CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
  CREATE TABLE IF NOT EXISTS muted(key TEXT REFERENCES device ON DELETE CASCADE,prefix TEXT,PRIMARY KEY(key,prefix));
+ CREATE TABLE IF NOT EXISTS clock_alert(one INTEGER PRIMARY KEY CHECK(one=1),behind INTEGER NOT NULL,at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         let clock = clock::Clock::default();
         Ok(Self {
@@ -382,7 +384,14 @@ async fn main() {
     for relay in relays {
         tokio::spawn(relay::run(app.clone(), relay.to_owned()));
     }
-    tokio::spawn(clock::run(app.clone()));
+    let admin = env::var("PUSH_ADMIN_PUBKEY")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if admin.as_ref().is_some_and(|s| !id(s)) {
+        eprintln!("PUSH_ADMIN_PUBKEY is not a hex public key; clock alerts are only logged");
+    }
+    tokio::spawn(clock::run(app.clone(), admin.filter(|s| id(s))));
     let cleanup = app.clone();
     tokio::spawn(async move {
         loop {

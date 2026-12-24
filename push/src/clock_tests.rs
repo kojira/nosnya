@@ -1,11 +1,12 @@
 //! Fake time servers on loopback. Offsets come from a pretended device clock
 //! and passed-in instants, never from waiting.
 use super::*;
+use alarm::Alarm;
 use clock::{agreed, measure, ntp, parse, Clock};
 use nostr::prelude::{EventBuilder, FinalizeEvent, Kind, Tag, Timestamp};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{sync::atomic::Ordering, time::Duration};
-use tokio::net::UdpSocket;
+use tokio::{net::UdpSocket, time::Instant};
 
 const LONG: Duration = Duration::from_secs(60);
 
@@ -242,4 +243,142 @@ fn a_future_post_alerts_once_for_as_long_as_it_is_accepted() {
         .query_row("SELECT count(*) FROM seen", [], |r| r.get(0))
         .unwrap();
     assert_eq!(seen, 1);
+}
+
+#[test]
+fn the_operator_is_told_once_and_again_when_fixed() {
+    let path = std::env::temp_dir().join(format!(
+        "nosnya-push-clock-{}.sqlite",
+        Keys::generate().public_key().to_hex()
+    ));
+    let admin = hash("admin");
+    let (app, mut rx) = app_with(Connection::open(&path).unwrap());
+    device(&app, "a", &admin, "ja");
+    device(&app, "b", &admin, "en");
+    device(&app, "c", &hash("someone"), "ja");
+    let start = Instant::now();
+    let mut alarm = Alarm::new(start);
+    let texts = |rx: &mut mpsc::Receiver<delivery::Job>| {
+        let mut all = vec![];
+        while let Ok(job) = rx.try_recv() {
+            assert_ne!(job.key, "c");
+            all.push(job.preview.alert(job.key == "a"));
+        }
+        all.sort();
+        all
+    };
+    let mut tell = |app: &App, offset| {
+        alarm
+            .measured(app, Some(&admin), offset, start)
+            .unwrap()
+            .is_some()
+    };
+    // Below the limit, and one bad measurement, say nothing.
+    for offset in [0, 4_900, 25_000, 3_000, 25_000] {
+        assert!(!tell(&app, offset));
+    }
+    assert!(tell(&app, 25_400));
+    assert_eq!(
+        texts(&mut rx),
+        [
+            "The notification server's clock is about 25 seconds behind",
+            "通知サーバーの時計が約 25 秒遅れています"
+        ]
+    );
+    // The same problem, also when it nearly recovers in between.
+    for offset in [25_000, 26_000, 3_000, 26_000, 26_000] {
+        assert!(!tell(&app, offset));
+    }
+    drop(app);
+    let (app, mut again) = app_with(Connection::open(&path).unwrap());
+    let mut restarted = Alarm::new(start);
+    for _ in 0..3 {
+        let line = restarted.measured(&app, Some(&admin), 26_000, start);
+        assert!(line.unwrap().is_none());
+    }
+    assert!(texts(&mut again).is_empty());
+    // A day later it is repeated once.
+    app.clock.correct(86_400_000);
+    assert!(tell(&app, 30_000));
+    assert!(!tell(&app, 30_000));
+    assert_eq!(texts(&mut again).len(), 2);
+    assert!(tell(&app, 1_000));
+    assert!(!tell(&app, 0));
+    assert_eq!(
+        texts(&mut again),
+        [
+            "The notification server's clock is correct again",
+            "通知サーバーの時計のずれが直りました"
+        ]
+    );
+    // The other direction is a new problem.
+    assert!(!tell(&app, -300_000));
+    assert!(tell(&app, -300_000));
+    assert_eq!(
+        texts(&mut again)[1],
+        "通知サーバーの時計が約 300 秒進んでいます"
+    );
+    // Without an operator only the log line remains.
+    let mut quiet = Alarm::new(start);
+    assert!(quiet.measured(&app, None, 0, start).unwrap().is_some());
+    assert!(quiet.measured(&app, None, 9_000, start).unwrap().is_none());
+    let line = quiet.measured(&app, None, 9_000, start).unwrap().unwrap();
+    assert_eq!(line, "clock offset +9.0s");
+    assert!(texts(&mut again).is_empty());
+    let badge: i64 = app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT sum(total) FROM badge", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(badge, 9);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn an_hour_without_time_is_logged_once() {
+    let (app, _rx) = app();
+    let start = Instant::now();
+    let minute = |m: u64| start + Duration::from_secs(60 * m);
+    let mut alarm = Alarm::new(start);
+    assert!(alarm.failed(minute(59)).is_none());
+    assert!(alarm.failed(minute(60)).is_some());
+    assert!(alarm.failed(minute(600)).is_none());
+    alarm.measured(&app, None, 0, minute(610)).unwrap();
+    assert!(alarm.failed(minute(620)).is_none());
+    assert!(alarm.failed(minute(670)).is_some());
+}
+
+#[tokio::test]
+async fn the_notice_has_no_badge_or_destination() {
+    use axum::{extract::Path, http::HeaderMap, routing::post, Json, Router};
+    let (app, rx) = app();
+    let admin = hash("admin");
+    device(&app, "a", &admin, "ja");
+    let (tx, mut received) = mpsc::channel(4);
+    let sink = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let apns = delivery::Destination::mock(format!("http://{}", sink.local_addr().unwrap()));
+    let mock = Router::new().route(
+        "/3/device/{token}",
+        post(
+            move |Path(token): Path<String>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                let expires = headers["apns-expiration"].to_str().unwrap().to_owned();
+                tx.send((token, expires, body)).await.unwrap();
+            },
+        ),
+    );
+    tokio::spawn(async move { axum::serve(sink, mock).await.unwrap() });
+    tokio::spawn(delivery::dispatch(app.clone(), rx, apns));
+    let start = Instant::now();
+    let mut alarm = Alarm::new(start);
+    for _ in 0..2 {
+        alarm.measured(&app, Some(&admin), 25_000, start).unwrap();
+    }
+    let (token, expires, body) = received.recv().await.unwrap();
+    assert_eq!(token, "a");
+    assert!(expires.parse::<u64>().unwrap() > app.clock.now());
+    assert_eq!(
+        body,
+        json!({"aps":{"alert":"通知サーバーの時計が約 25 秒遅れています","sound":"default"}})
+    );
 }
