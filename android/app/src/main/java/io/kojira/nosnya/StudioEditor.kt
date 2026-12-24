@@ -119,7 +119,10 @@ fun StudioEditor(model: AppModel, session: StudioSession, close: () -> Unit) {
                 }
                 SingleChoiceSegmentedButtonRow {
                     listOf(false to R.string.grid_normal, true to R.string.grid_triplets).forEachIndexed { i, (v, label) ->
-                        SegmentedButton(s.triplets == v, { s.triplets = v }, SegmentedButtonDefaults.itemShape(i, 2)) { Text(stringResource(label), maxLines = 1) }
+                        // no check mark (as iOS): it left too little room for the Japanese label
+                        SegmentedButton(s.triplets == v, { s.triplets = v }, SegmentedButtonDefaults.itemShape(i, 2), icon = {}) {
+                            Text(stringResource(label), maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
