@@ -185,6 +185,7 @@ struct ProfileView: View {
     @State private var muteState = ""
     @State private var badges: [ProfileBadge] = []
     @State private var openedBadge: ProfileBadge?
+    @State private var choosingBadges = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openProfile) private var openProfile
 
@@ -255,6 +256,9 @@ struct ProfileView: View {
         }
         .navigationDestination(isPresented: $showingRelays) {
             ProfileRelaysView(pubkey: pubkey, isMe: p?.isMe ?? false)
+        }
+        .navigationDestination(isPresented: $choosingBadges) {
+            OwnBadgesView().environment(\.openProfile, openProfile)
         }
         .sheet(item: $openedBadge) { BadgeSheet(badge: $0).environment(\.openProfile, openProfile) }
         .sheet(item: $naming) { t in PetnameSheet(target: t) { savePetname(t.pubkey, $0) } }
@@ -403,7 +407,8 @@ struct ProfileView: View {
                     .disabled(busy || pendingFollow != nil)
                 }
             }
-            BadgeRow(badges: badges) { openedBadge = $0 }
+            BadgeRow(badges: badges, open: { openedBadge = $0 },
+                     choose: p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" ? { choosingBadges = true } : nil)
             if !p.aboutSegments.isEmpty {
                 // the whole about text: links stay links, no OG card in the profile
                 let long = p.about.count > 280 || p.about.filter({ $0 == "\n" }).count > 10

@@ -18174,6 +18174,227 @@
         }
       }
     },
+    "バッジ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Badges"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バッジ"
+          }
+        }
+      }
+    },
+    "付けている": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wearing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "付けている"
+          }
+        }
+      }
+    },
+    "付けていない": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not wearing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "付けていない"
+          }
+        }
+      }
+    },
+    "もらったけれど付けていない": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Received, not wearing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もらったけれど付けていない"
+          }
+        }
+      }
+    },
+    "まだ付けていません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ付けていません"
+          }
+        }
+      }
+    },
+    "詳しく見る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳しく見る"
+          }
+        }
+      }
+    },
+    "バッジを選ぶ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose badges"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バッジを選ぶ"
+          }
+        }
+      }
+    },
+    "確かめられないか、ミュート中のため、プロフィールに出ていないバッジ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not on your profile: can't be checked, or the issuer is muted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確かめられないか、ミュート中のため、プロフィールに出ていないバッジ"
+          }
+        }
+      }
+    },
+    "今付けているバッジをリレーで確かめられませんでした。変更は保存していません。もう一度試してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't check your current badges on the relays. Your changes were not saved. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今付けているバッジをリレーで確かめられませんでした。変更は保存していません。もう一度試してください"
+          }
+        }
+      }
+    },
+    "保存している間に、別の端末でバッジが変わりました。もう一度保存してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your badges changed on another device while saving. Please save again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存している間に、別の端末でバッジが変わりました。もう一度保存してください"
+          }
+        }
+      }
+    },
+    "バッジの一覧が大きすぎて保存できません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your badge list is too large to save."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バッジの一覧が大きすぎて保存できません"
+          }
+        }
+      }
+    },
+    "このバッジは付けられません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This badge can't be worn."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバッジは付けられません"
+          }
+        }
+      }
+    },
+    "署名アプリが内容を変えたため、保存していません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The signing app changed the content, so nothing was saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名アプリが内容を変えたため、保存していません"
+          }
+        }
+      }
+    },
     "バッジ: %@": {
       "extractionState": "manual",
       "localizations": {

@@ -5,10 +5,12 @@ import SwiftUI
 struct BadgeRow: View {
     let badges: [ProfileBadge]
     let open: (ProfileBadge) -> Void
+    /// own profile: opens the screen for choosing them
+    var choose: (() -> Void)?
     static let size: CGFloat = 36
 
     var body: some View {
-        if !badges.isEmpty {
+        if !badges.isEmpty || choose != nil {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
                     ForEach(badges, id: \.id) { b in
@@ -23,6 +25,17 @@ struct BadgeRow: View {
                         } else {
                             BadgeBlank(size: Self.size).accessibilityHidden(true)
                         }
+                    }
+                    if let choose {
+                        Button(action: choose) {
+                            Image(systemName: "rosette").font(.system(size: 16)).foregroundStyle(.secondary)
+                                .frame(width: Self.size, height: Self.size)
+                                .background(Circle().strokeBorder(Color(.separator), style: StrokeStyle(lineWidth: 1, dash: [3])))
+                                .frame(height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("バッジを選ぶ"))
                     }
                 }
                 .padding(.horizontal, 16)
