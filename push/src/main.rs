@@ -1,7 +1,14 @@
 //! Outbound relay subscriptions and APNs only. No inbound server.
+mod alarm;
+mod clock;
 mod delivery;
+mod envelope;
 mod keywords;
 mod media;
+// The app also uses the device-clock versions of open and seal.
+#[cfg(test)]
+mod clock_tests;
+#[allow(dead_code)]
 #[path = "../../core/src/push_wire.rs"]
 mod push_wire;
 mod relay;
@@ -11,8 +18,8 @@ mod tests;
 #[path = "../../core/src/push_exchange.rs"]
 mod transport;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use nostr::prelude::Event;
 use nostr::prelude::Keys;
-use nostr::prelude::{Event, Timestamp};
 use push_wire::*;
 use reqwest::StatusCode;
 use rusqlite::OptionalExtension;
@@ -32,15 +39,10 @@ const TEST_RELAYS: [&str; 3] = [
     "ws://127.0.0.1:17883/",
 ];
 
-fn now() -> u64 {
-    Timestamp::now().as_secs()
-}
-fn millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
+/// Posts are current for two minutes either way. The future side keeps them
+/// arriving when this clock is slow and could not be corrected.
+const WINDOW: u64 = 120;
+
 fn hash(data: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(data))
 }
@@ -56,6 +58,7 @@ fn id(s: &str) -> bool {
 
 #[derive(Clone)]
 struct App {
+    clock: clock::Clock,
     db: Arc<Mutex<Connection>>,
     keys: Keys,
     profiles: Arc<Mutex<media::Profiles>>,
@@ -82,12 +85,15 @@ impl App {
  CREATE TABLE IF NOT EXISTS keyword(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,limited INTEGER,started INTEGER,PRIMARY KEY(key,word));
  CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
  CREATE TABLE IF NOT EXISTS muted(key TEXT REFERENCES device ON DELETE CASCADE,prefix TEXT,PRIMARY KEY(key,prefix));
+ CREATE TABLE IF NOT EXISTS clock_alert(one INTEGER PRIMARY KEY CHECK(one=1),behind INTEGER NOT NULL,at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
+        let clock = clock::Clock::default();
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             keys,
             follows: Default::default(),
-            profiles: Default::default(),
+            profiles: Arc::new(Mutex::new(media::Profiles::new(clock.clone()))),
+            clock,
             lookups: tokio::sync::broadcast::channel(512).0,
             changed: watch::channel(0).0,
             queue,
@@ -99,7 +105,7 @@ impl App {
     /// The device key proves installation continuity even after account logout.
     /// The nested signature proves account ownership without exposing APNs data to a remote signer.
     fn control(&self, event: &Event) -> Option<Event> {
-        let r = open::<Request>(&self.keys, event, REQUEST)?;
+        let r = envelope::open::<Request>(&self.keys, event, REQUEST, self.clock.now())?;
         let change: Change = serde_json::from_str(&r.body).ok()?;
         if !id(&change.nonce) || change.seq == 0 || change.seq > i64::MAX as u64 {
             return None;
@@ -111,10 +117,11 @@ impl App {
                 return None;
             }
             let ids = self.inbox(&key, inbox).ok()??;
-            return seal(
+            return envelope::seal(
                 &self.keys,
                 event.pubkey,
                 RESPONSE,
+                self.clock.now(),
                 &Ack {
                     event: event.id.to_hex(),
                     revision,
@@ -156,7 +163,10 @@ impl App {
                 return None;
             }
             let proof = Event::from_json(r.proof?).ok()?;
-            if !fresh(&proof, REQUEST) || !proof.tags.is_empty() || proof.content != revision {
+            if !envelope::fresh(&proof, REQUEST, self.clock.now())
+                || !proof.tags.is_empty()
+                || proof.content != revision
+            {
                 return None;
             }
             Some(proof.pubkey.to_hex())
@@ -166,10 +176,11 @@ impl App {
         let status = self
             .apply(&key, &revision, change, owner, r.challenge)
             .ok()??;
-        seal(
+        envelope::seal(
             &self.keys,
             event.pubkey,
             RESPONSE,
+            self.clock.now(),
             &Ack {
                 event: event.id.to_hex(),
                 revision,
@@ -186,7 +197,7 @@ impl App {
         owner: Option<String>,
         answer: Option<String>,
     ) -> rusqlite::Result<Option<&'static str>> {
-        let t = now();
+        let t = self.clock.now();
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         // Installation-authenticated read receipts are independent of registration sequence.
@@ -194,11 +205,11 @@ impl App {
         if let Some(read) = change.read {
             if change.settings.is_some()
                 || !id(&read.session)
-                || read.through_ms > millis() + 60_000
+                || read.through_ms > self.clock.millis() + 60_000
             {
                 return Ok(None);
             }
-            let through = read.through_ms.min(millis());
+            let through = read.through_ms.min(self.clock.millis());
             if tx.execute("UPDATE badge SET through_ms=max(through_ms,?1),total=total-(SELECT coalesce(sum(n),0) FROM unread WHERE key=?2 AND at_ms<=?1) WHERE key=?2 AND session=?3", params![through,key,read.session])? != 1 { return Ok(None); }
             tx.execute(
                 "DELETE FROM unread WHERE key=? AND at_ms<=?",
@@ -351,6 +362,9 @@ impl App {
 }
 #[tokio::main]
 async fn main() {
+    if env::args().nth(1).as_deref() == Some("--check-clock") {
+        std::process::exit(i32::from(!clock::check().await));
+    }
     let secret = std::fs::read_to_string(env::var("PUSH_KEY_FILE").expect("set PUSH_KEY_FILE"))
         .expect("cannot read service key");
     let keys = Keys::parse(secret.trim()).unwrap_or_else(|_| panic!("invalid service key"));
@@ -370,15 +384,22 @@ async fn main() {
     for relay in relays {
         tokio::spawn(relay::run(app.clone(), relay.to_owned()));
     }
+    let admin = env::var("PUSH_ADMIN_PUBKEY")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if admin.as_ref().is_some_and(|s| !id(s)) {
+        eprintln!("PUSH_ADMIN_PUBKEY is not a hex public key; clock alerts are only logged");
+    }
+    tokio::spawn(clock::run(app.clone(), admin.filter(|s| id(s))));
     let cleanup = app.clone();
     tokio::spawn(async move {
         loop {
-            cleanup.profiles.lock().unwrap().expire(now());
-            let _ = cleanup
-                .db
-                .lock()
-                .unwrap()
-                .execute("DELETE FROM inbox WHERE created<=?", [keywords::cutoff()]);
+            cleanup.profiles.lock().unwrap().expire(cleanup.clock.now());
+            let _ = cleanup.db.lock().unwrap().execute(
+                "DELETE FROM inbox WHERE created<=?",
+                [keywords::cutoff(cleanup.clock.now())],
+            );
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }
     });
