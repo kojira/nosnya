@@ -181,8 +181,8 @@ private struct GiveBadgeSheet: View {
             .onAppear(perform: reload)
             .onCoreChange { reload() }
             .sheet(isPresented: $searching) {
-                FollowSearchSheet(following: given.union(people.map(\.pubkey)), title: L("贈る人を選ぶ"),
-                                  taken: { given.contains($0) ? L("贈り済み") : L("選択中") }) { p in
+                PickPeopleSheet(title: L("贈る人を選ぶ"), chosen: given.union(people.map(\.pubkey)),
+                                taken: { given.contains($0) ? L("贈り済み") : L("選択中") }) { p in
                     if !people.contains(where: { $0.pubkey == p.pubkey }) { people.append(p) }
                 }
                 .environmentObject(model).environmentObject(settings)

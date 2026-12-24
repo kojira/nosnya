@@ -388,14 +388,10 @@ struct PetnameSheet: View {
     }
 }
 
-/// People search (npub, nprofile, NIP-05, name) to add to the follow list,
-/// or to another list of people.
+/// People search (npub, nprofile, NIP-05, name) to add to the follow list.
 struct FollowSearchSheet: View {
     /// already in the list
     let following: Set<String>
-    var title = L("フォローする人を追加")
-    /// what the button of someone already in the list says
-    var taken: (String) -> String = { _ in L("フォロー中") }
     let onAdd: (Profile) -> Void
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
@@ -425,7 +421,7 @@ struct FollowSearchSheet: View {
                             added.insert(p.pubkey)
                             onAdd(p)
                         } label: {
-                            Text(on ? taken(p.pubkey) : L("追加")).font(.caption.bold())
+                            Text(on ? L("フォロー中") : L("追加")).font(.caption.bold())
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(Capsule().fill(on ? Color(.tertiarySystemFill) : Theme.accent))
                                 .foregroundStyle(on ? Color.primary : Color.white)
@@ -440,7 +436,7 @@ struct FollowSearchSheet: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("検索"))
             .onSubmit(of: .search, run)
             .onCoreChange { refresh() }
-            .navigationTitle(title)
+            .navigationTitle(L("フォローする人を追加"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完了")) { dismiss() } } }
             .onAppear {
