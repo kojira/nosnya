@@ -273,6 +273,23 @@
         }
       }
     },
+    "キーボードを閉じる": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close keyboard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーボードを閉じる"
+          }
+        }
+      }
+    },
     "キャッシュ": {
       "extractionState": "manual",
       "localizations": {

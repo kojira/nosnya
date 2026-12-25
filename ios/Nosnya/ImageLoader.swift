@@ -354,6 +354,8 @@ struct AnimatedImage: UIViewRepresentable {
 struct RemoteImage<Placeholder: View>: View {
     let url: String?
     let size: CGFloat
+    /// show all of the picture instead of filling the square
+    var whole = false
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
     @Environment(\.displayScale) private var scale
@@ -365,7 +367,7 @@ struct RemoteImage<Placeholder: View>: View {
             .frame(width: size, height: size)
             .overlay {
                 if let img = image ?? url.flatMap({ ImageLoader.shared.cached($0, px: px) }) {
-                    Image(uiImage: img).resizable().scaledToFill().frame(width: size, height: size)
+                    Image(uiImage: img).resizable().aspectRatio(contentMode: whole ? .fit : .fill).frame(width: size, height: size)
                 } else {
                     placeholder()
                 }

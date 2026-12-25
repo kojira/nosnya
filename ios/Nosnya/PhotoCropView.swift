@@ -37,6 +37,7 @@ final class PhotoCropView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        contentMode = .redraw
         isMultipleTouchEnabled = true
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:))))
         isAccessibilityElement = true
@@ -49,6 +50,13 @@ final class PhotoCropView: UIView {
         self.image = image
         photoSize = photo
         load(crop)
+    }
+
+    /// the markup under the frame changed (an undo or redo here)
+    func show(_ image: UIImage) {
+        guard image !== self.image else { return }
+        self.image = image
+        setNeedsDisplay()
     }
 
     /// show `crop` (after an undo, a turn or a reset) unless a gesture is running
@@ -64,9 +72,13 @@ final class PhotoCropView: UIView {
 
     var crop: PhotoCrop { PhotoCrop.fromTurned(rect, turns: turns, photo: photoSize) }
 
+    private var placedSize: CGSize = .zero
     override func layoutSubviews() {
         super.layoutSubviews()
-        if animation == nil { fitNow() }
+        guard bounds.size != placedSize else { return }
+        placedSize = bounds.size
+        animation?.invalidate(); animation = nil // it was heading for the old size
+        fitNow()
     }
 
     private func fitted() -> (CGFloat, CGPoint) {
@@ -246,6 +258,7 @@ struct PhotoCropRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ v: PhotoCropView, context: Context) {
+        v.show(image)
         v.load(doc.cropOrFull)
         v.aspect = doc.cropAspect.ratio(photo: turned(doc.cropOrFull.turns))
     }

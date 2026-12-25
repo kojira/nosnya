@@ -35,9 +35,11 @@ extension Settings {
 struct ReactionGlyph: View {
     let choice: ReactionChoice
     var size: CGFloat = 22
+    /// show all of a wide or tall custom emoji
+    var whole = false
     var body: some View {
         if let u = choice.url {
-            RemoteImage(url: u, size: size) { Text(choice.content).font(.system(size: size * 0.5)) }
+            RemoteImage(url: u, size: size, whole: whole) { Text(choice.content).font(.system(size: size * 0.5)) }
         } else {
             Text(choice.label).font(.system(size: size * 0.9))
         }
@@ -185,7 +187,7 @@ struct EmojiPicker: View {
                             dismiss()
                         }
                     } label: {
-                        ReactionGlyph(choice: c, size: 30)
+                        ReactionGlyph(choice: c, size: 30, whole: true)
                             .frame(width: 40, height: 40)
                             .contentShape(Rectangle())
                     }
