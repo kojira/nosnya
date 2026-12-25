@@ -128,6 +128,8 @@ pub struct OutEntry {
     pub created: Instant,
     /// at least one relay accepted it (it is out on the network)
     pub accepted_somewhere: bool,
+    /// meant for whichever relays we use, not for relays chosen for this event
+    any_relay: bool,
 }
 
 /// How long an event is kept for relays that are down (they get it when they come back).
@@ -489,10 +491,10 @@ impl RelayPool {
     }
 
     pub fn publish(&self, event_json: &str) -> Vec<String> {
-        self.publish_to(event_json, &self.urls().into_iter().collect(), None)
+        self.publish_to(event_json, &self.urls().into_iter().collect(), None, true)
     }
 
-    fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>) -> Vec<String> {
+    fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>, any_relay: bool) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
         let relays = self.relays.lock().unwrap();
         if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
@@ -501,7 +503,7 @@ impl RelayPool {
             let mut ob = self.outbox.lock().unwrap();
             ob.retain(|_, e| e.created.elapsed() < OUTBOX_TTL && !e.missing.is_empty());
             if !missing.is_empty() {
-                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false });
+                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false, any_relay });
             }
         }
         let now = Instant::now();

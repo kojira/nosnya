@@ -40,7 +40,7 @@ impl RelayPool {
             .map(|l| destinations(l, "write")).unwrap_or_else(|| pool.clone());
         let metadata = list.and_then(|l| self.store.event_json(&l.id)).map(|s| format!(r#"["EVENT",{s}]"#));
         let pooled: Urls = writes.intersection(&pool).cloned().collect();
-        let sent = self.publish_to(json, &pooled, metadata.as_deref());
+        let sent = self.publish_to(json, &pooled, metadata.as_deref(), metadata.is_none());
         // Cluster mode or a recently changed list may leave some writes outside the pool.
         let extra: Urls = writes.difference(&pool).cloned().collect();
         let people: BTreeSet<_> = event.tags.public_keys().filter(|pk| pk != &event.pubkey).map(|pk| pk.to_hex()).collect();
@@ -78,7 +78,7 @@ impl RelayPool {
         let mut targets = list.as_ref().map(|l| destinations(l, "write")).filter(|w| !w.is_empty()).unwrap_or_else(|| pool.clone());
         targets.extend(poll_relays.iter().filter_map(|u| normalize_relay_url(u)));
         let pooled: Urls = targets.intersection(&pool).cloned().collect();
-        let sent = self.publish_to(json, &pooled, None);
+        let sent = self.publish_to(json, &pooled, None, false);
         let extra: Urls = targets.difference(&pool).cloned().collect();
         if extra.is_empty() { return sent; }
         let Ok(permit) = self.routes.posts.clone().try_acquire_owned() else { return sent };
@@ -90,6 +90,33 @@ impl RelayPool {
             this.send_extras(extra, &msg, &id, None).await;
         });
         sent
+    }
+
+    /// After changing relays: events nobody has accepted yet and that wait only for
+    /// relays we left go to the new ones, or, when their relays were chosen for
+    /// them (NIP-65), straight to those.
+    pub(crate) fn carry_unsent(self: &Arc<Self>) {
+        let pool: Urls = self.urls().into_iter().collect();
+        if pool.is_empty() { return; }
+        let mut chosen = vec![];
+        let mut any = vec![];
+        for (id, e) in self.outbox.lock().unwrap().iter() {
+            if e.accepted_somewhere || e.created.elapsed() >= super::OUTBOX_TTL || !e.missing.is_disjoint(&pool) { continue; }
+            if e.any_relay {
+                // ["EVENT",<json>]
+                any.extend(e.msg.strip_prefix("[\"EVENT\",").and_then(|m| m.strip_suffix(']')).map(str::to_owned));
+            } else {
+                chosen.push((id.clone(), e.msg.clone(), e.metadata.clone(), e.missing.clone()));
+            }
+        }
+        for json in any { self.publish(&json); }
+        if chosen.is_empty() { return; }
+        let this = self.clone();
+        self.rt.spawn(async move {
+            for (id, msg, metadata, urls) in chosen {
+                this.send_extras(urls, &msg, &id, metadata.as_deref()).await;
+            }
+        });
     }
 
     async fn send_extras(&self, urls: Urls, msg: &str, id: &str, metadata: Option<&str>) {

@@ -220,15 +220,20 @@ impl Engine {
 
     /// Connect to `relays` and leave the others, unless a newer choice has begun.
     fn use_relays(&self, turn: u64, relays: &[String], update: impl FnOnce(&mut ClusterState)) {
-        {
+        let changed = {
             // the setting cannot change between the check and the pool
             let mut c = self.cluster.lock().unwrap();
             if *c.turn.borrow() != turn {
                 return;
             }
+            let before = self.pool.urls();
             self.pool.set_relays(relays);
             update(&mut c);
             c.switching = false;
+            self.pool.urls() != before
+        };
+        if changed {
+            self.pool.carry_unsent();
         }
         self.dirty.store(true, Ordering::Release);
     }
@@ -483,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn open_lists_move_to_the_new_relays() {
+    fn open_lists_and_unsent_posts_move_to_the_new_relays() {
         let rt = rt();
         // connected, but takes nothing
         let before = [mock(&rt, false)];
@@ -495,9 +500,13 @@ mod tests {
         let channel = "ab".repeat(32);
         e.open_feed("home".into());
         e.open_channel(channel.clone());
+        e.post_note("not sent yet".into(), None, None).unwrap();
+        until("sent, not accepted", || before[0].log.lock().unwrap().iter().any(|v| v[0] == "EVENT"));
+        assert_eq!(e.unsent_count(), 1);
 
         e.clone().set_cluster_enabled(true);
         until("on the members", || e.cluster_info().using_cluster);
+        until("the post is accepted", || e.unsent_count() == 0);
         for m in &members {
             until("subscriptions go on", || {
                 let log = m.log.lock().unwrap();
