@@ -95,7 +95,7 @@ struct RelayStatusSheet: View {
                         let lt = t.filter { $0.state != "gaveup" }
                         Text(L("%@/%@ 接続", lt.filter { $0.state == "connected" }.count, lt.count)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    Text(AppLanguage.coreMessage(info.status)).font(.footnote).foregroundStyle(.secondary)
+                    ClusterStatusText(info: info)
                 }
                 Section("送受信に使うリレー") {
                     ForEach(info.relays.filter { ($0.role == "active" || $0.role == "fallback") && $0.state != "gaveup" }, id: \.url) { RelayRowView(r: $0) }

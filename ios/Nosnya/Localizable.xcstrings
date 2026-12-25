@@ -11374,6 +11374,23 @@
         }
       }
     },
+    "切り替え中": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替え中"
+          }
+        }
+      }
+    },
     "待機": {
       "extractionState": "manual",
       "localizations": {
