@@ -52,6 +52,13 @@ final class PhotoCropView: UIView {
         load(crop)
     }
 
+    /// the markup under the frame changed (an undo or redo here)
+    func show(_ image: UIImage) {
+        guard image !== self.image else { return }
+        self.image = image
+        setNeedsDisplay()
+    }
+
     /// show `crop` (after an undo, a turn or a reset) unless a gesture is running
     func load(_ crop: PhotoCrop) {
         guard drag == nil, !interacting else { return }
@@ -251,6 +258,7 @@ struct PhotoCropRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ v: PhotoCropView, context: Context) {
+        v.show(image)
         v.load(doc.cropOrFull)
         v.aspect = doc.cropAspect.ratio(photo: turned(doc.cropOrFull.turns))
     }
