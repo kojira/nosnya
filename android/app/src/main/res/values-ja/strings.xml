@@ -953,4 +953,13 @@
     <string name="badge_err_changed">保存している間に、別の端末でバッジが変わりました。もう一度保存してください</string>
     <string name="badge_err_too_big">バッジの一覧が大きすぎて保存できません</string>
     <string name="badge_err_unwearable">このバッジは付けられません</string>
+    <string name="pick_people_hint">名前・npub で探す</string>
+    <string name="clear_text">消す</string>
+    <string name="searching_people">探しています</string>
+    <string name="other_people">ほかの人</string>
+    <string name="follows_loading">フォロー一覧を読み込んでいます</string>
+    <string name="people_not_found">見つかりませんでした</string>
+    <string name="follows_none">まだ誰もフォローしていません</string>
+    <string name="search_everyone">「すべて」で探す</string>
+    <string name="pick_person">追加</string>
 </resources>

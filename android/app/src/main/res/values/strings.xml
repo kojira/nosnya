@@ -969,4 +969,13 @@
     <string name="badge_err_changed">Your badges changed on another device while saving. Please save again.</string>
     <string name="badge_err_too_big">Your badge list is too large to save.</string>
     <string name="badge_err_unwearable">This badge can\'t be worn.</string>
+    <string name="pick_people_hint">Name or npub</string>
+    <string name="clear_text">Clear</string>
+    <string name="searching_people">Searching</string>
+    <string name="other_people">Other people</string>
+    <string name="follows_loading">Loading the people you follow</string>
+    <string name="people_not_found">No results</string>
+    <string name="follows_none">Not following anyone yet</string>
+    <string name="search_everyone">Search everyone</string>
+    <string name="pick_person">Add</string>
 </resources>
