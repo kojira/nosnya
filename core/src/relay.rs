@@ -85,7 +85,11 @@ type Pending = Arc<Mutex<BTreeMap<String, mpsc::UnboundedSender<QueryReply>>>>;
 struct Handle {
     tx: mpsc::UnboundedSender<Cmd>,
     status: Arc<Mutex<RelayStatus>>,
+    task: tokio::task::AbortHandle,
 }
+
+/// How long a relay we leave gets to take the closing frame.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// How long to stop sending to a relay that answered `rate-limited:` or `blocked:`.
 pub const SEND_BACKOFF: Duration = Duration::from_secs(120);
@@ -160,7 +164,18 @@ impl RelayPool {
         relays.retain(|url, h| {
             let keep = urls.contains(url);
             if !keep {
-                let _ = h.tx.send(Cmd::Stop);
+                let connected = h.status.lock().unwrap().state == ConnState::Connected;
+                if connected && h.tx.send(Cmd::Stop).is_ok() {
+                    // it may be stuck sending and never read the command
+                    let task = h.task.clone();
+                    self.rt.spawn(async move {
+                        tokio::time::sleep(CLOSE_WAIT).await;
+                        task.abort();
+                    });
+                } else {
+                    // do not let it finish connecting first
+                    h.task.abort();
+                }
             }
             keep
         });
@@ -178,8 +193,8 @@ impl RelayPool {
                 last_error: None,
             }));
             let shared = Shared { store: self.store.clone(), subs: self.subs.clone(), on_change: self.on_change.clone(), pending: self.pending.clone(), outbox: self.outbox.clone(), accepted: self.accepted.clone() };
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared));
-            relays.insert(url.clone(), Handle { tx, status });
+            let task = self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared)).abort_handle();
+            relays.insert(url.clone(), Handle { tx, status, task });
         }
         drop(relays);
         (self.on_change)();

@@ -167,3 +167,18 @@ async fn poll_response_goes_to_write_and_poll_relays() {
     sleep(Duration::from_millis(100)).await;
     while let Ok(v) = reader.messages.try_recv() { assert_eq!(v[0], "CLOSE"); }
 }
+
+#[tokio::test]
+async fn leaving_a_relay_that_is_still_connecting_closes_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool();
+    pool.set_relays(&[format!("ws://{}/", listener.local_addr().unwrap())]);
+    // takes the connection, never answers the handshake
+    let (mut tcp, _) = listener.accept().await.unwrap();
+    pool.set_relays(&[]);
+    // well before the pool's own connect timeout (10 s)
+    timeout(Duration::from_secs(5), async {
+        let mut buf = [0; 1024];
+        while tokio::io::AsyncReadExt::read(&mut tcp, &mut buf).await.is_ok_and(|n| n > 0) {}
+    }).await.unwrap();
+}
