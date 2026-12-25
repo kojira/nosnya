@@ -220,13 +220,15 @@ private fun LoginSections(model: AppModel, error: String?, onError: (String?) ->
         }, enabled = readonly.isNotEmpty()) { Text(stringResource(R.string.start_readonly)) }
     }
     FormSection(header = stringResource(R.string.nsec_header)) {
-        OutlinedTextField(
-            secret, { secret = it }, Modifier.fillMaxWidth(),
-            placeholder = { Text("nsec1…") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-        )
+        SecretInput {
+            OutlinedTextField(
+                secret, { secret = it }, Modifier.fillMaxWidth(),
+                placeholder = { Text("nsec1…") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = secretKeyboard(),
+            )
+        }
         Button(onClick = {
             runCatching { model.login(secret) }.onSuccess { secret = ""; onError(null) }.onFailure { onError(invalidKey) }
         }, enabled = secret.isNotEmpty()) { Text(stringResource(R.string.log_in)) }

@@ -63,7 +63,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -93,13 +92,15 @@ fun OnboardingAccountForm(flow: OnboardingFlow, creating: Boolean) {
             enabled = idle, singleLine = true, label = { Text(stringResource(R.string.ob_account_name)) },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
         )
-        OutlinedTextField(
-            flow.password, { flow.password = it },
-            Modifier.fillMaxWidth().autofill(if (creating) AutofillType.NewPassword else AutofillType.Password) { flow.password = it },
-            enabled = idle, singleLine = true, label = { Text(stringResource(R.string.ob_password)) },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-        )
+        SecretInput {
+            OutlinedTextField(
+                flow.password, { flow.password = it },
+                Modifier.fillMaxWidth().autofill(if (creating) AutofillType.NewPassword else AutofillType.Password) { flow.password = it },
+                enabled = idle, singleLine = true, label = { Text(stringResource(R.string.ob_password)) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = secretKeyboard(ImeAction.Done),
+            )
+        }
         if (creating && flow.password.isNotEmpty()) StrengthBar(PasswordStrength.of(flow.password))
         SectionTitle(stringResource(R.string.ob_emoji_title))
         Text(stringResource(R.string.ob_emoji_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

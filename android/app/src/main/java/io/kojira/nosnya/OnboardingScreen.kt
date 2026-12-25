@@ -209,14 +209,16 @@ private fun Login(flow: OnboardingFlow) {
         ChoiceCard(Ph.LockFill, stringResource(R.string.ob_by_password), stringResource(R.string.ob_by_password_text)) { flow.push(OnboardingStep.AccountLogin) }
         ChoiceCard(Ph.ShieldCheckFill, stringResource(R.string.ob_by_signer), stringResource(R.string.ob_by_signer_text)) { flow.push(OnboardingStep.Signer) }
         SectionTitle(stringResource(R.string.ob_paste_nsec))
-        OutlinedTextField(
-            flow.nsec, { flow.nsec = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("nsec1…") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            trailingIcon = {
-                IconButton(onClick = login, enabled = flow.nsec.isNotEmpty() && !flow.busy) { Icon(Ph.ArrowCircleRightFill, stringResource(R.string.nsec_header)) }
-            },
-        )
+        SecretInput {
+            OutlinedTextField(
+                flow.nsec, { flow.nsec = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("nsec1…") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = secretKeyboard(ImeAction.Done),
+                trailingIcon = {
+                    IconButton(onClick = login, enabled = flow.nsec.isNotEmpty() && !flow.busy) { Icon(Ph.ArrowCircleRightFill, stringResource(R.string.nsec_header)) }
+                },
+            )
+        }
         Text(stringResource(R.string.ob_nsec_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionTitle(stringResource(R.string.ob_npub_only))
         OutlinedTextField(

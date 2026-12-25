@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,7 +48,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.google.zxing.BarcodeFormat
@@ -91,7 +89,7 @@ fun RemoteLoginScreen(model: AppModel, close: () -> Unit, onDone: () -> Unit = c
                             Button(onClick = {
                                 try { context.startActivity(Intent(Intent.ACTION_VIEW, uri.toUri())) } catch (_: ActivityNotFoundException) { }
                             }) { Text(stringResource(R.string.open_signer)) }
-                            TextButton(onClick = { copyText(context, uri) }) { Text(stringResource(R.string.copy_uri)) }
+                            TextButton(onClick = { copyText(context, uri, secret = true) }) { Text(stringResource(R.string.copy_uri)) }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Text(stringResource(R.string.waiting_approval), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -113,13 +111,15 @@ fun RemoteLoginScreen(model: AppModel, close: () -> Unit, onDone: () -> Unit = c
                 }
             } else {
                 FormSection(footer = stringResource(R.string.bunker_footer)) {
-                    OutlinedTextField(
-                        bunker, { bunker = it }, Modifier.fillMaxWidth(),
-                        placeholder = { Text("bunker://…") },
-                        minLines = 2, maxLines = 5,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-                    )
+                    SecretInput {
+                        OutlinedTextField(
+                            bunker, { bunker = it }, Modifier.fillMaxWidth(),
+                            placeholder = { Text("bunker://…") },
+                            minLines = 2, maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            keyboardOptions = secretKeyboard(),
+                        )
+                    }
                     Button(onClick = {
                         busy = true
                         error = null

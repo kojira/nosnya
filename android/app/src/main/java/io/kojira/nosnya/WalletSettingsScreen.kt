@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,11 +74,13 @@ fun WalletSettingsScreen(model: AppModel, onBack: () -> Unit) {
                         Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
                     }
                 } else {
-                    OutlinedTextField(
-                        input, { input = it }, Modifier.fillMaxWidth(), placeholder = { Text("nostr+walletconnect://…") },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                    )
+                    SecretInput {
+                        OutlinedTextField(
+                            input, { input = it }, Modifier.fillMaxWidth(), placeholder = { Text("nostr+walletconnect://…") },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            keyboardOptions = secretKeyboard(),
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             val uri = input.trim()
