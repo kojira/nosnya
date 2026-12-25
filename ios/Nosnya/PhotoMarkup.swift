@@ -278,6 +278,10 @@ struct PhotoEditor: View {
                 Text(stampHint)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
+                if let id = doc.selectedStamp {
+                    Button(role: .destructive) { doc.deleteStamp(id) } label: { Image(systemName: "trash").frame(width: 44, height: 40) }
+                        .accessibilityLabel("削除")
+                }
                 HStack { undoButtons }.frame(width: 104)
             }
         }
