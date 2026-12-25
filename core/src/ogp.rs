@@ -41,6 +41,8 @@ const PARALLEL: usize = 8;
 /// disk cache: keep results this long (failures for a shorter time)
 const DISK_TTL: u64 = 7 * 86400;
 const DISK_TTL_MISS: u64 = 6 * 3600;
+/// A card file that cannot be read may still be being written for this long.
+const WRITING: std::time::Duration = std::time::Duration::from_secs(60);
 /// disk cache size: over 20 MB, the oldest files go until 16 MB remain
 const DISK_MAX: u64 = 20 * 1024 * 1024;
 const DISK_TARGET: u64 = 16 * 1024 * 1024;
@@ -120,7 +122,8 @@ impl Ogp {
                 let Ok(bytes) = std::fs::read(&path) else { continue };
                 let expired = match serde_json::from_slice::<Disk>(&bytes) {
                     Ok(d) => t.saturating_sub(d.at) > if d.p.is_some() { DISK_TTL } else { DISK_TTL_MISS },
-                    Err(_) => true,
+                    // empty or cut short: broken, unless it is being written right now
+                    Err(_) => e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > WRITING)),
                 };
                 if expired && std::fs::remove_file(&path).is_ok() {
                     removed += bytes.len() as u64;
@@ -719,13 +722,15 @@ mod tests {
         write("https://a.example/old", now() - DISK_TTL - 10, Some(card.clone()));
         write("https://a.example/miss-fresh", now(), None);
         write("https://a.example/miss-old", now() - DISK_TTL_MISS - 10, None);
-        std::fs::write(dir.join("broken.json"), b"not json").unwrap();
+        crate::disk_cache::tests::put(&dir, "broken.json", 8, 3600);
+        crate::disk_cache::tests::put(&dir, "being-written.json", 0, 0);
         o.trim_disk();
         assert!(key_file(&dir, "https://a.example/fresh").exists());
         assert!(key_file(&dir, "https://a.example/miss-fresh").exists());
         assert!(!key_file(&dir, "https://a.example/old").exists());
         assert!(!key_file(&dir, "https://a.example/miss-old").exists());
         assert!(!dir.join("broken.json").exists());
+        assert!(dir.join("being-written.json").exists());
         // over 20 MB: the oldest files go first, down to 16 MB
         let pad = "x".repeat(1024 * 1024);
         for i in 0..22u64 {

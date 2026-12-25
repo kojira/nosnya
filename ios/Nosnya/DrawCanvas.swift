@@ -33,8 +33,15 @@ final class DrawDocument: ObservableObject {
     @Published var crop: PhotoCrop?
     /// the crop frame's shape (kept for re-editing)
     @Published var cropAspect: CropAspect = .free
-    /// emoji placed by the next tap in the stamp tool
-    @Published var stampEmoji = "😺"
+    /// emoji placed by the next tap in the stamp tool (see `chooseStamp`)
+    @Published private(set) var stampChoice = ReactionChoice(content: "😺")
+    /// the picture of a custom `stampChoice`
+    private var stampImage: CGImage?
+    enum StampLoad { case ready, loading, failed }
+    @Published private(set) var stampLoad = StampLoad.ready
+    private var stampTask: Task<Void, Never>?
+    /// longest side custom emoji are read at (smaller ones keep their own size)
+    private static let stampPixels = 1024
     @Published var selectedStamp: UUID?
     /// long-pressed stamp: the editor offers duplicate / delete
     @Published var stampMenu: UUID?
@@ -82,7 +89,9 @@ final class DrawDocument: ObservableObject {
             stamps = previous.stamps
             crop = previous.crop
             cropAspect = previous.cropAspect
-            stampEmoji = previous.stampEmoji
+            stampChoice = previous.stampChoice
+            stampImage = previous.stampImage
+            if stampChoice.isCustom, stampImage == nil { chooseStamp(stampChoice) }
             undoStack = previous.undoStack
             redoStack = previous.redoStack
             ink = previous.ink
@@ -136,11 +145,35 @@ final class DrawDocument: ObservableObject {
     /// stamps before the current stamp gesture; pushed to undo only when something changed
     private var stampsBefore: [PhotoStamp]?
 
+    /// Take `c` for the next stamps. A custom emoji's picture is read first;
+    /// `loaded` is called when it can be placed (at once for an ordinary emoji).
+    func chooseStamp(_ c: ReactionChoice, loaded: @escaping @MainActor () -> Void = {}) {
+        selectedStamp = nil // so that the next tap places it
+        if c == stampChoice, c.isCustom {
+            if stampImage != nil { loaded(); return }
+            if stampTask != nil { return }
+        }
+        stampTask?.cancel()
+        stampTask = nil
+        stampChoice = c
+        stampImage = nil
+        guard let url = c.url else { stampLoad = .ready; loaded(); return }
+        stampLoad = .loading
+        stampTask = Task { [weak self] in
+            let image = await ImageLoader.shared.image(url, px: Self.stampPixels, alpha: true, patient: false)?.cgImage
+            guard !Task.isCancelled, let self else { return }
+            self.stampTask = nil
+            self.stampImage = image
+            self.stampLoad = image == nil ? .failed : .ready
+            if image != nil { loaded() }
+        }
+    }
+
     func placeStamp(at p: CGPoint) {
-        guard photo != nil, !stampEmoji.isEmpty else { return }
+        guard photo != nil, stampLoad == .ready else { return }
         let side = min(cropOrFull.rect.width, cropOrFull.rect.height)
         // upright on screen: the shown photo is turned counterclockwise by the crop's quarter turns
-        let stamp = PhotoStamp(emoji: stampEmoji, center: p, size: max(PhotoStamp.minSize, side * 0.18), angle: CGFloat(cropOrFull.turns) * .pi / 2)
+        let stamp = PhotoStamp(emoji: stampChoice.label, image: stampImage, center: p, size: max(PhotoStamp.minSize, side * 0.18), angle: CGFloat(cropOrFull.turns) * .pi / 2)
         snapshot()
         stamps.append(stamp)
         selectedStamp = stamp.id
@@ -162,7 +195,7 @@ final class DrawDocument: ObservableObject {
 
     func duplicateStamp(_ id: UUID) {
         guard let s = stamps.first(where: { $0.id == id }) else { return }
-        var copy = PhotoStamp(emoji: s.emoji, center: s.center, size: s.size, angle: s.angle)
+        var copy = PhotoStamp(emoji: s.emoji, image: s.image, center: s.center, size: s.size, angle: s.angle)
         copy.center.x += s.size * 0.3
         copy.center.y += s.size * 0.3
         snapshot()
@@ -621,6 +654,8 @@ enum DrawRender {
 
 final class CanvasView: UIView {
     var doc: DrawDocument?
+    /// asked first at each touch; true: the touch closed a keyboard and does nothing else
+    var closesKeyboard: (() -> Bool)?
     /// drawing -> view: scale and offset (pinch / pan)
     private(set) var zoom: CGFloat = 1
     private(set) var pan: CGPoint = .zero
@@ -668,7 +703,22 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
 
-    override func layoutSubviews() { super.layoutSubviews(); if zoom == 1 && pan == .zero { fit() } }
+    /// size a photo was last placed for
+    private var placedSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let doc, doc.photo != nil else { if zoom == 1 && pan == .zero { fit() }; return }
+        guard bounds.width > 0, bounds.height > 0, bounds.size != placedSize else { return }
+        if placedSize == .zero {
+            fit()
+        } else {
+            let p = PhotoPlacement(zoom: zoom, pan: pan).resized(shownSize, from: placedSize, to: bounds.size)
+            (zoom, pan) = (p.zoom, p.pan)
+            setNeedsDisplay()
+        }
+        placedSize = bounds.size
+    }
 
     /// after an undo or a new crop the shown photo changes shape
     func refitIfCropChanged() { if let doc, doc.photo != nil, doc.crop != fittedCrop { fit() } }
@@ -805,6 +855,7 @@ final class CanvasView: UIView {
             tapStart = nil
             return
         }
+        if closesKeyboard?() == true { return }
         let p = toDrawing(t.location(in: self))
         switch doc.tool {
         case .stamp:
@@ -948,7 +999,7 @@ extension CanvasView: UIGestureRecognizerDelegate {
         ctx.setStrokeColor(UIColor.white.cgColor)
         ctx.setShadow(offset: .zero, blur: 2 / zoom, color: UIColor.black.withAlphaComponent(0.6).cgColor)
         ctx.setLineDash(phase: 0, lengths: [6 / zoom, 4 / zoom])
-        ctx.stroke(CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
+        ctx.stroke(CGRect(x: -r.width, y: -r.height, width: 2 * r.width, height: 2 * r.height))
         ctx.restoreGState()
     }
 }
@@ -984,8 +1035,15 @@ extension CanvasView {
 
 struct CanvasRepresentable: UIViewRepresentable {
     @ObservedObject var doc: DrawDocument
-    func makeUIView(context: Context) -> CanvasView { let v = CanvasView(); v.doc = doc; return v }
-    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
+    var closesKeyboard: (() -> Bool)?
+    func makeUIView(context: Context) -> CanvasView {
+        let v = CanvasView()
+        v.doc = doc
+        // drawn again at each size: a stretched old picture would change the photo's shape
+        if doc.photo != nil { v.contentMode = .redraw }
+        return v
+    }
+    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.closesKeyboard = closesKeyboard; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
 }
 
 // MARK: - Editor screen
