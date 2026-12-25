@@ -133,6 +133,26 @@ enum CropGeometry {
     }
 }
 
+/// Where a photo is shown in a view: view = point * zoom + pan.
+struct PhotoPlacement: Equatable {
+    var zoom: CGFloat
+    var pan: CGPoint
+
+    /// the whole of `content` centred in `view`
+    static func fit(_ content: CGSize, in view: CGSize) -> PhotoPlacement {
+        let z = min(view.width / content.width, view.height / content.height)
+        return PhotoPlacement(zoom: z, pan: CGPoint(x: (view.width - content.width * z) / 2, y: (view.height - content.height * z) / 2))
+    }
+
+    /// The same part of `content`, as much enlarged over its fit as before, after
+    /// the view changed size (a fitted photo stays fitted).
+    func resized(_ content: CGSize, from old: CGSize, to new: CGSize) -> PhotoPlacement {
+        let z = zoom * Self.fit(content, in: new).zoom / Self.fit(content, in: old).zoom
+        let middle = CGPoint(x: (old.width / 2 - pan.x) / zoom, y: (old.height / 2 - pan.y) / zoom)
+        return PhotoPlacement(zoom: z, pan: CGPoint(x: new.width / 2 - middle.x * z, y: new.height / 2 - middle.y * z))
+    }
+}
+
 /// An emoji stamp on a photo edit, in drawing coordinates (y down).
 struct PhotoStamp: Equatable, Identifiable {
     let id: UUID

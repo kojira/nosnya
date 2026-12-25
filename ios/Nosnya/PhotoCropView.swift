@@ -37,6 +37,7 @@ final class PhotoCropView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        contentMode = .redraw
         isMultipleTouchEnabled = true
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:))))
         isAccessibilityElement = true
@@ -64,9 +65,13 @@ final class PhotoCropView: UIView {
 
     var crop: PhotoCrop { PhotoCrop.fromTurned(rect, turns: turns, photo: photoSize) }
 
+    private var placedSize: CGSize = .zero
     override func layoutSubviews() {
         super.layoutSubviews()
-        if animation == nil { fitNow() }
+        guard bounds.size != placedSize else { return }
+        placedSize = bounds.size
+        animation?.invalidate(); animation = nil // it was heading for the old size
+        fitNow()
     }
 
     private func fitted() -> (CGFloat, CGPoint) {

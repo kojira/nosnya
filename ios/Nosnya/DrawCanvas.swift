@@ -668,7 +668,22 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
 
-    override func layoutSubviews() { super.layoutSubviews(); if zoom == 1 && pan == .zero { fit() } }
+    /// size a photo was last placed for
+    private var placedSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let doc, doc.photo != nil else { if zoom == 1 && pan == .zero { fit() }; return }
+        guard bounds.width > 0, bounds.height > 0, bounds.size != placedSize else { return }
+        if placedSize == .zero {
+            fit()
+        } else {
+            let p = PhotoPlacement(zoom: zoom, pan: pan).resized(shownSize, from: placedSize, to: bounds.size)
+            (zoom, pan) = (p.zoom, p.pan)
+            setNeedsDisplay()
+        }
+        placedSize = bounds.size
+    }
 
     /// after an undo or a new crop the shown photo changes shape
     func refitIfCropChanged() { if let doc, doc.photo != nil, doc.crop != fittedCrop { fit() } }
@@ -984,7 +999,13 @@ extension CanvasView {
 
 struct CanvasRepresentable: UIViewRepresentable {
     @ObservedObject var doc: DrawDocument
-    func makeUIView(context: Context) -> CanvasView { let v = CanvasView(); v.doc = doc; return v }
+    func makeUIView(context: Context) -> CanvasView {
+        let v = CanvasView()
+        v.doc = doc
+        // drawn again at each size: a stretched old picture would change the photo's shape
+        if doc.photo != nil { v.contentMode = .redraw }
+        return v
+    }
     func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
 }
 

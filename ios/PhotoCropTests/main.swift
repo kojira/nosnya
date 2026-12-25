@@ -155,6 +155,25 @@ do {
     check(PhotoStamp(emoji: "😺", center: .zero, size: 100).contains(CGPoint(x: 58, y: 58)), "unrotated corner inside")
 }
 
+// the photo keeps its shape and place when the view around it changes size
+do {
+    let tall = CGSize(width: 900, height: 1600), wide = CGSize(width: 1600, height: 900)
+    let full = CGSize(width: 386, height: 591), low = CGSize(width: 386, height: 237)
+    for photo in [tall, wide] {
+        let fitted = PhotoPlacement.fit(photo, in: full)
+        let small = fitted.resized(photo, from: full, to: low), want = PhotoPlacement.fit(photo, in: low)
+        check(near(small.zoom, want.zoom) && near(small.pan, want.pan), "fitted stays fitted")
+        let back = small.resized(photo, from: low, to: full)
+        check(near(back.zoom, fitted.zoom) && near(back.pan, fitted.pan), "and comes back")
+        // zoomed in: the middle of the view stays on the same point of the photo
+        let zoomed = PhotoPlacement(zoom: fitted.zoom * 3, pan: CGPoint(x: -100, y: -250))
+        let z = zoomed.resized(photo, from: full, to: low)
+        check(near((full.width / 2 - zoomed.pan.x) / zoomed.zoom, (low.width / 2 - z.pan.x) / z.zoom)
+              && near((full.height / 2 - zoomed.pan.y) / zoomed.zoom, (low.height / 2 - z.pan.y) / z.zoom), "same middle")
+        check(near(z.zoom / want.zoom, 3), "same enlargement")
+    }
+}
+
 // frame resizing
 do {
     let bounds = CGRect(origin: .zero, size: size)
