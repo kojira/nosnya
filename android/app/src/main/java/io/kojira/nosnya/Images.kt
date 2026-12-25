@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.Extras
 import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.serviceLoaderEnabled
@@ -59,6 +60,7 @@ import okio.Path.Companion.toOkioPath
  * that uploads a hardware bitmap keeps its own GL connection buffers (megabytes each, never
  * freed), so a scroll that decodes on dozens of IO threads grew the native heap by tens of MB.
  */
+@OptIn(ExperimentalCoilApi::class)
 fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
     .decoderCoroutineContext(decodeDispatcher)
     // only the components below (coil-gif would add its animated decoder again, unwrapped)
@@ -72,7 +74,10 @@ fun imageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
         add(DataUrlKeyer())
         add(DataUrlFetcher.Factory())
         // some image hosts (Wikimedia) refuse OkHttp's default User-Agent
-        add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpClient.Builder().addInterceptor(userAgent).build() }))
+        add(WaitForFile(OkHttpNetworkFetcherFactory(
+            callFactory = { OkHttpClient.Builder().addInterceptor(userAgent).addInterceptor(refuseMissingFile).build() },
+            cacheStrategy = { SkipKeptPlaceholders },
+        )))
     }
     .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
     .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(IMAGE_CACHE_MAX_BYTES).build() }

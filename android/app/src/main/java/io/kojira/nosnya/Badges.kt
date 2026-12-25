@@ -136,7 +136,7 @@ fun BadgePicture(urls: List<String?>, size: Dp, modifier: Modifier = Modifier, a
         list.getOrNull(at)?.let { url ->
             val context = LocalContext.current
             AsyncImage(
-                model = remember(url, animated) { ImageRequest.Builder(context).data(url).still(!animated).build() },
+                model = remember(url, animated) { ImageRequest.Builder(context).data(url).still(!animated).impatient().build() },
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(size),

@@ -269,7 +269,7 @@ class AttachmentTray {
                     c.useCaches = false
                     c.connectTimeout = 5000
                     c.readTimeout = 5000
-                    try { c.responseCode in 200..299 } finally { c.disconnect() }
+                    try { c.responseCode in 200..299 && !isMissingFile(c.responseCode, c.getHeaderField("X-Reason")) } finally { c.disconnect() }
                 }.getOrDefault(false)
                 if (ok) return@withContext true
                 delay(wait)
