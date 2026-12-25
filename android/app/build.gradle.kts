@@ -12,7 +12,7 @@ android {
         applicationId = "io.kojira.nosnya"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
+        versionCode = 11
         versionName = "0.5.1"
         // the core is built for arm64 only (scripts/build-android-core.sh)
         ndk { abiFilters += "arm64-v8a" }
