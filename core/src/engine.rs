@@ -498,6 +498,8 @@ pub struct Engine {
     watch_gen: std::sync::atomic::AtomicU64,
     keys: Mutex<Option<Signer>>,
     cluster: Arc<Mutex<ClusterState>>,
+    /// bumped when the cluster was turned on or off and other relays are in use
+    relays_gen: std::sync::atomic::AtomicU64,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
     pictures: Mutex<HashMap<String, Option<String>>>,
@@ -688,6 +690,7 @@ impl Engine {
                 turn: tokio::sync::watch::Sender::new(0),
                 switching: false,
             })),
+            relays_gen: Default::default(),
             observer,
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
@@ -950,6 +953,12 @@ impl Engine {
         }
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         self.refresh_cluster();
+    }
+
+    /// Changes when turning the cluster on or off replaced the relays: open lists
+    /// ask the new ones again (what the old ones answered no longer counts).
+    pub fn relays_version(&self) -> u64 {
+        self.relays_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn cluster_info(&self) -> ClusterInfo {

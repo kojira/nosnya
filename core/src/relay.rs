@@ -426,7 +426,9 @@ impl RelayPool {
         let mut stop = deadline;
         let mut half = false;
         loop {
-            for (_, _, rx, a) in open.iter_mut().filter(|o| !o.3.ended) {
+            for (t, _, rx, a) in open.iter_mut().filter(|o| !o.3.ended) {
+                // the relay is no longer in use: what it sent is all there is
+                let left = t.is_closed();
                 while let Ok(r) = rx.try_recv() {
                     match r {
                         QueryReply::Page(id, at) => a.events.push((id, at)),
@@ -438,6 +440,7 @@ impl RelayPool {
                         _ => {}
                     }
                 }
+                a.ended |= left;
             }
             let done = open.iter().filter(|o| o.3.ended).count();
             if !half && done * 2 >= open.len() {

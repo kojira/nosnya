@@ -220,7 +220,7 @@ impl Engine {
 
     /// Connect to `relays` and leave the others, unless a newer choice has begun.
     fn use_relays(&self, turn: u64, relays: &[String], update: impl FnOnce(&mut ClusterState)) {
-        let changed = {
+        let (changed, switched) = {
             // the setting cannot change between the check and the pool
             let mut c = self.cluster.lock().unwrap();
             if *c.turn.borrow() != turn {
@@ -229,13 +229,29 @@ impl Engine {
             let before = self.pool.urls();
             self.pool.set_relays(relays);
             update(&mut c);
-            c.switching = false;
-            self.pool.urls() != before
+            (self.pool.urls() != before, std::mem::take(&mut c.switching))
         };
         if changed {
             self.pool.carry_unsent();
+            if switched {
+                self.forget_answers();
+            }
         }
         self.dirty.store(true, Ordering::Release);
+    }
+
+    /// What the relays before answered (or did not have) says nothing about the new
+    /// ones: open lists and rows ask again.
+    fn forget_answers(&self) {
+        {
+            let mut history = self.history.lock().unwrap();
+            self.relays_gen.fetch_add(1, Ordering::AcqRel);
+            history.clear();
+        }
+        *self.list_cursor.lock().unwrap() = None;
+        self.asked_notes.lock().unwrap().clear();
+        self.asked_profiles.lock().unwrap().clear();
+        self.meta_gen.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -513,5 +529,25 @@ mod tests {
                 ["chat", "me", "feed-home", &format!("ch-{}", &channel[..12])].iter().all(|id| log.iter().any(|v| v[0] == "REQ" && v[1] == *id))
             });
         }
+    }
+
+    #[test]
+    fn lists_are_read_again_from_the_new_relays() {
+        let rt = rt();
+        let before = [mock(&rt, true)];
+        let members: Vec<Mock> = (0..3).map(|_| mock(&rt, true)).collect();
+        let e = engine(&before, &members);
+        assert!(e.load_history("global".into(), 200));
+        assert_eq!(e.history_covered("global".into(), 200), 0);
+        let version = e.relays_version();
+        e.clone().set_cluster_enabled(true);
+        until("lists are read again", || e.relays_version() != version);
+        assert_eq!(e.history_covered("global".into(), 200), 200);
+        assert!(e.load_history("global".into(), 200));
+        assert_eq!(e.history_covered("global".into(), 200), 0);
+        // the regular refresh keeps the relays, and what they answered
+        let version = e.relays_version();
+        e.rt.block_on(e.clone().refresh_cluster_inner());
+        assert_eq!((e.relays_version(), e.history_covered("global".into(), 200)), (version, 0));
     }
 }

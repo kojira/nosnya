@@ -138,6 +138,11 @@ struct ChannelView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
         .onCoreChange { reload() }
+        .onReceive(model.relaysReplaced) { _ in
+            // the new relays may have more
+            if olderState == .none { olderState = .idle }
+            fill()
+        }
     }
 
     private var composer: some View {
