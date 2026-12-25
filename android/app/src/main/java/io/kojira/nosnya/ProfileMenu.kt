@@ -22,7 +22,7 @@ import uniffi.nosnya_core.Profile
 
 /** ⋮ on a profile: copy keys, JSON, petname, mute / unmute, report and share (iOS ProfileView toolbar menu). */
 @Composable
-fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
+fun ProfileMenu(model: AppModel, p: Profile, giveBadge: () -> Unit, showJson: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -42,6 +42,9 @@ fun ProfileMenu(model: AppModel, p: Profile, showJson: (String) -> Unit) {
         p.eventId?.let { id -> DropdownMenuItem({ Text(stringResource(R.string.view_profile_json)) }, { open = false; showJson(id) }) }
         if (!p.isMe && p.followedByMe && model.canPost) {
             DropdownMenuItem({ Text(stringResource(R.string.petname)) }, { open = false; naming = true })
+        }
+        if (!p.isMe && model.canPost) {
+            DropdownMenuItem({ Text(stringResource(R.string.badge_give_title)) }, { open = false; giveBadge() }, leadingIcon = { Icon(Ph.Gift, null) })
         }
         if (!p.isMe) {
             HorizontalDivider()

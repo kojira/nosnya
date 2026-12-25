@@ -63,6 +63,9 @@ object ImageCompressor {
         }
     }
 
+    /** A bitmap of our own (a badge's picture), transparency kept. */
+    fun webp(b: Bitmap, level: Compression): ByteArray = encodeWebp(rgba(b), b.width.toUInt(), b.height.toUInt(), level.quality, ByteArray(0))
+
     /** Unpremultiplied RGBA bytes (what the WebP encoder takes). */
     private fun rgba(b: Bitmap): ByteArray {
         if (!b.isPremultiplied || !b.hasAlpha()) {

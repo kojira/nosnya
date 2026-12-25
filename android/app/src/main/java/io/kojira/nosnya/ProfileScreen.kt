@@ -97,7 +97,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
             actions = {
                 if (onSettings != null) SignalButton(model)
                 p?.let { pp -> IconButton(onClick = { stack.push(PostRoute.Search(pp.pubkey, pp.name)) }) { Icon(Ph.MagnifyingGlass, stringResource(R.string.search_posts_title)) } }
-                p?.let { ProfileMenu(model, it) { id -> showJson = id } }
+                p?.let { ProfileMenu(model, it, { stack.push(PostRoute.MadeBadges(BadgeGiving(model), it.pubkey, it.name)) }) { id -> showJson = id } }
             },
         )
     }) { inner ->

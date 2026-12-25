@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -144,6 +145,7 @@ fun OwnBadgesScreen(model: AppModel, stack: NavStack<PostRoute>, onBack: () -> U
             when {
                 changes.busy -> CircularProgressIndicator(Modifier.padding(horizontal = 16.dp).size(20.dp), strokeWidth = 2.dp)
                 changes.changed -> TextButton(onClick = changes::save) { Text(stringResource(R.string.save), fontWeight = FontWeight.Bold) }
+                else -> IconButton(onClick = { stack.push(PostRoute.MadeBadges(BadgeGiving(model))) }) { Icon(Ph.Gift, stringResource(R.string.badges_make_give)) }
             }
         }
     }) { inner ->
@@ -212,6 +214,13 @@ fun badgeMessage(raw: String): String = when (raw) {
     "保存している間に、別の端末でバッジが変わりました。もう一度保存してください" -> stringResource(R.string.badge_err_changed)
     "バッジの一覧が大きすぎて保存できません" -> stringResource(R.string.badge_err_too_big)
     "このバッジは付けられません" -> stringResource(R.string.badge_err_unwearable)
+    "前の記録をリレーで確かめられませんでした。まだ送っていません。もう一度試してください" -> stringResource(R.string.badge_err_issue_not_read)
+    "署名している間に、別の端末でこのバッジが変わりました。もう一度保存してください" -> stringResource(R.string.badge_err_issue_changed)
+    "一度に贈れるのは 300 人までです" -> stringResource(R.string.badge_err_too_many)
+    "もう贈ってあります" -> stringResource(R.string.badge_err_given)
+    "バッジが見つかりません" -> stringResource(R.string.badge_err_missing)
+    PICTURE_UNREADABLE -> stringResource(R.string.badge_err_picture)
+    PICTURE_NOT_CONVERTED -> stringResource(R.string.badge_err_convert)
     else -> raw
 }
 

@@ -29,6 +29,11 @@ sealed interface PostRoute {
     data object EditProfile : PostRoute
     /** the badges I wear and was given (iOS OwnBadgesView) */
     data object OwnBadges : PostRoute
+    /** the badges I made; with `person`, the choice of one for them. These routes hold what is being done, so a rotation keeps it. */
+    class MadeBadges(val giving: BadgeGiving, val person: String? = null, val personName: String = "") : PostRoute
+    class GiveBadge(val badge: uniffi.nosnya_core.MadeBadge, val giving: BadgeGiving) : PostRoute
+    class PickPeople(val badge: String, val giving: BadgeGiving, val picking: PeoplePicking) : PostRoute
+    class EditBadge(val making: BadgeMaking) : PostRoute
     data object Yo : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
     data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute

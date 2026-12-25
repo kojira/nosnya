@@ -961,5 +961,41 @@
     <string name="people_not_found">見つかりませんでした</string>
     <string name="follows_none">まだ誰もフォローしていません</string>
     <string name="search_everyone">「すべて」で探す</string>
+    <string name="badges_make_give">バッジを作る・贈る</string>
+    <string name="badges_made">作ったバッジ</string>
+    <string name="badge_give_title">バッジを贈る</string>
+    <string name="badge_give">贈る</string>
+    <string name="badge_given">贈り済み</string>
+    <string name="badge_give_ask">このバッジを贈りますか？</string>
+    <string name="badge_give_one">「%1$s」を %2$s さんに贈ります。だれでも見られ、あとから取り消せません。</string>
+    <plurals name="badge_give_many">
+        <item quantity="other">「%1$s」を %2$d 人に贈ります。だれでも見られ、あとから取り消せません。</item>
+    </plurals>
+    <string name="badge_given_done">贈りました</string>
+    <plurals name="badge_given_count">
+        <item quantity="other">%1$d 人に贈りました</item>
+    </plurals>
+    <string name="remove_person">%1$s を外す</string>
+    <string name="choose_people">人を選ぶ</string>
+    <string name="person_chosen">選択中</string>
+    <string name="badge_make_title">バッジを作る</string>
+    <string name="badge_edit_title">バッジを直す</string>
+    <string name="badge_description">説明</string>
+    <string name="badge_edit_note">もらった人の画面でも変わります。</string>
+    <string name="badge_choose_picture">バッジの絵を選ぶ</string>
+    <string name="badge_from_photo">写真から</string>
+    <string name="badge_from_drawing">描いた絵から</string>
+    <string name="badge_drawings">描いた絵</string>
+    <string name="badge_no_drawings">描いた絵はまだありません</string>
+    <string name="badge_drawing_draft">下書き</string>
+    <string name="badge_leave_ask">変更を破棄しますか？</string>
+    <string name="badge_err_issue_not_read">前の記録をリレーで確かめられませんでした。まだ送っていません。もう一度試してください</string>
+    <string name="badge_err_issue_changed">署名している間に、別の端末でこのバッジが変わりました。もう一度保存してください</string>
+    <string name="badge_err_too_many">一度に贈れるのは 300 人までです</string>
+    <string name="badge_err_given">もう贈ってあります</string>
+    <string name="badge_err_missing">バッジが見つかりません</string>
+    <string name="badge_err_picture">読み込めませんでした</string>
+    <string name="badge_err_convert">画像を変換できませんでした</string>
     <string name="pick_person">追加</string>
+    <string name="badge_change">直す</string>
 </resources>

@@ -56,6 +56,10 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         PostRoute.EditRelays -> RelayListScreen(model) { stack.pop() }
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
         PostRoute.OwnBadges -> OwnBadgesScreen(model, stack) { stack.pop() }
+        is PostRoute.MadeBadges -> MadeBadgesScreen(model, r, stack) { stack.pop() }
+        is PostRoute.GiveBadge -> GiveBadgeScreen(model, r, stack) { stack.pop() }
+        is PostRoute.PickPeople -> PickBadgePeopleScreen(model, r) { stack.pop() }
+        is PostRoute.EditBadge -> BadgeEditorScreen(model, r.making) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
         is PostRoute.Drawing -> DrawingScreen(model, r.pubkey, r.identifier, stack) { stack.pop() }

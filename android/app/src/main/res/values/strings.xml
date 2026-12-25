@@ -977,5 +977,43 @@
     <string name="people_not_found">No results</string>
     <string name="follows_none">Not following anyone yet</string>
     <string name="search_everyone">Search everyone</string>
+    <string name="badges_make_give">Create or give a badge</string>
+    <string name="badges_made">Badges you made</string>
+    <string name="badge_give_title">Give a badge</string>
+    <string name="badge_give">Give</string>
+    <string name="badge_given">Given</string>
+    <string name="badge_give_ask">Give this badge?</string>
+    <string name="badge_give_one">“%1$s” goes to %2$s. Anyone can see it, and it can\'t be undone.</string>
+    <plurals name="badge_give_many">
+        <item quantity="one">“%1$s” goes to %2$d person. Anyone can see it, and it can\'t be undone.</item>
+        <item quantity="other">“%1$s” goes to %2$d people. Anyone can see it, and it can\'t be undone.</item>
+    </plurals>
+    <string name="badge_given_done">Given</string>
+    <plurals name="badge_given_count">
+        <item quantity="one">Given to %1$d person</item>
+        <item quantity="other">Given to %1$d people</item>
+    </plurals>
+    <string name="remove_person">Remove %1$s</string>
+    <string name="choose_people">Choose people</string>
+    <string name="person_chosen">Selected</string>
+    <string name="badge_make_title">Create a badge</string>
+    <string name="badge_edit_title">Edit badge</string>
+    <string name="badge_description">Description</string>
+    <string name="badge_edit_note">This also changes for everyone who has it.</string>
+    <string name="badge_choose_picture">Choose the badge picture</string>
+    <string name="badge_from_photo">From photos</string>
+    <string name="badge_from_drawing">From your drawings</string>
+    <string name="badge_drawings">Your drawings</string>
+    <string name="badge_no_drawings">No drawings yet</string>
+    <string name="badge_drawing_draft">Draft</string>
+    <string name="badge_leave_ask">Discard your changes?</string>
+    <string name="badge_err_issue_not_read">Couldn\'t check earlier records on the relays. Nothing was sent. Please try again.</string>
+    <string name="badge_err_issue_changed">This badge changed on another device while signing. Please save again.</string>
+    <string name="badge_err_too_many">You can give it to up to 300 people at a time.</string>
+    <string name="badge_err_given">Already given.</string>
+    <string name="badge_err_missing">Badge not found.</string>
+    <string name="badge_err_picture">Could not load the picture</string>
+    <string name="badge_err_convert">Image conversion failed</string>
     <string name="pick_person">Add</string>
+    <string name="badge_change">Edit</string>
 </resources>
