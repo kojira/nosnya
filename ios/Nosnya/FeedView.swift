@@ -139,6 +139,11 @@ struct FeedView: View {
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
         .onCoreChange { reload() }
+        .onReceive(model.relaysReplaced) { _ in
+            // the new relays may have more
+            if olderState == .none { olderState = .idle }
+            fill()
+        }
         .onChange(of: model.npub) { _, _ in rows = []; version = ""; paged = false; olderState = .idle; model.engine.openFeed(name: feed); reload(); fill() }
     }
 

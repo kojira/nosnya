@@ -167,3 +167,46 @@ async fn poll_response_goes_to_write_and_poll_relays() {
     sleep(Duration::from_millis(100)).await;
     while let Ok(v) = reader.messages.try_recv() { assert_eq!(v[0], "CLOSE"); }
 }
+
+#[tokio::test]
+async fn unsent_follows_a_change_of_relays() {
+    let pool = pool();
+    let me = Keys::generate();
+    let mut writer = Mock::start(vec![]).await;
+    let mut other = Mock::start(vec![]).await;
+    // nothing answers there
+    let dead = "ws://127.0.0.1:1/".to_string();
+    pool.set_relays(std::slice::from_ref(&dead));
+    let plain = EventBuilder::new(Kind::TextNote, "no list").finalize(&me).unwrap();
+    pool.publish_signed(&plain, &plain.as_json());
+    let ours = EventBuilder::new(Kind::RelayList, "")
+        .tag(Tag::parse(["r", &writer.url, "write"]).unwrap()).finalize(&me).unwrap();
+    pool.store.ingest_own_event(&ours.as_json()).unwrap();
+    // in the pool but not connected yet, then left at once
+    pool.set_relays(&[dead, writer.url.clone()]);
+    let listed = EventBuilder::new(Kind::TextNote, "with a list").finalize(&me).unwrap();
+    pool.publish_signed(&listed, &listed.as_json());
+    pool.set_relays(std::slice::from_ref(&other.url));
+    pool.carry_unsent();
+    assert_eq!(other.next("EVENT").await[1], json!(plain));
+    assert_eq!(writer.next("EVENT").await[1], json!(listed));
+    timeout(Duration::from_secs(5), async {
+        while pool.unsent() > 0 { sleep(Duration::from_millis(10)).await; }
+    }).await.unwrap();
+    while let Ok(v) = other.messages.try_recv() { assert_ne!(v[0], "EVENT"); }
+}
+
+#[tokio::test]
+async fn leaving_a_relay_that_is_still_connecting_closes_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool();
+    pool.set_relays(&[format!("ws://{}/", listener.local_addr().unwrap())]);
+    // takes the connection, never answers the handshake
+    let (mut tcp, _) = listener.accept().await.unwrap();
+    pool.set_relays(&[]);
+    // well before the pool's own connect timeout (10 s)
+    timeout(Duration::from_secs(5), async {
+        let mut buf = [0; 1024];
+        while tokio::io::AsyncReadExt::read(&mut tcp, &mut buf).await.is_ok_and(|n| n > 0) {}
+    }).await.unwrap();
+}

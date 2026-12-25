@@ -85,6 +85,7 @@ impl Engine {
             return true;
         }
         let asked_at = Timestamp::now().as_secs();
+        let relays = self.relays_version();
         let key = self.history_key(&name);
         let Some(filters) = self.history_filters(&name, before) else { return false };
         let outside = name.strip_prefix("user:").map(|p| self.outside_relays_of(p)).unwrap_or_default();
@@ -109,7 +110,13 @@ impl Engine {
         // what is posted from now on is not known yet
         let before = before.min(asked_at + 1);
         self.wait_stored(answers);
-        self.history.lock().unwrap().entry(key).or_default().add(from, before);
+        {
+            let mut history = self.history.lock().unwrap();
+            // other relays are in use by now: they have to be asked too
+            if self.relays_version() == relays {
+                history.entry(key).or_default().add(from, before);
+            }
+        }
         self.fetch_missing_meta();
         true
     }

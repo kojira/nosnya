@@ -31,8 +31,13 @@ final class AppModel: ObservableObject {
         if s != signing { signing = s }
         let u = engine.signerAuthUrl()
         if u != signerAuthURL { signerAuthURL = u }
+        let r = engine.relaysVersion()
+        if r != relaysVersion { relaysVersion = r; relaysReplaced.send() }
         changes.send()
     }
+    /// the cluster was turned on or off and other relays are in use: open lists ask them
+    let relaysReplaced = PassthroughSubject<Void, Never>()
+    private var relaysVersion: UInt64 = 0
     /// a tab's button was tapped while that tab was already selected
     let tabReselected = PassthroughSubject<Int, Never>()
     @Published var npub: String?
