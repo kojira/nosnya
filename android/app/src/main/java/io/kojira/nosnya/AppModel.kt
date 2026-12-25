@@ -30,6 +30,10 @@ class AppModel(private val context: Context) {
     var tick by mutableIntStateOf(0)
         private set
 
+    /** moves when the cluster was turned on or off and other relays are in use, see [OnRelaysReplaced] (iOS relaysReplaced) */
+    var relaysVersion by mutableStateOf(0uL)
+        private set
+
     var npub by mutableStateOf<String?>(null)
         private set
 
@@ -94,7 +98,12 @@ class AppModel(private val context: Context) {
 
     init {
         val main = Handler(Looper.getMainLooper())
-        engine.setObserver(ChangeRelay { main.post { tick += 1 } })
+        engine.setObserver(ChangeRelay {
+            main.post {
+                relaysVersion = engine.relaysVersion()
+                tick += 1
+            }
+        })
         engine.setSendClientTag(settings.sendVia)
         engine.setLinkPreviews(settings.linkPreviews)
         engine.setFeedReactions(settings.feedReactions)

@@ -69,6 +69,7 @@ fun FeedScreen(
     }
     var returns by remember { mutableIntStateOf(0) }
     OnAppReturn { window.fill(); returns++ }
+    OnRelaysReplaced(model) { window.askNewRelays() }
     if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
     var sheetOpen by remember { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)

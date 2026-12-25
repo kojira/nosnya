@@ -84,6 +84,12 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     /** Back in the app: posts from while it was away. */
     fun fill() = run { fillNow() }
 
+    /** Other relays are in use: they may have more, also below the oldest row. */
+    fun askNewRelays() = run {
+        if (olderState == OlderState.NONE) olderState = OlderState.IDLE
+        fillNow(keepRows = true)
+    }
+
     /** The screen went away. */
     fun close() = run { filling?.cancel(); filling = null }
 
@@ -136,15 +142,16 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
 
     /**
      * Rows the relays have but the device misses, from the newest (or the travel
-     * point) down to the oldest row on screen.
+     * point) down to the oldest row on screen. `keepRows`: all the way down, also on the
+     * first page, so that the rows being read stay.
      */
-    private fun fillNow() {
+    private fun fillNow(keepRows: Boolean = false) {
         if (!(atLatest || travelUntil != null) || (feed != "global" && engine.myPubkey() == null)) return
         val travel = if (atLatest) null else travelUntil
         // the list may have been scrolled on past the travel point
         val top = travel?.let { maxOf(it, rows.lastOrNull()?.createdAt ?: 0u) + 1u } ?: History.present
         // newer rows may be added meanwhile (that sets `paged`)
-        val paged = paged
+        val paged = paged || (keepRows && rows.isNotEmpty())
         filling?.cancel()
         filling = scope.launch(SERIAL) {
             val floor = History.fill(engine, feed, top, { rows.firstOrNull()?.createdAt }) { floor ->

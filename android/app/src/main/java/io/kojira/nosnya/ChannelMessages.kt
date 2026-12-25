@@ -55,6 +55,12 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
     /** Back in the app: messages from while it was away. */
     fun fill() = run { fillNow() }
 
+    /** Other relays are in use: they may have more, also below the oldest message. */
+    fun askNewRelays() = run {
+        if (olderState == OlderState.NONE) olderState = OlderState.IDLE
+        fillNow(keepRows = true)
+    }
+
     /** The screen went away. */
     fun close() = run { filling?.cancel(); filling = null }
 
@@ -115,20 +121,24 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         return if (added.isEmpty()) rows else (rows + added).sortedBy { it.createdAt }
     }
 
-    /** Messages the relays have but the device misses, from the newest down to the oldest one on screen. */
-    private fun fillNow() {
+    /**
+     * Messages the relays have but the device misses, from the newest down to the oldest one
+     * on screen. `keepRows`: all the way down, also on the first page, so that the ones being read stay.
+     */
+    private fun fillNow(keepRows: Boolean = false) {
         if (!atLatest) return
+        val keep = keepRows && messages.isNotEmpty()
         val top = History.present
         filling?.cancel()
         filling = scope.launch(SERIAL) {
             val floor = History.fill(engine, history, top, { messages.firstOrNull()?.createdAt }) { floor ->
-                !paged && engine.messagesPage(channelId, 30u, top, floor).size >= 30
+                !paged && !keep && engine.messagesPage(channelId, 30u, top, floor).size >= 30
             }
             filling = null
             if (floor == null || !atLatest) return@launch
             // messages below a hole that was too long to fill are loaded again by scrolling
             val from = maxOf(floor, messages.firstOrNull()?.createdAt ?: 0u)
-            val limit = if (!paged && messages.size <= PAGE_SIZE.toInt()) PAGE_SIZE else WINDOW.toUInt()
+            val limit = if (!paged && !keep && messages.size <= PAGE_SIZE.toInt()) PAGE_SIZE else WINDOW.toUInt()
             val next = pageDownTo(from, limit, History.now)
             if (next.isNotEmpty() && next.map { it.id } != messages.map { it.id }) messages = next
         }

@@ -78,6 +78,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     }
     OnCoreChange(model) { list.reload() }
     OnAppReturn { list.fill() }
+    OnRelaysReplaced(model) { list.askNewRelays() }
 
     Scaffold(topBar = {
         CenterAlignedTopAppBar(

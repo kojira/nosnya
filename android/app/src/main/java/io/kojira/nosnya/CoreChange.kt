@@ -7,6 +7,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 
 /**
@@ -28,4 +29,11 @@ fun OnCoreChange(model: AppModel, vararg keys: Any?, slow: Boolean = false, acti
             withFrameNanos {}
         }
     }
+}
+
+/** Runs `action` when turning the cluster on or off put other relays in use: open lists ask them (iOS relaysReplaced). */
+@Composable
+fun OnRelaysReplaced(model: AppModel, action: () -> Unit) {
+    val current by rememberUpdatedState(action)
+    LaunchedEffect(model) { snapshotFlow { model.relaysVersion }.drop(1).collect { current() } }
 }
