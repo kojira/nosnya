@@ -621,6 +621,8 @@ enum DrawRender {
 
 final class CanvasView: UIView {
     var doc: DrawDocument?
+    /// asked first at each touch; true: the touch closed a keyboard and does nothing else
+    var closesKeyboard: (() -> Bool)?
     /// drawing -> view: scale and offset (pinch / pan)
     private(set) var zoom: CGFloat = 1
     private(set) var pan: CGPoint = .zero
@@ -820,6 +822,7 @@ final class CanvasView: UIView {
             tapStart = nil
             return
         }
+        if closesKeyboard?() == true { return }
         let p = toDrawing(t.location(in: self))
         switch doc.tool {
         case .stamp:
@@ -999,6 +1002,7 @@ extension CanvasView {
 
 struct CanvasRepresentable: UIViewRepresentable {
     @ObservedObject var doc: DrawDocument
+    var closesKeyboard: (() -> Bool)?
     func makeUIView(context: Context) -> CanvasView {
         let v = CanvasView()
         v.doc = doc
@@ -1006,7 +1010,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         if doc.photo != nil { v.contentMode = .redraw }
         return v
     }
-    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
+    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.closesKeyboard = closesKeyboard; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
 }
 
 // MARK: - Editor screen

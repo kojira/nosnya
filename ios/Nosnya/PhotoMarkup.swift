@@ -101,6 +101,9 @@ struct PhotoEditor: View {
     @State private var colors = false
     @State private var brushes = false
     @State private var emoji = false
+    /// the emoji keyboard is open
+    @State private var typing = false
+    @State private var stampBarHeight: CGFloat = 86
     @State private var failed = false
     /// 完了 was accepted: another tap while the screen closes does nothing
     @State private var finished = false
@@ -115,19 +118,28 @@ struct PhotoEditor: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 8) {
-                Picker("モード", selection: $mode) {
-                    ForEach(PhotoEditMode.allCases) { m in Label(m.label, systemImage: m.symbol).tag(m) }
+            // the photo stays where it is; the stamp bar alone moves up with the keyboard
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 8) {
+                    Picker("モード", selection: $mode) {
+                        ForEach(PhotoEditMode.allCases) { m in Label(m.label, systemImage: m.symbol).tag(m) }
+                    }
+                    .pickerStyle(.segmented)
+                    switch mode {
+                    case .crop:
+                        if let cropImage { PhotoCropRepresentable(doc: doc, image: cropImage) } else { Color.black }
+                        cropBar
+                    case .draw, .stamp:
+                        CanvasRepresentable(doc: doc, closesKeyboard: closeKeyboard)
+                        if let notice = doc.notice { Text(notice).font(.caption) }
+                        if mode == .draw { drawBar } else { Color.clear.frame(height: stampBarHeight) }
+                    }
                 }
-                .pickerStyle(.segmented)
-                switch mode {
-                case .crop:
-                    if let cropImage { PhotoCropRepresentable(doc: doc, image: cropImage) } else { Color.black }
-                    cropBar
-                case .draw, .stamp:
-                    CanvasRepresentable(doc: doc)
-                    if let notice = doc.notice { Text(notice).font(.caption) }
-                    if mode == .draw { drawBar } else { stampBar }
+                .ignoresSafeArea(.keyboard)
+                if mode == .stamp {
+                    stampBar
+                        .background(Color(.systemBackground))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stampBarHeight = $0 }
                 }
             }
             .padding(.horizontal, 8)
@@ -154,6 +166,7 @@ struct PhotoEditor: View {
             }
             .alert("画像を変換できませんでした", isPresented: $failed) { Button("OK") {} }
             .onChange(of: mode) { old, new in
+                closeKeyboard()
                 if old == .stamp { doc.selectedStamp = nil }
                 if old == .draw { drawTool = doc.tool }
                 switch new {
@@ -228,15 +241,17 @@ struct PhotoEditor: View {
                         }
                     }
                 }
-                EmojiKeyField { e in doc.stampEmoji = e; settings.noteUsed(ReactionChoice(content: e)) }
-                    .frame(width: 40, height: 40)
-                    .accessibilityLabel("絵文字キーボード")
-                Button { emoji = true } label: { Image(systemName: "plus.circle").font(.system(size: 22)).frame(width: 40, height: 40) }
+                Button { if !closeKeyboard() { typing = true } } label: {
+                    Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 20)).frame(width: 40, height: 40)
+                }
+                .accessibilityLabel(typing ? "キーボードを閉じる" : "絵文字キーボード")
+                .background(EmojiKeyField(typing: $typing) { e in doc.stampEmoji = e; settings.noteUsed(ReactionChoice(content: e)) }.accessibilityHidden(true))
+                Button { closeKeyboard(); emoji = true } label: { Image(systemName: "plus.circle").font(.system(size: 22)).frame(width: 40, height: 40) }
                     .accessibilityLabel("ほかの絵文字")
             }
             HStack {
                 Text(doc.selectedStamp == nil ? "タップで置く・長押しで複製と削除" : "ドラッグで移動・2 本指で大きさと向き")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity, alignment: .leading)
                 undoButtons
             }
         }
@@ -278,6 +293,14 @@ struct PhotoEditor: View {
             Image(systemName: symbol).frame(maxWidth: .infinity, minHeight: 40)
                 .background(RoundedRectangle(cornerRadius: 8).fill(doc.tool == tool ? Color.accentColor.opacity(0.22) : Color.clear))
         }.accessibilityLabel(Text(label))
+    }
+
+    /// Close the emoji keyboard at once (a sheet opened over it would bring it back). false: it was not open.
+    @discardableResult private func closeKeyboard() -> Bool {
+        guard typing else { return false }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        typing = false
+        return true
     }
 
     private func pickEmoji(_ c: ReactionChoice) {
@@ -325,13 +348,16 @@ extension CropAspect {
     }
 }
 
-/// Keyboard button for stamps: opens the system emoji keyboard and reports the
-/// last emoji typed (the field itself stays empty).
+/// Invisible field behind the stamp bar's keyboard button: while `typing` it shows
+/// the system emoji keyboard, and it reports the emoji typed (the field stays empty).
 struct EmojiKeyField: UIViewRepresentable {
+    @Binding var typing: Bool
     let onEmoji: (String) -> Void
 
     final class Field: UITextField, UITextFieldDelegate {
         var onEmoji: ((String) -> Void)?
+        var onClose: (() -> Void)?
+        var typing = false
         override var textInputMode: UITextInputMode? {
             UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
         }
@@ -342,18 +368,25 @@ struct EmojiKeyField: UIViewRepresentable {
             }
             return false
         }
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool { resignFirstResponder(); return false }
+        func textFieldDidEndEditing(_ textField: UITextField) { onClose?() }
     }
 
     func makeUIView(context: Context) -> Field {
         let f = Field()
         f.delegate = f
-        f.onEmoji = onEmoji
         f.tintColor = .clear
-        f.textAlignment = .center
-        f.font = .systemFont(ofSize: 22)
-        f.placeholder = "⌨️"
         return f
     }
 
-    func updateUIView(_ f: Field, context: Context) { f.onEmoji = onEmoji }
+    func updateUIView(_ f: Field, context: Context) {
+        f.onEmoji = onEmoji
+        f.onClose = { typing = false }
+        guard f.typing != typing else { return }
+        f.typing = typing
+        // not during a view update: the field reports back into `typing`
+        DispatchQueue.main.async {
+            if !f.typing { f.resignFirstResponder() } else if !f.becomeFirstResponder() { typing = false }
+        }
+    }
 }
