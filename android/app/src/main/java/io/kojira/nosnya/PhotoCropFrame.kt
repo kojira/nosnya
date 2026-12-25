@@ -40,7 +40,8 @@ fun PhotoCropFrame(doc: PhotoEditDoc, image: Bitmap, modifier: Modifier) {
         modifier.pointerInput(doc, c.turns) {
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val start = RectF(c.turnedRect(m.width, m.height))
+                // the crop now, not the one these gestures were set up with
+                val start = doc.markup.cropOrFull.turnedRect(m.width, m.height)
                 val f = RectF(start.left * zoom + origin.x, start.top * zoom + origin.y, start.right * zoom + origin.x, start.bottom * zoom + origin.y)
                 val p = down.position
                 val nearX = p.x > f.left - reachPx && p.x < f.right + reachPx
