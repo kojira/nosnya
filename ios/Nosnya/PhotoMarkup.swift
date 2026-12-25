@@ -233,7 +233,7 @@ struct PhotoEditor: View {
         let chosen = doc.stampChoice == c
         let load = chosen ? doc.stampLoad : .ready
         return Button { doc.chooseStamp(c) } label: {
-            ReactionGlyph(choice: c, size: 29).lineLimit(1)
+            ReactionGlyph(choice: c, size: 29, whole: true).lineLimit(1)
                 .opacity(load == .ready ? 1 : 0.35)
                 .frame(width: 40, height: 40)
                 .overlay {
