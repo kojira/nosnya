@@ -39,14 +39,14 @@ fun ColumnScope.ClusterContent(model: AppModel) {
     FormSection {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(info.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(
+            if (!info.switching) Text(
                 stringResource(if (info.usingCluster) R.string.in_use else R.string.not_in_use), fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 color = if (info.usingCluster) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.background(if (info.usingCluster) Theme.accentBg(dark) else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        Text(CoreText.localize(info.status), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ClusterStatusText(info, announce = true)
     }
     val header = when {
         info.usingCluster -> R.string.cluster_members

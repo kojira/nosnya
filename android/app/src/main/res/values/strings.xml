@@ -389,6 +389,7 @@
     <string name="cluster">Cluster</string>
     <string name="in_use">In use</string>
     <string name="not_in_use">Not in use</string>
+    <string name="relays_switching">Switching…</string>
     <string name="cluster_members">Members (least busy first, top 3 connected)</string>
     <string name="connected_relays">Connected relays</string>
     <string name="connected_relays_list">Connected relays (relay list)</string>

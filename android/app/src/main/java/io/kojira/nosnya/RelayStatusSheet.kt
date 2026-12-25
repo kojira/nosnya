@@ -79,7 +79,7 @@ private fun StatusContent(model: AppModel, openEditor: () -> Unit, openCluster: 
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.connected_count, live.count { it.state == "connected" }, live.size), color = secondary)
         }
-        Text(CoreText.localize(info.status), style = MaterialTheme.typography.bodySmall, color = secondary)
+        ClusterStatusText(info)
     }
     FormSection(header = stringResource(R.string.relays_in_use)) { live.forEach { RelayRowView(it) } }
     val gaveUp = info.targets.filter { it.state == "gaveup" }

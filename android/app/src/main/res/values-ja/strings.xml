@@ -378,6 +378,7 @@
     <string name="cluster">クラスタ</string>
     <string name="in_use">使用中</string>
     <string name="not_in_use">未使用</string>
+    <string name="relays_switching">切り替え中</string>
     <string name="cluster_members">メンバー（空いている順・上から 3 台につなぐ）</string>
     <string name="connected_relays">接続中のリレー</string>
     <string name="connected_relays_list">接続中のリレー（リレーリスト）</string>

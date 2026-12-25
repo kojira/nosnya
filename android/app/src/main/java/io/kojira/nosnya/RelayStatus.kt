@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -99,6 +103,34 @@ private fun SignalBars(level: Int, searching: Boolean) {
             val h by animateFloatAsState((6 + i * 4).toFloat(), label = "bar")
             Box(Modifier.width(4.dp).height(h.dp).background(color, RoundedCornerShape(1.5.dp)))
         }
+    }
+}
+
+/**
+ * Which relays are in use and why, or that they are being replaced (iOS ClusterStatusText).
+ * `announce`: TalkBack says what it became once that is decided.
+ */
+@Composable
+fun ClusterStatusText(info: ClusterInfo, announce: Boolean = false) {
+    // turning it off can be decided before a "switching" state was ever read
+    val enabledBefore = remember { info.enabled }
+    var switchedBefore by remember { mutableStateOf(false) }
+    val switched = switchedBefore || info.switching || info.enabled != enabledBefore
+    LaunchedEffect(switched) { switchedBefore = switched }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val text = if (info.switching) stringResource(R.string.relays_switching) else CoreText.localize(info.status)
+    // only this is spoken, not a status that changes later without a switch (iOS too)
+    val decided = remember(info.switching, info.enabled) { text }
+    // one node for both states: TalkBack speaks a live region when its description changes
+    Row(
+        Modifier.clearAndSetSemantics {
+            contentDescription = text
+            if (announce && switched && !info.switching && text == decided) liveRegion = LiveRegionMode.Polite
+        },
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (info.switching) CircularProgressIndicator(Modifier.size(12.dp), color = color, strokeWidth = 1.5.dp)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
     }
 }
 
