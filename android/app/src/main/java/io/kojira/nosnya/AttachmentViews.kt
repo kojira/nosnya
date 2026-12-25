@@ -103,7 +103,7 @@ fun AttachmentStrip(tray: AttachmentTray) {
             val photo = withContext(Dispatchers.IO) { ImageCompressor.decode(context.contentResolver, a.uri, AttachmentTray.EDIT_PX) } ?: return@launch
             if (tray.sending) return@launch
             editingFor = a
-            editing = a.edits?.also { it.photo = photo } ?: PhotoEditDoc(photo)
+            editing = PhotoEditDoc(photo, a.edits)
         }
     }
     val doc = editing

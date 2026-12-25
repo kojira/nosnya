@@ -16,9 +16,10 @@ enum class PhotoTool { Pen, Eraser, Fill, Mosaic, Stamp }
 /**
  * Editing state of one photo (iOS DrawDocument used by PhotoEditor): the
  * markup with undo / redo (50 steps), and the tool settings. Kept on the
- * attachment so a second edit continues where the first stopped.
+ * attachment once done; a second edit continues in a copy of it (`previous`),
+ * so that cancelling leaves the finished one as it was.
  */
-class PhotoEditDoc(photo: Bitmap) {
+class PhotoEditDoc(photo: Bitmap, previous: PhotoEditDoc? = null) {
     /** decoded for as long as the editor is open */
     var photo by mutableStateOf(photo)
     /** the edits stay with the attachment, not the photo (megabytes each) */
@@ -47,6 +48,26 @@ class PhotoEditDoc(photo: Bitmap) {
     /** markup before the current stamp gesture; pushed to undo only when something changed */
     private var stampsBefore: PhotoMarkup? = null
     private var nextId = 1L
+
+    init {
+        if (previous != null) {
+            markup = previous.markup
+            tool = previous.tool
+            ink = previous.ink
+            color = previous.color
+            width = previous.width
+            mosaicWidth = previous.mosaicWidth
+            blockSize = previous.blockSize
+            cropAspect = previous.cropAspect
+            stampEmoji = previous.stampEmoji
+            recentColors.clear()
+            recentColors.addAll(previous.recentColors)
+            undoStack.addAll(previous.undoStack)
+            redoStack.addAll(previous.redoStack)
+            nextId = previous.nextId
+            sync()
+        }
+    }
 
     private fun push(m: PhotoMarkup) {
         undoStack.addLast(m)
