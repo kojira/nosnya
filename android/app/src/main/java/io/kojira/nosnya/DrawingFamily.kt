@@ -76,6 +76,7 @@ fun CollabRow(model: AppModel, r: DrawingRow, identifier: String, done: (error: 
 fun Lineage(address: String, path: List<DrawingRow>, family: List<DrawNode>, open: (DrawingRow) -> Unit, showList: (Pair<String, List<DrawNode>>) -> Unit) {
     val me = family.firstOrNull { it.row.address == address }
     val children = if (me == null) emptyList() else family.filter { it.row.parent == address && it.depth == me.depth + 1u && !it.hidden }
+    val actions = LocalRichTextActions.current
     val treeTitle = stringResource(R.string.family_tree)
     val branchTitle = stringResource(R.string.contributions_from_here)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,7 +88,7 @@ fun Lineage(address: String, path: List<DrawingRow>, family: List<DrawNode>, ope
                 Column(Modifier.width(70.dp).clickable(enabled = p.address != address) { open(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     DrawingThumb(p.content, side = 160f, modifier = Modifier.width(64.dp)
                         .border(2.dp, if (p.address == address) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp)))
-                    Text(p.author, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text(p.author, Modifier.clickable { actions.openProfile(p.pubkey) }, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     if (others > 1) TextButton({ showList(branchTitle to family.filter { it.row.parent == p.address && !it.hidden }) }) {
                         Icon(Ph.GitBranch, null, Modifier.size(12.dp)); Text("$others", style = MaterialTheme.typography.labelSmall)
                     }

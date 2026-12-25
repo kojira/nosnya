@@ -38,7 +38,7 @@ private fun bubbleColor(outgoing: Boolean): Color = if (outgoing) Theme.mine els
 @Composable
 private fun BubbleFrame(
     outgoing: Boolean, pubkey: String, author: String, picture: String?, showAvatar: Boolean,
-    modifier: Modifier = Modifier, content: @Composable () -> Unit,
+    modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, content: @Composable () -> Unit,
 ) {
     val actions = LocalRichTextActions.current
     val maxWidth = LocalConfiguration.current.screenWidthDp.dp - if (outgoing) 74.dp else 102.dp
@@ -48,7 +48,7 @@ private fun BubbleFrame(
         verticalAlignment = Alignment.Bottom,
     ) {
         if (!outgoing) {
-            if (showAvatar) Box(Modifier.clickable { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, 30.dp, LocalDarkTheme.current) }
+            if (showAvatar) Box(Modifier.opensProfile(author, onLongPress) { actions.openProfile(pubkey) }) { Avatar(picture, pubkey, author, 30.dp, LocalDarkTheme.current) }
             else Spacer(Modifier.size(30.dp, 1.dp))
         }
         Column(
@@ -60,11 +60,11 @@ private fun BubbleFrame(
 
 /** A chat message as a bubble (iOS MessageRow.bubble). */
 @Composable
-fun MessageBubble(m: Message42, showHeader: Boolean, settings: Settings, modifier: Modifier = Modifier) {
+fun MessageBubble(m: Message42, showHeader: Boolean, settings: Settings, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth(), horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        BubbleFrame(m.mine, m.pubkey, m.author, m.picture, showHeader) {
+        BubbleFrame(m.mine, m.pubkey, m.author, m.picture, showHeader, onLongPress = onLongPress) {
             if (showHeader && !m.mine) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(m.author, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Theme.colorFor(m.pubkey, dark), maxLines = 1, modifier = Modifier.weight(1f, fill = false))

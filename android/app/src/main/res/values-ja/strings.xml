@@ -242,6 +242,7 @@
     <string name="done_label">完了</string>
     <string name="loading_profile">いまのプロフィールを読み込み中</string>
     <string name="banner">バナー</string>
+    <string name="profile_of">%s のプロフィール</string>
     <string name="profile_icon">アイコン</string>
     <string name="uploading_image">画像をアップロード中</string>
     <string name="profile_name">名前</string>

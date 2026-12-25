@@ -80,6 +80,8 @@ class AppModel(private val context: Context) {
 
     /** back stacks of the tabs; kept here so they survive tab switches and rotation */
     val chatStack = NavStack<ChatRoute>()
+    /** profiles, notes and so on opened from a channel, over it */
+    val chatPostStack = NavStack<PostRoute>()
     val timelineStack = NavStack<PostRoute>()
     val notificationStack = NavStack<PostRoute>()
     val meStack = NavStack<MeRoute>()

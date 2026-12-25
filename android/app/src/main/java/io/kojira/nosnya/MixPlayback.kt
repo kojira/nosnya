@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +59,7 @@ fun MixPlayback(model: AppModel, art: String?, song: String) =
     MixPlayback(model, art?.let { listOf(SongScene(it, 0u, true)) } ?: emptyList(), song)
 
 @Composable
-fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
+fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String, openProfile: (String) -> Unit = LocalRichTextActions.current.openProfile) {
     val context = LocalContext.current
     val token = remember { java.util.UUID.randomUUID().toString() }
     val playing = SongPlayer.owner == token
@@ -137,7 +138,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 loaded.getOrNull(index)?.takeIf { it.drawing != null }?.let { s ->
                     Icon(Ph.PaintBrush, null, Modifier.size(14.dp))
-                    AuthorLine(s.author, s.pubkey, null) { }
+                    AuthorLine(s.author, s.pubkey, null) { openProfile(s.pubkey) }
                 }
                 Box(Modifier.weight(1f))
                 if (loaded.size > 1) Text(stringResource(R.string.scene_n_of, index + 1, loaded.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -149,7 +150,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String) {
             }
             OutlinedButton({ play(m, false) }) { Text(stringResource(if (playing && !animated) R.string.stop_playing else R.string.play_song), maxLines = 1) }
             Icon(Ph.MusicNote, null, Modifier.size(14.dp))
-            Text(m.author, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text(m.author, Modifier.clickable { openProfile(m.owner) }, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

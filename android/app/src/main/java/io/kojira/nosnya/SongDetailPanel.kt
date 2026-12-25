@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -99,7 +101,10 @@ fun SongDetailPanel(version: StudioVersion, origin: StudioVersion?, token: Strin
                 Text(version.tags.joinToString(" ") { "#$it" }, style = small, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             origin?.let { o ->
-                Text(stringResource(R.string.original_song, o.title) + "  " + o.author, style = small, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.original_song, o.title), Modifier.weight(1f, fill = false), style = small, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(o.author, Modifier.widthIn(max = 140.dp).clickable { openProfile(o.owner) }, style = small, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             note?.let { Text(it, style = small, color = secondary, maxLines = 2) }
         }

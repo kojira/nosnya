@@ -244,6 +244,7 @@
     <string name="done_label">Done</string>
     <string name="loading_profile">Loading profile</string>
     <string name="banner">Banner</string>
+    <string name="profile_of">%s’s profile</string>
     <string name="profile_icon">Icon</string>
     <string name="uploading_image">Uploading image</string>
     <string name="profile_name">Name</string>

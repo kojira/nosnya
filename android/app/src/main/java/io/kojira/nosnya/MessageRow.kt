@@ -45,15 +45,20 @@ import uniffi.nosnya_core.Message42
 fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val actions = LocalRichTextActions.current
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         if (settings.chatBubbles) {
-            MessageBubble(m, showHeader, settings, Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }))
+            MessageBubble(m, showHeader, settings, Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }), onLongPress = { menu = true })
             MessageMenu(m, menu, settings, { menu = false }, onReply, onQuote)
             return@Box
         }
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
-            if (showHeader) Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) else Spacer(Modifier.width(40.dp))
+            if (showHeader) {
+                Box(Modifier.opensProfile(m.author, onLongClick = { menu = true }) { actions.openProfile(m.pubkey) }) { Avatar(m.picture, m.pubkey, m.author, 40.dp, dark) }
+            } else {
+                Spacer(Modifier.width(40.dp))
+            }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (showHeader) {

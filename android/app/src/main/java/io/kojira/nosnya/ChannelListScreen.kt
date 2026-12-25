@@ -50,11 +50,11 @@ fun ChatTab(model: AppModel) {
     val listState = rememberLazyListState()
     LaunchedEffect(model.tabReselect) {
         if (model.tabReselect.first != 0) return@LaunchedEffect
-        if (stack.routes.isNotEmpty()) stack.routes.clear() else listState.animateScrollToItem(0)
+        if (stack.routes.isNotEmpty()) { model.chatPostStack.routes.clear(); stack.routes.clear() } else listState.animateScrollToItem(0)
     }
     if (stack.top != null) BackHandler { stack.pop() }
     when (val r = stack.top) {
-        is ChatRoute.Channel -> ChannelScreen(model, r) { stack.pop() }
+        is ChatRoute.Channel -> PostStackHost(model, model.chatPostStack) { ChannelScreen(model, r) { stack.pop() } }
         is ChatRoute.Category -> CategoryChannelsScreen(model, r.name, onOpen = { stack.push(it) }) { stack.pop() }
         null -> ChannelListScreen(model, listState) { stack.push(it) }
     }

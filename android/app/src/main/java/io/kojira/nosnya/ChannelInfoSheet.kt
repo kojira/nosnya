@@ -2,6 +2,7 @@ package io.kojira.nosnya
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +60,7 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
     OnCoreChange(model, editing) { if (editing == null) detail = model.read { it.channelDetail(channelId) } }
     LaunchedEffect(copied) { if (copied != null) { kotlinx.coroutines.delay(2000); copied = null } }
     val canAct = model.canPost
+    val actions = LocalRichTextActions.current
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val d = detail
@@ -76,7 +79,8 @@ fun ChannelInfoSheet(model: AppModel, channelId: String, status: String?, onTogg
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 Header(d, model.settings)
-                InfoSection(d)
+                // close this sheet first, then the profile opens over the channel
+                InfoSection(d) { close(); actions.openProfile(it) }
                 if (d.relays.isNotEmpty()) {
                     FormSection(header = stringResource(R.string.relays)) {
                         d.relays.forEach { SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) } }
@@ -144,14 +148,16 @@ private fun Badge(text: String, icon: ImageVector, color: Color) {
 }
 
 @Composable
-private fun InfoSection(d: ChannelDetail) {
+private fun InfoSection(d: ChannelDetail, openProfile: (String) -> Unit) {
     val dark = LocalDarkTheme.current
     FormSection(header = stringResource(R.string.info)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.created_by), Modifier.weight(1f))
-            Avatar(d.creatorPicture, d.creator, d.creatorName, 22.dp, dark)
-            Spacer(Modifier.width(6.dp))
-            Text(d.creatorName, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            Row(Modifier.clickable(role = Role.Button) { openProfile(d.creator) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(d.creatorPicture, d.creator, d.creatorName, 22.dp, dark)
+                Spacer(Modifier.width(6.dp))
+                Text(d.creatorName, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            }
         }
         LabeledRow(stringResource(R.string.created_at), TimeFormat.dateTime(d.createdAt))
         d.updatedAt?.let { LabeledRow(stringResource(R.string.updated_at), TimeFormat.dateTime(it)) }

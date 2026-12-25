@@ -2,7 +2,9 @@ package io.kojira.nosnya
 
 import android.animation.ValueAnimator
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,6 +21,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -140,6 +146,14 @@ fun Avatar(url: String?, key: String, name: String, size: Dp, dark: Boolean) {
             Text(name.take(1), color = Color.White, fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Bold)
         }
     }
+}
+
+/** Makes a person's icon open their profile, and says so to TalkBack. `onLongClick`: what a long press on the row around it does. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.opensProfile(name: String, onLongClick: (() -> Unit)? = null, open: () -> Unit): Modifier {
+    val label = stringResource(R.string.profile_of, name)
+    return clip(CircleShape).combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = open).semantics { contentDescription = label }
 }
 
 /** Channel icon (rounded square), initial and colour when it has none. */

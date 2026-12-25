@@ -122,7 +122,9 @@ fun SongDetailScreen(model: AppModel, id: String, stack: NavStack<PostRoute>, on
         SongSheet.NewDrawing -> NewDrawingSheet({ sheet = null }) { pixel, grid -> sheet = null; stack.push(PostRoute.DrawEdit(DrawStart.New(pixel, grid, id))) }
         SongSheet.Share -> song?.let { ShareToSheet(model, "nostr:" + it.address) { sheet = null } }
         SongSheet.Scenes -> SimpleSheet(stringResource(R.string.scenes), { sheet = null }) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { MixPlayback(model, scenes, id) }
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                MixPlayback(model, scenes, id) { sheet = null; stack.push(PostRoute.Profile(it)) }
+            }
         }
         SongSheet.History -> shown?.let { s ->
             SimpleSheet(stringResource(R.string.collab_history), { sheet = null }) {
