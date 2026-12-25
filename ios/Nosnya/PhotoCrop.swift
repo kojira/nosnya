@@ -156,16 +156,20 @@ struct PhotoPlacement: Equatable {
 /// An emoji stamp on a photo edit, in drawing coordinates (y down).
 struct PhotoStamp: Equatable, Identifiable {
     let id: UUID
+    /// the emoji, or a custom emoji's `:shortcode:`
     var emoji: String
+    /// custom emoji: its (still) picture
+    var image: CGImage?
     var center: CGPoint
     /// font size in drawing units
     var size: CGFloat
     /// clockwise radians
     var angle: CGFloat
 
-    init(id: UUID = UUID(), emoji: String, center: CGPoint, size: CGFloat, angle: CGFloat = 0) {
+    init(id: UUID = UUID(), emoji: String, image: CGImage? = nil, center: CGPoint, size: CGFloat, angle: CGFloat = 0) {
         self.id = id
         self.emoji = emoji
+        self.image = image
         self.center = center
         self.size = size
         self.angle = angle
@@ -173,20 +177,39 @@ struct PhotoStamp: Equatable, Identifiable {
 
     static let minSize: CGFloat = 8
 
-    /// half the side of the square that touches pick the stamp in
-    var reach: CGFloat { size * 0.6 }
+    /// a custom emoji's drawn size: its own shape, covering as much as an ordinary emoji
+    var imageSize: CGSize? {
+        guard let image, image.width > 0, image.height > 0 else { return nil }
+        let shape = (CGFloat(image.width) / CGFloat(image.height)).squareRoot()
+        return CGSize(width: size * 1.1 * shape, height: size * 1.1 / shape)
+    }
+
+    /// half the sides of the box that touches pick the stamp in
+    var reach: CGSize {
+        guard let s = imageSize else { return CGSize(width: size * 0.6, height: size * 0.6) }
+        return CGSize(width: s.width / 2 + size * 0.05, height: s.height / 2 + size * 0.05)
+    }
 
     /// is `p` (drawing coordinates) on this stamp, with at least `slop` of reach
     func contains(_ p: CGPoint, slop: CGFloat = 0) -> Bool {
         let dx = p.x - center.x, dy = p.y - center.y
         let c = cos(-angle), s = sin(-angle)
         let x = dx * c - dy * s, y = dx * s + dy * c
-        let r = max(reach, slop)
-        return abs(x) <= r && abs(y) <= r
+        return abs(x) <= max(reach.width, slop) && abs(y) <= max(reach.height, slop)
     }
 
     /// Draw the emoji centred on `center` in a y-down context.
     func draw(in ctx: CGContext) {
+        if let image, let s = imageSize {
+            ctx.saveGState()
+            ctx.translateBy(x: center.x, y: center.y)
+            ctx.rotate(by: angle)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height))
+            ctx.restoreGState()
+            return
+        }
         let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
         let text = NSAttributedString(string: emoji, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
         let line = CTLineCreateWithAttributedString(text)

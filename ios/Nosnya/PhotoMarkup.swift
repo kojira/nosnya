@@ -188,7 +188,7 @@ struct PhotoEditor: View {
                 doc.setCrop(PhotoCrop(rect: CGRect(x: v[0], y: v[1], width: v[2], height: v[3]), turns: Int(v[4])))
             }
             if let p = d.string(forKey: "testPhotoStamp")?.split(separator: ","), p.count == 5, let v = Optional(p.dropFirst().compactMap { Double($0) }), v.count == 4 {
-                doc.stampEmoji = String(p[0])
+                doc.chooseStamp(ReactionChoice(content: String(p[0])))
                 doc.placeStamp(at: CGPoint(x: v[0], y: v[1]))
                 if let id = doc.selectedStamp { doc.changeStamp(id) { $0.size = v[2]; $0.angle = v[3] * .pi / 180 } }
                 doc.selectedStamp = nil
@@ -221,38 +221,64 @@ struct PhotoEditor: View {
         }
     }
 
-    /// recent emoji first, then everyday ones
-    private var stampChoices: [String] {
-        let recent = settings.recentReactions.filter { !$0.isCustom && $0.content != "+" }.map(\.content)
-        var seen = Set<String>()
-        return (recent + EmojiPicker.frequent).filter { seen.insert($0).inserted }.prefix(24).map { $0 }
+    /// recent emoji first, then everyday ones; the chosen one is always there
+    private var stampChoices: [ReactionChoice] {
+        let recent = settings.recentReactions.map { $0.isCustom ? $0 : ReactionChoice(content: $0.label) }
+        var seen = Set<ReactionChoice>()
+        let all = (recent + EmojiPicker.frequent.map { ReactionChoice(content: $0) }).filter { seen.insert($0).inserted }.prefix(24)
+        return all.contains(doc.stampChoice) ? Array(all) : [doc.stampChoice] + all
+    }
+
+    private func stampButton(_ c: ReactionChoice) -> some View {
+        let chosen = doc.stampChoice == c
+        let load = chosen ? doc.stampLoad : .ready
+        return Button { doc.chooseStamp(c) } label: {
+            ReactionGlyph(choice: c, size: 29).lineLimit(1)
+                .opacity(load == .ready ? 1 : 0.35)
+                .frame(width: 40, height: 40)
+                .overlay {
+                    if load == .loading { ProgressView().controlSize(.small) }
+                    if load == .failed { Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .bold)).foregroundStyle(.red) }
+                }
+                .background(RoundedRectangle(cornerRadius: 8).fill(chosen ? Color.accentColor.opacity(0.22) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(c.isCustom ? c.content.trimmingCharacters(in: CharacterSet(charactersIn: ":")) : c.label)
+        .accessibilityValue(load == .loading ? L("読み込み中") : load == .failed ? L("読み込めませんでした") : "")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private var stampHint: LocalizedStringKey {
+        switch doc.stampLoad {
+        case .loading: return "読み込み中"
+        case .failed: return "読み込めませんでした"
+        case .ready: return doc.selectedStamp == nil ? "タップで置く・長押しで複製と削除" : "ドラッグで移動・2 本指で大きさと向き"
+        }
     }
 
     private var stampBar: some View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 2) {
-                        ForEach(stampChoices, id: \.self) { e in
-                            Button { doc.stampEmoji = e } label: {
-                                Text(e).font(.system(size: 26)).frame(width: 40, height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(doc.stampEmoji == e ? Color.accentColor.opacity(0.22) : .clear))
-                            }.buttonStyle(.plain)
-                        }
+                ScrollViewReader { strip in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) { ForEach(stampChoices, id: \.self) { stampButton($0).id($0) } }
                     }
+                    .onChange(of: doc.stampChoice) { _, c in withAnimation { strip.scrollTo(c) } }
                 }
                 Button { if !closeKeyboard() { typing = true } } label: {
                     Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 20)).frame(width: 40, height: 40)
                 }
                 .accessibilityLabel(typing ? "キーボードを閉じる" : "絵文字キーボード")
-                .background(EmojiKeyField(typing: $typing) { e in doc.stampEmoji = e; settings.noteUsed(ReactionChoice(content: e)) }.accessibilityHidden(true))
+                .background(EmojiKeyField(typing: $typing) { pickEmoji(ReactionChoice(content: $0)) }.accessibilityHidden(true))
                 Button { closeKeyboard(); emoji = true } label: { Image(systemName: "plus.circle").font(.system(size: 22)).frame(width: 40, height: 40) }
                     .accessibilityLabel("ほかの絵文字")
             }
             HStack {
-                Text(doc.selectedStamp == nil ? "タップで置く・長押しで複製と削除" : "ドラッグで移動・2 本指で大きさと向き")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity, alignment: .leading)
-                undoButtons
+                Text(stampHint)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                HStack { undoButtons }.frame(width: 104)
             }
         }
     }
@@ -304,9 +330,8 @@ struct PhotoEditor: View {
     }
 
     private func pickEmoji(_ c: ReactionChoice) {
-        guard !c.isCustom else { return }
-        doc.stampEmoji = c.label
-        settings.noteUsed(ReactionChoice(content: c.label))
+        let c = c.isCustom ? c : ReactionChoice(content: c.label)
+        doc.chooseStamp(c) { settings.noteUsed(c) }
     }
 
     /// the photo with mosaics, drawing and stamps, uncropped (at most 1600 px)

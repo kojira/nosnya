@@ -155,6 +155,37 @@ do {
     check(PhotoStamp(emoji: "😺", center: .zero, size: 100).contains(CGPoint(x: 58, y: 58)), "unrotated corner inside")
 }
 
+// custom emoji stamps: own shape, right way up, transparent parts show the photo
+do {
+    // 300×100, y-down: left third red, middle clear, right third blue over green
+    let c = canvas(300, 100)
+    for (r, col) in [(CGRect(x: 0, y: 0, width: 100, height: 100), CGColor(red: 1, green: 0, blue: 0, alpha: 1)),
+                     (CGRect(x: 200, y: 0, width: 100, height: 50), CGColor(red: 0, green: 0, blue: 1, alpha: 1)),
+                     (CGRect(x: 200, y: 50, width: 100, height: 50), CGColor(red: 0, green: 1, blue: 0, alpha: 1))] { c.setFillColor(col); c.fill(r) }
+    let blank = canvas(400, 300)
+    blank.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); blank.fill(CGRect(origin: .zero, size: size))
+    let white = blank.makeImage()!
+    let s = PhotoStamp(emoji: ":wide:", image: c.makeImage()!, center: CGPoint(x: 200, y: 150), size: 60)
+    let box = s.imageSize!
+    check(near(box.width / box.height, 3, 0.01), "stamp keeps the picture's shape")
+    check(near(box.width * box.height, 66 * 66, 1), "covers as much as an ordinary emoji")
+    let out = export(white, crop: .full(size), stamps: [s], scale: 1)
+    let dx = Int(box.width / 3), dy = Int(box.height / 4)
+    check(hue(out, 200 - dx, 150) == .red, "left part")
+    check(hue(out, 200, 150) == .white, "clear part shows the photo")
+    check(hue(out, 200 + dx, 150 - dy) == .blue && hue(out, 200 + dx, 150 + dy) == .green, "right way up")
+    check(hue(out, 200 - dx, 150 - Int(box.height / 2) - 3) == .white, "no taller than its shape")
+    // through a crop and a turn it stays on the same photo point
+    let crop = PhotoCrop(rect: CGRect(x: 100, y: 50, width: 200, height: 200), turns: 1)
+    let turned = export(white, crop: crop, stamps: [s], scale: 2)
+    let at = CGPoint(x: 200 - box.width / 3, y: 150).applying(crop.outputTransform(scale: 2))
+    check(hue(turned, Int(at.x), Int(at.y)) == .red, "turned with the photo")
+    check(s.contains(CGPoint(x: 200 + box.width / 2, y: 150)) && !s.contains(CGPoint(x: 200, y: 150 + box.width / 2)), "touched where it is drawn")
+    // undo compares stamps to see whether a gesture changed anything
+    var moved = s; moved.center.x += 1
+    check(s == s && s != moved, "stamp equality")
+}
+
 // the photo keeps its shape and place when the view around it changes size
 do {
     let tall = CGSize(width: 900, height: 1600), wide = CGSize(width: 1600, height: 900)
