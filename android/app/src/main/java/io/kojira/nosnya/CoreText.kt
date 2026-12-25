@@ -3,6 +3,12 @@ package io.kojira.nosnya
 import java.util.Locale
 
 /**
+ * The language the app shows (MainActivity.localized). Not Locale.getDefault(): Android sets
+ * that back to the device's language when the configuration changes, such as the screen size.
+ */
+@Volatile var appLocale: Locale = Locale.getDefault()
+
+/**
  * The core writes some status lines in Japanese; in English they are translated
  * here, by pattern (iOS AppLanguage.coreMessage). Anything after ": " (relay detail)
  * stays as it is; unknown lines are shown as they are.
@@ -30,7 +36,7 @@ object CoreText {
     )
 
     fun localize(value: String): String {
-        if (Locale.getDefault().language == "ja") return value
+        if (appLocale.language == "ja") return value
         val pieces = value.split(": ")
         val head = pieces.first()
         val message = fixed[head] ?: patterns.firstNotNullOfOrNull { (re, f) -> re.find(head)?.let { f(it.groupValues.drop(1)) } } ?: head

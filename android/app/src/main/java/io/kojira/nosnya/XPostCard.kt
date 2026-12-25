@@ -44,7 +44,7 @@ fun XPostCard(post: SocialPost, onOpen: () -> Unit) {
             Avatar(post.avatar, post.handle, post.name, 40.dp, LocalDarkTheme.current)
             Column(Modifier.weight(1f)) {
                 Text(post.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                val date = if (post.createdAt > 0u) " · " + DateFormat.getDateInstance(DateFormat.LONG).format(Date(post.createdAt.toLong() * 1000)) else ""
+                val date = if (post.createdAt > 0u) " · " + DateFormat.getDateInstance(DateFormat.LONG, appLocale).format(Date(post.createdAt.toLong() * 1000)) else ""
                 Text("@${post.handle}$date", style = MaterialTheme.typography.labelSmall, color = secondary, maxLines = 1)
             }
             Text("𝕏", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

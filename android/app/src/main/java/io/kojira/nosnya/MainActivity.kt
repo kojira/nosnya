@@ -74,7 +74,8 @@ class MainActivity : ComponentActivity() {
                 else -> null
             }
             // dates and the like follow the language too; back to the device's when "system"
-            Locale.setDefault(locale ?: Resources.getSystem().configuration.locales[0])
+            appLocale = locale ?: Resources.getSystem().configuration.locales[0]
+            Locale.setDefault(appLocale)
             if (locale == null) return base
             val config = Configuration(base.resources.configuration)
             config.setLocale(locale)

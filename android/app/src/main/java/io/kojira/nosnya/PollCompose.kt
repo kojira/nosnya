@@ -91,7 +91,7 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         3 * 86400L to stringResource(R.string.day_3), 7 * 86400L to stringResource(R.string.day_7),
         CUSTOM_END to stringResource(R.string.poll_ends_custom),
     )
-    val endFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+    val endFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(appLocale)
     val customLabel = endFormat.format(Instant.ofEpochSecond(customEnd).atZone(ZoneId.systemDefault()))
     val endSeconds = when (duration) {
         0L -> null

@@ -236,7 +236,7 @@ class OnboardingFlow(private val model: AppModel, private val app: Context, val 
     /** Asks the relays for the featured channels, once, from "how to start" on. */
     fun loadFeatured() {
         if (featured != null || loadingFeatured != null) return
-        val language = if (Locale.getDefault().language == "ja") "ja" else "en"
+        val language = if (appLocale.language == "ja") "ja" else "en"
         loadingFeatured = scope.launch { featured = model.read { it.featuredChannels(language) } }
     }
 

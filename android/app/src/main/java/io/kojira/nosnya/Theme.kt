@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.em
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 
 /** Dark colours in use: the appearance setting, or the system's when it follows the system. */
 val LocalDarkTheme = staticCompositionLocalOf { false }
@@ -82,16 +81,16 @@ object TimeFormat {
             sameYear -> "MM/dd $time"
             else -> "yyyy/MM/dd $time"
         }
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(d)
+        return SimpleDateFormat(pattern, appLocale).format(d)
     }
 
     /** Full date and time (a channel may be years old). */
     fun dateTime(ts: ULong): String =
-        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(Date(ts.toLong() * 1000))
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, appLocale).format(Date(ts.toLong() * 1000))
 
     private fun relative(d: Date, now: Date): String {
         val s = ((now.time - d.time) / 1000).coerceAtLeast(0)
-        val ja = Locale.getDefault().language == "ja"
+        val ja = appLocale.language == "ja"
         return when {
             s < 60 -> if (ja) "${s}秒前" else "${s}s ago"
             s < 3600 -> if (ja) "${s / 60}分前" else "${s / 60}m ago"

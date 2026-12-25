@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import uniffi.nosnya_core.AddrSummary
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
@@ -151,4 +150,4 @@ private fun host(u: String): String = runCatching { java.net.URI(u).host }.getOr
 
 /** "2025/01/02 12:34:56" in the clock style of the settings (iOS NoteView.fullDate). */
 private fun fullDate(ts: ULong, settings: Settings): String =
-    SimpleDateFormat(if (settings.use24h) "yyyy/MM/dd HH:mm:ss" else "yyyy/MM/dd h:mm:ss a", Locale.getDefault()).format(Date(ts.toLong() * 1000))
+    SimpleDateFormat(if (settings.use24h) "yyyy/MM/dd HH:mm:ss" else "yyyy/MM/dd h:mm:ss a", appLocale).format(Date(ts.toLong() * 1000))
