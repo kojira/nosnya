@@ -190,6 +190,11 @@ fun StampBar(doc: PhotoEditDoc, choose: (ReactionChoice, used: Boolean) -> Unit)
                 Modifier.weight(2f).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
             )
+            doc.selectedStamp?.let { id ->
+                IconButton(onClick = { doc.deleteStamp(id) }) {
+                    Icon(Ph.Trash, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
+                }
+            }
             UndoButtons(doc)
         }
     }
