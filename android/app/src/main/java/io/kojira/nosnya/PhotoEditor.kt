@@ -25,14 +25,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** longest side custom emoji are read at for stamps (smaller ones keep their own size) */
+private const val STAMP_PX = 1024
 
 /** The photo editor's three modes (iOS PhotoEditMode). */
 enum class PhotoEditMode { Draw, Crop, Stamp }
@@ -60,6 +66,18 @@ fun PhotoEditor(doc: PhotoEditDoc, onCancel: () -> Unit, onDone: (Bitmap) -> Uni
         mode = to
         doc.tool = if (to == PhotoEditMode.Stamp) PhotoTool.Stamp else drawTool
     }
+    val settings = LocalAppModel.current.settings
+    val context = LocalContext.current
+    // of the editor, not of the stamp bar: reading goes on in the other modes
+    val scope = rememberCoroutineScope()
+    fun chooseStamp(c: ReactionChoice, used: Boolean) {
+        scope.launch {
+            val ready = doc.chooseStamp(c) { stillPicture(context, it, STAMP_PX) }
+            if (ready && used) RecentReactions.noteUsed(settings, c)
+        }
+    }
+    // the last edit ended before the picture was there
+    LaunchedEffect(doc) { if (doc.stampLoad == StampLoad.Failed) chooseStamp(doc.stampChoice, false) }
     LaunchedEffect(mode, doc.markup.lines, doc.markup.masks, doc.markup.stamps) {
         if (mode == PhotoEditMode.Crop) cropImage = withContext(Dispatchers.Default) { uncropped(doc) }
     }
@@ -102,7 +120,7 @@ fun PhotoEditor(doc: PhotoEditDoc, onCancel: () -> Unit, onDone: (Bitmap) -> Uni
                     else -> {
                         PhotoCanvas(doc, tooMany, area) { stampMenu = it }
                         doc.notice?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                        if (mode == PhotoEditMode.Draw) DrawBar(doc) else StampBar(doc)
+                        if (mode == PhotoEditMode.Draw) DrawBar(doc) else StampBar(doc, ::chooseStamp)
                     }
                 }
             }

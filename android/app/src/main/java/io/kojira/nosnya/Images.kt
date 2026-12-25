@@ -2,6 +2,7 @@ package io.kojira.nosnya
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -45,8 +46,17 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import coil3.SingletonImageLoader
+import coil3.toBitmap
+import coil3.request.CachePolicy
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.size.Scale
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -105,6 +115,24 @@ fun ImageRequest.Builder.still(on: Boolean): ImageRequest.Builder = apply {
         extras[stillKey] = true
         memoryCacheKeyExtra("still", "1")
     }
+}
+
+/**
+ * The first frame of a picture as a bitmap that can be drawn on any Canvas (not a hardware one),
+ * in its own shape, at most `maxPixel` on the long side; null when it cannot be read.
+ */
+suspend fun stillPicture(context: Context, url: String, maxPixel: Int): Bitmap? {
+    val request = ImageRequest.Builder(context).data(url).size(maxPixel).scale(Scale.FIT).precision(Precision.INEXACT)
+        .allowHardware(false).still(true).impatient()
+        // kept by whoever asked, not also in the memory cache
+        .memoryCachePolicy(CachePolicy.DISABLED).build()
+    val read = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap() ?: return null
+    val k = maxPixel.toFloat() / maxOf(read.width, read.height)
+    val picture = if (k >= 1) read else withContext(Dispatchers.Default) {
+        Bitmap.createScaledBitmap(read, maxOf(1, (read.width * k).toInt()), maxOf(1, (read.height * k).toInt()), true)
+    }
+    // smooth also when drawn much smaller
+    return picture.apply { setHasMipMap(true) }
 }
 
 private const val DECODE_THREADS = 2

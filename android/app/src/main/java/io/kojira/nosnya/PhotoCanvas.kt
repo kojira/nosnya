@@ -158,6 +158,6 @@ private fun outline(canvas: android.graphics.Canvas, s: PhotoStamp, unit: Float)
     canvas.save()
     canvas.translate(s.center.x, s.center.y)
     canvas.rotate(s.angle)
-    canvas.drawRect(-r, -r, r, r, p)
+    canvas.drawRect(-s.reachX, -s.reachY, s.reachX, s.reachY, p)
     canvas.restore()
 }

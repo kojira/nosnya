@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * One painted line of a photo edit, in photo units (iOS Stroke). `first`: it
@@ -20,8 +21,21 @@ data class InkLine(val color: Int, val width: Float, val alpha: Float, val point
 /** Pixelated area of a photo edit (iOS MosaicMask). */
 data class MosaicMask(val points: List<Offset>, val width: Float, val block: Float)
 
-/** An emoji stamp in photo units; `angle` in clockwise degrees (iOS PhotoStamp). */
-data class PhotoStamp(val id: Long, val emoji: String, val center: Offset, val size: Float, val angle: Float = 0f) {
+/**
+ * An emoji stamp in photo units; `angle` in clockwise degrees (iOS PhotoStamp).
+ * `image`: the still picture of a custom emoji (`emoji` is then its `:shortcode:`),
+ * shared by its copies and the undo steps, so never recycled by hand.
+ */
+data class PhotoStamp(val id: Long, val emoji: String, val center: Offset, val size: Float, val angle: Float = 0f, val image: Bitmap? = null) {
+    /** a custom emoji's width / height at size 1: its own shape, covering as much as an ordinary emoji */
+    private val shape: Float get() = image?.let { sqrt(it.width.toFloat() / it.height) } ?: 1f
+    val imageWidth: Float get() = size * 1.1f * shape
+    val imageHeight: Float get() = size * 1.1f / shape
+
+    /** half the sides of the box that touches pick the stamp in */
+    val reachX: Float get() = if (image == null) size * 0.6f else imageWidth / 2 + size * 0.05f
+    val reachY: Float get() = if (image == null) size * 0.6f else imageHeight / 2 + size * 0.05f
+
     /** is `p` on this stamp, with at least `slop` of reach */
     fun contains(p: Offset, slop: Float = 0f): Boolean {
         val dx = p.x - center.x
@@ -29,8 +43,7 @@ data class PhotoStamp(val id: Long, val emoji: String, val center: Offset, val s
         val a = Math.toRadians(-angle.toDouble())
         val x = dx * cos(a) - dy * sin(a)
         val y = dx * sin(a) + dy * cos(a)
-        val r = maxOf(size * 0.6f, slop)
-        return abs(x) <= r && abs(y) <= r
+        return abs(x) <= maxOf(reachX, slop) && abs(y) <= maxOf(reachY, slop)
     }
 
     companion object { const val MIN_SIZE = 8f }
@@ -115,12 +128,18 @@ data class PhotoMarkup(
         }
 
         fun paintStamp(s: PhotoStamp, canvas: Canvas) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = s.size; textAlign = Paint.Align.CENTER }
-            val m = p.fontMetrics
             canvas.save()
             canvas.translate(s.center.x, s.center.y)
             canvas.rotate(s.angle)
-            canvas.drawText(s.emoji, 0f, -(m.ascent + m.descent) / 2, p)
+            if (s.image != null) {
+                val w = s.imageWidth / 2
+                val h = s.imageHeight / 2
+                canvas.drawBitmap(s.image, null, RectF(-w, -h, w, h), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            } else {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = s.size; textAlign = Paint.Align.CENTER }
+                val m = p.fontMetrics
+                canvas.drawText(s.emoji, 0f, -(m.ascent + m.descent) / 2, p)
+            }
             canvas.restore()
         }
 

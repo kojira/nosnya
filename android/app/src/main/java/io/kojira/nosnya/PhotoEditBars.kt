@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,21 +31,34 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 
 /** iOS ColorSheet.palette */
 private val BASIC_COLORS = listOf(
@@ -140,42 +155,82 @@ private fun RowScope.UndoButtons(doc: PhotoEditDoc) {
     IconButton(onClick = doc::redo, Modifier.weight(1f), enabled = doc.canRedo) { Icon(Ph.ArrowUUpRight, stringResource(R.string.redo)) }
 }
 
-/** recent emoji first, then everyday ones (iOS stampChoices) */
+/** recent emoji first, then everyday ones; the chosen one is always there (iOS stampChoices) */
 @Composable
-fun StampBar(doc: PhotoEditDoc) {
+fun StampBar(doc: PhotoEditDoc, choose: (ReactionChoice, used: Boolean) -> Unit) {
     val model = LocalAppModel.current
     var more by remember { mutableStateOf(false) }
-    val recent = RecentReactions.read(model.settings.recentReactions).filter { !it.isCustom && it.content != "+" }.map { it.content }
-    val choices = (recent + EmojiCatalog.FREQUENT).distinct().take(24)
+    val strip = rememberScrollState()
+    val recent = RecentReactions.read(model.settings.recentReactions).map { if (it.isCustom) it else ReactionChoice(it.label) }
+    val listed = (recent + EmojiCatalog.FREQUENT.map { ReactionChoice(it) }).distinct().take(24)
+    val choices = if (doc.stampChoice in listed) listed else listOf(doc.stampChoice) + listed
+    // the chosen one stays in sight (it moves to the front once it counts as used)
+    val at = choices.indexOf(doc.stampChoice)
+    val cell = with(LocalDensity.current) { STAMP_CELL.roundToPx() }
+    LaunchedEffect(at, doc.stampChoice) {
+        if (at * cell < strip.value) strip.animateScrollTo(at * cell)
+        else if ((at + 1) * cell > strip.value + strip.viewportSize) strip.animateScrollTo((at + 1) * cell - strip.viewportSize)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                choices.forEach { e ->
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
-                            .background(if (doc.stampEmoji == e) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable { doc.stampEmoji = e },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(e, fontSize = 26.sp) }
-                }
+            Row(Modifier.weight(1f).horizontalScroll(strip)) {
+                choices.forEach { c -> key(c) { StampChoiceButton(c, c == doc.stampChoice, doc.stampLoad) { choose(c, false) } } }
             }
             IconButton(onClick = { more = true }) { Icon(Ph.PlusCircle, stringResource(R.string.more_emoji)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(if (doc.selectedStamp == null) R.string.stamp_hint_place else R.string.stamp_hint_edit),
-                Modifier.weight(2f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                stringResource(
+                    when (doc.stampLoad) {
+                        StampLoad.Loading -> R.string.loading
+                        StampLoad.Failed -> R.string.could_not_load
+                        StampLoad.Ready -> if (doc.selectedStamp == null) R.string.stamp_hint_place else R.string.stamp_hint_edit
+                    },
+                ),
+                Modifier.weight(2f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
             )
             UndoButtons(doc)
         }
     }
     if (more) {
         EmojiPicker(onDismiss = { more = false }) { c ->
-            if (!c.isCustom) {
-                doc.stampEmoji = c.label
-                RecentReactions.noteUsed(model.settings, ReactionChoice(c.label))
-            }
+            choose(if (c.isCustom) c else ReactionChoice(c.label), true)
             more = false
+        }
+    }
+}
+
+private val STAMP_CELL = 44.dp
+
+/** One emoji of the stamp bar; the chosen custom one shows that its picture is being read, or ↻ to read it again. */
+@Composable
+private fun StampChoiceButton(c: ReactionChoice, chosen: Boolean, load: StampLoad, onClick: () -> Unit) {
+    val name = c.content.trim(':')
+    val state = when {
+        !chosen || load == StampLoad.Ready -> null
+        load == StampLoad.Loading -> stringResource(R.string.loading)
+        else -> stringResource(R.string.could_not_load)
+    }
+    Box(
+        Modifier.size(STAMP_CELL).clip(RoundedCornerShape(8.dp))
+            .background(if (chosen) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+            .selectable(chosen, role = Role.RadioButton, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = name
+                selected = chosen
+                role = Role.RadioButton
+                state?.let { stateDescription = it }
+                onClick { onClick(); true }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.alpha(if (state == null) 1f else 0.35f)) {
+            if (c.url != null) AsyncImage(c.url, null, Modifier.size(32.dp)) else Text(c.label, fontSize = 26.sp)
+        }
+        if (state != null) {
+            if (load == StampLoad.Loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Ph.ArrowClockwise, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error)
         }
     }
 }

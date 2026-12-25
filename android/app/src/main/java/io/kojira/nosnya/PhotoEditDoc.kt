@@ -10,8 +10,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import java.lang.ref.WeakReference
 
 enum class PhotoTool { Pen, Eraser, Fill, Mosaic, Stamp }
+
+/** the picture of the chosen custom emoji (an ordinary emoji is always Ready) */
+enum class StampLoad { Ready, Loading, Failed }
 
 /**
  * Editing state of one photo (iOS DrawDocument used by PhotoEditor): the
@@ -35,7 +39,15 @@ class PhotoEditDoc(photo: Bitmap, previous: PhotoEditDoc? = null) {
     var blockSize by mutableFloatStateOf(18f)
     var cropAspect by mutableStateOf(CropAspect.Free)
         private set
-    var stampEmoji by mutableStateOf("😺")
+    /** placed by the next tap in the stamp tool (see `chooseStamp`) */
+    var stampChoice by mutableStateOf(ReactionChoice("😺"))
+        private set
+    /** the picture of a custom `stampChoice` */
+    private var stampImage: Bitmap? = null
+    /** pictures already read, by URL, for as long as a stamp or an undo step holds them */
+    private val stampImages = HashMap<String, WeakReference<Bitmap>>()
+    var stampLoad by mutableStateOf(StampLoad.Ready)
+        private set
     var selectedStamp by mutableStateOf<Long?>(null)
     val recentColors = mutableStateListOf(0xFF222222.toInt(), 0xFFE94560.toInt(), 0xFF4D96FF.toInt(), 0xFF3DD6A3.toInt(), 0xFFFFB648.toInt(), 0xFFFFFFFF.toInt())
     var notice by mutableStateOf<String?>(null)
@@ -59,7 +71,11 @@ class PhotoEditDoc(photo: Bitmap, previous: PhotoEditDoc? = null) {
             mosaicWidth = previous.mosaicWidth
             blockSize = previous.blockSize
             cropAspect = previous.cropAspect
-            stampEmoji = previous.stampEmoji
+            stampChoice = previous.stampChoice
+            stampImage = previous.stampImage
+            stampImages.putAll(previous.stampImages)
+            // still being read when the editor closed: the editor reads it again
+            stampLoad = if (stampChoice.isCustom && stampImage == null) StampLoad.Failed else StampLoad.Ready
             recentColors.clear()
             recentColors.addAll(previous.recentColors)
             undoStack.addAll(previous.undoStack)
@@ -166,12 +182,31 @@ class PhotoEditDoc(photo: Bitmap, previous: PhotoEditDoc? = null) {
 
     // stamps
 
+    /**
+     * Takes `c` for the next stamps. A custom emoji's picture is read first with `read`;
+     * true once it can be placed (at once for an ordinary emoji).
+     */
+    suspend fun chooseStamp(c: ReactionChoice, read: suspend (String) -> Bitmap?): Boolean {
+        selectedStamp = null // so that the next tap places it
+        if (c == stampChoice && c.isCustom && stampLoad != StampLoad.Failed) return stampLoad == StampLoad.Ready
+        stampChoice = c
+        stampImage = null
+        val url = c.url
+        stampLoad = if (url == null) StampLoad.Ready else StampLoad.Loading
+        if (url == null) return true
+        val image = stampImages[url]?.get() ?: read(url)?.also { stampImages[url] = WeakReference(it) }
+        if (stampChoice != c) return false // another one was chosen meanwhile
+        stampImage = image
+        stampLoad = if (image == null) StampLoad.Failed else StampLoad.Ready
+        return image != null
+    }
+
     fun placeStamp(p: Offset) {
-        if (stampEmoji.isEmpty()) return
+        if (stampLoad != StampLoad.Ready) return
         val c = markup.cropOrFull
         val side = minOf(c.rect.width(), c.rect.height())
         // upright on screen: the shown photo is turned counterclockwise by the crop's quarter turns
-        val s = PhotoStamp(nextId++, stampEmoji, p, maxOf(PhotoStamp.MIN_SIZE, side * 0.18f), 90f * c.turns)
+        val s = PhotoStamp(nextId++, stampChoice.label, p, maxOf(PhotoStamp.MIN_SIZE, side * 0.18f), 90f * c.turns, stampImage)
         change(markup.copy(stamps = markup.stamps + s))
         selectedStamp = s.id
     }
