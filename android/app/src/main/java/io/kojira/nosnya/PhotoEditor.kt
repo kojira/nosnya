@@ -51,6 +51,8 @@ fun PhotoEditor(doc: PhotoEditDoc, onCancel: () -> Unit, onDone: (Bitmap) -> Uni
     var stampMenu by remember { mutableStateOf<Long?>(null) }
     // photo with markup, uncropped, under the crop frame
     var cropImage by remember { mutableStateOf<Bitmap?>(null) }
+    // Done was accepted: another tap while the screen closes does nothing
+    var finished by remember { mutableStateOf(false) }
     val tooMany = stringResource(R.string.over_limit)
     fun switch(to: PhotoEditMode) {
         if (mode == PhotoEditMode.Stamp) doc.selectedStamp = null
@@ -69,6 +71,8 @@ fun PhotoEditor(doc: PhotoEditDoc, onCancel: () -> Unit, onDone: (Bitmap) -> Uni
                 navigationIcon = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
                 actions = {
                     TextButton(onClick = {
+                        if (finished) return@TextButton
+                        finished = true
                         doc.selectedStamp = null
                         onDone(doc.markup.export(doc.photo, 1f))
                     }) { Text(stringResource(R.string.done)) }
