@@ -57,10 +57,21 @@ fun PhotoCanvas(doc: PhotoEditDoc, tooMany: String, modifier: Modifier, onStampM
                 }
                 if (tool == PhotoTool.Eraser) doc.erase(start, 10 / unit())
                 if (tool == PhotoTool.Pen || tool == PhotoTool.Mosaic) current = points.toList()
-                var last = start
+                // null after two fingers: the one that stays does not make the stamp jump
+                var last: Offset? = start
                 var held = false
                 while (true) {
-                    val e = awaitPointerEvent()
+                    // a finger that keeps still sends no events: the long press comes with time
+                    val e = if (tool == PhotoTool.Stamp && !moved && !held) {
+                        withTimeoutOrNull(longPress) { awaitPointerEvent() }
+                    } else {
+                        awaitPointerEvent()
+                    }
+                    if (e == null) {
+                        held = true
+                        doc.stampAt(start, 30 / unit())?.let { doc.selectedStamp = it; onStampMenu(it) }
+                        continue
+                    }
                     val pressed = e.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
                     if (pressed.size > 1) {
@@ -73,6 +84,7 @@ fun PhotoCanvas(doc: PhotoEditDoc, tooMany: String, modifier: Modifier, onStampM
                             doc.changeStamp(id) { it.copy(size = it.size * z, angle = it.angle + r) }
                         }
                         moved = true
+                        last = null
                         e.changes.forEach { it.consume() }
                         continue
                     }
@@ -88,7 +100,7 @@ fun PhotoCanvas(doc: PhotoEditDoc, tooMany: String, modifier: Modifier, onStampM
                             points.add(p); times.add(c.uptimeMillis); current = points.toList()
                         }
                         PhotoTool.Eraser -> doc.erase(p, 10 / unit())
-                        PhotoTool.Stamp -> stamp?.let { id -> val d = p - last; doc.changeStamp(id) { it.copy(center = it.center + d) } }
+                        PhotoTool.Stamp -> stamp?.let { id -> val d = p - (last ?: p); doc.changeStamp(id) { it.copy(center = it.center + d) } }
                         PhotoTool.Fill -> {}
                     }
                     last = p
@@ -135,9 +147,8 @@ fun PhotoCanvas(doc: PhotoEditDoc, tooMany: String, modifier: Modifier, onStampM
     }
 }
 
-/** dashed square around the selected stamp */
+/** dashed box around the selected stamp */
 private fun outline(canvas: android.graphics.Canvas, s: PhotoStamp, unit: Float) {
-    val r = s.size * 0.6f
     val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
         strokeWidth = 2 / unit
