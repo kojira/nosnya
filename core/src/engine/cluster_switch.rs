@@ -1,6 +1,6 @@
 //! Which relays to use: members of the cluster while it is on, our own list while
-//! it is off. Until the members are known the relays in use stay as they are, so
-//! posting and reading go on. No single slow relay holds up the choice.
+//! it is off. For the moment it takes to ask the seed the relays in use stay as they
+//! are, so posting and reading go on. No single slow relay holds up the choice.
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
@@ -13,6 +13,9 @@ use crate::discovery::{self, Collected};
 
 /// Ask the relays in use too when the seed has not led to a choice by then.
 const SPARES_AFTER: Duration = Duration::from_secs(2);
+/// Without a usable member by then (or once the seed has answered), move to the default
+/// relays and go on asking the spares; members found later are still moved to.
+const SETTLE_AFTER: Duration = Duration::from_secs(4);
 const SPARES_AT_ONCE: usize = 6;
 /// Members remembered from before that are asked along with the seed.
 const KNOWN_ASKED: usize = 3;
@@ -49,7 +52,7 @@ impl Engine {
             _ if self.my_pubkey().is_some() => (fallback, "クラスタはオフ。リレーリスト（NIP-65）が見つからないため、既定のリレーを使用".to_string()),
             _ => (fallback, "クラスタはオフ。既定のリレーを使用".to_string()),
         };
-        self.use_relays(turn, &relays, |c| {
+        self.use_relays(turn, &relays, true, |c| {
             c.using_cluster = false;
             c.active.clear();
             c.status = status;
@@ -60,10 +63,10 @@ impl Engine {
     async fn find_members(&self, turn: u64) {
         let start = Instant::now();
         let normal = |u: &str| cluster::normalize_relay_url(u).unwrap_or_else(|| u.to_string());
-        let (name, seed, using, known) = {
+        let (name, seed, using, known, switching) = {
             let c = self.cluster.lock().unwrap();
             let known: Vec<String> = c.rows.iter().take(KNOWN_ASKED).map(|r| r.url.clone()).collect();
-            (c.name.clone(), normal(&c.seed), c.using_cluster, known)
+            (c.name.clone(), normal(&c.seed), c.using_cluster, known, c.switching)
         };
         // the seed first; the relays in use may carry the reports too
         let mut first = vec![seed];
@@ -99,6 +102,7 @@ impl Engine {
         // on the members already: decide once, when everything is in (a choice from
         // half the reports could drop a relay that is fine)
         let mut decided = using;
+        let mut settled = using;
         let mut news = false;
         loop {
             while reading.len() < NIP11_AT_ONCE {
@@ -113,7 +117,11 @@ impl Engine {
             let waited = read_until.is_some_and(|t| Instant::now() >= t);
             if news && !decided && (all_read || waited) {
                 news = false;
-                decided = self.choose_members(turn, name, &found, false);
+                decided = self.choose_members(turn, name, &found, false, switching);
+            }
+            if !decided && !settled && ((asking.is_empty() && all_read) || Instant::now() >= start + SETTLE_AFTER) {
+                settled = true;
+                decided = self.choose_members(turn, name, &found, true, switching);
             }
             if decided {
                 spares = None;
@@ -130,6 +138,7 @@ impl Engine {
                     use_spares = true;
                     continue;
                 }
+                _ = sleep_until(start + SETTLE_AFTER), if !settled && !decided => continue,
                 _ = sleep_until(read_until.unwrap_or(start)), if read_until.is_some() && !waited => continue,
                 Some(c) = asking.next(), if !asking.is_empty() => c,
                 c = async { spares.as_mut()?.next().await }, if use_spares && spares.is_some() => match c {
@@ -157,12 +166,13 @@ impl Engine {
                 }
             }
         }
-        self.choose_members(turn, name, &found, true);
+        self.choose_members(turn, name, &found, true, switching);
     }
 
     /// Choose from the reports read so far and use the result. Without a usable member:
-    /// false, and only the `last` try goes to the default relays.
-    fn choose_members(&self, turn: u64, name: &str, found: &Collected, last: bool) -> bool {
+    /// false, and only with `settle` the default relays are used.
+    /// `switching`: the cluster was just turned on (see `forget_answers`).
+    fn choose_members(&self, turn: u64, name: &str, found: &Collected, settle: bool, switching: bool) -> bool {
         let (reports, seed, n, current) = {
             let c = self.cluster.lock().unwrap();
             (discovery::verified(found, &c.nip11), c.seed.clone(), c.n, c.active.clone())
@@ -176,7 +186,7 @@ impl Engine {
         let ranked = cluster::rank_by_load(&member_reports, CONTEXT_ID, &q);
         let chosen = cluster::reselect(&ranked, &current, n);
         let using = !chosen.is_empty();
-        if !using && !last {
+        if !using && !settle {
             return false;
         }
 
@@ -209,7 +219,7 @@ impl Engine {
             format!("{name} の相互 peer がまだないため、既定のリレーを使用")
         };
         let relays = if using { chosen.clone() } else { self.fallback_relays() };
-        self.use_relays(turn, &relays, |c| {
+        self.use_relays(turn, &relays, switching, |c| {
             c.active = chosen;
             c.rows = rows;
             c.using_cluster = using;
@@ -219,8 +229,8 @@ impl Engine {
     }
 
     /// Connect to `relays` and leave the others, unless a newer choice has begun.
-    fn use_relays(&self, turn: u64, relays: &[String], update: impl FnOnce(&mut ClusterState)) {
-        let (changed, switched) = {
+    fn use_relays(&self, turn: u64, relays: &[String], switching: bool, update: impl FnOnce(&mut ClusterState)) {
+        let changed = {
             // the setting cannot change between the check and the pool
             let mut c = self.cluster.lock().unwrap();
             if *c.turn.borrow() != turn {
@@ -229,11 +239,12 @@ impl Engine {
             let before = self.pool.urls();
             self.pool.set_relays(relays);
             update(&mut c);
-            (self.pool.urls() != before, std::mem::take(&mut c.switching))
+            c.switching = false;
+            self.pool.urls() != before
         };
         if changed {
             self.pool.carry_unsent();
-            if switched {
+            if switching {
                 self.forget_answers();
             }
         }
@@ -441,15 +452,23 @@ mod tests {
     #[test]
     fn without_reports_the_default_relays_are_used_and_switching_ends() {
         let rt = rt();
-        let before = [mock(&rt, true)];
+        let before: Vec<Mock> = (0..3).map(|_| mock(&rt, false)).collect();
         let members: Vec<Mock> = (0..3).map(|_| mock(&rt, true)).collect();
+        let defaults = [mock(&rt, true)];
         let e = engine(&before, &members);
+        e.set_fallback_relays(urls(&defaults));
         members[0].events.lock().unwrap().clear();
         e.clone().set_cluster_enabled(true);
         assert!(e.cluster_info().switching);
         until("decided", || !e.cluster_info().switching);
         assert!(!e.cluster_info().using_cluster);
-        assert_eq!(e.pool.urls(), urls(&before));
+        assert_eq!(e.pool.urls(), urls(&defaults));
+        // that did not wait for the relays before; when one of them has the reports after
+        // all, the members are used
+        *before[0].events.lock().unwrap() = reports(&members);
+        before[0].answers.send_replace(true);
+        until("on the members", || e.cluster_info().using_cluster);
+        assert_eq!(e.pool.urls(), urls(&members));
     }
 
     #[test]
@@ -498,7 +517,7 @@ mod tests {
         let e = engine(&before, &members);
         let old = *e.cluster.lock().unwrap().turn.borrow();
         e.clone().set_cluster_enabled(false);
-        e.use_relays(old, &urls(&members), |c| c.using_cluster = true);
+        e.use_relays(old, &urls(&members), true, |c| c.using_cluster = true);
         assert!(!e.cluster_info().using_cluster);
         assert_eq!(e.pool.urls(), urls(&before));
     }
