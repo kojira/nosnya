@@ -6,6 +6,7 @@ mod badge_issue;
 mod badges;
 mod followers;
 mod cache;
+mod cluster_switch;
 mod follows;
 mod private_mutes;
 mod push;
@@ -32,8 +33,7 @@ use std::time::Duration;
 
 use nostr::prelude::*;
 
-use crate::cluster::{self, Query};
-use crate::discovery::{self, Collected};
+use crate::cluster;
 use crate::relay::{ConnState, RelayPool};
 use crate::store::{Store, DEFAULT_MAPSIZE};
 
@@ -466,6 +466,8 @@ pub struct ClusterInfo {
     pub seed: String,
     /// true when using cluster members; false when on fallback relays
     pub using_cluster: bool,
+    /// turned on or off, and the relays to use are not decided yet
+    pub switching: bool,
     pub relays: Vec<RelayRow>,
     pub status: String,
 }
@@ -479,7 +481,11 @@ struct ClusterState {
     rows: Vec<RelayRow>,
     using_cluster: bool,
     status: String,
+    /// `self` keys read so far (a relay that did not answer is not in here)
     nip11: HashMap<String, Option<String>>,
+    /// number of the newest choice of relays: an older one stops and changes nothing
+    turn: tokio::sync::watch::Sender<u64>,
+    switching: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -492,6 +498,8 @@ pub struct Engine {
     watch_gen: std::sync::atomic::AtomicU64,
     keys: Mutex<Option<Signer>>,
     cluster: Arc<Mutex<ClusterState>>,
+    /// bumped when the cluster was turned on or off and other relays are in use
+    relays_gen: std::sync::atomic::AtomicU64,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
     pictures: Mutex<HashMap<String, Option<String>>>,
@@ -679,7 +687,10 @@ impl Engine {
                 using_cluster: false,
                 status: "starting".into(),
                 nip11: HashMap::new(),
+                turn: tokio::sync::watch::Sender::new(0),
+                switching: false,
             })),
+            relays_gen: Default::default(),
             observer,
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
@@ -933,8 +944,21 @@ impl Engine {
     }
 
     pub fn set_cluster_enabled(self: Arc<Self>, enabled: bool) {
-        self.cluster.lock().unwrap().enabled = enabled;
+        {
+            let mut c = self.cluster.lock().unwrap();
+            c.enabled = enabled;
+            c.switching = !enabled || !c.using_cluster;
+            // whatever is still running was started for the old setting
+            c.turn.send_modify(|t| *t += 1);
+        }
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
         self.refresh_cluster();
+    }
+
+    /// Changes when turning the cluster on or off replaced the relays: open lists
+    /// ask the new ones again (what the old ones answered no longer counts).
+    pub fn relays_version(&self) -> u64 {
+        self.relays_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn cluster_info(&self) -> ClusterInfo {
@@ -960,7 +984,7 @@ impl Engine {
                 })
                 .collect();
         }
-        ClusterInfo { enabled: c.enabled, name: c.name.clone(), seed: c.seed.clone(), using_cluster: c.using_cluster, relays: rows, status: c.status.clone() }
+        ClusterInfo { enabled: c.enabled, name: c.name.clone(), seed: c.seed.clone(), using_cluster: c.using_cluster, switching: c.switching, relays: rows, status: c.status.clone() }
     }
 
     // ---- keys ----
@@ -4143,94 +4167,6 @@ impl Engine {
         if !filters.is_empty() {
             self.pool.request_once("meta", &filters);
         }
-    }
-
-    async fn refresh_cluster_inner(self: Arc<Self>) {
-        let (enabled, name, seed, n) = {
-            let c = self.cluster.lock().unwrap();
-            (c.enabled, c.name.clone(), c.seed.clone(), c.n)
-        };
-        let fallback = self.fallback_relays();
-        if !enabled {
-            // cluster off: the user's own NIP-65 relays, else the defaults
-            let (relays, status) = match self.nip65_relays() {
-                Some(r) if !r.is_empty() => {
-                    let n = r.len();
-                    (r, format!("クラスタはオフ。あなたのリレーリスト（NIP-65）の {n} 台を使用"))
-                }
-                _ if self.my_pubkey().is_some() => (fallback, "クラスタはオフ。リレーリスト（NIP-65）が見つからないため、既定のリレーを使用".to_string()),
-                _ => (fallback, "クラスタはオフ。既定のリレーを使用".to_string()),
-            };
-            self.pool.set_relays(&relays);
-            let mut c = self.cluster.lock().unwrap();
-            c.using_cluster = false;
-            c.active.clear();
-            c.status = status;
-            return;
-        }
-        let mut collected = Collected::default();
-        // ask the seed and the relays we already use; any of them may carry the reports
-        let mut sources = vec![seed.clone()];
-        sources.extend(self.pool.urls());
-        sources.dedup();
-        for s in &sources {
-            let _ = discovery::fetch_reports(s, Some(&name), &mut collected).await;
-        }
-        let mut nip11 = std::mem::take(&mut self.cluster.lock().unwrap().nip11);
-        let (reports, nip11) = tokio::task::spawn_blocking(move || {
-            let r = discovery::verified(&collected, &mut nip11);
-            (r, nip11, collected.frequency)
-        })
-        .await
-        .map(|(r, n, f)| ((r, f), n))
-        .unwrap_or_default();
-        let (reports, frequency) = reports;
-        let now = Timestamp::now().as_secs();
-        let by_url: HashMap<String, cluster::Report> = cluster::latest_per_relay(&reports).into_iter().filter_map(|r| Some((r.url.clone()?, r.clone()))).collect();
-        let seed_norm = cluster::normalize_relay_url(&seed).unwrap_or(seed.clone());
-        let members = cluster::cluster_members(&name, &by_url, &seed_norm);
-        let member_reports: Vec<cluster::Report> = members.iter().filter_map(|u| by_url.get(u).cloned()).collect();
-        let q = Query { use_: "social", country: Some("JP"), now, frequency: &frequency };
-        let ranked = cluster::rank_by_load(&member_reports, CONTEXT_ID, &q);
-        let current = self.cluster.lock().unwrap().active.clone();
-        let chosen = cluster::reselect(&ranked, &current, n);
-
-        let mut rows = vec![];
-        for r in &member_reports {
-            let url = r.url.clone().unwrap_or_default();
-            let ex = cluster::exclusion(r, &q);
-            let (role, note) = if chosen.contains(&url) {
-                ("active", format!("load {}", r.load.unwrap_or(0)))
-            } else if let Some(e) = ex {
-                let why = match e {
-                    cluster::Exclusion::Busy => "混雑",
-                    cluster::Exclusion::Stale => "申告が古い",
-                    cluster::Exclusion::NoLoad => "load なし",
-                    cluster::Exclusion::RefusesUse => "social を受けない",
-                    cluster::Exclusion::Country => "国の制限",
-                };
-                (if e == cluster::Exclusion::Busy { "busy" } else { "excluded" }, why.to_string())
-            } else {
-                ("standby", format!("load {}", r.load.unwrap_or(0)))
-            };
-            rows.push(RelayRow { url, state: "disconnected".into(), connect_ms: None, load: r.load, role: role.into(), note });
-        }
-        rows.sort_by_key(|r| (match r.role.as_str() { "active" => 0, "standby" => 1, "busy" => 2, _ => 3 }, r.load.unwrap_or(255)));
-
-        let using = !chosen.is_empty();
-        self.pool.set_relays(if using { &chosen } else { &fallback });
-        let mut c = self.cluster.lock().unwrap();
-        c.nip11 = nip11;
-        c.active = chosen;
-        c.rows = rows;
-        c.using_cluster = using;
-        c.status = if using {
-            format!("{} のメンバー {} 台から {} 台を使用", name, members.len(), c.active.len())
-        } else if reports.is_empty() {
-            format!("{name} の申告が見つからないため、既定のリレーを使用")
-        } else {
-            format!("{name} の相互 peer がまだないため、既定のリレーを使用")
-        };
     }
 }
 

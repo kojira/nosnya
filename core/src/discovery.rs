@@ -17,6 +17,17 @@ pub struct Collected {
     pub frequency: HashMap<String, u64>,
 }
 
+impl Collected {
+    pub fn merge(&mut self, other: Collected) {
+        for (ev, r) in other.reports {
+            if !self.reports.iter().any(|(e, _)| e.id == ev.id) {
+                self.reports.push((ev, r));
+            }
+        }
+        self.frequency.extend(other.frequency);
+    }
+}
+
 /// Ask `seed` for kind 30166 with `#C: [cluster]` (or all if `cluster` is None)
 /// and kind 10166, until EOSE or timeout. Events with bad signatures are dropped.
 pub async fn fetch_reports(seed: &str, cluster: Option<&str>, out: &mut Collected) -> Result<(), String> {
@@ -68,25 +79,24 @@ pub async fn fetch_reports(seed: &str, cluster: Option<&str>, out: &mut Collecte
     Ok(())
 }
 
-/// NIP-11 `self` of a relay (cached by the caller). Blocking; run off the async threads.
-pub fn fetch_nip11_self(relay_url: &str) -> Option<String> {
+/// NIP-11 `self` of a relay (cached by the caller): None when it could not be read,
+/// Some(None) when the relay names none. Blocking; run off the async threads.
+pub fn fetch_nip11_self(relay_url: &str) -> Option<Option<String>> {
     let http = relay_url.replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
     let agent = crate::tls::nip11_agent();
     let body = agent.get(&http).header("Accept", "application/nostr+json").call().ok()?.body_mut().read_to_string().ok()?;
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-    v.get("self").and_then(|s| s.as_str()).map(|s| s.to_lowercase())
+    Some(v.get("self").and_then(|s| s.as_str()).map(|s| s.to_lowercase()))
 }
 
 /// Keep only operator reports: signed by the `self` key of the relay in `d`.
-/// `nip11_self` is a url -> self cache filled on demand.
-pub fn verified(collected: &Collected, nip11_self: &mut HashMap<String, Option<String>>) -> Vec<Report> {
-    let mut out = vec![];
-    for (_, r) in &collected.reports {
-        let Some(url) = r.url.as_deref() else { continue };
-        let s = nip11_self.entry(url.to_string()).or_insert_with(|| fetch_nip11_self(url));
-        if s.as_deref() == Some(r.pubkey.as_str()) {
-            out.push(r.clone());
-        }
-    }
-    out
+/// A relay whose `self` is not in `nip11_self` (not read yet) is left out.
+pub fn verified(collected: &Collected, nip11_self: &HashMap<String, Option<String>>) -> Vec<Report> {
+    collected
+        .reports
+        .iter()
+        .map(|(_, r)| r)
+        .filter(|r| r.url.as_ref().and_then(|u| nip11_self.get(u)?.as_ref()).is_some_and(|s| *s == r.pubkey))
+        .cloned()
+        .collect()
 }

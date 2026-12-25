@@ -12,12 +12,14 @@ struct ClusterView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(info.name).font(.title3.bold())
-                            Text(info.usingCluster ? L("使用中") : L("未使用")).font(.caption2.bold())
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(info.usingCluster ? Theme.accentBg : Color(.tertiarySystemFill)))
-                                .foregroundStyle(info.usingCluster ? Theme.accent : .secondary)
+                            if !info.switching {
+                                Text(info.usingCluster ? L("使用中") : L("未使用")).font(.caption2.bold())
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Capsule().fill(info.usingCluster ? Theme.accentBg : Color(.tertiarySystemFill)))
+                                    .foregroundStyle(info.usingCluster ? Theme.accent : .secondary)
+                            }
                         }
-                        Text(AppLanguage.coreMessage(info.status)).font(.footnote).foregroundStyle(.secondary)
+                        ClusterStatusText(info: info)
                     }
                 }
                 Section(info.usingCluster ? L("メンバー（空いている順・上から 3 台につなぐ）") : (info.enabled ? L("接続中のリレー") : L("接続中のリレー（リレーリスト）"))) {
@@ -44,9 +46,31 @@ struct ClusterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
         .onCoreChange { reload() }
+        // VoiceOver: say what it became
+        .onChange(of: info?.switching) { was, now in
+            if was == true, now == false, let info { AccessibilityNotification.Announcement(AppLanguage.coreMessage(info.status)).post() }
+        }
     }
 
     private func reload() { info = model.engine.clusterInfo() }
+}
+
+/// Which relays are in use and why, or that they are being replaced.
+struct ClusterStatusText: View {
+    let info: ClusterInfo
+    var body: some View {
+        if info.switching {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("切り替え中")
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L("切り替え中"))
+        } else {
+            Text(AppLanguage.coreMessage(info.status)).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
 }
 
 struct RelayRowView: View {

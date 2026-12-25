@@ -85,7 +85,11 @@ type Pending = Arc<Mutex<BTreeMap<String, mpsc::UnboundedSender<QueryReply>>>>;
 struct Handle {
     tx: mpsc::UnboundedSender<Cmd>,
     status: Arc<Mutex<RelayStatus>>,
+    task: tokio::task::AbortHandle,
 }
+
+/// How long a relay we leave gets to take the closing frame.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// How long to stop sending to a relay that answered `rate-limited:` or `blocked:`.
 pub const SEND_BACKOFF: Duration = Duration::from_secs(120);
@@ -124,6 +128,8 @@ pub struct OutEntry {
     pub created: Instant,
     /// at least one relay accepted it (it is out on the network)
     pub accepted_somewhere: bool,
+    /// meant for whichever relays we use, not for relays chosen for this event
+    any_relay: bool,
 }
 
 /// How long an event is kept for relays that are down (they get it when they come back).
@@ -160,7 +166,18 @@ impl RelayPool {
         relays.retain(|url, h| {
             let keep = urls.contains(url);
             if !keep {
-                let _ = h.tx.send(Cmd::Stop);
+                let connected = h.status.lock().unwrap().state == ConnState::Connected;
+                if connected && h.tx.send(Cmd::Stop).is_ok() {
+                    // it may be stuck sending and never read the command
+                    let task = h.task.clone();
+                    self.rt.spawn(async move {
+                        tokio::time::sleep(CLOSE_WAIT).await;
+                        task.abort();
+                    });
+                } else {
+                    // do not let it finish connecting first
+                    h.task.abort();
+                }
             }
             keep
         });
@@ -178,8 +195,8 @@ impl RelayPool {
                 last_error: None,
             }));
             let shared = Shared { store: self.store.clone(), subs: self.subs.clone(), on_change: self.on_change.clone(), pending: self.pending.clone(), outbox: self.outbox.clone(), accepted: self.accepted.clone() };
-            self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared));
-            relays.insert(url.clone(), Handle { tx, status });
+            let task = self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared)).abort_handle();
+            relays.insert(url.clone(), Handle { tx, status, task });
         }
         drop(relays);
         (self.on_change)();
@@ -409,7 +426,9 @@ impl RelayPool {
         let mut stop = deadline;
         let mut half = false;
         loop {
-            for (_, _, rx, a) in open.iter_mut().filter(|o| !o.3.ended) {
+            for (t, _, rx, a) in open.iter_mut().filter(|o| !o.3.ended) {
+                // the relay is no longer in use: what it sent is all there is
+                let left = t.is_closed();
                 while let Ok(r) = rx.try_recv() {
                     match r {
                         QueryReply::Page(id, at) => a.events.push((id, at)),
@@ -421,6 +440,7 @@ impl RelayPool {
                         _ => {}
                     }
                 }
+                a.ended |= left;
             }
             let done = open.iter().filter(|o| o.3.ended).count();
             if !half && done * 2 >= open.len() {
@@ -474,10 +494,10 @@ impl RelayPool {
     }
 
     pub fn publish(&self, event_json: &str) -> Vec<String> {
-        self.publish_to(event_json, &self.urls().into_iter().collect(), None)
+        self.publish_to(event_json, &self.urls().into_iter().collect(), None, true)
     }
 
-    fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>) -> Vec<String> {
+    fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>, any_relay: bool) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
         let relays = self.relays.lock().unwrap();
         if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
@@ -486,7 +506,7 @@ impl RelayPool {
             let mut ob = self.outbox.lock().unwrap();
             ob.retain(|_, e| e.created.elapsed() < OUTBOX_TTL && !e.missing.is_empty());
             if !missing.is_empty() {
-                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false });
+                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false, any_relay });
             }
         }
         let now = Instant::now();
