@@ -102,6 +102,8 @@ struct PhotoEditor: View {
     @State private var brushes = false
     @State private var emoji = false
     @State private var failed = false
+    /// 完了 was accepted: another tap while the screen closes does nothing
+    @State private var finished = false
     /// photo with markup (no crop) under the crop frame
     @State private var cropImage: UIImage?
     let save: (DrawDocument, UIImage) -> Void
@@ -300,8 +302,9 @@ struct PhotoEditor: View {
     }
 
     private func finish() {
-        guard let photo = doc.photo else { return }
+        guard !finished, let photo = doc.photo else { return }
         guard let image = doc.markup.image(of: photo) else { failed = true; return }
+        finished = true
         doc.selectedStamp = nil
         save(doc, image)
         dismiss()
