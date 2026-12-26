@@ -759,6 +759,7 @@ struct FeedList: UIViewRepresentable {
         func visibleAuthors() -> [String] {
             guard let cv, cv.window != nil else { return [] }
             return cv.indexPathsForVisibleItems.filter { $0.item < ids.count }.compactMap { byId[ids[$0.item]] }
+                .filter { $0.zap?.anonymous != true } // a key used once has no profile to refresh
                 .flatMap { [$0.pubkey] + ($0.reposted.map { [$0.pubkey] } ?? []) }
         }
 
@@ -808,7 +809,7 @@ struct FeedList: UIViewRepresentable {
                 ] + BroadcastPost.actions(r.id) + (r.mine ? [
                     UIAction(title: L("この投稿を消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
-                    UIAction(title: L("%@ さんをこの端末でミュート", r.author), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
+                    UIAction(title: L("%@ さんをこの端末でミュート", r.shownAuthor), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
                     UIAction(title: L("通報"), image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in AppModel.shared?.reportTarget = ReportTarget(pubkey: r.pubkey, name: r.author, noteId: r.id) },
                 ]))
             })
@@ -850,6 +851,8 @@ struct FeedRowView: View {
             bubble
         } else if r.isYo {
             YoRowView(r: r, settings: settings)
+        } else if r.kind == 9735, let only = NotificationGroup.members[r.id].map({ $0.count == 1 ? $0.first : nil }) ?? r {
+            ZapNotificationView(r: only, settings: settings)
         } else if let g = NotificationGroup.members[r.id] {
             GroupedNotificationView(rows: g, settings: settings)
         } else if r.kind == 6 || r.kind == 16, let o = r.reposted {
@@ -1072,7 +1075,6 @@ struct FeedRowView: View {
         case 6: return ("arrow.2.squarepath", Theme.ok)
         case 7: return ("heart.fill", .pink)
         case 42: return ("bubble.left.fill", Theme.accent)
-        case 9735: return ("bolt.fill", Theme.zap)
         default: return nil
         }
     }
@@ -1083,7 +1085,6 @@ struct FeedRowView: View {
         case 6: return L("リポスト")
         case 7: return L("リアクション")
         case 42: return L("チャンネルで")
-        case 9735: return "Zap"
         default: return r.target != nil ? L("返信") : nil
         }
     }
@@ -1152,12 +1153,9 @@ struct GroupedNotificationView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: -6) {
                     ForEach(people.prefix(8), id: \.pubkey) { p in
-                        RemoteImage(url: p.picture, size: 30) {
-                            Theme.color(for: p.pubkey).overlay(Text(String(p.author.prefix(1))).font(.system(size: 12, weight: .bold)).foregroundStyle(.white))
-                        }
-                        .clipShape(Circle())
+                        ZapperIcon(pubkey: p.pubkey, name: p.author, picture: p.picture, anonymous: p.zap?.anonymous == true, size: 30)
                         .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
-                        .onTapGesture { openProfile(p.pubkey) }
+                        .onTapGesture { if p.zap?.anonymous != true { openProfile(p.pubkey) } }
                     }
                     if people.count > 8 {
                         Text("+\(people.count - 8)").font(.caption2.bold()).padding(.leading, 10).foregroundStyle(.secondary)
@@ -1166,6 +1164,9 @@ struct GroupedNotificationView: View {
                     Text(TimeFormat.string(last.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Text(sentence(people, last)).font(.system(size: settings.bodySize - 1))
+                if let total = ZapText.total(rows.compactMap(\.zap)) {
+                    Text(L("合計 %@", total)).font(.system(size: settings.bodySize - 1, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.zap)
+                }
                 if !reactionCounts.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(reactionCounts, id: \.0) { c in
@@ -1205,7 +1206,7 @@ struct GroupedNotificationView: View {
     }
 
     private func sentence(_ people: [FeedRow], _ last: FeedRow) -> String {
-        let names = people.map(\.author)
+        let names = people.map(\.shownAuthor)
         let who: String
         switch names.count {
         case 1: who = names[0]

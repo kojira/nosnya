@@ -310,6 +310,8 @@ struct ZapButton: View {
     let pubkey: String
     let noteId: String?
     let name: String
+    /// false where the total is already beside the reactions
+    var showsTotal = true
     @EnvironmentObject var model: AppModel
     @State private var total: ZapTotal?
 
@@ -319,7 +321,7 @@ struct ZapButton: View {
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: total?.mine == true ? "bolt.fill" : "bolt")
-                if let t = total, t.sats > 0 { Text(Self.short(t.sats)).font(.system(size: 12).monospacedDigit()) }
+                if showsTotal, let t = total, t.sats > 0 { Text(Self.short(t.sats)).font(.system(size: 12).monospacedDigit()) }
             }
             .foregroundStyle(total?.mine == true ? Theme.zap : .secondary)
         }
@@ -334,5 +336,149 @@ struct ZapButton: View {
 
     static func short(_ s: UInt64) -> String {
         s >= 1_000_000 ? String(format: "%.1fM", Double(s) / 1_000_000) : (s >= 1000 ? String(format: "%.1fk", Double(s) / 1000) : "\(s)")
+    }
+}
+
+// MARK: - Who zapped, and how much
+
+enum ZapText {
+    /// "1,000 sats", "1 sat"
+    static func sats(_ n: UInt64) -> String { n == 1 ? "1 sat" : number(n) + " sats" }
+
+    static func number(_ n: UInt64) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
+
+    /// Several Zaps together; nil when none of them names an amount.
+    static func total(_ zaps: [ZapInfo]) -> String? {
+        let msats = zaps.compactMap(\.msat)
+        guard !msats.isEmpty else { return nil }
+        let n = zapSumSats(msats: msats)
+        return n == 0 ? L("1 sat 未満") : sats(n)
+    }
+}
+
+extension FeedRow {
+    /// The author's name; a nameless Zap says so in the app's language.
+    var shownAuthor: String { zap?.anonymous == true ? L("匿名") : author }
+}
+
+/// A person's face. A nameless Zap's sender is a key used once: no picture, no profile to open.
+struct ZapperIcon: View {
+    let pubkey: String
+    let name: String
+    let picture: String?
+    let anonymous: Bool
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if anonymous {
+                Color(.tertiarySystemFill).frame(width: size, height: size)
+                    .overlay(Image(systemName: "person.fill").font(.system(size: size * 0.45)).foregroundStyle(.secondary))
+            } else {
+                RemoteImage(url: picture, size: size) {
+                    Theme.color(for: pubkey).overlay(Text(String(name.prefix(1))).font(.system(size: size * 0.4, weight: .bold)).foregroundStyle(.white))
+                }
+            }
+        }
+        .clipShape(Circle())
+    }
+}
+
+/// One Zap in the notifications: who, how much, their comment and the post.
+struct ZapNotificationView: View {
+    let r: FeedRow
+    let settings: Settings
+    @Environment(\.openProfile) private var openProfile
+
+    private var amount: String? { ZapText.total([r.zap].compactMap { $0 }) }
+    private var time: String { TimeFormat.string(r.createdAt, settings: settings) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.zap)
+                    Text(r.shownAuthor).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(amount ?? "Zap").font(.system(size: settings.bodySize - 1, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.zap)
+                if !r.content.isEmpty { Text(verbatim: r.content).font(.system(size: settings.bodySize)).lineLimit(3) }
+                if let t = r.targetContent, !t.isEmpty {
+                    Text(t).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
+                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([r.shownAuthor, amount ?? "Zap", r.content, r.targetContent ?? "", time].filter { !$0.isEmpty }.joined(separator: L("、")))
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var icon: some View {
+        let face = ZapperIcon(pubkey: r.pubkey, name: r.author, picture: r.picture, anonymous: r.zap?.anonymous == true, size: 40)
+        if r.zap?.anonymous == true { face } else { face.contentShape(Circle()).onTapGesture { openProfile(r.pubkey) } }
+    }
+}
+
+/// "⚡ 1,234" beside the reactions of an opened post; a long press lists the Zaps.
+struct ZapChip: View {
+    let total: ZapTotal
+    let noteId: String
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "bolt.fill").font(.system(size: 12)).foregroundStyle(Theme.zap)
+            if total.sats > 0 {
+                Text(ZapText.number(total.sats)).font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(total.mine ? Theme.accent : Color.secondary)
+            }
+        }
+        .frame(minHeight: 18)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Capsule().fill(total.mine ? Theme.accentBg : Color(.secondarySystemBackground)))
+        .overlay(Capsule().stroke(total.mine ? Theme.accent : Color(.separator), lineWidth: total.mine ? 1 : 0.5))
+        .contentShape(Capsule())
+        .onLongPressGesture(perform: open)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(total.sats > 0 ? "Zap " + ZapText.sats(total.sats) : "Zap")
+        .accessibilityHint(L("長押しで Zap した人"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
+    }
+
+    private func open() { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: ReactorsView.zapKey) }
+}
+
+/// One Zap in the "who reacted" sheet.
+struct ZapperRow: View {
+    let z: Zapper
+    let settings: Settings
+
+    private var name: String {
+        let n = z.zap.anonymous ? L("匿名") : z.name
+        return z.mine ? L("%@（自分）", n) : n
+    }
+    private var amount: String? { ZapText.total([z.zap]) }
+    private var time: String { TimeFormat.absolute(z.createdAt, settings: settings) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ZapperIcon(pubkey: z.pubkey, name: z.name, picture: z.picture, anonymous: z.zap.anonymous, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline.bold()).lineLimit(1)
+                if let amount { Text(amount).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.zap) }
+                if !z.comment.isEmpty { Text(verbatim: z.comment).font(.subheadline).lineLimit(20) }
+                Text(time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "bolt.fill").font(.system(size: 16)).foregroundStyle(Theme.zap)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([name, amount ?? "Zap", z.comment, time].filter { !$0.isEmpty }.joined(separator: L("、")))
     }
 }

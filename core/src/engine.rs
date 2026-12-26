@@ -19,12 +19,14 @@ mod nip05;
 mod people_pick;
 mod profile_refresh;
 mod work_reactions;
+mod zaps;
 pub(crate) use work_reactions::work_address;
 pub mod palettes;
 pub mod studio;
 pub use followers::{Follower, FollowerPage};
 pub use people_pick::PeoplePick;
 pub use polls::{Poll, PollOption};
+pub use zaps::{zap_sum_sats, ZapInfo, Zapper};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
 
 use std::collections::HashMap;
@@ -385,6 +387,10 @@ pub struct FeedRow {
     /// only its author may publish it (NIP-70)
     #[uniffi(default = false)]
     pub protected: bool,
+    /// kind 9735 that checks out: the Zap. `pubkey`, `author` and `picture` are then
+    /// the sender's and `content` is their comment (plain text, no segments)
+    #[uniffi(default = None)]
+    pub zap: Option<ZapInfo>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -575,6 +581,7 @@ pub struct Engine {
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
     push_muted_cache: Mutex<Option<(u64, String)>>,
+    zap_receipts: zaps::ReceiptCache,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
     /// device-only mutes (never published): JSON file in the data directory
@@ -744,6 +751,7 @@ impl Engine {
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
             push_muted_cache: Mutex::new(None),
+            zap_receipts: Mutex::default(),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
@@ -1581,9 +1589,10 @@ impl Engine {
         let (Some(base), Some(me)) = (self.feed_filter("notifications"), self.my_pubkey()) else { return 0 };
         let stranger_link = self.stranger_link_filter();
         let mutes = self.mutes();
-        self.notification_notes(&base, 100, None, Some(since))
+        self.zaps_by_sender(self.notification_notes(&base, 100, None, Some(since)), false)
+            .0
             .into_iter()
-            .filter(|n| n.pubkey != me && !self.is_deleted(&n.id, &n.pubkey))
+            .filter(|n| n.pubkey != me && (n.kind == 9735 || !self.is_deleted(&n.id, &n.pubkey)))
             .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
             .filter(|n| !mutes.hides(&n.pubkey, &n.content))
             .count() as u32
@@ -1849,10 +1858,8 @@ impl Engine {
             Signer::ReadOnly(_) => unreachable!(),
         };
         let inv = crate::zap::fetch_invoice(&ep, msat, Some(&ev.as_json()), &comment).map_err(NosnyaError::Msg)?;
-        if let Some(a) = crate::zap::bolt11_msat(&inv) {
-            if a != msat {
-                return Err(NosnyaError::Msg("請求書の金額が違います。支払いを止めました".into()));
-            }
+        if !matches!(crate::zap::invoice_msat(&inv), Ok(None)) && crate::zap::bolt11_msat(&inv) != Some(msat) {
+            return Err(NosnyaError::Msg("請求書の金額が違います。支払いを止めました".into()));
         }
         // watch for the receipt (kind 9735) on our relays
         if let Some(id) = &event_id {
@@ -1872,34 +1879,6 @@ impl Engine {
     pub fn nwc_balance(&self, nwc_uri: String) -> Result<u64, NosnyaError> {
         let uri = crate::zap::parse_nwc(&nwc_uri).map_err(NosnyaError::Msg)?;
         self.rt.block_on(async move { crate::zap::nwc_balance(&uri).await }).map(|m| m / 1000).map_err(NosnyaError::Msg)
-    }
-
-    /// Zaps on a note: (count, total sats, did I zap). From kind 9735 receipts
-    /// (amount from the bolt11 in the receipt, sender from its zap request).
-    pub fn note_zaps(&self, id: String) -> ZapTotal {
-        let me = self.my_pubkey();
-        let rows = self.store.feed(&serde_json::json!({"kinds": [9735], "#e": [id]}), 2000, None).unwrap_or_default();
-        let mut t = ZapTotal { count: 0, sats: 0, mine: false };
-        let mut seen = std::collections::HashSet::new();
-        for n in rows {
-            let Some(b11) = n.tags.iter().find(|t| t.first().map(String::as_str) == Some("bolt11")).and_then(|t| t.get(1)) else { continue };
-            if !seen.insert(b11.clone()) {
-                continue;
-            }
-            t.count += 1;
-            t.sats += crate::zap::bolt11_msat(b11).unwrap_or(0) / 1000;
-            let sender = n
-                .tags
-                .iter()
-                .find(|t| t.first().map(String::as_str) == Some("description"))
-                .and_then(|t| t.get(1))
-                .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok())
-                .and_then(|v| v.get("pubkey")?.as_str().map(str::to_string));
-            if sender.is_some() && sender == me {
-                t.mine = true;
-            }
-        }
-        t
     }
 
     /// Reaction counts for one note.
@@ -2047,12 +2026,13 @@ impl Engine {
         post_parent(&n)
     }
 
-    /// Subscribe to replies and reactions of a note (and fetch it / its parent).
+    /// Subscribe to replies, reactions and Zaps of a note (and fetch it / its parent).
     pub fn open_thread(&self, id: String) {
         let key = format!("th-{}", &id[..12.min(id.len())]);
         let mut fs = vec![
             serde_json::json!({"ids": [id]}).to_string(),
             serde_json::json!({"kinds": [1, 7, 42, 1068], "#e": [id], "limit": 300}).to_string(),
+            serde_json::json!({"kinds": [9735], "#e": [id], "limit": 300}).to_string(),
         ];
         if let Some(p) = self.parent_id(id.clone()) {
             fs.push(serde_json::json!({"ids": [p]}).to_string());
@@ -3712,7 +3692,9 @@ impl Engine {
     }
 
     fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool, keep_muted: bool) -> Vec<FeedRow> {
-        self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
+        let (rows, zaps) = self.zaps_by_sender(rows, !feed);
+        // an anonymous Zap's key is used once and has no profile
+        self.fetch_profiles(rows.iter().filter(|n| !zaps.get(&n.id).is_some_and(|z| z.anonymous)).map(|n| n.pubkey.as_str()));
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
         // notes that reactions / replies point at, so their text can be shown
         {
@@ -3741,12 +3723,14 @@ impl Engine {
         let stranger_link = self.stranger_link_filter();
         rows.into_iter()
             .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
-            .filter(|n| !self.is_deleted(&n.id, &n.pubkey))
+            .filter(|n| n.kind == 9735 || !self.is_deleted(&n.id, &n.pubkey)) // receipts: checked above
             .filter(|n| keep_muted || !mutes.hides(&n.pubkey, &n.content))
             // in feeds, our own reactions / zaps etc. are not shown as rows
             .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16 || n.kind == polls::KIND_POLL)
             .map(|n| {
+                let zap = zaps.get(&n.id);
                 let target = match n.kind {
+                    9735 => zap.and_then(|z| z.target.clone()),
                     6 | 7 | 16 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
                     // replies: the same rule as the thread view (reply marker, else root, else the last unmarked e)
                     1 => parent_of(&n.tags),
@@ -3757,7 +3741,7 @@ impl Engine {
                 });
                 let mut segments = if song_identifier(&n).is_some() {
                     vec![crate::content::Segment::Song { id: n.id.clone() }]
-                } else if matches!(n.kind, 6 | 7 | 16) {
+                } else if matches!(n.kind, 6 | 7 | 16) || zap.is_some() {
                     vec![]
                 } else {
                     crate::content::parse(&n.content, &n.tags)
@@ -3815,14 +3799,15 @@ impl Engine {
                     is_yo,
                     emoji_url,
                     segments,
-                    author: self.name_of(&n.pubkey),
-                    picture: self.picture_of(&n.pubkey),
+                    author: zap.map_or_else(|| self.name_of(&n.pubkey), |z| self.zapper_name(z)),
+                    picture: if zap.is_some_and(|z| z.anonymous) { None } else { self.picture_of(&n.pubkey) },
                     mine: me.as_deref() == Some(n.pubkey.as_str()),
+                    zap: zap.map(|z| z.info()),
+                    content: if n.kind == 6 || n.kind == 16 { String::new() } else { zap.map_or(n.content, |z| z.shown_comment()) },
                     id: n.id,
                     pubkey: n.pubkey,
                     created_at: n.created_at,
                     kind: n.kind,
-                    content: if n.kind == 6 || n.kind == 16 { String::new() } else { n.content },
                     client: client_of(&n.tags),
                     target,
                     target_content,

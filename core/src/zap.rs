@@ -178,29 +178,40 @@ pub fn fetch_invoice(ep: &PayEndpoint, amount_msat: u64, zap_request_json: Optio
     v.get("pr").and_then(|p| p.as_str()).map(str::to_string).ok_or_else(|| "請求書を受け取れませんでした".into())
 }
 
-/// Amount (msat) encoded in a bolt11 invoice's human-readable part, if any.
-pub fn bolt11_msat(invoice: &str) -> Option<u64> {
+/// All the bitcoin there will ever be, in msat. No invoice can ask for more.
+const MAX_MSAT: u64 = 21_000_000 * 100_000_000_000;
+
+/// A bolt11 invoice whose amount cannot be read (not an invoice, or an impossible amount).
+#[derive(Debug, PartialEq)]
+pub struct BadInvoice;
+
+/// Amount (msat) in a bolt11 invoice's human-readable part; None when it names no amount.
+pub fn invoice_msat(invoice: &str) -> Result<Option<u64>, BadInvoice> {
     let s = invoice.to_lowercase();
     let s = s.strip_prefix("lightning:").unwrap_or(&s);
-    let hrp = &s[..s.rfind('1')?];
-    let rest = hrp.strip_prefix("lnbcrt").or_else(|| hrp.strip_prefix("lntbs")).or_else(|| hrp.strip_prefix("lntb")).or_else(|| hrp.strip_prefix("lnbc"))?;
+    let hrp = &s[..s.rfind('1').ok_or(BadInvoice)?];
+    let rest = ["lnbcrt", "lntbs", "lntb", "lnbc"].iter().find_map(|p| hrp.strip_prefix(p)).ok_or(BadInvoice)?;
     if rest.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let (num, mult) = match rest.chars().last()? {
-        c @ ('m' | 'u' | 'n' | 'p') => (&rest[..rest.len() - 1], Some(c)),
-        _ => (rest, None),
-    };
-    let n: u64 = num.parse().ok()?;
     // 1 BTC = 1e11 msat
-    Some(match mult {
-        None => n * 100_000_000_000,
-        Some('m') => n * 100_000_000,
-        Some('u') => n * 100_000,
-        Some('n') => n * 100,
-        Some('p') => n / 10,
-        _ => return None,
-    })
+    let (num, mult) = match rest.as_bytes()[rest.len() - 1] {
+        b'm' => (&rest[..rest.len() - 1], 100_000_000),
+        b'u' => (&rest[..rest.len() - 1], 100_000),
+        b'n' => (&rest[..rest.len() - 1], 100),
+        b'p' => (rest[..rest.len() - 1].strip_suffix('0').ok_or(BadInvoice)?, 1), // tenths of a msat
+        _ => (rest, 100_000_000_000),
+    };
+    if !num.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(BadInvoice);
+    }
+    let msat = num.parse::<u64>().ok().and_then(|n| n.checked_mul(mult)).filter(|m| *m <= MAX_MSAT).ok_or(BadInvoice)?;
+    Ok(Some(msat))
+}
+
+/// Amount (msat) encoded in a bolt11 invoice's human-readable part, if any.
+pub fn bolt11_msat(invoice: &str) -> Option<u64> {
+    invoice_msat(invoice).ok().flatten()
 }
 
 // ---- NIP-47 ----
@@ -316,6 +327,13 @@ mod tests {
         assert_eq!(bolt11_msat("lnbc1m1xyz"), Some(100_000_000));
         assert_eq!(bolt11_msat("lnbc2500u1xyz"), Some(250_000_000));
         assert_eq!(bolt11_msat("lnbc1xyz"), None);
+        assert_eq!(invoice_msat("lnbc1xyz"), Ok(None));
+        assert_eq!(invoice_msat("LIGHTNING:LNBC10U1XYZ"), Ok(Some(1_000_000)));
+        assert_eq!(invoice_msat("lnbc210p1xyz"), Ok(Some(21)));
+        let huge = format!("lnbc{}1xyz", u64::MAX);
+        for bad in ["", "1", "lnbc", "hello", "lnbcm1x", "lnbc+5m1x", "lnbc15p1x", "lnbcあ1x", "lnbc21000001000m1x", "lnbc999999999999999999999991x", huge.as_str()] {
+            assert_eq!(invoice_msat(bad), Err(BadInvoice), "{bad}");
+        }
     }
 
     #[test]

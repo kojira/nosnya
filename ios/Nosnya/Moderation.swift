@@ -385,10 +385,12 @@ struct ReactionChips: View {
     let reactions: [ReactionCount]
     let noteId: String
     let author: String
+    var zaps: ZapTotal?
 
     var body: some View {
-        if !reactions.isEmpty {
+        if !reactions.isEmpty || (zaps?.count ?? 0) > 0 {
             FlowLayout(spacing: 5) {
+                if let zaps, zaps.count > 0 { ZapChip(total: zaps, noteId: noteId) }
                 ForEach(reactions.prefix(12), id: \.key) { r in
                     ReactionChip(r: r, noteId: noteId, author: author)
                 }
@@ -404,12 +406,14 @@ struct ReactionRow: View {
     let noteId: String
     let author: String
     var trailing = false
+    /// the post screen only: timelines and chats stay as they are
+    var zaps: ZapTotal?
 
     var body: some View {
-        if !reactions.isEmpty {
+        if !reactions.isEmpty || (zaps?.count ?? 0) > 0 {
             HStack(spacing: 0) {
                 if trailing { Spacer(minLength: 0) }
-                ReactionChips(reactions: reactions, noteId: noteId, author: author)
+                ReactionChips(reactions: reactions, noteId: noteId, author: author, zaps: zaps)
                     .fixedSize(horizontal: false, vertical: true)
                 if !trailing { Spacer(minLength: 0) }
             }
@@ -492,8 +496,10 @@ struct ReactorsTarget: Identifiable {
     var focus: String?
 }
 
-/// Who reacted, by reaction (like Discord's reaction list).
+/// Who zapped and who reacted, by reaction (like Discord's reaction list).
 struct ReactorsView: View {
+    /// `focus` for the Zaps (a reaction's key always has a "|")
+    static let zapKey = "zap"
     let noteId: String
     var focus: String?
     @EnvironmentObject var model: AppModel
@@ -501,16 +507,23 @@ struct ReactorsView: View {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.dismiss) private var dismiss
     @State private var groups: [ReactionGroup] = []
+    @State private var zaps: [Zapper] = []
     @State private var selected: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            if groups.isEmpty {
+            if groups.isEmpty && zaps.isEmpty {
                 ContentUnavailableView("まだリアクションはありません", systemImage: "face.smiling")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        tab(nil, label: AnyView(Text(L("すべて %@", groups.reduce(0) { $0 + $1.people.count })).font(.footnote.bold())))
+                        tab(nil, label: AnyView(Text(L("すべて %@", groups.reduce(zaps.count) { $0 + $1.people.count })).font(.footnote.bold())))
+                        if !zaps.isEmpty {
+                            tab(Self.zapKey, label: AnyView(HStack(spacing: 4) {
+                                Image(systemName: "bolt.fill").font(.system(size: 13)).foregroundStyle(Theme.zap)
+                                Text("\(zaps.count)").font(.footnote.bold().monospacedDigit())
+                            }.accessibilityElement(children: .ignore).accessibilityLabel("Zap \(zaps.count)")))
+                        }
                         ForEach(groups, id: \.key) { g in
                             tab(g.key, label: AnyView(HStack(spacing: 4) {
                                 ReactionContent(content: g.content, url: g.url, size: 16)
@@ -521,6 +534,19 @@ struct ReactorsView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 List {
+                    if !zaps.isEmpty, selected == nil || selected == Self.zapKey {
+                        Section {
+                            ForEach(zaps, id: \.id) { z in
+                                if z.zap.anonymous {
+                                    ZapperRow(z: z, settings: settings)
+                                } else {
+                                    Button { dismiss(); openProfile(z.pubkey) } label: { ZapperRow(z: z, settings: settings) }.buttonStyle(.plain)
+                                }
+                            }
+                        } header: {
+                            Text(zapHeader).font(.footnote.bold().monospacedDigit()).textCase(nil)
+                        }
+                    }
                     ForEach(shown, id: \.0) { _, content, url, p in
                         Button { dismiss(); openProfile(p.pubkey) } label: {
                             HStack(spacing: 10) {
@@ -544,6 +570,12 @@ struct ReactorsView: View {
         .onCoreChange { reload() }
     }
 
+    private var zapHeader: String {
+        let people = Set(zaps.map(\.pubkey)).count
+        guard let total = ZapText.total(zaps.map(\.zap)) else { return L("Zap・%@ 人", people) }
+        return L("合計 %@・%@ 人", total, people)
+    }
+
     /// (id, reaction, url, person), newest first
     private var shown: [(String, String, String?, Reactor)] {
         groups.filter { selected == nil || $0.key == selected }
@@ -564,6 +596,9 @@ struct ReactorsView: View {
     private func reload() {
         let g = model.engine.noteReactors(id: noteId)
         if g != groups { groups = g }
+        let z = model.engine.noteZappers(id: noteId)
+        if z != zaps { zaps = z }
+        if selected == Self.zapKey, !z.isEmpty { return }
         if let selected, !g.contains(where: { $0.key == selected }) { self.selected = nil }
     }
 }
