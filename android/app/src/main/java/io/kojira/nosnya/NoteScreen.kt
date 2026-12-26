@@ -131,10 +131,10 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
                     model, stringResource(R.string.reply_to_name, note?.author ?: ""), replyLine = null, onCancelReply = {}, error = error,
                     loggedOutHint = stringResource(R.string.reply_needs_key), focusKey = focusSeq,
                     mentionContext = { listOfNotNull(note?.pubkey) },
-                ) { text, warning ->
+                ) { text, warning, protected ->
                     runCatching {
                         val channel = if (note?.kind == 42u) engine.channelOf(id) else null
-                        if (channel != null) engine.postMessage(channel, text, id, warning) else engine.postNote(text, id, warning)
+                        if (channel != null) engine.postMessage(channel, text, id, warning, protected) else engine.postNote(text, id, warning, protected)
                     }.onSuccess { error = null }.onFailure { error = coreMessage(it) }.isSuccess
                 }
             }

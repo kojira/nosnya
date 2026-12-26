@@ -1,15 +1,69 @@
 package io.kojira.nosnya
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 
 // NIP-70 protected posts: relays take them from their author only, and some
 // take none. Nothing about them is private (iOS ProtectedPost.swift).
+
+/** The switch, for the long-press menu of a send button (iOS ProtectedToggle). */
+@Composable
+fun ProtectedMenuItem(isOn: Boolean, toggle: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Column(Modifier.widthIn(max = 230.dp).padding(vertical = 6.dp)) {
+                Text(stringResource(R.string.protect_post))
+                Text(stringResource(R.string.protect_post_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        leadingIcon = { Icon(Ph.Shield, null) },
+        trailingIcon = if (isOn) ({ Icon(Ph.Check, null) }) else null,
+        onClick = toggle,
+        modifier = Modifier.semantics { toggleableState = ToggleableState(isOn) },
+    )
+}
+
+/** Shown at the text field while the switch is on; a tap turns it off (iOS ProtectedChip). */
+@Composable
+fun ProtectedChip(isOn: Boolean, enabled: Boolean, modifier: Modifier = Modifier, turnOff: () -> Unit) {
+    if (!isOn) return
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable(enabled = enabled, onClickLabel = stringResource(R.string.protect_post_off), role = Role.Button, onClick = turnOff)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(Ph.Shield, null, Modifier.size(14.dp), tint = secondary)
+            Text(stringResource(R.string.protect_post), style = MaterialTheme.typography.bodySmall, color = secondary)
+            Icon(Ph.X, null, Modifier.size(11.dp), tint = secondary)
+        }
+    }
+}
 
 /** Next to the time of a protected post. Lower than the time, so rows keep their height (iOS ProtectedMark). */
 @Composable

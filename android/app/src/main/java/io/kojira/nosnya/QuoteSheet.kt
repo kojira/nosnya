@@ -1,19 +1,26 @@
 package io.kojira.nosnya
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +35,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -46,6 +57,7 @@ data class QuoteTarget(val channelId: String?, val noteId: String, val author: S
 fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
+    var protected by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val settings = model.settings
     val focus = remember { FocusRequester() }
@@ -57,8 +69,8 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
         runCatching {
             val content = tray.compose(field.text)
             val channelId = target.channelId
-            if (channelId != null) model.engine.quoteMessage(channelId, target.noteId, content, settings.quoteNotify)
-            else model.engine.quoteNote(target.noteId, content, settings.quoteNotify)
+            if (channelId != null) model.engine.quoteMessage(channelId, target.noteId, content, settings.quoteNotify, protected)
+            else model.engine.quoteNote(target.noteId, content, settings.quoteNotify, protected)
         }
             .onSuccess { close() }
             .onFailure { error = coreMessage(it) }
@@ -68,10 +80,10 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close, enabled = !tray.sending) { Text(stringResource(R.string.stop)) }
                 Text(stringResource(R.string.quote), Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Button(onClick = {
+                PostButton(enabled = !tray.busy && !tray.hasFailed, protected, toggleProtected = { protected = !protected }) {
                     val submitted = text
                     scope.launch { tray.submit(model, resolver, labels) { if (field.text == submitted) publish() } }
-                }, enabled = !tray.busy && !tray.hasFailed) { Text(stringResource(R.string.post)) }
+                }
             }
             AttachmentStrip(tray)
             if (tray.hasFailed) {
@@ -85,6 +97,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
                 )
             }
             MentionSuggestions(model, text, { emptyList() }) { field = TextFieldValue(it, TextRange(it.length)) }
+            ProtectedChip(protected, enabled = !tray.sending) { protected = false }
             Column(Modifier.fillMaxWidth().card().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(target.author, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                 Text(target.preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4)
@@ -102,4 +115,29 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+/** The filled 投稿 button; Material's own takes no long press, which opens the protection switch. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PostButton(enabled: Boolean, protected: Boolean, toggleProtected: () -> Unit, post: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val protect = stringResource(R.string.protect_post)
+    val colors = ButtonDefaults.buttonColors()
+    Box {
+        Surface(
+            Modifier.minimumInteractiveComponentSize(), shape = ButtonDefaults.shape,
+            color = if (enabled) colors.containerColor else colors.disabledContainerColor,
+            contentColor = if (enabled) colors.contentColor else colors.disabledContentColor,
+        ) {
+            Box(
+                Modifier
+                    .combinedClickable(enabled = enabled, role = Role.Button, onLongClickLabel = protect, onLongClick = { menu = true }, onClick = post)
+                    .semantics { if (enabled) customActions = listOf(CustomAccessibilityAction(protect) { toggleProtected(); true }) }
+                    .heightIn(min = ButtonDefaults.MinHeight).padding(ButtonDefaults.ContentPadding),
+                contentAlignment = Alignment.Center,
+            ) { Text(stringResource(R.string.post), style = MaterialTheme.typography.labelLarge) }
+        }
+        DropdownMenu(menu, { menu = false }) { ProtectedMenuItem(protected) { menu = false; toggleProtected() } }
+    }
 }

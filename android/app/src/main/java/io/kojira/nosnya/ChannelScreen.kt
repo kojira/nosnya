@@ -139,8 +139,8 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                 model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.content}" }, onCancelReply = { replyTo = null }, error = status,
                 mentionContext = { listOfNotNull(replyTo?.pubkey) + list.messages.takeLast(80).asReversed().map { it.pubkey } },
                 emojiPalette = true, replyId = replyTo?.id,
-            ) { text, warning ->
-                runCatching { engine.postMessage(id, text, replyTo?.id, warning) }
+            ) { text, warning, protected ->
+                runCatching { engine.postMessage(id, text, replyTo?.id, warning, protected) }
                     .onSuccess { sentTo ->
                         replyTo = null
                         // like the timeline: back to the latest, then follow our message in

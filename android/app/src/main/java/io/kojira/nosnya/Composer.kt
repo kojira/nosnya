@@ -66,7 +66,8 @@ import kotlinx.coroutines.launch
  * `mentionContext`: people in this conversation, suggested first for `@`;
  * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
  * `replyId`: the post `replyLine` is about; if another is chosen while photos upload, nothing is sent.
- * `send` returns true when the post went out (the text is then cleared).
+ * `send` gets the text, the reason of a content warning and whether the post is protected
+ * (NIP-70); it returns true when the post went out (the text is then cleared, protection is off).
  * `onPollSent`: given for new posts on the home timeline, the send button's long press
  * also offers a poll, starting from the text; once it went out the composer is cleared.
  */
@@ -74,10 +75,11 @@ import kotlinx.coroutines.launch
 fun Composer(
     model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
     loggedOutHint: String = stringResource(R.string.post_needs_key), focusKey: Int = 0,
-    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, replyId: String? = null, onPollSent: (() -> Unit)? = null, send: (String, String?) -> Boolean,
+    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, replyId: String? = null, onPollSent: (() -> Unit)? = null, send: (String, String?, Boolean) -> Boolean,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
+    var protected by rememberSaveable { mutableStateOf(false) }
     var asking by rememberSaveable { mutableStateOf(false) }
     var polling by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -102,7 +104,7 @@ fun Composer(
         focus.clearFocus()
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protected)) { field = TextFieldValue(""); protected = false; tray.clear() }
             }
         }
     }
@@ -118,6 +120,7 @@ fun Composer(
             }
             AttachmentStrip(tray)
             MentionSuggestions(model, text, mentionContext) { field = TextFieldValue(it, TextRange(it.length)) }
+            ProtectedChip(protected, enabled = !tray.sending, Modifier.padding(horizontal = 14.dp)) { protected = false }
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
                 if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
@@ -140,7 +143,8 @@ fun Composer(
                     },
                 )
                 SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true },
-                    poll = if (onPollSent != null && loggedIn) ({ focus.clearFocus(); polling = true }) else null,
+                    protected = protected, toggleProtected = { protected = !protected },
+                    poll = if (onPollSent != null && loggedIn && !tray.sending) ({ focus.clearFocus(); polling = true }) else null,
                 )
             }
             if (error != null) Text(error, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -153,42 +157,45 @@ fun Composer(
 }
 
 /**
- * ↑ in an accent circle; long press: send with a content warning (iOS SendButton).
- * With `poll` (new posts on the home timeline) the long press opens a menu that also
- * offers a poll, which stays available while the composer is empty.
+ * ↑ in an accent circle; long press opens a menu: send with a content warning, protect the
+ * post (iOS SendButton). With `poll` (new posts on the home timeline) it also offers a poll,
+ * and stays available while the composer is empty.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit, poll: (() -> Unit)? = null) {
+fun SendButton(enabled: Boolean, send: () -> Unit, askWarning: () -> Unit, protected: Boolean, toggleProtected: () -> Unit, poll: (() -> Unit)? = null) {
     val label = stringResource(R.string.send)
     val withWarning = stringResource(R.string.send_with_cw)
     val createPoll = stringResource(R.string.poll_create)
-    val hint = stringResource(R.string.send_long_press_hint_poll)
+    val hint = if (poll != null) stringResource(R.string.send_long_press_hint_poll) else withWarning
+    val protect = stringResource(R.string.protect_post)
     var menu by remember { mutableStateOf(false) }
     val bg = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     Box {
         Box(
             Modifier.size(38.dp).background(bg, CircleShape)
                 .combinedClickable(
-                    enabled = enabled || poll != null, onLongClickLabel = if (poll != null) hint else null,
+                    enabled = enabled || poll != null, onLongClickLabel = hint,
                     onClick = { if (enabled) send() },
-                    onLongClick = { if (poll != null) menu = true else askWarning() },
+                    onLongClick = { menu = true },
                 )
                 .semantics {
                     contentDescription = label
                     customActions = listOfNotNull(
                         if (enabled) CustomAccessibilityAction(withWarning) { askWarning(); true } else null,
+                        if (enabled || poll != null) CustomAccessibilityAction(protect) { toggleProtected(); true } else null,
                         poll?.let { p -> CustomAccessibilityAction(createPoll) { p(); true } },
                     )
                 },
             contentAlignment = Alignment.Center,
         ) { Icon(Ph.ArrowUp, null, tint = Color.White) }
-        if (poll != null) {
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(withWarning) }, leadingIcon = { Icon(Ph.Warning, null) }, enabled = enabled,
-                    onClick = { menu = false; askWarning() },
-                )
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(withWarning) }, leadingIcon = { Icon(Ph.Warning, null) }, enabled = enabled,
+                onClick = { menu = false; askWarning() },
+            )
+            ProtectedMenuItem(protected) { menu = false; toggleProtected() }
+            if (poll != null) {
                 DropdownMenuItem(
                     text = { Text(createPoll) }, leadingIcon = { Icon(Ph.ChartBarHorizontal, null) },
                     onClick = { menu = false; poll() },

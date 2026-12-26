@@ -64,16 +64,17 @@ fun ComposeFab(modifier: Modifier = Modifier, onClick: () -> Unit) {
 
 /**
  * Compose screen for the "+ button" posting style (iOS ComposeSheet): the text,
- * mentions, photos and the emoji palette; send (long press: with a content warning).
+ * mentions, photos and the emoji palette; send (long press: with a content warning, protected).
  * `send` returns true when the post went out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposeSheet(
     model: AppModel, replyTo: NoteRef?, error: String?, onCancelReply: () -> Unit, onDismiss: () -> Unit,
-    send: (String, String?) -> Boolean,
+    send: (String, String?, Boolean) -> Boolean,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var protected by rememberSaveable { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     val tray = rememberAttachmentTray()
     val scope = rememberCoroutineScope()
@@ -90,7 +91,7 @@ fun ComposeSheet(
         if (submitted.isBlank() && tray.items.isEmpty()) return
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning)) { field = TextFieldValue(""); tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protected)) { field = TextFieldValue(""); protected = false; tray.clear() }
             }
         }
     }
@@ -102,6 +103,7 @@ fun ComposeSheet(
                 SendButton(
                     enabled = (field.text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed,
                     send = { submit(null) }, askWarning = { asking = true },
+                    protected = protected, toggleProtected = { protected = !protected },
                 )
             }
             replyTo?.let { r ->
@@ -127,6 +129,7 @@ fun ComposeSheet(
             )
             MentionSuggestions(model, field.text, { listOfNotNull(replyTo?.pubkey) }) { field = TextFieldValue(it, TextRange(it.length)) }
             AttachmentStrip(tray)
+            ProtectedChip(protected, enabled = !tray.sending) { protected = false }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
                 EmojiPaletteButton(model, field.text, !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }

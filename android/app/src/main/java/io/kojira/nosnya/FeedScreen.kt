@@ -73,9 +73,9 @@ fun FeedScreen(
     if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
     var sheetOpen by remember { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
-    fun send(text: String, warning: String?): Boolean {
+    fun send(text: String, warning: String?, protected: Boolean): Boolean {
         val target = replyTo
-        return runCatching { if (target != null) engine.replyToEvent(target.id, text, warning) else engine.postNote(text, null, warning) }
+        return runCatching { if (target != null) engine.replyToEvent(target.id, text, warning, protected) else engine.postNote(text, null, warning, protected) }
             .onSuccess { sentTo ->
                 replyTo = null
                 if (target != null && !composer) {
@@ -129,7 +129,7 @@ fun FeedScreen(
                 mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true, replyId = replyTo?.id,
                 // a poll is a new post: not offered while replying
                 onPollSent = if (composer && replyTo == null) ({ status = null; window.jumpToLatest(awaitMine = true) }) else null,
-            ) { text, warning -> send(text, warning) }
+            ) { text, warning, protected -> send(text, warning, protected) }
         }
     }
     if (composer && !settings.chatComposer && model.npub != null) {
@@ -139,8 +139,8 @@ fun FeedScreen(
     }
     if (composer && !settings.chatComposer && model.npub != null) {
         if (sheetOpen || replyTo != null) {
-            ComposeSheet(model, replyTo, status, onCancelReply = { replyTo = null }, onDismiss = { sheetOpen = false; replyTo = null }) { text, warning ->
-                send(text, warning).also { if (it) sheetOpen = false }
+            ComposeSheet(model, replyTo, status, onCancelReply = { replyTo = null }, onDismiss = { sheetOpen = false; replyTo = null }) { text, warning, protected ->
+                send(text, warning, protected).also { if (it) sheetOpen = false }
             }
         }
     }

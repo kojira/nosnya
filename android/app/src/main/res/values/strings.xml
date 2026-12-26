@@ -100,6 +100,9 @@
     <string name="join_channel">Join channel</string>
     <string name="send">Send</string>
     <string name="send_with_cw">Send with a content warning</string>
+    <string name="protect_post">Limit re-sharing</string>
+    <string name="protect_post_about">Harder to spread. Some relays refuse it, so fewer people see it</string>
+    <string name="protect_post_off">turn off</string>
     <string name="protected_post">Post with limited re-sharing</string>
     <string name="spoiler">Spoiler</string>
     <string name="sensitive">Sensitive</string>
