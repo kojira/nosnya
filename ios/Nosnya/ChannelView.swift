@@ -10,6 +10,8 @@ struct ChannelView: View {
     @Environment(\.openProfile) private var openProfile
     @State private var messages: [Message42] = []
     @State private var text = ""
+    /// the next post is protected (NIP-70); off again after each one
+    @State private var protected = false
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
@@ -160,6 +162,7 @@ struct ChannelView: View {
             }
             // people who spoke here recently come first
             MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + messages.suffix(80).reversed().map(\.pubkey))
+            ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
@@ -171,7 +174,7 @@ struct ChannelView: View {
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
-                           send: { send() }, sendWarned: { send(warning: $0) })
+                           send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -225,8 +228,9 @@ struct ChannelView: View {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
-            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning)
+            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected)
             text = ""
+            protected = false
             tray.clear()
             replyTo = nil
             // like the timeline: back to the latest, then follow our message in

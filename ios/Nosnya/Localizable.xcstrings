@@ -817,6 +817,57 @@
         }
       }
     },
+    "転載を防ぐ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit re-sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "転載を防ぐ"
+          }
+        }
+      }
+    },
+    "広がりにくくなり、断るリレーもあるため届く範囲が狭まります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Harder to spread. Some relays refuse it, so fewer people see it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "広がりにくくなり、断るリレーもあるため届く範囲が狭まります"
+          }
+        }
+      }
+    },
+    "タップで解除": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to turn off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップで解除"
+          }
+        }
+      }
+    },
     "転載を防ぐ設定の投稿": {
       "extractionState": "manual",
       "localizations": {
