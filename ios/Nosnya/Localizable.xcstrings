@@ -885,6 +885,23 @@
         }
       }
     },
+    "どのリレーも受け付けませんでした。「転載を防ぐ」を外すと送れることがあります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No relay accepted the post. It may go through with “Limit re-sharing” off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どのリレーも受け付けませんでした。「転載を防ぐ」を外すと送れることがあります"
+          }
+        }
+      }
+    },
     "注意書きをつけて送る": {
       "extractionState": "manual",
       "localizations": {
