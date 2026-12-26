@@ -51,7 +51,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     var category by remember(id) { mutableStateOf<String?>(null) }
     var showInfo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var replyTo by remember(id) { mutableStateOf<Message42?>(null) }
+    var replyTo by rememberSaveable(id, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(id) { mutableStateOf<String?>(null) }
     val title = shown.first
@@ -132,12 +132,12 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
             CompositionLocalProvider(LocalBlurImages provides nsfw) {
                 MessageList(
                     list, model.settings, Modifier.weight(1f),
-                    onReply = { replyTo = it },
+                    onReply = { replyTo = NoteRef(it.id, it.pubkey, it.author, it.content) },
                     onQuote = { quoting = QuoteTarget(id, it.id, it.author, it.content) },
                 )
             }
             Composer(
-                model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.content}" }, onCancelReply = { replyTo = null }, error = status,
+                model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
                 mentionContext = { listOfNotNull(replyTo?.pubkey) + list.messages.takeLast(80).asReversed().map { it.pubkey } },
                 emojiPalette = true, replyId = replyTo?.id,
             ) { text, warning, protected ->
