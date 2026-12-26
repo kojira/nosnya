@@ -626,7 +626,11 @@ impl Engine {
         }
         let parent_ev = below.as_ref().and_then(|l| l.parts.last()).map(|p| p.0.clone());
         if let Some(old) = previous {
-            let ev = self.confirmed_score(&owner, &d).ok_or_else(invalid)?;
+            // A version every relay refused (protected) is on none of them to confirm.
+            let ev = self
+                .confirmed_score(&owner, &d)
+                .or_else(|| self.cached_score(&owner, &d).filter(|e| self.pool.gave_up(&e.id.to_hex())))
+                .ok_or_else(invalid)?;
             if ev.id.to_hex() != old || self.lineage(ev.clone()).is_none() {
                 return Err(invalid());
             }
@@ -805,6 +809,53 @@ mod tests {
     }
     fn voice(hz: Value) -> Value {
         json!({"wave":"square","volume":0.15,"steps":[[hz,1]]})
+    }
+
+    /// "It may go through with it off" has to work for a song too: the refused
+    /// version is on no relay, yet it can be replaced.
+    #[test]
+    fn a_song_every_relay_refused_can_be_published_unprotected() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        rt.spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                    while let Some(Ok(m)) = ws.next().await {
+                        let Message::Text(t) = m else { continue };
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        let answer = match v[0].as_str() {
+                            Some("REQ") => json!(["EOSE", v[1]]),
+                            Some("EVENT") if v[1]["tags"].as_array().unwrap().contains(&json!(["-"])) => json!(["OK", v[1]["id"], false, "blocked: protected"]),
+                            Some("EVENT") => json!(["OK", v[1]["id"], true, ""]),
+                            _ => continue,
+                        };
+                        let _ = ws.send(Message::text(answer.to_string())).await;
+                    }
+                });
+            }
+        });
+        let engine = local_engine();
+        engine.set_fallback_relays(vec![url.clone()]);
+        engine.pool.set_relays(&[url]);
+        let me = Keys::generate();
+        *engine.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let score = json!({"version":1,"title":"t","bpm":120,"loop":false,"collab":false,"tracks":[voice(json!("A4"))]}).to_string();
+        let publish = |previous: Option<String>, protected| engine.publish_score_with_scenes(me.public_key().to_hex(), "sfx-song/refused".into(), previous, score.clone(), None, vec![], vec![], protected);
+        let first = publish(None, true).unwrap();
+        assert!(publish(Some(first.clone()), false).is_err(), "not known to be refused yet");
+        let start = std::time::Instant::now();
+        while engine.take_undelivered_protected() == 0 {
+            assert!(start.elapsed() < Duration::from_secs(20), "told in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let second = publish(Some(first), false).unwrap();
+        let start = std::time::Instant::now();
+        while engine.pool.accepted_by(&second).is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(20), "accepted in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
