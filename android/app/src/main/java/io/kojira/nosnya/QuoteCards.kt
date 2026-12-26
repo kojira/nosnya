@@ -99,6 +99,7 @@ private fun Quoted(n: FeedRow, depth: Int, settings: Settings) {
         Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 22.dp, dark) }
         Spacer(Modifier.width(8.dp))
         Text(n.author, fontSize = (settings.bodySize - 2).sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+        ProtectedMark(n.protected, Modifier.padding(end = 4.dp))
         Text(TimeFormat.string(n.createdAt, settings), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val target = n.targetContent

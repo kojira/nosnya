@@ -100,6 +100,7 @@
     <string name="join_channel">このチャンネルに参加する</string>
     <string name="send">送信</string>
     <string name="send_with_cw">注意書きをつけて送る</string>
+    <string name="protected_post">転載を防ぐ設定の投稿</string>
     <string name="spoiler">ネタバレ</string>
     <string name="sensitive">センシティブ</string>
     <string name="cw_title">注意書き</string>

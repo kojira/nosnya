@@ -171,7 +171,7 @@ private fun NoteMenu(note: FeedRow?, id: String, showJson: () -> Unit) {
 private fun CompactNote(r: FeedRow, settings: Settings) {
     val actions = LocalRichTextActions.current
     Column(Modifier.fillMaxWidth().clickable { actions.openNote(r.id) }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, null, settings, avatar = 36.dp) {
+        NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, null, settings, avatar = 36.dp) {
             ContentWarningCover(r.id, r.contentWarning, settings) {
                 RichContent(r.segments, settings.bodySize - 1, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, depth = 1, settings = settings, foldId = r.id)
             }

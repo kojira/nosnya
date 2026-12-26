@@ -90,7 +90,7 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         RepostLine(r, settings)
         MutedFold(o.muted, inset = 30.dp) {
-            NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.client, settings) {
+            NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings) {
                 o.replyToContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, 3) }
                 ContentWarningCover(o.id, o.contentWarning, settings) {
                     RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = o.id)
@@ -106,7 +106,7 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
 @Composable
 private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.client, settings, badge = { Badge(r) }) {
+    NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, r.client, settings, badge = { Badge(r) }) {
         action(r)?.let { Text(it, fontSize = (settings.bodySize - 2).sp, color = secondary) }
         if (r.segments.isNotEmpty()) {
             ContentWarningCover(r.id, if (r.kind == 1u || r.kind == 42u) r.contentWarning else null, settings) {
@@ -126,7 +126,7 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
 /** Icon, then name / time / via over the body (feed rows, reposted originals, thread rows). */
 @Composable
 fun NoteLayout(
-    pubkey: String, author: String, picture: String?, createdAt: ULong, client: String?, settings: Settings,
+    pubkey: String, author: String, picture: String?, createdAt: ULong, protected: Boolean, client: String?, settings: Settings,
     avatar: Dp = 40.dp, badge: @Composable () -> Unit = {}, body: @Composable () -> Unit,
 ) {
     val actions = LocalRichTextActions.current
@@ -138,6 +138,7 @@ fun NoteLayout(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 badge()
                 Text(author, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                ProtectedMark(protected)
                 Text(TimeFormat.string(createdAt, settings), fontSize = 12.sp, color = secondary)
             }
             if (settings.showVia) client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }

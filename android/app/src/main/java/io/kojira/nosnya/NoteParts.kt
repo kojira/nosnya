@@ -50,7 +50,10 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, s
             RichContent(n.segments, settings.bodySize + 2, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings)
         }
         if (n.kind == 1068u) PollCard(n.id, settings)
-        Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
+            ProtectedMark(n.protected)
+        }
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey)
         NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onQuote)

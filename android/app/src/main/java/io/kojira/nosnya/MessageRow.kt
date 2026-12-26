@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,6 +66,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m.author, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, color = Theme.colorFor(m.pubkey, dark), maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.weight(1f).width(4.dp))
+                        ProtectedMark(m.protected, Modifier.padding(end = 4.dp))
                         Text(TimeFormat.string(m.createdAt, settings), fontSize = 12.sp, color = secondary)
                     }
                     if (settings.showVia) m.client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }
@@ -78,7 +80,11 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                     if (!m.mine && m.zappable) ZapButton(m.pubkey, m.id, m.author)
                     if (!showHeader) {
                         Spacer(Modifier.weight(1f))
-                        Text(TimeFormat.string(m.createdAt, settings), fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1)
+                        Box {
+                            Text(TimeFormat.string(m.createdAt, settings), fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1)
+                            // takes no width: this row is full
+                            ProtectedMark(m.protected, Modifier.align(Alignment.CenterStart).offset(x = (-15).dp))
+                        }
                     }
                 }
             }
