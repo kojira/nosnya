@@ -1,0 +1,70 @@
+name: Android release
+# Push a tag like android-v0.2.0: builds the release APK, signs it with the
+# release key from the repository secrets and attaches it to a GitHub release.
+on:
+  push:
+    tags: ['android-v*']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Android SDK and NDK
+        run: |
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - name: Version matches the tag
+        run: |
+          want="${GITHUB_REF_NAME#android-v}"
+          have=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
+          [ "$want" = "$have" ] || { echo "tag $want but versionName $have"; exit 1; }
+      - name: Build
+        run: |
+          . scripts/android-env.sh
+          scripts/build-android-core.sh release >/dev/null
+          cd android
+          [ -f local.properties ] || echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew assembleRelease --quiet
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASS }}
+        run: |
+          umask 077
+          BT=$ANDROID_HOME/build-tools/36.0.0
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_PASS" > "$RUNNER_TEMP/release.pass"
+          $BT/zipalign -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          OUT="nosnya-${GITHUB_REF_NAME#android-v}-${GITHUB_SHA::7}.apk"
+          $BT/apksigner sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias nosnya \
+            --ks-pass "file:$RUNNER_TEMP/release.pass" --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/release.pass"
+          $BT/apksigner verify "$OUT"
+          sha256sum "$OUT" > "$OUT.sha256"
+          echo "APK=$OUT" >> "$GITHUB_ENV"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" "$APK.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Nosnya for Android ${GITHUB_REF_NAME#android-v}" \
+            --notes "Android APK (arm64, Android 10 or later). No push notifications yet."

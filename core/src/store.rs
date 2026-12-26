@@ -4,6 +4,8 @@
 //! validates signatures on its ingester threads and drops duplicates.
 //! Reads return small owned structs for the UI, never whole events.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nostrdb::{Config, Filter, Ndb, Note, Transaction};
@@ -24,6 +26,14 @@ pub enum StoreError {
 
 pub struct Store {
     ndb: Ndb,
+    /// the follow list last asked for with `follow_set`
+    follow_set: Mutex<Option<FollowSet>>,
+}
+
+struct FollowSet {
+    /// id of the kind 3 event it was read from
+    event: [u8; 32],
+    pubkeys: Arc<HashSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +94,7 @@ impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)? })
+        Ok(Self { ndb: Ndb::new(dir, &cfg)?, follow_set: Mutex::new(None) })
     }
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
@@ -202,34 +212,27 @@ impl Store {
         self.ndb.query(&txn, &[f], 1).map(|v| !v.is_empty()).unwrap_or(false)
     }
 
-    /// Up to `limit` notes of each kind in `base`, oldest first.
-    fn query_kinds(&self, base: &serde_json::Value, limit: u32) -> Result<Vec<OwnedNote>, StoreError> {
+    /// `base` as one parsed filter per kind (see `feed`), each with `limit`.
+    fn kind_filters(&self, base: &serde_json::Value, limit: u32) -> Result<Vec<Filter>, StoreError> {
         let mut f = base.clone();
         f["limit"] = limit.into();
         let kinds = base.get("kinds").and_then(|k| k.as_array()).cloned().unwrap_or_default();
         if kinds.len() < 2 {
-            return self.query_json(&f.to_string(), limit as i32);
+            return Ok(vec![Filter::from_json(&f.to_string())?]);
         }
-        let mut all = vec![];
-        for k in kinds {
-            f["kinds"] = serde_json::json!([k]);
-            all.extend(self.query_json(&f.to_string(), limit as i32)?);
-        }
-        all.sort_by_key(|n| n.created_at);
-        Ok(all)
+        kinds
+            .into_iter()
+            .map(|k| {
+                f["kinds"] = serde_json::json!([k]);
+                Ok(Filter::from_json(&f.to_string())?)
+            })
+            .collect()
     }
 
     /// Notes after `after` (exclusive) for a feed, oldest first, without gaps.
     pub fn feed_after(&self, base: &serde_json::Value, after: u64, limit: u32, now: u64) -> Result<Vec<FeedNote>, StoreError> {
-        let count = |until: u64| -> usize {
-            let mut f = base.clone();
-            f["since"] = (after + 1).into();
-            f["until"] = until.into();
-            f["limit"] = (limit + 1).into();
-            self.count(&f.to_string(), limit as i32 + 1)
-        };
-        // Usually everything up to now fits: ask for that at once. Each probe below
-        // parses the whole filter again, which is slow with a thousand authors.
+        let txn = Transaction::new(&self.ndb)?;
+        // Usually everything up to now fits: ask for that at once.
         // `whole` is where the loop below would end.
         let mut whole = 64u64;
         while after + 1 + whole <= now + 60 {
@@ -238,33 +241,43 @@ impl Store {
         let mut f = base.clone();
         f["since"] = (after + 1).into();
         f["until"] = (after + 1 + whole).into();
-        let all = self.query_kinds(&f, limit + 1)?;
-        if all.len() <= limit as usize {
-            return Ok(all.into_iter().map(FeedNote::from).collect());
-        }
-        let mut good = 0u64;
-        let mut span = 64u64;
-        loop {
-            let until = after + 1 + span;
-            if count(until) > limit as usize {
-                break;
+        // The queries below differ only in `until`: the filters are parsed once,
+        // which is slow with a thousand authors.
+        let mut filters = self.kind_filters(&f, limit + 1)?;
+        let mut up_to = |until: u64| -> Result<Vec<nostrdb::QueryResult<'_>>, StoreError> {
+            filters = std::mem::take(&mut filters).into_iter().map(|f| f.until_mut(until)).collect();
+            let mut all = vec![];
+            for f in &filters {
+                all.extend(self.ndb.query(&txn, std::slice::from_ref(f), limit as i32 + 1)?);
             }
-            good = span;
-            if until > now + 60 {
-                break;
+            Ok(all)
+        };
+        let mut found = up_to(after + 1 + whole)?;
+        if found.len() > limit as usize {
+            let mut good = 0u64;
+            let mut span = 64u64;
+            loop {
+                let until = after + 1 + span;
+                if up_to(until)?.len() > limit as usize {
+                    break;
+                }
+                good = span;
+                if until > now + 60 {
+                    break;
+                }
+                span *= 2;
             }
-            span *= 2;
-        }
-        if good == 0 {
-            span = 32;
-            while span > 1 && count(after + 1 + span) > limit as usize {
-                span /= 2;
+            if good == 0 {
+                span = 32;
+                while span > 1 && up_to(after + 1 + span)?.len() > limit as usize {
+                    span /= 2;
+                }
+                good = span;
             }
-            good = span;
+            found = up_to(after + 1 + good)?;
         }
-        f["until"] = (after + 1 + good).into();
-        // the window holds at most `limit` notes in total, so per-kind queries get them all
-        let mut all = self.query_kinds(&f, limit)?;
+        let mut all: Vec<OwnedNote> = found.iter().map(|r| OwnedNote::from(&r.note)).collect();
+        all.sort_by_key(|n| n.created_at);
         all.truncate(limit as usize);
         Ok(all.into_iter().map(FeedNote::from).collect())
     }
@@ -370,6 +383,25 @@ impl Store {
             .and_then(|v| v.into_iter().last())
             .map(|n| n.tags.into_iter().filter(|t| t.first().map(String::as_str) == Some("p")).filter_map(|t| t.get(1).cloned()).filter(|p| p.len() == 64).collect())
             .unwrap_or_default()
+    }
+
+    /// `follows` as a set, read again only when a newer kind 3 is stored: rows ask
+    /// for it one by one, and reading a thousand tags each time is slow.
+    pub fn follow_set(&self, pubkey: &str) -> Arc<HashSet<String>> {
+        let newest = || -> Option<[u8; 32]> {
+            let pk: [u8; 32] = hex::decode(pubkey).ok()?.try_into().ok()?;
+            let txn = Transaction::new(&self.ndb).ok()?;
+            let f = Filter::new_with_capacity(1).kinds([3]).authors([&pk]).limit(1).build();
+            let found = self.ndb.query(&txn, &[f], 1).ok()?;
+            found.first().map(|r| *r.note.id())
+        };
+        let Some(event) = newest() else { return Arc::default() };
+        if let Some(c) = self.follow_set.lock().unwrap().as_ref().filter(|c| c.event == event) {
+            return c.pubkeys.clone();
+        }
+        let pubkeys: Arc<HashSet<String>> = Arc::new(self.follows(pubkey).into_iter().collect());
+        *self.follow_set.lock().unwrap() = Some(FollowSet { event, pubkeys: pubkeys.clone() });
+        pubkeys
     }
 
     /// (newest created_at, count up to `max`) of a channel's messages: a cheap change check.
@@ -834,6 +866,27 @@ mod tests {
             store.ingest_relay_message(&relay_msg(&d)).unwrap();
             assert!(store.wait_for(&serde_json::json!({"ids": [d.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
             assert_eq!(store.is_deleted(&id, &a.public_key().to_hex()), deleted);
+        }
+    }
+
+    #[test]
+    fn follow_set_follows_the_newest_list() {
+        let store = Store::open(&tmpdir("follows"), 64 * 1024 * 1024).unwrap();
+        let (a, b) = (Keys::generate(), Keys::generate());
+        let friends: Vec<String> = (0..3).map(|_| Keys::generate().public_key().to_hex()).collect();
+        let (pa, pb) = (a.public_key().to_hex(), b.public_key().to_hex());
+        assert!(store.follow_set(&pa).is_empty());
+        // a longer list, then a shorter one (unfollow), then another account's
+        for (t, k, who) in [(1u64, &a, &friends[..2]), (2, &a, &friends[2..]), (3, &b, &friends[..1])] {
+            let e = EventBuilder::new(Kind::ContactList, "").tags(who.iter().map(|p| Tag::parse(["p", p]).unwrap())).custom_created_at(Timestamp::from(1_700_000_000 + t)).finalize(k).unwrap();
+            store.ingest_relay_message(&relay_msg(&e)).unwrap();
+            assert!(store.wait_for(&serde_json::json!({"ids": [e.id.to_hex()]}).to_string(), 1, Duration::from_secs(5)));
+            for _ in 0..2 {
+                assert_eq!(*store.follow_set(&k.public_key().to_hex()), who.iter().cloned().collect::<HashSet<_>>());
+            }
+        }
+        for p in [&pa, &pb, &pa] {
+            assert_eq!(*store.follow_set(p), store.follows(p).into_iter().collect::<HashSet<_>>());
         }
     }
 

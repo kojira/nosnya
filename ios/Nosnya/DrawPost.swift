@@ -33,6 +33,7 @@ struct DrawPostSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var preview: UIImage?
+    @ProtectedChoice private var protected
 
     var body: some View {
         NavigationStack {
@@ -84,6 +85,9 @@ struct DrawPostSheet: View {
                          ? (animated ? L("描いた順に線が引かれていく動く画像（%@）と、お絵描きへのリンクを投稿します。%@", (AnimFormat(rawValue: format) ?? .gif).label, (AnimFormat(rawValue: format) ?? .gif).note) : L("完成した絵の画像と、お絵描きへのリンクを投稿します。"))
                          : L("お絵描きのギャラリーにだけ出します。"))
                 }
+                if protected {
+                    Section { ProtectedChip(isOn: $protected).disabled(busy) }.listRowBackground(Color.clear)
+                }
                 if let progress { Section { HStack { ProgressView(); Text(progress).font(.footnote).foregroundStyle(.secondary) } } }
                 if let error {
                     Section {
@@ -134,7 +138,7 @@ struct DrawPostSheet: View {
         let animServer = settings.animServer
         let stillServer = settings.blossomServer
         let engine = model.engine
-        let id = doc.id, song = doc.song
+        let id = doc.id, song = doc.song, protect = protected
         do {
             let enc = try drawEncode(drawing: d)
             // the image for the timeline and the gallery thumbnail
@@ -167,7 +171,7 @@ struct DrawPostSheet: View {
             let post = DrawPost(identifier: id, title: title, summary: summary, hashtags: hashtags, collab: collab,
                                 content: enc.content, width: d.width, height: d.height,
                                 layers: UInt32(d.layers.filter(\.visible).count), pixel: pixel,
-                                imageUrl: imageURL, parent: parent, timeline: timeline)
+                                imageUrl: imageURL, parent: parent, timeline: timeline, protected: protect)
             _ = try await Task.detached { try engine.postDrawingWithSong(p: post, song: song) }.value
             DrawPosted.mark(id)
             if let converted {

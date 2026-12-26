@@ -37,6 +37,10 @@ filtra_types = { version = "0.1", default-features = false }
 argon2 = "0.5"
 unicode-normalization = "0.1"
 
+# Android: the platform verifier calls the JVM trust manager (initialized from the app, see src/android.rs)
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
 uniffi = { version = "0.29", features = ["bindgen"] }

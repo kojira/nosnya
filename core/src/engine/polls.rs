@@ -195,7 +195,9 @@ impl Engine {
     /// `options`, singlechoice or `multiple`, optional `ends_at` (unix
     /// seconds). Stored and sent to our write relays, which it names in relay
     /// tags. Returns the event id. Blocks while a remote signer signs.
-    pub fn create_poll(&self, question: String, options: Vec<String>, multiple: bool, ends_at: Option<u64>) -> Result<String, NosnyaError> {
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn create_poll(&self, question: String, options: Vec<String>, multiple: bool, ends_at: Option<u64>, protected: bool) -> Result<String, NosnyaError> {
         let signer = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let (question, labels) = checked_poll(&question, &options)?;
         if ends_at.is_some_and(|end| end <= Timestamp::now().as_secs()) {
@@ -220,6 +222,7 @@ impl Engine {
         if self.send_client_tag.load(std::sync::atomic::Ordering::Acquire) {
             tags.push(Tag::parse(["client", CLIENT_NAME])?);
         }
+        tags.extend(protected_tag(protected));
         let ev = self.sign_now(EventBuilder::new(Kind::Poll, question).tags(tags), &signer)?;
         let json = ev.as_json();
         self.store.ingest_own_event(&json)?;
@@ -490,10 +493,10 @@ mod tests {
         list.push(Tag::parse(["r", "wss://read.example", "read"]).unwrap());
         e.store.ingest_own_event(&EventBuilder::new(Kind::RelayList, "").tags(list).finalize(&me).unwrap().as_json()).unwrap();
         let opts = vec!["きってん".to_string(), "ドッスン".to_string(), "三つ目".to_string()];
-        assert!(e.create_poll("q".into(), vec!["A".into(), "A".into()], false, None).is_err());
-        assert!(e.create_poll("q".into(), vec!["A".into(), "B".into()], false, Some(1)).is_err(), "already ended");
+        assert!(e.create_poll("q".into(), vec!["A".into(), "A".into()], false, None, false).is_err());
+        assert!(e.create_poll("q".into(), vec!["A".into(), "B".into()], false, Some(1), false).is_err(), "already ended");
         let end = Timestamp::now().as_secs() + 3600;
-        let id = e.create_poll(" どれ？ ".into(), opts.clone(), true, Some(end)).unwrap();
+        let id = e.create_poll(" どれ？ ".into(), opts.clone(), true, Some(end), false).unwrap();
         let n = e.store.feed(&serde_json::json!({"ids": [id]}), 1, None).unwrap().pop().unwrap();
         assert_eq!((n.kind, n.content.as_str(), n.pubkey.clone()), (KIND_POLL, "どれ？", me.public_key().to_hex()));
         let spec = parse_poll(&n).unwrap();
@@ -506,7 +509,7 @@ mod tests {
         let ids: Vec<String> = spec.options.iter().map(|(i, _)| i.clone()).collect();
         e.vote_poll(id.clone(), ids[..2].to_vec()).unwrap();
         assert_eq!(counts(&e.poll(id).unwrap()), vec![1, 1, 0]);
-        let single = e.create_poll("q".into(), vec!["A".into(), "B".into()], false, None).unwrap();
+        let single = e.create_poll("q".into(), vec!["A".into(), "B".into()], false, None, false).unwrap();
         let n = e.store.feed(&serde_json::json!({"ids": [single]}), 1, None).unwrap().pop().unwrap();
         assert!(!parse_poll(&n).unwrap().multiple);
         assert!(tag_values(&n.tags, "endsAt").next().is_none());

@@ -33,6 +33,9 @@ final class AppModel: ObservableObject {
         if u != signerAuthURL { signerAuthURL = u }
         let r = engine.relaysVersion()
         if r != relaysVersion { relaysVersion = r; relaysReplaced.send() }
+        if engine.takeUndeliveredProtected() > 0 {
+            toast = L("どのリレーも受け付けませんでした。「転載を防ぐ」を外すと送れることがあります")
+        }
         changes.send()
     }
     /// the cluster was turned on or off and other relays are in use: open lists ask them
@@ -221,6 +224,8 @@ final class Settings: ObservableObject {
     @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered
     @AppStorage("quoteNotify") var quoteNotify = true
+    /// our new posts are protected (NIP-70) unless that is turned off for one of them
+    @AppStorage("alwaysProtect") var alwaysProtect = false
     /// timelines (FeedList): newest posts at the top instead of the bottom
     @AppStorage("timelineBubbles") var timelineBubbles = false
     @AppStorage("feedNewestFirst") var feedNewestFirst = false

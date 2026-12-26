@@ -1,0 +1,4 @@
+# Kotlin bindings for Android (scripts/build-android-core.sh): the Android cleaner
+# instead of java.lang.ref.Cleaner, which needs API 33 (minSdk is 29)
+[bindings.kotlin]
+android = true

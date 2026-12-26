@@ -1151,6 +1151,7 @@ struct QuoteCard: View {
                 .onTapGesture { openProfile(n.pubkey) }
                 Text(n.author).font(.system(size: settings.bodySize - 2, weight: .bold)).lineLimit(1)
                 Spacer(minLength: 4)
+                ProtectedMark(shown: n.protected)
                 Text(TimeFormat.string(n.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }
             if let t = n.targetContent, n.target != nil, n.kind == 1 {

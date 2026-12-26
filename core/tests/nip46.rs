@@ -75,7 +75,7 @@ fn bunker_login_and_post() {
     assert_eq!(e.signer_kind(), "remote");
 
     // post a note through the remote signer
-    let sent = e.post_note("bunker から投稿".into(), None, None).unwrap();
+    let sent = e.post_note("bunker から投稿".into(), None, None, false).unwrap();
     assert!(sent.is_empty(), "remote signing is async");
     for _ in 0..40 {
         if e.signing_status().waiting == 0 { break; }
@@ -99,7 +99,7 @@ fn bunker_login_and_post() {
     e2.clone().start();
     e2.restore_remote(session).unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    e2.post_note("復元後の投稿".into(), None, None).unwrap();
+    e2.post_note("復元後の投稿".into(), None, None, false).unwrap();
     for _ in 0..40 {
         if e2.signing_status().waiting == 0 { break; }
         std::thread::sleep(Duration::from_millis(250));
@@ -222,7 +222,7 @@ fn bunker_localhost_ws_reconnects() {
     std::thread::sleep(Duration::from_secs(2));
     relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_secs(6));
-    e.post_note("つなぎ直したあとの投稿".into(), None, None).unwrap();
+    e.post_note("つなぎ直したあとの投稿".into(), None, None, false).unwrap();
     for _ in 0..80 {
         if e.signing_status().waiting == 0 { break; }
         std::thread::sleep(Duration::from_millis(250));
@@ -508,7 +508,7 @@ fn remote_sign_recovers_after_refusal_silence_and_auth_url() {
     assert_eq!(err, "署名アプリでこの種類の署名が許可されていません（kind 0）");
     assert_eq!(e.signing_status().last_error.as_deref(), Some(err.as_str()));
     assert_eq!(e.signing_status().waiting, 0);
-    e.post_note("拒否のあとの投稿".into(), None, None).unwrap();
+    e.post_note("拒否のあとの投稿".into(), None, None, false).unwrap();
     assert_eq!(wait_signed(&e, 10), None, "a success clears the old error");
 
     // an approved profile is signed before update_profile returns
@@ -517,19 +517,19 @@ fn remote_sign_recovers_after_refusal_silence_and_auth_url() {
 
     // a denial
     script.lock().unwrap().push_back(Answer::Error("denied"));
-    e.post_note("断られる投稿".into(), None, None).unwrap();
+    e.post_note("断られる投稿".into(), None, None, false).unwrap();
     assert_eq!(wait_signed(&e, 10).as_deref(), Some("署名アプリで拒否されました"));
 
     // no answer at all: times out, then the next post goes through
     script.lock().unwrap().push_back(Answer::Silent);
-    e.post_note("返事のない投稿".into(), None, None).unwrap();
+    e.post_note("返事のない投稿".into(), None, None, false).unwrap();
     assert_eq!(wait_signed(&e, 75).as_deref(), Some("署名アプリから応答がありません"));
-    e.post_note("時間切れのあとの投稿".into(), None, None).unwrap();
+    e.post_note("時間切れのあとの投稿".into(), None, None, false).unwrap();
     assert_eq!(wait_signed(&e, 10), None);
 
     // auth_url: shown while that request waits, gone once it is answered
     script.lock().unwrap().push_back(Answer::AuthUrlThenSign);
-    e.post_note("承認ページを開く投稿".into(), None, None).unwrap();
+    e.post_note("承認ページを開く投稿".into(), None, None, false).unwrap();
     let mut seen = false;
     for _ in 0..40 {
         if e.signer_auth_url().is_some() { seen = true; break; }
@@ -614,14 +614,14 @@ fn remote_sign_survives_half_open_signer_connection() {
     // found by the regular ping
     proxy.cut();
     let started = std::time::Instant::now();
-    e.post_note("半開きのあとの投稿".into(), None, None).unwrap();
+    e.post_note("半開きのあとの投稿".into(), None, None, false).unwrap();
     assert_eq!(wait_signed(&e, 45), None);
     println!("signed after a silent cut in {:?}", started.elapsed());
 
     // found at once when the app comes back
     proxy.cut();
     let started = std::time::Instant::now();
-    e.post_note("戻ったときの投稿".into(), None, None).unwrap();
+    e.post_note("戻ったときの投稿".into(), None, None, false).unwrap();
     e.retry_relays();
     assert_eq!(wait_signed(&e, 20), None);
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());

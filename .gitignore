@@ -11,3 +11,10 @@ ios/build/
 push/target/
 registrations.sqlite*
 ios/NotificationService/Info.plist
+android/app/src/main/jniLibs/
+android/app/src/generated/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/

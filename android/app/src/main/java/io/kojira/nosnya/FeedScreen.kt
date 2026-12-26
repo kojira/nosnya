@@ -1,0 +1,176 @@
+package io.kojira.nosnya
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import uniffi.nosnya_core.Engine
+
+/** Which tab a feed is the root of (re-tapping that tab acts on it). */
+const val TAB_TIMELINE = 1
+const val TAB_NOTIFICATIONS = 2
+
+/**
+ * A feed of notes (iOS FeedView): "home", "global", "notifications" or "user:<pubkey>".
+ * With `composer` the input bar sits under the list. On the timeline tab, re-tapping
+ * the tab jumps to the latest or goes back in time (settings.tabReselect).
+ */
+@Composable
+fun FeedScreen(
+    model: AppModel, feed: String, composer: Boolean, modifier: Modifier = Modifier,
+    tabTag: Int = -1, newestFirst: Boolean? = null, listState: LazyListState = rememberLazyListState(),
+    header: (@Composable () -> Unit)? = null,
+) {
+    val settings = model.settings
+    val engine = model.engine
+    val scope = rememberCoroutineScope()
+    val window = remember(feed) { FeedWindow(engine, feed, scope) }
+    var replyTo by remember(feed) { mutableStateOf<NoteRef?>(null) }
+    var quoting by remember { mutableStateOf<QuoteTarget?>(null) }
+    var status by remember(feed) { mutableStateOf<String?>(null) }
+    val noRelays = stringResource(R.string.no_relays_will_send)
+    val replySent = stringResource(R.string.reply_sent)
+
+    DisposableEffect(feed, model.npub) {
+        engine.openFeed(feed)
+        if (tabTag == TAB_TIMELINE && settings.tabReselect == 1) window.freeze()
+        window.open()
+        onDispose { window.close(); engine.closeFeed(feed) }
+    }
+    var returns by remember { mutableIntStateOf(0) }
+    OnAppReturn { window.fill(); returns++ }
+    OnRelaysReplaced(model) { window.askNewRelays() }
+    if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    // a new post or a reply to `replyTo`; true when it went out (the composer clears)
+    fun send(text: String, warning: String?, protected: Boolean): Boolean {
+        val target = replyTo
+        return runCatching { if (target != null) engine.replyToEvent(target.id, text, warning, protected) else engine.postNote(text, null, warning, protected) }
+            .onSuccess { sentTo ->
+                replyTo = null
+                if (target != null && !composer) {
+                    status = replySent
+                } else {
+                    status = if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) noRelays else null
+                    window.jumpToLatest(awaitMine = true)
+                }
+            }
+            .onFailure { status = coreMessage(it) }
+            .isSuccess
+    }
+    OnCoreChange(model) { window.reload() }
+    if (tabTag == TAB_TIMELINE) {
+        // switched on / off by a long press on the tab
+        LaunchedEffect(settings.tabReselect) {
+            if (settings.tabReselect == 1) { if (window.travelUntil == null) window.freeze() } else if (window.travelUntil != null) window.jumpToLatest()
+        }
+    }
+    LaunchedEffect(model.tabReselect) {
+        if (tabTag < 0 || model.tabReselect.first != tabTag) return@LaunchedEffect
+        if (settings.tabReselect == 1 && tabTag == TAB_TIMELINE) window.travelBack(settings.timeTravelMinutes) else window.jumpToLatest()
+    }
+
+    if (model.npub == null && feed != "global") {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.key_needed_to_view), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    Box(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Box(Modifier.weight(1f)) {
+            FeedList(
+                window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
+                onReply = { replyTo = it; status = null },
+                onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
+                header = header, grouped = feed == "notifications",
+                bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
+            )
+            val t = window.travelUntil
+            if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }
+        }
+        // notifications have no composer; replying opens one under the list.
+        // "+ button" mode (settings.chatComposer off): a floating + opens a compose sheet instead.
+        val inline = composer && settings.chatComposer
+        if (inline || (!composer && replyTo != null)) {
+            val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
+            Composer(
+                model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
+                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true, replyId = replyTo?.id,
+                // a poll is a new post: not offered while replying
+                onPollSent = if (composer && replyTo == null) ({ status = null; window.jumpToLatest(awaitMine = true) }) else null,
+            ) { text, warning, protected -> send(text, warning, protected) }
+        }
+    }
+    if (composer && !settings.chatComposer && model.npub != null) {
+        // + is always a new post, never a reply left over from a row's reply button
+        ComposeFab(Modifier.align(Alignment.BottomEnd)) { replyTo = null; sheetOpen = true }
+    }
+    }
+    if (composer && !settings.chatComposer && model.npub != null) {
+        if (sheetOpen || replyTo != null) {
+            ComposeSheet(model, replyTo, status, onCancelReply = { replyTo = null }, onDismiss = { sheetOpen = false; replyTo = null }) { text, warning, protected ->
+                send(text, warning, protected).also { if (it) sheetOpen = false }
+            }
+        }
+    }
+    quoting?.let { QuoteSheet(model, it) { quoting = null } }
+}
+
+/**
+ * Home was opened or returned to: names and pictures on screen may have changed since
+ * (iOS FeedView.refreshNames). Waits for rows and a connection; the core limits how often it asks.
+ */
+private suspend fun refreshNames(engine: Engine, window: FeedWindow, list: LazyListState) {
+    repeat(20) { i ->
+        delay(1_000)
+        val shown = list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
+        val people = window.rows.filter { it.id in shown }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
+        if (people.isNotEmpty() && withContext(Dispatchers.IO) { engine.refreshProfiles(people, waitForAll = i < 5) }) return
+    }
+}
+
+/** "🕘 12:00 ごろ" over the list while time-travelling; tap returns to the latest. */
+@Composable
+private fun TravelPill(t: ULong, fetching: Boolean, settings: Settings, modifier: Modifier, onTap: () -> Unit) {
+    Row(
+        modifier.padding(top = 6.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f), CircleShape)
+            .clickable(onClick = onTap).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Ph.ClockCounterClockwise, null, Modifier.size(16.dp))
+        Text(stringResource(R.string.around_time, TimeFormat.absolute(t, settings)), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        if (fetching) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+    }
+}

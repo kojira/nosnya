@@ -158,8 +158,8 @@ struct StudioDetail: View {
     private func share(_ address: String, _ channel: String?) {
         let text = "nostr:" + address
         do {
-            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil, contentWarning: nil) }
-            else { _ = try model.engine.postNote(content: text, replyTo: nil, contentWarning: nil) }
+            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil, contentWarning: nil, protected: settings.alwaysProtect) }
+            else { _ = try model.engine.postNote(content: text, replyTo: nil, contentWarning: nil, protected: settings.alwaysProtect) }
             model.toast = L("送信しました")
         } catch { failed = true }
     }
