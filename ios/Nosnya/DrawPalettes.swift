@@ -259,11 +259,13 @@ private struct PaletteShare: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var failed = false
+    @ProtectedChoice private var protected
     var body: some View {
         NavigationStack {
             List {
                 Text(palette.name).font(.headline)
                 PaletteStrip(colors: palette.colors)
+                if protected { ProtectedChip(isOn: $protected) }
                 if failed { Text("送信できませんでした") }
                 Button("タイムラインに投稿") { post(nil) }
                 Section("チャットに投稿") {
@@ -280,8 +282,8 @@ private struct PaletteShare: View {
         let text = "nostr:" + palette.naddr
         guard model.engine.myPubkey() == owner else { failed = true; return }
         do {
-            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil, contentWarning: nil) }
-            else { _ = try model.engine.postNote(content: text, replyTo: nil, contentWarning: nil) }
+            if let channel { _ = try model.engine.postMessage(channelId: channel, content: text, replyTo: nil, contentWarning: nil, protected: protected) }
+            else { _ = try model.engine.postNote(content: text, replyTo: nil, contentWarning: nil, protected: protected) }
             dismiss()
         } catch { failed = true }
     }

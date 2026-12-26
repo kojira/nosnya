@@ -225,6 +225,11 @@ struct DisplaySettingsView: View {
                 Text("「＋ボタン」にすると、タイムラインの下の入力欄が消えて、右下の ＋ を押すと投稿画面が開きます。画面を広く使えます。チャンネルはいつも入力欄です。")
             }
             Section {
+                Toggle("いつも転載を防ぐ", isOn: $settings.alwaysProtect)
+            } footer: {
+                Text("広がりにくくなり、断るリレーもあるため届く範囲が狭まります")
+            }
+            Section {
                 Toggle("成人向けのチャンネルを表示する", isOn: $settings.showAdultChannels)
             } header: {
                 Text("チャンネルの表示")

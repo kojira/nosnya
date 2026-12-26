@@ -10,6 +10,7 @@ struct SendButton: View {
     let send: () -> Void
     /// called with the reason ("" = none) once the user confirms the warning
     let sendWarned: (String) -> Void
+    @Binding var protected: Bool
     /// opens the poll composer; the menu offers it only when given (new posts on the home timeline)
     var pollAction: (() -> Void)? = nil
     @State private var asking = false
@@ -18,6 +19,7 @@ struct SendButton: View {
         Menu {
             Button { asking = true } label: { Label("注意書きをつけて送る", systemImage: "exclamationmark.triangle") }
                 .disabled(disabled)
+            ProtectedToggle(isOn: $protected)
             if let poll = pollAction {
                 Button { poll() } label: { Label("投票を作る", systemImage: "chart.bar.doc.horizontal") }
             }
@@ -36,6 +38,7 @@ struct SendButton: View {
         .accessibilityHint(pollAction == nil ? "長押しで注意書きをつけて送る" : "長押しで注意書きをつけて送る、または投票を作る")
         .accessibilityAction(named: Text("注意書きをつけて送る")) { if !disabled { asking = true } }
         .accessibilityActions {
+            Button("転載を防ぐ") { protected.toggle() }
             if let poll = pollAction { Button("投票を作る") { poll() } }
         }
         .sheet(isPresented: $asking) {

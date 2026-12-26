@@ -4,6 +4,8 @@ import SwiftUI
 /// multiple choice and an optional end. Asks before sending; `sent` runs once
 /// the poll went out.
 struct PollComposeSheet: View {
+    /// the composer's choice: the question comes from there too
+    @Binding var protected: Bool
     let sent: () -> Void
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -41,7 +43,8 @@ struct PollComposeSheet: View {
         return L("締め切り %@", end.formatted(date: .abbreviated, time: .shortened))
     }
 
-    init(question: String, sent: @escaping () -> Void) {
+    init(question: String, protected: Binding<Bool>, sent: @escaping () -> Void) {
+        _protected = protected
         self.sent = sent
         _question = State(initialValue: question.trimmingCharacters(in: .whitespacesAndNewlines))
     }
@@ -98,6 +101,9 @@ struct PollComposeSheet: View {
                         }
                     }
                 }
+                if protected {
+                    Section { ProtectedChip(isOn: $protected) }.listRowBackground(Color.clear)
+                }
                 if let e = error {
                     Section { Text(e).foregroundStyle(.red) }
                 }
@@ -133,7 +139,7 @@ struct PollComposeSheet: View {
         let engine = model.engine
         let q = question
         let l = labels
-        let m = multiple
+        let m = multiple, protect = protected
         let endsAt: UInt64? = switch duration {
         case 0: nil
         case Self.custom: UInt64(customEnd.timeIntervalSince1970)
@@ -141,7 +147,7 @@ struct PollComposeSheet: View {
         }
         Task {
             do {
-                _ = try await Task.detached { try engine.createPoll(question: q, options: l, multiple: m, endsAt: endsAt) }.value
+                _ = try await Task.detached { try engine.createPoll(question: q, options: l, multiple: m, endsAt: endsAt, protected: protect) }.value
                 sending = false
                 sent()
                 dismiss()

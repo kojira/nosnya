@@ -47,6 +47,8 @@ struct QuoteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var tray = AttachmentTray()
     @State private var text = ""
+    /// the next post is protected (NIP-70); as the setting says again after each one
+    @ProtectedChoice private var protected
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -70,6 +72,7 @@ struct QuoteSheet: View {
                             TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
                         }
                         MentionSuggestions(text: $text)
+                        ProtectedChip(isOn: $protected)
                     }
                     .buttonStyle(.borderless)
                 }
@@ -93,7 +96,11 @@ struct QuoteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() }.disabled(tray.sending) }
-                ToolbarItem(placement: .confirmationAction) { Button("投稿", action: send).disabled(!ready) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Menu { ProtectedToggle(isOn: $protected) } label: { Text("投稿") } primaryAction: { send() }
+                        .disabled(!ready)
+                        .accessibilityAction(named: Text("転載を防ぐ")) { protected.toggle() }
+                }
             }
             .onAppear { focused = true }
         }
@@ -116,9 +123,9 @@ struct QuoteSheet: View {
             let content = tray.compose(text)
             switch target.destination {
             case .timeline:
-                _ = try model.engine.quoteNote(noteId: target.noteId, content: content, notify: settings.quoteNotify)
+                _ = try model.engine.quoteNote(noteId: target.noteId, content: content, notify: settings.quoteNotify, protected: protected)
             case .channel(let channelId):
-                _ = try model.engine.quoteMessage(channelId: channelId, noteId: target.noteId, content: content, notify: settings.quoteNotify)
+                _ = try model.engine.quoteMessage(channelId: channelId, noteId: target.noteId, content: content, notify: settings.quoteNotify, protected: protected)
             }
             dismiss()
         } catch {

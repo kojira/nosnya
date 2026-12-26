@@ -39,6 +39,8 @@ struct NoteView: View {
     @State private var target: (String, String)?
     @State private var summary: AddrSummary?
     @State private var text = ""
+    /// the next post is protected (NIP-70); as the setting says again after each one
+    @ProtectedChoice private var protected
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
     @FocusState private var focused: Bool
@@ -156,7 +158,10 @@ struct NoteView: View {
                 RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
             }
             if n.kind == 1068 { PollCard(id: n.id) }
-            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                ProtectedMark(shown: n.protected)
+            }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
             HStack(spacing: 36) {
@@ -264,6 +269,7 @@ struct NoteView: View {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer()
+                    ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 ContentWarningCover(id: r.id, reason: r.contentWarning) {
@@ -280,6 +286,7 @@ struct NoteView: View {
         VStack(spacing: 6) {
             SigningBanner()
             AttachmentStrip(tray: tray)
+            ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 TextField(model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""), text: $text, axis: .vertical)
@@ -290,7 +297,7 @@ struct NoteView: View {
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
-                           send: { send() }, sendWarned: { send(warning: $0) })
+                           send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected)
             }
             .padding(.horizontal, 10)
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
@@ -318,11 +325,11 @@ struct NoteView: View {
         do {
             // a kind 42 channel message is answered in its channel (kind 42), notes with kind 1
             if note?.kind == 42, let ch = model.engine.channelOf(id: id) {
-                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id, contentWarning: warning)
+                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id, contentWarning: warning, protected: protected)
             } else {
-                _ = try model.engine.postNote(content: body, replyTo: id, contentWarning: warning)
+                _ = try model.engine.postNote(content: body, replyTo: id, contentWarning: warning, protected: protected)
             }
-            text = ""; tray.clear(); error = nil
+            text = ""; tray.clear(); error = nil; _protected.reset()
         } catch { self.error = error.message; focused = true }
     }
 
