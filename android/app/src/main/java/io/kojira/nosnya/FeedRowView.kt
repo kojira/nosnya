@@ -65,6 +65,7 @@ fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQu
     when {
         bubbles && (r.kind == 1u || r.kind == 1068u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onQuote)
         r.isYo -> YoRow(r, settings)
+        r.kind == 9735u -> ZapNotification(r, settings)
         (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onQuote)
         r.kind == 6u || r.kind == 16u -> RepostLine(r, settings, missing = true)
         else -> Single(r, settings, onReply, onQuote)
@@ -155,7 +156,7 @@ fun NoteLayout(
 
 /** The note a reply / reaction / repost points at, in a grey box. */
 @Composable
-private fun TargetBox(text: String, settings: Settings, lines: Int) {
+fun TargetBox(text: String, settings: Settings, lines: Int) {
     Text(
         text, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)).padding(8.dp),
         fontSize = (settings.bodySize - 2).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = lines,
@@ -172,7 +173,6 @@ private fun Badge(r: FeedRow) {
         r.kind == 6u -> Ph.Repeat to Theme.ok(dark)
         r.kind == 7u -> Ph.HeartFill to Theme.pink
         r.kind == 42u -> Ph.ChatCircleFill to accent
-        r.kind == 9735u -> Ph.LightningFill to Theme.zap(dark)
         else -> null
     }
     when {
@@ -189,6 +189,5 @@ private fun action(r: FeedRow): String? = when {
     r.kind == 6u -> stringResource(R.string.repost)
     r.kind == 7u -> stringResource(R.string.reactions)
     r.kind == 42u -> stringResource(R.string.in_channel)
-    r.kind == 9735u -> "Zap"
     else -> if (r.target != null) stringResource(R.string.reply) else null
 }

@@ -66,6 +66,7 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
     val actions = LocalRichTextActions.current
     val settings = model.settings
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val anonymous = n.zap?.anonymous == true
     var recipient by remember(n.id) { mutableStateOf<Pair<String, String>?>(null) }
     var summary by remember(n.id) { mutableStateOf<AddrSummary?>(null) }
     OnCoreChange(model, n.id) {
@@ -78,9 +79,9 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, LocalDarkTheme.current) }
+            Box(Modifier.clickable(enabled = !anonymous) { actions.openProfile(n.pubkey) }) { ZapperIcon(n.pubkey, n.author, n.picture, anonymous, 44.dp) }
             Column {
-                Text(n.author, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(n.shownAuthor(), fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(kindLabel(n), style = MaterialTheme.typography.bodySmall, color = secondary)
             }
         }

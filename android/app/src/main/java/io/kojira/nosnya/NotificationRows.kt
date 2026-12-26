@@ -82,6 +82,7 @@ fun GroupedNotification(rows: List<FeedRow>, settings: Settings) {
     val actions = LocalRichTextActions.current
     val dark = LocalDarkTheme.current
     val last = rows.last()
+    if (last.kind == 9735u && rows.size == 1) return ZapNotification(last, settings)
     val people = remember(rows) { rows.asReversed().distinctBy { it.pubkey } }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -96,14 +97,17 @@ fun GroupedNotification(rows: List<FeedRow>, settings: Settings) {
                 people.take(8).forEachIndexed { i, p ->
                     Box(
                         Modifier.offset(x = (-6 * i).dp).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                            .clickable { actions.openProfile(p.pubkey) },
-                    ) { Avatar(p.picture, p.pubkey, p.author, 30.dp, dark) }
+                            .clickable(enabled = p.zap?.anonymous != true) { actions.openProfile(p.pubkey) },
+                    ) { ZapperIcon(p.pubkey, p.author, p.picture, p.zap?.anonymous == true, 30.dp) }
                 }
                 if (people.size > 8) Text("+${people.size - 8}", Modifier.offset(x = (-38).dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = secondary)
                 Spacer(Modifier.weight(1f))
                 Text(TimeFormat.string(last.createdAt, settings), fontSize = 12.sp, color = secondary)
             }
-            Text(sentence(people.map { it.author }, last.kind), fontSize = (settings.bodySize - 1).sp)
+            Text(sentence(people.map { it.shownAuthor() }, last.kind), fontSize = (settings.bodySize - 1).sp)
+            zapTotalText(rows.mapNotNull { it.zap })?.let {
+                Text(stringResource(R.string.zap_total, it), fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.SemiBold, color = Theme.zap(dark))
+            }
             if (last.kind == 7u) ReactionCounts(rows, settings)
             rows.mapNotNull { it.targetContent }.lastOrNull()?.takeIf { it.isNotEmpty() }?.let {
                 Text(it, fontSize = (settings.bodySize - 2).sp, color = secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)

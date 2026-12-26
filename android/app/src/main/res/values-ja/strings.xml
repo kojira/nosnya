@@ -297,6 +297,10 @@
     </plurals>
     <string name="notif_reposted">%1$sがあなたの投稿をリポストしました</string>
     <string name="notif_zapped">%1$sがあなたの投稿に Zap しました</string>
+    <string name="zap_anonymous">匿名</string>
+    <string name="zap_under_one_sat">1 sat 未満</string>
+    <string name="zap_total">合計 %1$s</string>
+    <string name="list_separator">、</string>
     <string name="notif_reacted">%1$sがあなたの投稿にリアクションしました</string>
     <string name="yo_from">%1$s から Yo!</string>
     <string name="yo_back">Yo! を返す</string>

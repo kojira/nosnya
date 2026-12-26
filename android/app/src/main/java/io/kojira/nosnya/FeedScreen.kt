@@ -156,7 +156,7 @@ private suspend fun refreshNames(engine: Engine, window: FeedWindow, list: LazyL
     repeat(20) { i ->
         delay(1_000)
         val shown = list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
-        val people = window.rows.filter { it.id in shown }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
+        val people = window.rows.filter { it.id in shown && it.zap?.anonymous != true }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
         if (people.isNotEmpty() && withContext(Dispatchers.IO) { engine.refreshProfiles(people, waitForAll = i < 5) }) return
     }
 }

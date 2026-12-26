@@ -309,6 +309,10 @@
     </plurals>
     <string name="notif_reposted">%1$s reposted your post</string>
     <string name="notif_zapped">%1$s zapped your post</string>
+    <string name="zap_anonymous">Anonymous</string>
+    <string name="zap_under_one_sat">Under 1 sat</string>
+    <string name="zap_total">Total %1$s</string>
+    <string name="list_separator">", "</string>
     <string name="notif_reacted">%1$s reacted to your post</string>
     <string name="yo_from">Yo! from %1$s</string>
     <string name="yo_back">Yo! back</string>
