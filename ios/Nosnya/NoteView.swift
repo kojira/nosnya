@@ -34,6 +34,7 @@ struct NoteView: View {
     @State private var parent: FeedRow?
     @State private var replies: [FeedRow] = []
     @State private var reactions: [ReactionCount] = []
+    @State private var zaps: ZapTotal?
     @State private var seenOn: [String] = []
     /// who a reaction / Yo is addressed to, and what an unknown event says
     @State private var target: (String, String)?
@@ -130,6 +131,8 @@ struct NoteView: View {
         if r != replies { replies = r }
         let rx = model.engine.noteReactions(id: id)
         if rx != reactions { reactions = rx }
+        let z = model.engine.noteZaps(id: id)
+        if z != zaps { zaps = z }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
         // only the event page (not a post) shows these
@@ -163,12 +166,12 @@ struct NoteView: View {
                 ProtectedMark(shown: n.protected)
             }
             SeenOn(relays: seenOn)
-            ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
+            ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
                 RepostButton(destination: openNote.destination, noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
-                if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author) }
+                if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author, showsTotal: false) }
                 ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content)
                 ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
             }

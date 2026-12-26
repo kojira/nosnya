@@ -5152,6 +5152,57 @@
         }
       }
     },
+    "合計 %@・%@ 人": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total %@ · People: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合計 %@・%@ 人"
+          }
+        }
+      }
+    },
+    "Zap・%@ 人": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaps · People: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zap・%@ 人"
+          }
+        }
+      }
+    },
+    "長押しで Zap した人": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold to see who zapped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長押しで Zap した人"
+          }
+        }
+      }
+    },
     "、": {
       "extractionState": "manual",
       "localizations": {
