@@ -61,6 +61,7 @@ import uniffi.nosnya_core.normalizeCreativeTags
 fun StudioEditor(model: AppModel, session: StudioSession, close: () -> Unit) {
     val s = remember(session) { StudioState(session.owner, session.draft) }
     val scope = rememberCoroutineScope()
+    val protection = rememberProtectedChoice(model.settings)
     var showSettings by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -92,12 +93,13 @@ fun StudioEditor(model: AppModel, session: StudioSession, close: () -> Unit) {
         if (s.sending || !s.canPublish(model.canPost)) return
         s.stop(); s.sending = true
         val song = s.score
+        val protected = protection.on
         val scenes = song.scenes.map { SceneLink(it.art, it.bar.toUInt()) }
         scope.launch {
             runCatching {
-                model.read { it.publishScoreWithScenes(s.owner, song.id, song.previous, wire, song.parent, scenes, normalizeCreativeTags(song.tagText)) }
+                model.read { it.publishScoreWithScenes(s.owner, song.id, song.previous, wire, song.parent, scenes, normalizeCreativeTags(song.tagText), protected) }
             }.onSuccess { id ->
-                s.undo = emptyList(); s.redo = emptyList(); s.edit { it.copy(previous = id) }; s.message = published
+                s.undo = emptyList(); s.redo = emptyList(); s.edit { it.copy(previous = id) }; protection.reset(); s.message = published
             }.onFailure { s.message = publishFailed }
             s.sending = false
         }
@@ -153,6 +155,7 @@ fun StudioEditor(model: AppModel, session: StudioSession, close: () -> Unit) {
             }), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!s.score.lyricsPublishable) Text(stringResource(R.string.lyrics_too_long), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
+            ProtectedChip(protection.on, enabled = !s.sending) { protection.on = false }
         }
     }
     if (showSettings) StudioSettingsSheet(s) { showSettings = false }

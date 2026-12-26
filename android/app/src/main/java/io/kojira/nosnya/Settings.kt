@@ -43,6 +43,8 @@ class Settings(context: Context) {
     var showContentWarnings by pref("showContentWarnings", false)
     /** quote: tag the original author (p) so it reaches them; remembered */
     var quoteNotify by pref("quoteNotify", true)
+    /** our new posts are protected (NIP-70) unless that is turned off for one of them */
+    var alwaysProtect by pref("alwaysProtect", false)
     /** show adult (nsfw-labelled) channels in lists and categories */
     var showAdultChannels by pref("showAdultChannels", false)
     var relativeTime by pref("relativeTime", false)

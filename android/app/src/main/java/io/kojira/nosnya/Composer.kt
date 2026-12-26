@@ -67,7 +67,7 @@ import kotlinx.coroutines.launch
  * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
  * `replyId`: the post `replyLine` is about; if another is chosen while photos upload, nothing is sent.
  * `send` gets the text, the reason of a content warning and whether the post is protected
- * (NIP-70); it returns true when the post went out (the text is then cleared, protection is off).
+ * (NIP-70); it returns true when the post went out (the text is then cleared, protection is as the setting says).
  * `onPollSent`: given for new posts on the home timeline, the send button's long press
  * also offers a poll, starting from the text; once it went out the composer is cleared.
  */
@@ -79,7 +79,7 @@ fun Composer(
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
-    var protected by rememberSaveable { mutableStateOf(false) }
+    val protection = rememberProtectedChoice(model.settings)
     var asking by rememberSaveable { mutableStateOf(false) }
     var polling by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -104,7 +104,7 @@ fun Composer(
         focus.clearFocus()
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protected)) { field = TextFieldValue(""); protected = false; tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protection.on)) { field = TextFieldValue(""); protection.reset(); tray.clear() }
             }
         }
     }
@@ -121,7 +121,7 @@ fun Composer(
             }
             AttachmentStrip(tray)
             MentionSuggestions(model, text, mentionContext) { field = TextFieldValue(it, TextRange(it.length)) }
-            ProtectedChip(protected, enabled = !tray.sending, Modifier.padding(horizontal = 14.dp)) { protected = false }
+            ProtectedChip(protection.on, enabled = !tray.sending, Modifier.padding(horizontal = 14.dp)) { protection.on = false }
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
                 if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
@@ -144,7 +144,7 @@ fun Composer(
                     },
                 )
                 SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true },
-                    protected = protected, toggleProtected = { protected = !protected },
+                    protected = protection.on, toggleProtected = { protection.on = !protection.on },
                     poll = if (onPollSent != null && loggedIn && !tray.sending) ({ focus.clearFocus(); polling = true }) else null,
                 )
             }
@@ -153,7 +153,7 @@ fun Composer(
     } }
     if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
     if (polling && onPollSent != null) {
-        PollComposeSheet(model, text, onDismiss = { polling = false }) { field = TextFieldValue(""); tray.clear(); onPollSent() }
+        PollComposeSheet(model, text, protection, onDismiss = { polling = false }) { field = TextFieldValue(""); protection.reset(); tray.clear(); onPollSent() }
     }
 }
 

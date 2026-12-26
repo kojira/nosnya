@@ -60,6 +60,9 @@ fun DisplaySettingsScreen(model: AppModel, onBack: () -> Unit) {
             FormSection(header = stringResource(R.string.compose_header), footer = stringResource(R.string.compose_footer)) {
                 ChoiceRows(listOf(true to stringResource(R.string.compose_inline), false to stringResource(R.string.compose_button)), s.chatComposer) { s.chatComposer = it }
             }
+            FormSection(footer = stringResource(R.string.protect_post_about)) {
+                ToggleRow(stringResource(R.string.always_protect), s.alwaysProtect) { s.alwaysProtect = it }
+            }
             FormSection(header = stringResource(R.string.channel_style), footer = stringResource(R.string.adult_footer)) {
                 ToggleRow(stringResource(R.string.show_adult_channels), s.showAdultChannels) { s.showAdultChannels = it }
             }

@@ -66,11 +66,12 @@ private class PollDraftOption(val id: Long) {
 /**
  * Creates a poll (NIP-88, kind 1068): a question (starting from the composer's text),
  * 2 to 10 options, single or multiple choice and an optional end (iOS PollComposeSheet).
+ * `protection` is the composer's, where the question comes from too.
  * Asks before sending; `sent` runs once the poll went out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> Unit, sent: () -> Unit) {
+fun PollComposeSheet(model: AppModel, initialQuestion: String, protection: ProtectedChoice, onDismiss: () -> Unit, sent: () -> Unit) {
     var question by rememberSaveable { mutableStateOf(initialQuestion.trim()) }
     var nextId by remember { mutableStateOf(2L) }
     val options = remember { mutableStateListOf(PollDraftOption(0), PollDraftOption(1)) }
@@ -113,13 +114,14 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
         val q = question
         val l = labels
         val m = multiple
+        val protected = protection.on
         val endsAt = when (duration) {
             0L -> null
             CUSTOM_END -> customEnd.toULong()
             else -> (System.currentTimeMillis() / 1000 + duration).toULong()
         }
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { model.engine.createPoll(q, l, m, endsAt) } }
+            val result = withContext(Dispatchers.IO) { runCatching { model.engine.createPoll(q, l, m, endsAt, protected) } }
             sending = false
             result.onSuccess { sent(); onDismiss() }.onFailure { error = coreMessage(it) }
         }
@@ -204,6 +206,7 @@ fun PollComposeSheet(model: AppModel, initialQuestion: String, onDismiss: () -> 
                 }
             }
             if (!endOk) Text(stringResource(R.string.poll_ends_past), color = MaterialTheme.colorScheme.error)
+            ProtectedChip(protection.on, enabled = !sending) { protection.on = false }
             error?.let { Text(CoreText.localize(it), color = MaterialTheme.colorScheme.error) }
         }
     }

@@ -186,13 +186,16 @@ fun ShareToSheet(model: AppModel, text: String, close: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     val channels = remember { model.engine.joinedChannels() }
     val sent = stringResource(R.string.sent)
+    val protection = rememberProtectedChoice(model.settings)
     fun post(channel: String?) = scope.launch {
-        val ok = runCatching { model.read { e -> if (channel != null) e.postMessage(channel, text, null, null) else e.postNote(text, null, null) } }.isSuccess
+        val protected = protection.on
+        val ok = runCatching { model.read { e -> if (channel != null) e.postMessage(channel, text, null, null, protected) else e.postNote(text, null, null, protected) } }.isSuccess
         if (ok) { Toast.makeText(context, sent, Toast.LENGTH_SHORT).show(); close() } else failed = true
     }
     SimpleSheet(stringResource(R.string.share_song), close) {
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (failed) item(key = "failed") { Text(stringResource(R.string.send_failed), color = MaterialTheme.colorScheme.error) }
+            if (protection.on) item(key = "protected") { ProtectedChip(true, enabled = true) { protection.on = false } }
             item(key = "timeline") { TextButton({ post(null) }) { Text(stringResource(R.string.post_to_timeline)) } }
             if (channels.isNotEmpty()) item(key = "chat") { Text(stringResource(R.string.post_to_chat), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(channels.size, key = { channels[it].id }) { i -> TextButton({ post(channels[i].id) }) { Text(channels[i].name) } }

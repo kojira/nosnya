@@ -18,6 +18,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +42,26 @@ import kotlinx.coroutines.delay
 
 // NIP-70 protected posts: relays take them from their author only, and some
 // take none. Nothing about them is private (iOS ProtectedPost.swift).
+
+/**
+ * Whether the next post is protected: as the setting says, unless changed for this one
+ * post. Marks and posts read the same value, so they always agree (iOS ProtectedChoice).
+ */
+class ProtectedChoice(private val settings: Settings, once: MutableState<Boolean?>) {
+    private var once by once
+    var on: Boolean
+        get() = once ?: settings.alwaysProtect
+        set(value) { once = value }
+
+    /** after a post: the next one follows the setting again */
+    fun reset() { once = null }
+}
+
+@Composable
+fun rememberProtectedChoice(settings: Settings): ProtectedChoice {
+    val once = rememberSaveable { mutableStateOf<Boolean?>(null) }
+    return remember(settings, once) { ProtectedChoice(settings, once) }
+}
 
 /** The switch, for the long-press menu of a send button (iOS ProtectedToggle). */
 @Composable

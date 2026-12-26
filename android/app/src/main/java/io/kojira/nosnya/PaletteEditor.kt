@@ -91,11 +91,13 @@ fun PaletteShareSheet(model: AppModel, palette: PublicPalette, owner: String, cl
     val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
     val channels = remember { model.engine.joinedChannels() }
+    val protection = rememberProtectedChoice(model.settings)
     fun post(channel: String?) {
         val text = "nostr:" + palette.naddr
+        val protected = protection.on
         if (model.engine.myPubkey() != owner) { failed = true; return }
         scope.launch {
-            val ok = runCatching { model.read { e -> if (channel != null) e.postMessage(channel, text, null, null) else e.postNote(text, null, null) } }.isSuccess
+            val ok = runCatching { model.read { e -> if (channel != null) e.postMessage(channel, text, null, null, protected) else e.postNote(text, null, null, protected) } }.isSuccess
             if (ok) close() else failed = true
         }
     }
@@ -104,6 +106,7 @@ fun PaletteShareSheet(model: AppModel, palette: PublicPalette, owner: String, cl
             item(key = "title") { Text(palette.name, style = MaterialTheme.typography.titleMedium) }
             item(key = "strip") { PaletteStrip(palette.colors) }
             if (failed) item(key = "failed") { Text(stringResource(R.string.send_failed), color = MaterialTheme.colorScheme.error) }
+            if (protection.on) item(key = "protected") { ProtectedChip(true, enabled = true) { protection.on = false } }
             item(key = "timeline") { TextButton({ post(null) }) { Text(stringResource(R.string.post_to_timeline)) } }
             item(key = "chat") { Text(stringResource(R.string.post_to_chat), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(channels.size, key = { channels[it].id }) { i -> TextButton({ post(channels[i].id) }) { Text(channels[i].name) } }

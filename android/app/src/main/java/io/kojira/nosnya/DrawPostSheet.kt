@@ -61,6 +61,7 @@ fun DrawPostSheet(model: AppModel, doc: DrawDocument, close: () -> Unit, posted:
     var error by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    val protection = rememberProtectedChoice(s)
     LaunchedEffect(doc) {
         val d = doc.drawing
         preview = withContext(Dispatchers.Default) { DrawRender.bitmap(d, 540f, pixelSharp = doc.pixelArt, white = true).asImageBitmap() }
@@ -75,6 +76,7 @@ fun DrawPostSheet(model: AppModel, doc: DrawDocument, close: () -> Unit, posted:
         val d = doc.ownDrawing
         val pixel = doc.pixelArt
         val timeline = s.drawTimeline
+        val protected = protection.on
         val anim = timeline && s.drawAnimated && DrawRender.steps(full) > 1
         val server = if (anim) model.animServer else model.blossomServer
         scope.launch {
@@ -90,7 +92,7 @@ fun DrawPostSheet(model: AppModel, doc: DrawDocument, close: () -> Unit, posted:
                 progress = posting
                 val hashtags = tags.split(' ', '　').filter { it.isNotEmpty() }
                 val p = DrawPost(doc.id, title, summary, hashtags, s.drawCollab, enc.content, d.width, d.height,
-                    d.layers.count { it.visible }.toUInt(), pixel, url, doc.parent, timeline)
+                    d.layers.count { it.visible }.toUInt(), pixel, url, doc.parent, timeline, protected)
                 model.read { it.postDrawingWithSong(p, doc.song) }
                 posted(model.engine.myPubkey()?.let { it to doc.id })
             } catch (e: Exception) {
@@ -138,6 +140,7 @@ fun DrawPostSheet(model: AppModel, doc: DrawDocument, close: () -> Unit, posted:
                     }
                 }
             }
+            ProtectedChip(protection.on, enabled = !busy, Modifier.padding(horizontal = 28.dp, vertical = 8.dp)) { protection.on = false }
             progress?.let { p ->
                 Row(Modifier.padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

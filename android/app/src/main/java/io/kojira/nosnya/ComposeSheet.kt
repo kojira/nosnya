@@ -74,7 +74,7 @@ fun ComposeSheet(
     send: (String, String?, Boolean) -> Boolean,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    var protected by rememberSaveable { mutableStateOf(false) }
+    val protection = rememberProtectedChoice(model.settings)
     var asking by remember { mutableStateOf(false) }
     val tray = rememberAttachmentTray()
     val scope = rememberCoroutineScope()
@@ -91,7 +91,7 @@ fun ComposeSheet(
         if (submitted.isBlank() && tray.items.isEmpty()) return
         scope.launch {
             tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protected)) { field = TextFieldValue(""); protected = false; tray.clear() }
+                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protection.on)) { field = TextFieldValue(""); protection.reset(); tray.clear() }
             }
         }
     }
@@ -103,7 +103,7 @@ fun ComposeSheet(
                 SendButton(
                     enabled = (field.text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed,
                     send = { submit(null) }, askWarning = { asking = true },
-                    protected = protected, toggleProtected = { protected = !protected },
+                    protected = protection.on, toggleProtected = { protection.on = !protection.on },
                 )
             }
             replyTo?.let { r ->
@@ -130,7 +130,7 @@ fun ComposeSheet(
             MentionSuggestions(model, field.text, { listOfNotNull(replyTo?.pubkey) }) { field = TextFieldValue(it, TextRange(it.length)) }
             SigningBanner(model)
             AttachmentStrip(tray)
-            ProtectedChip(protected, enabled = !tray.sending) { protected = false }
+            ProtectedChip(protection.on, enabled = !tray.sending) { protection.on = false }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
                 EmojiPaletteButton(model, field.text, !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }

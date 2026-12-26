@@ -57,7 +57,7 @@ data class QuoteTarget(val channelId: String?, val noteId: String, val author: S
 fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
-    var protected by rememberSaveable { mutableStateOf(false) }
+    val protection = rememberProtectedChoice(model.settings)
     var error by remember { mutableStateOf<String?>(null) }
     val settings = model.settings
     val focus = remember { FocusRequester() }
@@ -69,8 +69,8 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
         runCatching {
             val content = tray.compose(field.text)
             val channelId = target.channelId
-            if (channelId != null) model.engine.quoteMessage(channelId, target.noteId, content, settings.quoteNotify, protected)
-            else model.engine.quoteNote(target.noteId, content, settings.quoteNotify, protected)
+            if (channelId != null) model.engine.quoteMessage(channelId, target.noteId, content, settings.quoteNotify, protection.on)
+            else model.engine.quoteNote(target.noteId, content, settings.quoteNotify, protection.on)
         }
             .onSuccess { close() }
             .onFailure { error = coreMessage(it) }
@@ -80,7 +80,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close, enabled = !tray.sending) { Text(stringResource(R.string.stop)) }
                 Text(stringResource(R.string.quote), Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                PostButton(enabled = !tray.busy && !tray.hasFailed, protected, toggleProtected = { protected = !protected }) {
+                PostButton(enabled = !tray.busy && !tray.hasFailed, protection.on, toggleProtected = { protection.on = !protection.on }) {
                     val submitted = text
                     scope.launch { tray.submit(model, resolver, labels) { if (field.text == submitted) publish() } }
                 }
@@ -97,7 +97,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
                 )
             }
             MentionSuggestions(model, text, { emptyList() }) { field = TextFieldValue(it, TextRange(it.length)) }
-            ProtectedChip(protected, enabled = !tray.sending) { protected = false }
+            ProtectedChip(protection.on, enabled = !tray.sending) { protection.on = false }
             Column(Modifier.fillMaxWidth().card().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(target.author, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                 Text(target.preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4)
