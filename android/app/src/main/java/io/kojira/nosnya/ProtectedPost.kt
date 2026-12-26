@@ -14,17 +14,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 
 // NIP-70 protected posts: relays take them from their author only, and some
 // take none. Nothing about them is private (iOS ProtectedPost.swift).
@@ -69,4 +77,27 @@ fun ProtectedChip(isOn: Boolean, enabled: Boolean, modifier: Modifier = Modifier
 @Composable
 fun ProtectedMark(shown: Boolean, modifier: Modifier = Modifier) {
     if (shown) Icon(Ph.Shield, stringResource(R.string.protected_post), modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/**
+ * "No relay accepted the post" at the top of the screen for a few seconds. Kept in the model,
+ * so a rotation neither loses nor repeats it; in the background it waits for our return.
+ */
+@Composable
+fun UndeliveredNotice(model: AppModel, modifier: Modifier = Modifier) {
+    val count = model.undeliveredProtected
+    if (count == 0) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(count, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(4_000)
+            model.undeliveredProtected = 0
+        }
+    }
+    Surface(
+        modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 3.dp,
+    ) {
+        Text(stringResource(R.string.protected_undelivered), Modifier.padding(horizontal = 14.dp, vertical = 9.dp), style = MaterialTheme.typography.bodySmall)
+    }
 }

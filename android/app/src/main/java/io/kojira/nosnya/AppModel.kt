@@ -77,6 +77,9 @@ class AppModel(private val context: Context) {
     /** the relay connection sheet, opened from the signal button of any tab */
     var showRelaySheet by mutableStateOf(false)
 
+    /** protected posts no relay took, not shown to the user yet, see [UndeliveredNotice] */
+    var undeliveredProtected by mutableIntStateOf(0)
+
     /** redraws screens that read the core (after a setting the core does not announce) */
     fun bump() {
         tick += 1
@@ -101,6 +104,7 @@ class AppModel(private val context: Context) {
         engine.setObserver(ChangeRelay {
             main.post {
                 relaysVersion = engine.relaysVersion()
+                undeliveredProtected += engine.takeUndeliveredProtected().toInt()
                 tick += 1
             }
         })

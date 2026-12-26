@@ -104,6 +104,7 @@
     <string name="protect_post_about">Harder to spread. Some relays refuse it, so fewer people see it</string>
     <string name="protect_post_off">turn off</string>
     <string name="protected_post">Post with limited re-sharing</string>
+    <string name="protected_undelivered">No relay accepted the post. It may go through with “Limit re-sharing” off</string>
     <string name="spoiler">Spoiler</string>
     <string name="sensitive">Sensitive</string>
     <string name="cw_title">Content warning</string>

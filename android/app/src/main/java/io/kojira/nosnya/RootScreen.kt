@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -134,6 +136,7 @@ fun RootScreen(model: AppModel) {
                 withContext(Dispatchers.IO) { StudioDraft.reopened(owner) }?.let { model.studio = StudioSession(owner, it) }
             }
         }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { UndeliveredNotice(model, Modifier.statusBarsPadding()) }
         ReactionPickerHost(model)
         RelayStatusSheet(model)
         ReportSheetHost(model)

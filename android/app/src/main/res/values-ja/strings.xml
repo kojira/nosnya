@@ -104,6 +104,7 @@
     <string name="protect_post_about">広がりにくくなり、断るリレーもあるため届く範囲が狭まります</string>
     <string name="protect_post_off">解除</string>
     <string name="protected_post">転載を防ぐ設定の投稿</string>
+    <string name="protected_undelivered">どのリレーも受け付けませんでした。「転載を防ぐ」を外すと送れることがあります</string>
     <string name="spoiler">ネタバレ</string>
     <string name="sensitive">センシティブ</string>
     <string name="cw_title">注意書き</string>
