@@ -188,7 +188,7 @@ struct NoteView: View {
                 .clipShape(Circle())
                 .onTapGesture { openProfile(n.pubkey) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    Text(n.shownAuthor).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
                     Text(kindLabel(n)).font(.footnote).foregroundStyle(.secondary)
                 }
             }
