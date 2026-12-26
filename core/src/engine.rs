@@ -1849,10 +1849,8 @@ impl Engine {
             Signer::ReadOnly(_) => unreachable!(),
         };
         let inv = crate::zap::fetch_invoice(&ep, msat, Some(&ev.as_json()), &comment).map_err(NosnyaError::Msg)?;
-        if let Some(a) = crate::zap::bolt11_msat(&inv) {
-            if a != msat {
-                return Err(NosnyaError::Msg("請求書の金額が違います。支払いを止めました".into()));
-            }
+        if !matches!(crate::zap::invoice_msat(&inv), Ok(None)) && crate::zap::bolt11_msat(&inv) != Some(msat) {
+            return Err(NosnyaError::Msg("請求書の金額が違います。支払いを止めました".into()));
         }
         // watch for the receipt (kind 9735) on our relays
         if let Some(id) = &event_id {
