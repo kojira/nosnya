@@ -530,11 +530,13 @@ impl Engine {
         art: Option<String>,
     ) -> Result<String, NosnyaError> {
         let scenes = art.map(|art| SceneLink { art, bar: 0 }).into_iter().collect();
-        self.publish_score_with_scenes(owner, d, previous, score, parent, scenes, vec![])
+        self.publish_score_with_scenes(owner, d, previous, score, parent, scenes, vec![], false)
     }
     /// Each scene pins one drawing version. The first one is also written as the
     /// single-art `mix` tag so earlier app versions still show it. `tags` become
     /// normalized `t` tags next to both song markers.
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
     #[allow(clippy::too_many_arguments)]
     pub fn publish_score_with_scenes(
         &self,
@@ -545,6 +547,7 @@ impl Engine {
         parent: Option<String>,
         mut scenes: Vec<SceneLink>,
         tags: Vec<String>,
+        protected: bool,
     ) -> Result<String, NosnyaError> {
         let words = creative_tags(tags.iter().map(String::as_str).filter(|w| {
             !MARKERS.iter().any(|m| w.trim_start_matches('#').eq_ignore_ascii_case(m))
@@ -682,6 +685,7 @@ impl Engine {
             link.push(scene.bar.to_string());
             tags.push(Tag::parse(link)?);
         }
+        tags.extend(super::protected_tag(protected));
         let b = EventBuilder::new(Kind::Custom(KIND), text)
             .custom_created_at(self.next_replaceable_at(KIND.into()))
             .tags(tags);
