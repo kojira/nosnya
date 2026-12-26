@@ -535,7 +535,7 @@ mod tests {
         let channel = "ab".repeat(32);
         e.open_feed("home".into());
         e.open_channel(channel.clone());
-        e.post_note("not sent yet".into(), None, None).unwrap();
+        e.post_note("not sent yet".into(), None, None, false).unwrap();
         until("sent, not accepted", || before[0].log.lock().unwrap().iter().any(|v| v[0] == "EVENT"));
         assert_eq!(e.unsent_count(), 1);
 
