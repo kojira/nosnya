@@ -122,7 +122,8 @@ struct SigningBanner: View {
                     ProgressView()
                     Text(L("署名アプリで承認してください（%@ 件）", st.waiting)).font(.footnote)
                     Spacer()
-                    if let u = model.signerAuthURL.flatMap(URL.init(string:)) {
+                    // the signer chooses this address: web pages only
+                    if let u = model.signerAuthURL.flatMap(URL.init(string:)), ["https", "http"].contains(u.scheme?.lowercased()) {
                         Link(L("開く"), destination: u).font(.footnote.bold())
                     }
                 }
