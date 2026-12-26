@@ -2026,12 +2026,13 @@ impl Engine {
         post_parent(&n)
     }
 
-    /// Subscribe to replies and reactions of a note (and fetch it / its parent).
+    /// Subscribe to replies, reactions and Zaps of a note (and fetch it / its parent).
     pub fn open_thread(&self, id: String) {
         let key = format!("th-{}", &id[..12.min(id.len())]);
         let mut fs = vec![
             serde_json::json!({"ids": [id]}).to_string(),
             serde_json::json!({"kinds": [1, 7, 42, 1068], "#e": [id], "limit": 300}).to_string(),
+            serde_json::json!({"kinds": [9735], "#e": [id], "limit": 300}).to_string(),
         ];
         if let Some(p) = self.parent_id(id.clone()) {
             fs.push(serde_json::json!({"ids": [p]}).to_string());
