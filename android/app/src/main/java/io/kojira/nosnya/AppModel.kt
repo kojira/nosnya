@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.Observer
+import uniffi.nosnya_core.SigningStatus
 
 /** Bridges Rust change notifications to Compose (as ChangeRelay on iOS). Rust batches them (100 ms). */
 class ChangeRelay(private val onChange: () -> Unit) : Observer {
@@ -77,6 +78,12 @@ class AppModel(private val context: Context) {
     /** the relay connection sheet, opened from the signal button of any tab */
     var showRelaySheet by mutableStateOf(false)
 
+    /** remote signing, see [SigningBanner] */
+    var signing by mutableStateOf(SigningStatus(0u, null))
+        private set
+    var signerAuthUrl by mutableStateOf<String?>(null)
+        private set
+
     /** protected posts no relay took, not shown to the user yet, see [UndeliveredNotice] */
     var undeliveredProtected by mutableIntStateOf(0)
 
@@ -104,6 +111,8 @@ class AppModel(private val context: Context) {
         engine.setObserver(ChangeRelay {
             main.post {
                 relaysVersion = engine.relaysVersion()
+                signing = engine.signingStatus()
+                signerAuthUrl = engine.signerAuthUrl()
                 undeliveredProtected += engine.takeUndeliveredProtected().toInt()
                 tick += 1
             }

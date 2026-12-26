@@ -120,6 +120,10 @@
     <string name="stop">Cancel</string>
     <string name="create">Create</string>
     <string name="save">Save</string>
+    <plurals name="signer_approve">
+        <item quantity="one">Approve in your signer (%1$d pending)</item>
+        <item quantity="other">Approve in your signer (%1$d pending)</item>
+    </plurals>
     <string name="signing_failed">Signing failed: %1$s</string>
     <string name="close">Close</string>
     <string name="no_name">(no name)</string>

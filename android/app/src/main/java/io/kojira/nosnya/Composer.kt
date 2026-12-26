@@ -111,6 +111,7 @@ fun Composer(
     AsksToStartWhenSignedOut(model) { Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HorizontalDivider(Modifier.padding(bottom = 2.dp), thickness = 0.5.dp)
+            SigningBanner(model, Modifier.padding(horizontal = 14.dp))
             replyLine?.let { line ->
                 Row(Modifier.height(22.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(3.dp).height(22.dp).background(MaterialTheme.colorScheme.primary))

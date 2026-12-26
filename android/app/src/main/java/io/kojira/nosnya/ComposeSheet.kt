@@ -128,6 +128,7 @@ fun ComposeSheet(
                 },
             )
             MentionSuggestions(model, field.text, { listOfNotNull(replyTo?.pubkey) }) { field = TextFieldValue(it, TextRange(it.length)) }
+            SigningBanner(model)
             AttachmentStrip(tray)
             ProtectedChip(protected, enabled = !tray.sending) { protected = false }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
