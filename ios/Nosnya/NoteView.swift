@@ -156,7 +156,10 @@ struct NoteView: View {
                 RichContent(segments: n.segments, fontSize: settings.bodySize + 2, foreground: .primary, linkColor: Theme.accent)
             }
             if n.kind == 1068 { PollCard(id: n.id) }
-            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                ProtectedMark(shown: n.protected)
+            }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
             HStack(spacing: 36) {
@@ -264,6 +267,7 @@ struct NoteView: View {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer()
+                    ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 ContentWarningCover(id: r.id, reason: r.contentWarning) {

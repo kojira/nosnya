@@ -748,6 +748,7 @@ struct MessageRow: View {
                     HStack(spacing: 6) {
                         Text(m.author).font(.system(size: settings.bodySize - 1, weight: .bold)).foregroundStyle(Theme.color(for: m.pubkey)).lineLimit(1)
                         Spacer(minLength: 4)
+                        ProtectedMark(shown: m.protected)
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                     }
                     if settings.showVia, let c = m.client {
@@ -766,6 +767,8 @@ struct MessageRow: View {
                         Spacer()
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
                             .lineLimit(1).fixedSize()
+                            // takes no width: this row is full
+                            .overlay(alignment: .leading) { ProtectedMark(shown: m.protected).offset(x: -15) }
                     }
                 }
                 .buttonStyle(.borderless).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 1)
@@ -795,7 +798,11 @@ struct MessageRow: View {
 
     @ViewBuilder private var bubble: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if m.mine { Spacer(minLength: 50) }
+            if m.mine {
+                Spacer(minLength: 50)
+                // no time on this one
+                ProtectedMark(shown: m.protected && !showHeader)
+            }
             if !m.mine {
                 if showHeader {
                     RemoteImage(url: m.picture, size: 30) {
@@ -813,6 +820,7 @@ struct MessageRow: View {
                 if showHeader && !m.mine {
                     HStack(spacing: 6) {
                         Text(m.author).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.color(for: m.pubkey)).lineLimit(1)
+                        ProtectedMark(shown: m.protected)
                         Text(TimeFormat.string(m.createdAt, settings: settings)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                         if settings.showVia, let c = m.client {
                             Text("via \(c)").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
@@ -823,10 +831,14 @@ struct MessageRow: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 18).fill(m.mine ? Theme.mine : Theme.bubble))
-            if !m.mine { Spacer(minLength: 40) }
+            if !m.mine {
+                ProtectedMark(shown: m.protected && !showHeader)
+                Spacer(minLength: 40)
+            }
         }
         if m.mine && showHeader {
             HStack(spacing: 4) {
+                ProtectedMark(shown: m.protected)
                 Text(TimeFormat.string(m.createdAt, settings: settings)).monospacedDigit()
                 if settings.showVia, let c = m.client { Text("via \(c)") }
             }

@@ -924,6 +924,7 @@ struct FeedRowView: View {
                 if !outgoing { Spacer(minLength: 40) }
             }
             HStack(spacing: 5) {
+                ProtectedMark(shown: original?.protected ?? r.protected)
                 Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
@@ -972,6 +973,7 @@ struct FeedRowView: View {
                 HStack(spacing: 6) {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
+                    ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if settings.showVia, let c = o.client {
@@ -1018,6 +1020,7 @@ struct FeedRowView: View {
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
+                    ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if settings.showVia, let c = r.client {

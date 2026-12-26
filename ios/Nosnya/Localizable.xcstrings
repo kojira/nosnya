@@ -817,6 +817,23 @@
         }
       }
     },
+    "転載を防ぐ設定の投稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Post with limited re-sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "転載を防ぐ設定の投稿"
+          }
+        }
+      }
+    },
     "注意書きをつけて送る": {
       "extractionState": "manual",
       "localizations": {
