@@ -33,6 +33,9 @@ final class AppModel: ObservableObject {
         if u != signerAuthURL { signerAuthURL = u }
         let r = engine.relaysVersion()
         if r != relaysVersion { relaysVersion = r; relaysReplaced.send() }
+        if engine.takeUndeliveredProtected() > 0 {
+            toast = L("どのリレーも受け付けませんでした。「転載を防ぐ」を外すと送れることがあります")
+        }
         changes.send()
     }
     /// the cluster was turned on or off and other relays are in use: open lists ask them

@@ -253,7 +253,7 @@ impl Engine {
 
     /// What the relays before answered (or did not have) says nothing about the new
     /// ones: open lists and rows ask again.
-    fn forget_answers(&self) {
+    pub(super) fn forget_answers(&self) {
         {
             let mut history = self.history.lock().unwrap();
             self.relays_gen.fetch_add(1, Ordering::AcqRel);
@@ -535,7 +535,7 @@ mod tests {
         let channel = "ab".repeat(32);
         e.open_feed("home".into());
         e.open_channel(channel.clone());
-        e.post_note("not sent yet".into(), None, None).unwrap();
+        e.post_note("not sent yet".into(), None, None, false).unwrap();
         until("sent, not accepted", || before[0].log.lock().unwrap().iter().any(|v| v[0] == "EVENT"));
         assert_eq!(e.unsent_count(), 1);
 

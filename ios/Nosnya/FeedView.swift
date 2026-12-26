@@ -41,6 +41,8 @@ struct FeedView: View {
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
+    /// the next post is protected (NIP-70); off again after each one
+    @State private var protected = false
     @State private var showPoll = false
 
     static let window = 600
@@ -93,7 +95,7 @@ struct FeedView: View {
         // closing the sheet without posting drops the reply target, so the next + is a fresh post
         .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
             NavigationStack {
-                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, onSend: { send(warning: $0) })
+                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, protected: $protected, onSend: { send(warning: $0) })
             }
             .presentationDetents([.medium, .large])
         }
@@ -161,6 +163,7 @@ struct FeedView: View {
                 .frame(height: 22).padding(.horizontal, 14)
             }
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
+            ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
@@ -172,7 +175,7 @@ struct FeedView: View {
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
-                           send: { send() }, sendWarned: { send(warning: $0) },
+                           send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected,
                            // a poll is a new post: not offered while replying or without a key
                            pollAction: composer && replyTo == nil && model.npub != nil ? { composerFocused = false; showPoll = true } : nil)
             }
@@ -224,9 +227,9 @@ struct FeedView: View {
         guard !body.isEmpty else { return }
         do {
             // a reply from the notifications may answer a channel message: the core decides
-            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning)
+            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
             let wasReply = replyTo != nil
-            text = ""; replyTo = nil; tray.clear(); showCompose = false
+            text = ""; replyTo = nil; tray.clear(); showCompose = false; protected = false
             // notifications: say it went, briefly, above the box (not as a red note under it)
             if wasReply && !composer { error = nil; withAnimation { done = L("返信しました") }; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
@@ -924,6 +927,7 @@ struct FeedRowView: View {
                 if !outgoing { Spacer(minLength: 40) }
             }
             HStack(spacing: 5) {
+                ProtectedMark(shown: original?.protected ?? r.protected)
                 Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
@@ -972,6 +976,7 @@ struct FeedRowView: View {
                 HStack(spacing: 6) {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
+                    ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if settings.showVia, let c = o.client {
@@ -1018,6 +1023,7 @@ struct FeedRowView: View {
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 4)
+                    ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 }
                 if settings.showVia, let c = r.client {
@@ -1221,6 +1227,7 @@ struct ComposeSheet: View {
     @ObservedObject var tray: AttachmentTray
     @Binding var text: String
     @Binding var replyTo: FeedRow?
+    @Binding var protected: Bool
     /// with the NIP-36 reason when sent with a content warning
     let onSend: (String?) -> Void
     @State private var askingWarning = false
@@ -1247,6 +1254,7 @@ struct ComposeSheet: View {
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             AttachmentStrip(tray: tray)
             Spacer(minLength: 0)
+            ProtectedChip(isOn: $protected)
             HStack {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
@@ -1264,6 +1272,7 @@ struct ComposeSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Menu {
                     Button { askingWarning = true } label: { Label("注意書きをつけて送る", systemImage: "exclamationmark.triangle") }
+                    ProtectedToggle(isOn: $protected)
                 } label: {
                     Text("投稿").bold()
                 } primaryAction: {
@@ -1272,6 +1281,7 @@ struct ComposeSheet: View {
                 .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
                 .accessibilityHint("長押しで注意書きをつけて送る")
                 .accessibilityAction(named: Text("注意書きをつけて送る")) { askingWarning = true }
+                .accessibilityAction(named: Text("転載を防ぐ")) { protected.toggle() }
             }
         }
         .sheet(isPresented: $askingWarning) {

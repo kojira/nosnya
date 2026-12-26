@@ -70,7 +70,7 @@ pub enum Signer {
 }
 
 impl Signer {
-    fn pubkey(&self) -> PublicKey {
+    pub(crate) fn pubkey(&self) -> PublicKey {
         match self {
             Signer::Local(k) => k.public_key(),
             Signer::Remote(r) => r.user_pubkey(),
@@ -129,6 +129,9 @@ pub struct Message42 {
     pub zappable: bool,
     /// NIP-36 `content-warning` reason ("" when the tag has none); drawn covered
     pub content_warning: Option<String>,
+    /// only its author may publish it (NIP-70)
+    #[uniffi(default = false)]
+    pub protected: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -226,6 +229,9 @@ pub struct RepostedNote {
     pub muted: bool,
     /// NIP-36 `content-warning` reason ("" when the tag has none)
     pub content_warning: Option<String>,
+    /// only its author may publish it (NIP-70)
+    #[uniffi(default = false)]
+    pub protected: bool,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -376,6 +382,9 @@ pub struct FeedRow {
     pub muted: bool,
     /// NIP-36 `content-warning` reason ("" when the tag has none); drawn covered
     pub content_warning: Option<String>,
+    /// only its author may publish it (NIP-70)
+    #[uniffi(default = false)]
+    pub protected: bool,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -496,7 +505,7 @@ pub struct Engine {
     watch_pool: RelayPool,
     watches: Mutex<watched::Watches>,
     watch_gen: std::sync::atomic::AtomicU64,
-    keys: Mutex<Option<Signer>>,
+    keys: Arc<Mutex<Option<Signer>>>,
     cluster: Arc<Mutex<ClusterState>>,
     /// bumped when the cluster was turned on or off and other relays are in use
     relays_gen: std::sync::atomic::AtomicU64,
@@ -675,8 +684,9 @@ impl Engine {
             watch_gen: Default::default(),
             rt,
             store,
+            keys: pool.auth.keys.clone(),
+            signing_arc: pool.auth.waiting.clone(),
             pool,
-            keys: Mutex::new(None),
             cluster: Arc::new(Mutex::new(ClusterState {
                 enabled: true,
                 name: DEFAULT_CLUSTER.into(),
@@ -710,7 +720,6 @@ impl Engine {
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
             pending_connect: Mutex::new(None),
-            signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
             hide_stranger_links: std::sync::atomic::AtomicBool::new(true),
@@ -956,8 +965,10 @@ impl Engine {
     }
 
     /// Changes when turning the cluster on or off replaced the relays: open lists
-    /// ask the new ones again (what the old ones answered no longer counts).
+    /// ask the new ones again (what the old ones answered no longer counts). The
+    /// same when a relay lets us in (NIP-42) after lists settled without it.
     pub fn relays_version(&self) -> u64 {
+        if self.pool.take_late_login() { self.forget_answers(); }
         self.relays_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -1500,7 +1511,9 @@ impl Engine {
     /// Post a kind 42 to a channel. Adds the cluster tag when the cluster is on.
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// Returns the relays it was sent to.
-    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
@@ -1520,6 +1533,7 @@ impl Engine {
         tags.extend(hashtag_tags(&content));
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
+        tags.extend(protected_tag(protected));
         self.finish(EventBuilder::new(Kind::ChannelMessage, content), tags, &keys)
     }
 
@@ -1597,7 +1611,9 @@ impl Engine {
 
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
-    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
@@ -1631,6 +1647,7 @@ impl Engine {
         tags.extend(self.custom_emoji_tags(&content));
         tags.extend(self.imeta_tags(&content));
         tags.extend(content_warning_tag(content_warning.as_deref()));
+        tags.extend(protected_tag(protected));
         let ev = self.finish(EventBuilder::new(Kind::TextNote, content), tags, &keys)?;
         Ok(ev)
     }
@@ -2242,11 +2259,13 @@ impl Engine {
 
     /// Reply to any event from a notification: a channel message (kind 42) is
     /// answered in its channel (kind 42 reply), everything else with a kind 1 reply.
-    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>) -> Result<Vec<String>, NosnyaError> {
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
         if let Some(channel) = self.channel_of(event_id.clone()) {
-            return self.post_message(channel, content, Some(event_id), content_warning);
+            return self.post_message(channel, content, Some(event_id), content_warning, protected);
         }
-        self.post_note(content, Some(event_id), content_warning)
+        self.post_note(content, Some(event_id), content_warning, protected)
     }
 
     /// Repost (kind 6 / 16): content is always empty. The original note is
@@ -2281,14 +2300,18 @@ impl Engine {
 
     /// Quote a note (NIP-18): kind 1 with `nostr:nevent…` at the end and a `q` tag.
     /// `notify`: also tag the original author (p), so it reaches their notifications.
-    pub fn quote_note(&self, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
-        self.publish_quote(None, note_id, content, notify)
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn quote_note(&self, note_id: String, content: String, notify: bool, protected: bool) -> Result<Vec<String>, NosnyaError> {
+        self.publish_quote(None, note_id, content, notify, protected)
     }
 
     /// Destination is the open channel, never inferred from the quoted event.
-    pub fn quote_message(&self, channel_id: String, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
+    #[uniffi::method(default(protected = false))]
+    pub fn quote_message(&self, channel_id: String, note_id: String, content: String, notify: bool, protected: bool) -> Result<Vec<String>, NosnyaError> {
         let channel = EventId::from_hex(&channel_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        self.publish_quote(Some(channel), note_id, content, notify)
+        self.publish_quote(Some(channel), note_id, content, notify, protected)
     }
 
     pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosnyaError> {
@@ -2909,6 +2932,11 @@ impl Engine {
         self.pool.unsent() as u32
     }
 
+    /// Protected posts that no relay took, since the last call: tell the user.
+    pub fn take_undelivered_protected(&self) -> u32 {
+        self.pool.take_undelivered() as u32
+    }
+
     pub fn author_name(&self, pubkey: String) -> String {
         self.name_of(&pubkey)
     }
@@ -2987,6 +3015,15 @@ fn has_hashtag(n: &crate::store::FeedNote, tag: &str) -> bool {
 fn content_warning_tag(reason: Option<&str>) -> Option<Tag> {
     let reason = reason?.trim();
     if reason.is_empty() { Tag::parse(["content-warning"]).ok() } else { Tag::parse(["content-warning", reason]).ok() }
+}
+
+/// NIP-70 tag: relays take the event from its author only.
+fn protected_tag(on: bool) -> Option<Tag> {
+    if on { Tag::parse(["-"]).ok() } else { None }
+}
+
+fn is_protected(tags: &[Vec<String>]) -> bool {
+    tags.iter().any(|t| t.first().is_some_and(|k| k == "-"))
 }
 
 /// NIP-36 reason of an event's `content-warning` tag ("" when the tag has none).
@@ -3378,7 +3415,7 @@ impl Engine {
         self.store.is_deleted(id, author)
     }
 
-    fn publish_quote(&self, channel: Option<EventId>, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
+    fn publish_quote(&self, channel: Option<EventId>, note_id: String, content: String, notify: bool, protected: bool) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
         let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
         let id = EventId::from_hex(&note_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
@@ -3395,6 +3432,7 @@ impl Engine {
         }
         tags.extend(self.custom_emoji_tags(&body));
         tags.extend(self.imeta_tags(&body));
+        tags.extend(protected_tag(protected));
         let kind = if let Some(channel) = channel {
             let root = channel.to_hex();
             tags.insert(0, Tag::parse(["e", &root, &self.hint_relay(&root), "root"])?);
@@ -3758,6 +3796,7 @@ impl Engine {
                         reply_to_content: r.target_content,
                         muted: r.muted,
                         content_warning: r.content_warning,
+                        protected: r.protected,
                     })
                 } else {
                     None
@@ -3766,6 +3805,7 @@ impl Engine {
                 FeedRow {
                     muted,
                     content_warning: content_warning_of(&n.tags),
+                    protected: is_protected(&n.tags),
                     watched: false,
                     card_ready: false,
                     embeds_ready: 0,
@@ -3973,6 +4013,7 @@ impl Engine {
                 Message42 {
                     zappable,
                     content_warning: content_warning_of(&m.tags),
+                    protected: is_protected(&m.tags),
                     author: self.name_of(&m.pubkey),
                     picture: self.picture_of(&m.pubkey),
                     mine: me.as_deref() == Some(m.pubkey.as_str()),
@@ -4535,7 +4576,7 @@ impl Engine {
                 text.push('\n');
             }
             text.push_str(&format!("nostr:{naddr}"));
-            self.post_note(text, None, None)?;
+            self.post_note(text, None, None, false)?;
         }
         Ok(naddr)
     }
@@ -5174,8 +5215,8 @@ mod quote_media_tests {
         let channel = orig.id.to_hex();
         for (prefix, notify) in [("", false), ("comment\n", true)] {
             let body = format!("{prefix}{video}\n{photo}");
-            e.quote_note(orig.id.to_hex(), body.clone(), notify).unwrap();
-            e.quote_message(channel.clone(), orig.id.to_hex(), body.clone(), notify).unwrap();
+            e.quote_note(orig.id.to_hex(), body.clone(), notify, false).unwrap();
+            e.quote_message(channel.clone(), orig.id.to_hex(), body.clone(), notify, false).unwrap();
             let filter = serde_json::json!({"kinds": [1, 42], "authors": [me.public_key().to_hex()]});
             let rows = e.store.feed(&filter, 4, None).unwrap();
             for kind in [1, 42] {
@@ -5571,5 +5612,51 @@ impl Engine {
         let r = self.finish_plain(EventBuilder::new(Kind::Custom(10005), content).custom_created_at(self.next_replaceable_at(10005)), tags, &signer);
         self.cat_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         r
+    }
+}
+
+#[cfg(test)]
+mod protected_tests {
+    use super::*;
+
+    #[test]
+    fn protected_posts_carry_exactly_one_tag() {
+        let me = Keys::generate();
+        let dir = std::env::temp_dir().join(format!("nosnya-protected-{}", me.public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        let orig = EventBuilder::new(Kind::TextNote, "original").finalize(&Keys::generate()).unwrap();
+        e.store.ingest_own_event(&orig.as_json()).unwrap();
+        let id = orig.id.to_hex();
+        for on in [true, false] {
+            e.post_note(format!("post {on}"), None, None, on).unwrap();
+            e.post_note(format!("reply {on}"), Some(id.clone()), Some("cw".into()), on).unwrap();
+            e.reply_to_event(id.clone(), format!("answer {on}"), None, on).unwrap();
+            e.post_message(id.clone(), format!("chat {on}"), None, None, on).unwrap();
+            e.quote_note(id.clone(), format!("quote {on}"), false, on).unwrap();
+            e.quote_message(id.clone(), id.clone(), format!("chat quote {on}"), false, on).unwrap();
+        }
+        let notes = e.store.feed(&serde_json::json!({"kinds": [1, 42], "authors": [me.public_key().to_hex()]}), 50, None).unwrap();
+        assert_eq!(notes.len(), 12);
+        for n in &notes {
+            let tags: Vec<_> = n.tags.iter().filter(|t| t[0] == "-").collect();
+            if n.content.contains("true") {
+                assert_eq!(tags, [&vec!["-".to_string()]], "{}", n.content);
+                // nobody can pass it on, not even we
+                assert!(e.store.forwardable_post(&n.id).is_none(), "{}", n.content);
+            } else {
+                assert!(tags.is_empty(), "{}", n.content);
+            }
+        }
+        for row in e.render_feed("home", notes.iter().filter(|n| n.kind == 1).cloned().collect()) {
+            assert_eq!(row.protected, row.content.contains("true"), "{}", row.content);
+        }
+        let chat = e.messages(id, 10, None);
+        assert_eq!(chat.len(), 4);
+        for row in chat {
+            assert_eq!(row.protected, row.content.contains("true"), "{}", row.content);
+        }
     }
 }
