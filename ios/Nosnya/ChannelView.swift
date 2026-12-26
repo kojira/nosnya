@@ -10,8 +10,8 @@ struct ChannelView: View {
     @Environment(\.openProfile) private var openProfile
     @State private var messages: [Message42] = []
     @State private var text = ""
-    /// the next post is protected (NIP-70); off again after each one
-    @State private var protected = false
+    /// the next post is protected (NIP-70); as the setting says again after each one
+    @ProtectedChoice private var protected
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
@@ -230,7 +230,7 @@ struct ChannelView: View {
         do {
             sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected)
             text = ""
-            protected = false
+            _protected.reset()
             tray.clear()
             replyTo = nil
             // like the timeline: back to the latest, then follow our message in

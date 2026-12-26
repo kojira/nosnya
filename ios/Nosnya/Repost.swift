@@ -47,8 +47,8 @@ struct QuoteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var tray = AttachmentTray()
     @State private var text = ""
-    /// the next post is protected (NIP-70); off again after each one
-    @State private var protected = false
+    /// the next post is protected (NIP-70); as the setting says again after each one
+    @ProtectedChoice private var protected
     @State private var error: String?
     @FocusState private var focused: Bool
 

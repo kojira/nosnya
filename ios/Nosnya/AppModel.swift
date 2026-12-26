@@ -224,6 +224,8 @@ final class Settings: ObservableObject {
     @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered
     @AppStorage("quoteNotify") var quoteNotify = true
+    /// our new posts are protected (NIP-70) unless that is turned off for one of them
+    @AppStorage("alwaysProtect") var alwaysProtect = false
     /// timelines (FeedList): newest posts at the top instead of the bottom
     @AppStorage("timelineBubbles") var timelineBubbles = false
     @AppStorage("feedNewestFirst") var feedNewestFirst = false
