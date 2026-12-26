@@ -3,6 +3,7 @@
 //! into nostrdb as raw JSON; nothing is parsed on this path.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::store::Store;
 
+pub(crate) mod auth;
 mod routing;
 pub(crate) use routing::public_ip;
 
@@ -76,7 +78,7 @@ pub enum QueryReply {
     Page(String, u64),
     /// end of stored events from this relay
     Eose,
-    /// the relay refused or ended a history page
+    /// the relay refused or ended the request
     Closed,
 }
 
@@ -111,6 +113,10 @@ pub struct RelayPool {
     batch: Arc<Mutex<Vec<String>>>,
     batch_seq: Arc<std::sync::atomic::AtomicU64>,
     routes: routing::Routes,
+    pub(crate) auth: Arc<auth::AuthKeys>,
+    deliveries: Arc<auth::Deliveries>,
+    /// a relay let us in after requests had ended without its answer
+    late_login: Arc<AtomicBool>,
 }
 
 /// Our event id -> relays that accepted it (bounded).
@@ -130,6 +136,10 @@ pub struct OutEntry {
     pub accepted_somewhere: bool,
     /// meant for whichever relays we use, not for relays chosen for this event
     any_relay: bool,
+    /// who the relay may want logged in (NIP-42)
+    author: String,
+    /// only the author may publish it (NIP-70)
+    protected: bool,
 }
 
 /// How long an event is kept for relays that are down (they get it when they come back).
@@ -146,6 +156,9 @@ impl RelayPool {
             pending: Arc::new(Mutex::new(BTreeMap::new())),
             next_query: std::sync::atomic::AtomicU64::new(1),
             routes: routing::Routes::default(),
+            auth: Default::default(),
+            deliveries: Default::default(),
+            late_login: Default::default(),
             outbox: Arc::new(Mutex::new(BTreeMap::new())),
             accepted: Arc::new(Mutex::new(Default::default())),
             batch: Arc::new(Mutex::new(vec![])),
@@ -194,12 +207,17 @@ impl RelayPool {
                 backoff_until: None,
                 last_error: None,
             }));
-            let shared = Shared { store: self.store.clone(), subs: self.subs.clone(), on_change: self.on_change.clone(), pending: self.pending.clone(), outbox: self.outbox.clone(), accepted: self.accepted.clone() };
+            let shared = Shared { store: self.store.clone(), subs: self.subs.clone(), on_change: self.on_change.clone(), pending: self.pending.clone(), outbox: self.outbox.clone(), accepted: self.accepted.clone(), rt: self.rt.clone(), auth: self.auth.clone(), deliveries: self.deliveries.clone(), late_login: self.late_login.clone() };
             let task = self.rt.spawn(run_relay(url.clone(), rx, status.clone(), shared)).abort_handle();
             relays.insert(url.clone(), Handle { tx, status, task });
         }
         drop(relays);
         (self.on_change)();
+    }
+
+    /// True once after a login that came too late for requests already ended.
+    pub fn take_late_login(&self) -> bool {
+        self.late_login.swap(false, Ordering::AcqRel)
     }
 
     pub fn urls(&self) -> Vec<String> {
@@ -392,6 +410,7 @@ impl RelayPool {
                     waiting -= 1;
                     eose += 1;
                 }
+                Ok(Some(QueryReply::Closed)) => waiting -= 1,
                 _ => break,
             }
         }
@@ -483,6 +502,19 @@ impl RelayPool {
         self.outbox.lock().unwrap().values().filter(|e| !e.accepted_somewhere).count()
     }
 
+    /// Protected posts given up since the last call: no relay took them, and none
+    /// that we can reach is left to answer.
+    pub fn take_undelivered(&self) -> usize {
+        let idle = self.deliveries.idle();
+        if idle.is_empty() { return 0; }
+        let reachable: std::collections::BTreeSet<String> = self.statuses().into_iter().filter(|s| s.state != ConnState::GaveUp).map(|s| s.url).collect();
+        let lost: Vec<String> = {
+            let ob = self.outbox.lock().unwrap();
+            idle.into_iter().filter(|(id, refused)| ob.get(id).is_none_or(|e| *refused && !e.accepted_somewhere && e.missing.is_disjoint(&reachable))).map(|(id, _)| id).collect()
+        };
+        lost.iter().filter(|id| self.deliveries.remove(id)).count()
+    }
+
     /// Relays that answered OK (accepted / duplicate) for one of our events.
     pub fn accepted_by(&self, id: &str) -> Vec<String> {
         self.accepted.lock().unwrap().get(id).cloned().unwrap_or_default()
@@ -500,13 +532,13 @@ impl RelayPool {
     fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>, any_relay: bool) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
         let relays = self.relays.lock().unwrap();
-        if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
+        if let Some((id, author, protected)) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| Some((v.get("id")?.as_str()?.to_string(), v.get("pubkey")?.as_str()?.to_string(), auth::is_protected(&v)))) {
             // Reconnect must replay only to destinations selected for this event.
             let missing = targets.clone();
             let mut ob = self.outbox.lock().unwrap();
             ob.retain(|_, e| e.created.elapsed() < OUTBOX_TTL && !e.missing.is_empty());
             if !missing.is_empty() {
-                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false, any_relay });
+                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false, any_relay, author, protected });
             }
         }
         let now = Instant::now();
@@ -673,12 +705,17 @@ struct Shared {
     pending: Pending,
     outbox: Outbox,
     accepted: Accepted,
+    rt: tokio::runtime::Handle,
+    auth: Arc<auth::AuthKeys>,
+    deliveries: Arc<auth::Deliveries>,
+    late_login: Arc<AtomicBool>,
 }
 
 async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Arc<Mutex<RelayStatus>>, shared: Shared) {
-    let Shared { store, subs, on_change, pending, outbox, accepted } = shared;
+    let Shared { store, subs, on_change, pending, outbox, accepted, rt, auth, deliveries, late_login } = shared;
     let mut backoff = Duration::from_secs(1);
     let mut failures: u32 = 0;
+    let mut session = auth::Session::default();
     let set = |f: &dyn Fn(&mut RelayStatus)| {
         f(&mut status.lock().unwrap());
         on_change();
@@ -699,6 +736,8 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 let connection = status.lock().unwrap().connection;
                 let connected_at = Instant::now();
                 let (mut w, mut r) = ws.split();
+                session.reconnected();
+                let (sign_tx, mut signed) = mpsc::unbounded_channel::<auth::Signed>();
                 let mut reqs: Vec<String> = subs
                     .lock()
                     .unwrap()
@@ -715,6 +754,7 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 }
                 let mut ok = true;
                 for q in reqs {
+                    session.sending(&q);
                     if w.send(Message::text(q)).await.is_err() {
                         ok = false;
                         break;
@@ -722,29 +762,66 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                 }
                 // the loop ends with `break` (connection lost) or `return` (stop)
                 if ok { loop {
-                    tokio::select! {
+                    let steps = tokio::select! {
                         cmd = rx.recv() => match cmd {
-                            Some(Cmd::SendOnce(epoch, _)) if epoch != connection => {}
+                            Some(Cmd::SendOnce(epoch, _)) if epoch != connection => vec![],
                             Some(Cmd::Send(m) | Cmd::SendOnce(_, m)) => {
+                                session.sending(&m);
                                 if w.send(Message::text(m)).await.is_err() { break; }
+                                vec![]
                             }
                             Some(Cmd::Stop) | None => {
                                 let _ = w.close().await;
                                 return;
                             }
-                            Some(Cmd::Wake) => {}
+                            Some(Cmd::Wake) => vec![],
                         },
+                        Some((author, event)) = signed.recv() => session.signed(&author, event),
+                        _ = auth::until(session.deadline()) => session.expire(tokio::time::Instant::now()),
                         msg = r.next() => match msg {
-                            Some(Ok(Message::Text(t))) => { handle_message(t.as_str(), &url, &store, &status, &pending, &outbox, &accepted); on_change(); }
+                            Some(Ok(Message::Text(t))) => {
+                                let steps = session.message(t.as_str()).or_else(|| {
+                                    if session.over_already(t.as_str()) { return Some(vec![]); }
+                                    let id = refused_read(t.as_str())?;
+                                    session.read_refused(&id, auth.reader())
+                                }).unwrap_or_else(|| {
+                                    handle_message(t.as_str(), &url, &store, &status, &pending, &outbox, &accepted, &deliveries).map(|post| session.required(post)).unwrap_or_default()
+                                });
+                                on_change();
+                                steps
+                            }
                             Some(Ok(Message::Close(_))) | None => break,
-                            Some(Ok(_)) => {}
+                            Some(Ok(_)) => vec![],
                             Some(Err(e)) => {
                                 let e = e.to_string();
                                 set(&|s| s.last_error = Some(e.clone()));
                                 break;
                             }
                         },
+                    };
+                    let mut lost = false;
+                    for step in steps {
+                        match step {
+                            auth::Step::Sign { author, challenge } => auth.sign(&rt, &url, author, challenge, &sign_tx, &on_change),
+                            auth::Step::Send(m) => lost |= w.send(Message::text(m)).await.is_err(),
+                            auth::Step::Refuse(id) => {
+                                deliveries.refused(&id);
+                                // an ordinary post stays listed as unsent
+                                let mut ob = outbox.lock().unwrap();
+                                if ob.get(&id).is_some_and(|e| e.protected) { answered(&mut ob, &url, &id, false); }
+                                drop(ob);
+                                on_change();
+                            }
+                            auth::Step::Unread(id) => {
+                                if let Some(tx) = pending.lock().unwrap().get(&id) { let _ = tx.send(QueryReply::Closed); }
+                            }
+                            auth::Step::AskAgain => {
+                                late_login.store(true, Ordering::Release);
+                                on_change();
+                            }
+                        }
                     }
+                    if lost { break; }
                 } }
                 // a connection that lasted a while: start over with a short wait.
                 // one that dropped right away (auth required, rejects our REQ, ...)
@@ -816,13 +893,33 @@ fn sub_id_of(text: &str, prefix: &str) -> Option<String> {
     Some(rest[..rest.find('"')?].to_string())
 }
 
+/// Sub id of a request the relay answers only after a login.
+fn refused_read(text: &str) -> Option<String> {
+    let id = sub_id_of(text, "[\"CLOSED\"")?;
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    v[2].as_str()?.starts_with("auth-required:").then_some(id)
+}
+
 pub(crate) fn created_at_of(text: &str) -> Option<u64> {
     let i = text.find("\"created_at\"")? + 12;
     let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
 }
 
-fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox, accepted_by: &Accepted) {
+/// `url` accepted the event, or will never take it: done for this relay.
+fn answered(outbox: &mut BTreeMap<String, OutEntry>, url: &str, id: &str, accepted: bool) {
+    if let Some(e) = outbox.get_mut(id) {
+        e.missing.remove(url);
+        e.accepted_somewhere |= accepted;
+        if e.missing.is_empty() {
+            outbox.remove(id);
+        }
+    }
+}
+
+/// Returns an event of ours that the relay takes only after a login.
+#[allow(clippy::too_many_arguments)]
+fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox, accepted_by: &Accepted, deliveries: &auth::Deliveries) -> Option<auth::Held> {
     if text.starts_with("[\"EVENT\"") {
         let _ = store.ingest_from(text, url);
         if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
@@ -845,7 +942,7 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
             }
         }
     } else if text.starts_with("[\"CLOSED\"") {
-        if let Some(id) = sub_id_of(text, "[\"CLOSED\"").filter(|id| id.starts_with('h')) {
+        if let Some(id) = sub_id_of(text, "[\"CLOSED\"") {
             if let Some(tx) = pending.lock().unwrap().get(&id) {
                 let _ = tx.send(QueryReply::Closed);
             }
@@ -856,8 +953,10 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
             let accepted = a.get(2).and_then(|v| v.as_bool()).unwrap_or(true);
             let reason = a.get(3).and_then(|v| v.as_str()).unwrap_or("");
             let id = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
+            let delivered = accepted || reason.starts_with("duplicate:");
             // accepted, or a duplicate the relay already has: done
-            if accepted || reason.starts_with("duplicate:") {
+            if delivered {
+                deliveries.remove(id);
                 let mut a = accepted_by.lock().unwrap();
                 if a.len() > 5000 {
                     a.clear();
@@ -867,25 +966,31 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
                     v.push(url.to_string());
                 }
             }
+            let limited = reason.starts_with("rate-limited:");
             let mut ob = outbox.lock().unwrap();
-            if accepted || reason.starts_with("duplicate:") || reason.starts_with("invalid:") || reason.starts_with("pow:") || reason.starts_with("blocked:") {
-                // delivered (or this relay will never take it): done for this relay
-                if let Some(e) = ob.get_mut(id) {
-                    e.missing.remove(url);
-                    e.accepted_somewhere |= accepted || reason.starts_with("duplicate:");
-                    if e.missing.is_empty() {
-                        ob.remove(id);
-                    }
-                }
+            // only our own events are in the outbox: not what we merely forward
+            if let Some(e) = ob.get(id).filter(|_| !delivered && reason.starts_with("auth-required:")) {
+                return Some(auth::Held { id: id.to_string(), msg: e.msg.clone(), author: e.author.clone() });
+            }
+            let protected = ob.get(id).is_some_and(|e| e.protected);
+            // many relays refuse every protected post, in words of their own
+            let refused = !delivered && (reason.starts_with("invalid:") || reason.starts_with("pow:") || reason.starts_with("blocked:") || (protected && !limited));
+            if refused && protected {
+                deliveries.refused(id);
+            }
+            if delivered || refused {
+                answered(&mut ob, url, id, delivered);
             }
             drop(ob);
-            if !accepted && (reason.starts_with("rate-limited:") || reason.starts_with("blocked:")) {
+            // refusing protected posts says nothing about the next ordinary one
+            if !accepted && (limited || (reason.starts_with("blocked:") && !protected)) {
                 let mut s = status.lock().unwrap();
                 s.backoff_until = Some(Instant::now() + SEND_BACKOFF);
                 s.last_error = Some(reason.to_string());
             }
         }
     }
+    None
 }
 
 #[cfg(test)]

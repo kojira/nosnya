@@ -253,7 +253,7 @@ impl Engine {
 
     /// What the relays before answered (or did not have) says nothing about the new
     /// ones: open lists and rows ask again.
-    fn forget_answers(&self) {
+    pub(super) fn forget_answers(&self) {
         {
             let mut history = self.history.lock().unwrap();
             self.relays_gen.fetch_add(1, Ordering::AcqRel);

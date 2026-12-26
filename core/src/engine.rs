@@ -70,7 +70,7 @@ pub enum Signer {
 }
 
 impl Signer {
-    fn pubkey(&self) -> PublicKey {
+    pub(crate) fn pubkey(&self) -> PublicKey {
         match self {
             Signer::Local(k) => k.public_key(),
             Signer::Remote(r) => r.user_pubkey(),
@@ -496,7 +496,7 @@ pub struct Engine {
     watch_pool: RelayPool,
     watches: Mutex<watched::Watches>,
     watch_gen: std::sync::atomic::AtomicU64,
-    keys: Mutex<Option<Signer>>,
+    keys: Arc<Mutex<Option<Signer>>>,
     cluster: Arc<Mutex<ClusterState>>,
     /// bumped when the cluster was turned on or off and other relays are in use
     relays_gen: std::sync::atomic::AtomicU64,
@@ -675,8 +675,9 @@ impl Engine {
             watch_gen: Default::default(),
             rt,
             store,
+            keys: pool.auth.keys.clone(),
+            signing_arc: pool.auth.waiting.clone(),
             pool,
-            keys: Mutex::new(None),
             cluster: Arc::new(Mutex::new(ClusterState {
                 enabled: true,
                 name: DEFAULT_CLUSTER.into(),
@@ -710,7 +711,6 @@ impl Engine {
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
             pending_connect: Mutex::new(None),
-            signing_arc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
             hide_stranger_links: std::sync::atomic::AtomicBool::new(true),
@@ -956,8 +956,10 @@ impl Engine {
     }
 
     /// Changes when turning the cluster on or off replaced the relays: open lists
-    /// ask the new ones again (what the old ones answered no longer counts).
+    /// ask the new ones again (what the old ones answered no longer counts). The
+    /// same when a relay lets us in (NIP-42) after lists settled without it.
     pub fn relays_version(&self) -> u64 {
+        if self.pool.take_late_login() { self.forget_answers(); }
         self.relays_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -2907,6 +2909,11 @@ impl Engine {
     /// Our events that no relay has accepted yet (shown as "送信待ち").
     pub fn unsent_count(&self) -> u32 {
         self.pool.unsent() as u32
+    }
+
+    /// Protected posts that no relay took, since the last call: tell the user.
+    pub fn take_undelivered_protected(&self) -> u32 {
+        self.pool.take_undelivered() as u32
     }
 
     pub fn author_name(&self, pubkey: String) -> String {
