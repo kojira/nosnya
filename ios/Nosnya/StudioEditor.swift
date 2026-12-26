@@ -102,6 +102,7 @@ struct StudioEditor: View {
             ScenePicker(owner: owner) { art in choosingScene = nil; setScene(art, at: target.bar) }
         }
         .disabled(sending)
+        .showsToast(model)
         .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("完了") { dismiss() }.disabled(sending) }
