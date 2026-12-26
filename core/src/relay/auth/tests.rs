@@ -619,3 +619,38 @@ async fn closing_an_answered_request_does_not_count_twice() {
     b.send(json!(["EOSE", rb[1]])).await;
     assert_eq!(once.await.unwrap(), (1, Some(found.created_at.as_secs()), 2));
 }
+
+/// Polls go to relays of their own, drawings and songs to every relay we use:
+/// the user is told about them as about notes.
+#[tokio::test]
+async fn protected_polls_drawings_and_songs_are_followed_too() {
+    let (me, relay, own) = (Keys::generate(), Relay::new().await, Relay::new().await);
+    let pool = pool(&me);
+    let mut c = connected(&pool, &relay).await;
+    let work = |kind: u16| EventBuilder::new(Kind::Custom(kind), "").tags([Tag::parse(["d", "x"]).unwrap(), Tag::parse(["-"]).unwrap()]).finalize(&me).unwrap();
+    for kind in [31892, 30078] {
+        let e = work(kind);
+        publish(&pool, &e);
+        assert_eq!(c.event().await, json!(e));
+        assert_eq!(pool.take_undelivered(), 0);
+        c.ok(&json!(e.id), false, "blocked: event marked as protected").await;
+        eventually(|| pool.take_undelivered() == 1).await;
+    }
+    // the poll's own relay asks for a login and takes it
+    let poll = work(1068);
+    pool.publish_poll_response(&poll, &poll.as_json(), std::slice::from_ref(&own.url));
+    assert_eq!(c.event().await, json!(poll));
+    c.ok(&json!(poll.id), false, "blocked: event marked as protected").await;
+    let mut o = own.accept().await;
+    assert_eq!(o.event().await, json!(poll));
+    o.ok(&json!(poll.id), false, REQUIRED).await;
+    o.challenge("poll").await;
+    let auth = o.auth().await;
+    check(&auth, &me, &own.url, "poll");
+    assert_eq!(pool.take_undelivered(), 0);
+    o.ok(&auth["id"], true, "").await;
+    assert_eq!(o.event().await, json!(poll));
+    o.ok(&json!(poll.id), true, "").await;
+    eventually(|| pool.accepted_by(&poll.id.to_hex()) == [own.url.clone()]).await;
+    assert_eq!(pool.take_undelivered(), 0);
+}

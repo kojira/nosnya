@@ -41,8 +41,8 @@ struct FeedView: View {
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
-    /// the next post is protected (NIP-70); off again after each one
-    @State private var protected = false
+    /// the next post is protected (NIP-70); as the setting says again after each one
+    @ProtectedChoice private var protected
     @State private var showPoll = false
 
     static let window = 600
@@ -100,7 +100,7 @@ struct FeedView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showPoll) {
-            PollComposeSheet(question: text) { pollSent() }
+            PollComposeSheet(question: text, protected: $protected) { pollSent() }
         }
         .onAppear {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
@@ -203,7 +203,7 @@ struct FeedView: View {
 
     /// The poll went out: the composer starts empty and follows our new post.
     private func pollSent() {
-        text = ""; tray.clear(); error = nil
+        text = ""; tray.clear(); error = nil; _protected.reset()
         jumpToLatest()
         awaitingMine = true
     }
@@ -229,7 +229,7 @@ struct FeedView: View {
             // a reply from the notifications may answer a channel message: the core decides
             let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
             let wasReply = replyTo != nil
-            text = ""; replyTo = nil; tray.clear(); showCompose = false; protected = false
+            text = ""; replyTo = nil; tray.clear(); showCompose = false; _protected.reset()
             // notifications: say it went, briefly, above the box (not as a red note under it)
             if wasReply && !composer { error = nil; withAnimation { done = L("返信しました") }; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil

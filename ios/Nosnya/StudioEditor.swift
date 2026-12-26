@@ -37,6 +37,7 @@ struct StudioEditor: View {
     @State private var sending = false
     @State private var message: String?
     @State private var showSettings = false
+    @ProtectedChoice private var protected
     @State private var confirm = false
     @State private var showLyrics = false
     /// Bar whose scene is being chosen in the drawing picker.
@@ -92,6 +93,7 @@ struct StudioEditor: View {
                 .font(.caption).foregroundStyle(.secondary)
             if !score.lyricsPublishable { Text("歌詞が曲より長いため公開できません。歌詞の時刻を直してください。").font(.caption).foregroundStyle(.red) }
             if let message { Text(message).font(.callout).lineLimit(2) }
+            ProtectedChip(isOn: $protected)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         // the BPM keyboard covers the roll instead of squeezing it
@@ -102,6 +104,7 @@ struct StudioEditor: View {
             ScenePicker(owner: owner) { art in choosingScene = nil; setScene(art, at: target.bar) }
         }
         .disabled(sending)
+        .showsToast(model)
         .navigationTitle("作曲").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("完了") { dismiss() }.disabled(sending) }
@@ -408,16 +411,16 @@ struct StudioEditor: View {
     private func publish() {
         guard !sending, canPublish, let wire = score.wire() else { return }
         stop(); sending = true
-        let engine = model.engine, song = score, account = owner
+        let engine = model.engine, song = score, account = owner, protect = protected
         let scenes = score.scenes.map { SceneLink(art: $0.art, bar: UInt32($0.bar)) }
         let tags = normalizeCreativeTags(text: score.tagText)
         Task {
             defer { sending = false }
             do {
                 let id = try await Task.detached {
-                    try engine.publishScoreWithScenes(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, scenes: scenes, tags: tags)
+                    try engine.publishScoreWithScenes(owner: account, d: song.id, previous: song.previous, score: wire, parent: song.parent, scenes: scenes, tags: tags, protected: protect)
                 }.value
-                undo.removeAll(); redo.removeAll(); draft.score.previous = id; message = L("公開を送信しました")
+                undo.removeAll(); redo.removeAll(); draft.score.previous = id; _protected.reset(); message = L("公開を送信しました")
             } catch { message = L("公開できませんでした。通信、最新版、コラボ許可、曲のサイズ、シーンの絵を確認してください。") }
         }
     }

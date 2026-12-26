@@ -1303,6 +1303,7 @@ fn drawing_post_gallery_and_delete() {
             image_url: "https://example.com/a.webp".into(),
             parent: String::new(),
             timeline: true,
+            protected: false,
         })
         .unwrap();
     assert!(naddr.starts_with("naddr1"));
@@ -1338,7 +1339,7 @@ fn drawing_post_gallery_and_delete() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(e.drawings("mine".into(), 10).len(), 0);
     // garbage is refused
-    let mut bad = DrawPost { identifier: "x".into(), title: String::new(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: "nd:zzzzz".into(), width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: String::new(), timeline: false };
+    let mut bad = DrawPost { identifier: "x".into(), title: String::new(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: "nd:zzzzz".into(), width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: String::new(), timeline: false, protected: false };
     assert!(e.post_drawing(bad.clone()).is_err());
     bad.content = "hello".into();
     assert!(e.post_drawing(bad).is_err());
@@ -1378,7 +1379,7 @@ fn drawing_collab_family() {
         layers: vec![Layer { name: name.into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![Stroke { paint: 0, color: color.into(), width: 6.0, opacity: 1.0, points: (0..20).map(|i| Point { x: 100.0 + i as f32 * 30.0, y }).collect() }], pixels: None }],
     };
     let post = |e: &Engine, id: &str, d: &Drawing, parent: &str, collab: &str| {
-        e.post_drawing(DrawPost { identifier: id.into(), title: id.into(), summary: String::new(), hashtags: vec![], collab: collab.into(), content: encode(d).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false })
+        e.post_drawing(DrawPost { identifier: id.into(), title: id.into(), summary: String::new(), hashtags: vec![], collab: collab.into(), content: encode(d).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false, protected: false })
     };
     post(&a, "a1", &layer("A", 100.0, "#e94560"), "", "follows").unwrap();
     let root = format!("31892:{}:a1", ka.public_key().to_hex());
@@ -1473,7 +1474,7 @@ fn seed_drawing_family() {
     let post = |e: &Engine, id: &str, dr: Drawing, parent: &str, title: &str| {
         let mut r = Err(nosnya_core::engine::NosnyaError::Msg("x".into()));
         for _ in 0..20 {
-            r = e.post_drawing(DrawPost { identifier: id.into(), title: title.into(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: encode(&dr).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false });
+            r = e.post_drawing(DrawPost { identifier: id.into(), title: title.into(), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: encode(&dr).unwrap().content, width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: parent.into(), timeline: false, protected: false });
             if r.is_ok() { break; }
             e.open_drawing_family(parent.into());
             std::thread::sleep(Duration::from_millis(400));
@@ -2050,7 +2051,7 @@ fn studio_roundtrip_on_local_relay() {
     };
     let art = |d:&str| DrawPost { identifier: d.into(), title: d.into(), summary: String::new(), hashtags: vec![],
         collab: "anyone".into(), content: encode(&drawing).unwrap().content, width:800,height:800,layers:1,
-        pixel:false,image_url:String::new(),parent:String::new(),timeline:false };
+        pixel:false,image_url:String::new(),parent:String::new(),timeline:false,protected:false };
     b.open_drawings(); a.open_drawings();
     b.post_drawing_with_song(art("mixed"),Some(id.clone())).unwrap();
     std::thread::sleep(Duration::from_millis(900));
@@ -2070,7 +2071,7 @@ fn studio_roundtrip_on_local_relay() {
     let mut long = body.clone();
     long["tracks"][0]["steps"] = json!([["C4",4],["E4",4],["G4",4]]);
     let scene = |art:&str,bar:u32| SceneLink{art:art.into(),bar};
-    let scened = |name:&str,scenes:Vec<SceneLink>| a.publish_score_with_scenes(root.clone(),format!("sfx-song/{name}"),None,long.to_string(),None,scenes,vec![]);
+    let scened = |name:&str,scenes:Vec<SceneLink>| a.publish_score_with_scenes(root.clone(),format!("sfx-song/{name}"),None,long.to_string(),None,scenes,vec![],false);
     assert!(scened("past-end",vec![scene(&own.id,3)]).is_err());
     assert!(scened("same-bar",vec![scene(&own.id,1),scene(&painted.id,1)]).is_err());
     assert!(scened("too-many",(0..9).map(|i|scene(&own.id,i)).collect()).is_err());
@@ -2079,7 +2080,7 @@ fn studio_roundtrip_on_local_relay() {
     assert_eq!(a.score_scenes(scenes.clone()),vec![SongScene{art:painted.id.clone(),bar:0,available:true},SongScene{art:own.id.clone(),bar:2,available:true}]);
     // Tags: normalized `t` tags on songs and drawings; untagged works read as no tags.
     let tagged = a.publish_score_with_scenes(root.clone(),"sfx-song/tagged".into(),None,long.to_string(),None,vec![],
-        vec!["#Piano".into(),"sfx-song".into(),"piano".into(),"Night".into()]).unwrap();
+        vec!["#Piano".into(),"sfx-song".into(),"piano".into(),"Night".into()],false).unwrap();
     let tagged_song = a.score_history(tagged.clone()).pop().unwrap();
     assert_eq!(tagged_song.tags, ["piano","night"]);
     assert!(tagged_song.signed.contains(r#"["t","sfx-song"]"#) && tagged_song.signed.contains(r#"["t","piano"]"#));

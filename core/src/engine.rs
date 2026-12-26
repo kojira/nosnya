@@ -4313,6 +4313,9 @@ pub struct DrawPost {
     pub parent: String,
     /// also post a kind 1 note with the image and an naddr link
     pub timeline: bool,
+    /// only we may publish the drawing and its note (NIP-70); some relays refuse such posts
+    #[uniffi(default = false)]
+    pub protected: bool,
 }
 
 impl Engine {
@@ -4551,6 +4554,7 @@ impl Engine {
         let at = self.next_replaceable_at(KIND_DRAWING as u32);
         let mut builder_tags = tags.clone();
         builder_tags.extend(self.imeta_tags(&p.image_url));
+        builder_tags.extend(protected_tag(p.protected));
         self.finish(EventBuilder::new(Kind::Custom(KIND_DRAWING), p.content.clone()).custom_created_at(at), builder_tags, &signer)?;
         let address = format!("{KIND_DRAWING}:{me}:{d}");
         let ctags = self.collab_tags(&address, &d, &collab);
@@ -4576,7 +4580,7 @@ impl Engine {
                 text.push('\n');
             }
             text.push_str(&format!("nostr:{naddr}"));
-            self.post_note(text, None, None, false)?;
+            self.post_note(text, None, None, p.protected)?;
         }
         Ok(naddr)
     }
@@ -5657,6 +5661,40 @@ mod protected_tests {
         assert_eq!(chat.len(), 4);
         for row in chat {
             assert_eq!(row.protected, row.content.contains("true"), "{}", row.content);
+        }
+    }
+
+    #[test]
+    fn protected_polls_drawings_and_songs_carry_exactly_one_tag() {
+        use crate::draw::{encode, Drawing, Layer, Point, Stroke};
+        let me = Keys::generate();
+        let pk = me.public_key().to_hex();
+        let dir = std::env::temp_dir().join(format!("nosnya-protected-works-{pk}"));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        e.configure_cluster(false);
+        *e.keys.lock().unwrap() = Some(Signer::Local(me));
+        let line = Stroke { paint: 0, color: "#123456".into(), width: 6.0, opacity: 1.0, points: vec![Point { x: 0.0, y: 0.0 }, Point { x: 300.0, y: 300.0 }] };
+        let layer = Layer { name: "line".into(), visible: true, opacity: 1.0, author: String::new(), strokes: vec![line], pixels: None };
+        let content = encode(&Drawing { width: 800, height: 800, background: "#ffffff".into(), layers: vec![layer] }).unwrap().content;
+        let score = serde_json::json!({"version": 1, "title": "t", "bpm": 120, "loop": false, "collab": false, "tracks": [{"wave": "sine", "volume": 0.1, "steps": [["C4", 4]]}]}).to_string();
+        for on in [true, false] {
+            e.create_poll(format!("poll {on}"), vec!["A".into(), "B".into()], false, None, on).unwrap();
+            e.post_drawing(DrawPost {
+                identifier: format!("drawing-{on}"), title: format!("drawing {on}"), summary: String::new(), hashtags: vec![], collab: "anyone".into(), content: content.clone(),
+                width: 800, height: 800, layers: 1, pixel: false, image_url: String::new(), parent: String::new(), timeline: true, protected: on,
+            }).unwrap();
+            e.publish_score_with_scenes(pk.clone(), format!("sfx-song/{on}"), None, score.clone(), None, vec![], vec![], on).unwrap();
+        }
+        let events = e.store.feed(&serde_json::json!({"kinds": [1, 1068, 30078, KIND_DRAWING, KIND_DRAW_COLLAB], "authors": [pk]}), 50, None).unwrap();
+        assert_eq!(events.len(), 10);
+        for n in &events {
+            let count = n.tags.iter().filter(|t| **t == ["-"]).count();
+            let name = tag_value(&n.tags, "d").unwrap_or_else(|| n.content.clone());
+            // who may add to a drawing is a setting, not a post
+            let expected = n.kind != KIND_DRAW_COLLAB as u32 && name.contains("true");
+            assert_eq!(count, expected as usize, "{} {name}", n.kind);
+            assert_eq!(n.tags.iter().filter(|t| t[0] == "-").count(), count);
         }
     }
 }

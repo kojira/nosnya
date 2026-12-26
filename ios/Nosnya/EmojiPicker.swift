@@ -324,19 +324,34 @@ struct ReactionPickerHost: ViewModifier {
         .confirmationDialog("この投稿を消しますか？", isPresented: Binding(get: { model.deleteTarget != nil }, set: { if !$0 { model.deleteTarget = nil } }), titleVisibility: .visible, presenting: model.deleteTarget) { t in
             Button("消す", role: .destructive) { DeletePost.run(t.id, model: model) }
         } message: { _ in Text(DeletePost.note) }
-        .overlay(alignment: .top) {
-            if let t = model.toast {
-                Text(t).font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.secondarySystemBackground)))
-                    .overlay(Capsule().stroke(Color(.separator), lineWidth: 0.5))
-                    .padding(.top, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task(id: t) { try? await Task.sleep(for: .seconds(3)); withAnimation { model.toast = nil } }
-            }
-        }
+        .showsToast(model)
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)
         }
+    }
+}
+
+extension View {
+    /// The one-line message of the model at the top. Once at the app root, and once
+    /// in each full-screen cover, which hides the root's.
+    func showsToast(_ model: AppModel) -> some View { modifier(ToastOverlay(model: model)) }
+}
+
+private struct ToastOverlay: ViewModifier {
+    @ObservedObject var model: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let t = model.toast {
+                    Text(t).font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Capsule().fill(Color(.secondarySystemBackground)))
+                        .overlay(Capsule().stroke(Color(.separator), lineWidth: 0.5))
+                        .padding(.top, 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .task(id: t) { try? await Task.sleep(for: .seconds(3)); withAnimation { model.toast = nil } }
+                }
+            }
     }
 }
 

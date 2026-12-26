@@ -834,6 +834,23 @@
         }
       }
     },
+    "いつも転載を防ぐ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always limit re-sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いつも転載を防ぐ"
+          }
+        }
+      }
+    },
     "広がりにくくなり、断るリレーもあるため届く範囲が狭まります": {
       "extractionState": "manual",
       "localizations": {

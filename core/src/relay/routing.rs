@@ -47,13 +47,18 @@ fn destinations(list: &FeedNote, direction: &str) -> Urls {
 }
 
 impl RelayPool {
+    /// Whether `event` is protected; if so it is followed, to say when no relay takes it.
+    fn follow_protected(&self, event: &Event) -> (bool, Option<auth::Busy>) {
+        let protected = event.tags.iter().any(|t| t.as_slice().first().is_some_and(|k| k == "-"));
+        (protected, protected.then(|| self.deliveries.begin(&event.id.to_hex(), &self.on_change)))
+    }
+
     pub(crate) fn publish_signed(self: &Arc<Self>, event: &Event, json: &str) -> Vec<String> {
+        let (protected, busy) = self.follow_protected(event);
         if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10008 | 30008 | 30009) {
             return self.publish(json);
         }
         let author = event.pubkey.to_hex();
-        let protected = event.tags.iter().any(|t| t.as_slice().first().is_some_and(|k| k == "-"));
-        let busy = protected.then(|| self.deliveries.begin(&event.id.to_hex(), &self.on_change));
         let list = self.store.relay_metadata(&author);
         let pool: Urls = self.urls().into_iter().collect();
         let writes = list.as_ref().filter(|l| !destinations(l, "read").is_empty() || !destinations(l, "write").is_empty())
@@ -93,6 +98,7 @@ impl RelayPool {
     /// A poll or poll response (NIP-88): our write relays (NIP-65, else the
     /// pool) and the poll's own relays.
     pub(crate) fn publish_poll_response(self: &Arc<Self>, event: &Event, json: &str, poll_relays: &[String]) -> Vec<String> {
+        let (protected, busy) = self.follow_protected(event);
         let pool: Urls = self.urls().into_iter().collect();
         let list = self.store.relay_metadata(&event.pubkey.to_hex());
         let mut targets = list.as_ref().map(|l| destinations(l, "write")).filter(|w| !w.is_empty()).unwrap_or_else(|| pool.clone());
@@ -101,14 +107,14 @@ impl RelayPool {
         let sent = self.publish_to(json, &pooled, None, false);
         let extra: Urls = targets.difference(&pool).cloned().collect();
         if extra.is_empty() { return sent; }
-        let Ok(permit) = self.routes.ordinary.posts.clone().try_acquire_owned() else { return sent };
+        let Ok(permit) = self.routes.lane(protected).posts.clone().try_acquire_owned() else { return sent };
         let msg = format!(r#"["EVENT",{json}]"#);
         let id = event.id.to_hex();
         let author = event.pubkey.to_hex();
         let this = self.clone();
         self.rt.spawn(async move {
-            let _permit = permit;
-            this.send_extras(extra, &msg, &id, None, &author, false).await;
+            let (_permit, _busy) = (permit, busy);
+            this.send_extras(extra, &msg, &id, None, &author, protected).await;
         });
         sent
     }

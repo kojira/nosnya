@@ -115,6 +115,8 @@ pub struct RelayPool {
     routes: routing::Routes,
     pub(crate) auth: Arc<auth::AuthKeys>,
     deliveries: Arc<auth::Deliveries>,
+    /// ids `take_undelivered` has told about
+    given_up: Mutex<std::collections::HashSet<String>>,
     /// a relay let us in after requests had ended without its answer
     late_login: Arc<AtomicBool>,
 }
@@ -158,6 +160,7 @@ impl RelayPool {
             routes: routing::Routes::default(),
             auth: Default::default(),
             deliveries: Default::default(),
+            given_up: Default::default(),
             late_login: Default::default(),
             outbox: Arc::new(Mutex::new(BTreeMap::new())),
             accepted: Arc::new(Mutex::new(Default::default())),
@@ -512,7 +515,15 @@ impl RelayPool {
             let ob = self.outbox.lock().unwrap();
             idle.into_iter().filter(|(id, refused)| ob.get(id).is_none_or(|e| *refused && !e.accepted_somewhere && e.missing.is_disjoint(&reachable))).map(|(id, _)| id).collect()
         };
-        lost.iter().filter(|id| self.deliveries.remove(id)).count()
+        let told: Vec<String> = lost.into_iter().filter(|id| self.deliveries.remove(id)).collect();
+        let count = told.len();
+        self.given_up.lock().unwrap().extend(told);
+        count
+    }
+
+    /// `take_undelivered` told about this post, and no relay took it since.
+    pub(crate) fn gave_up(&self, id: &str) -> bool {
+        self.given_up.lock().unwrap().contains(id) && self.accepted_by(id).is_empty()
     }
 
     /// Relays that answered OK (accepted / duplicate) for one of our events.
