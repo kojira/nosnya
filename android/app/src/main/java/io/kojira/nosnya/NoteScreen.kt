@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
+import uniffi.nosnya_core.ZapTotal
 
 /** What the thread screen shows, read together off the main thread. */
 private data class Thread(
@@ -47,6 +48,7 @@ private data class Thread(
     val parent: FeedRow?,
     val replies: List<FeedRow>,
     val reactions: List<ReactionCount>,
+    val zaps: ZapTotal?,
     val seenOn: List<String>,
 )
 
@@ -59,7 +61,7 @@ private data class Thread(
 fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     val engine = model.engine
     val settings = model.settings
-    var thread by remember(id) { mutableStateOf(Thread(null, null, emptyList(), emptyList(), emptyList())) }
+    var thread by remember(id) { mutableStateOf(Thread(null, null, emptyList(), emptyList(), null, emptyList())) }
     var waited by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
@@ -74,7 +76,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     OnCoreChange(model, id) {
         val t = model.read { e ->
             val parent = e.parentId(id)?.let { e.note(it) }
-            Thread(e.note(id), parent, e.replies(id, 300u), e.noteReactions(id), e.seenOn(id))
+            Thread(e.note(id), parent, e.replies(id, 300u), e.noteReactions(id), e.noteZaps(id), e.seenOn(id))
         }
         if (t != thread) thread = t
     }
@@ -105,7 +107,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
                 item(key = "main", contentType = "main") {
                     when {
                         note != null && eventLike -> EventCard(model, note, thread.seenOn) { showJson = true }
-                        note != null -> MainNote(note, thread.reactions, thread.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
+                        note != null -> MainNote(note, thread.reactions, thread.zaps, thread.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
                             quoting = QuoteTarget(null, note.id, note.author, note.content)
                         })
                         waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))

@@ -65,21 +65,23 @@ data class ZapTarget(val pubkey: String, val noteId: String?, val name: String)
 
 /**
  * ⚡ button for note rows: opens the Zap sheet and shows the zapped total (iOS ZapButton).
+ * `showsTotal` is false where the total is already beside the reactions.
  * The bolt alone is a 32 dp button like the others; with a total it widens for the number.
  */
 @Composable
-fun ZapButton(pubkey: String, noteId: String?, name: String) {
+fun ZapButton(pubkey: String, noteId: String?, name: String, showsTotal: Boolean = true) {
     val model = LocalAppModel.current
     var total by remember(noteId) { mutableStateOf<ZapTotal?>(null) }
     if (noteId != null) {
         OnCoreChange(model, noteId, slow = true) { val t = model.read { it.noteZaps(noteId) }; if (t != total) total = t }
     }
     val mine = total?.mine == true
+    val sats = total?.sats?.takeIf { showsTotal && it > 0uL }
     val color = if (mine) Theme.zap(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant
-    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = if ((total?.sats ?: 0uL) > 0uL) 52.dp else 32.dp, height = 32.dp)) {
+    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = if (sats != null) 52.dp else 32.dp, height = 32.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (mine) Ph.LightningFill else Ph.Lightning, "Zap", Modifier.size(18.dp), tint = color)
-            total?.takeIf { it.sats > 0uL }?.let { Text(shortSats(it.sats), fontSize = 12.sp, color = color) }
+            sats?.let { Text(shortSats(it), fontSize = 12.sp, color = color) }
         }
     }
 }

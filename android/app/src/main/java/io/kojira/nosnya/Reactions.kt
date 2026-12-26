@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import uniffi.nosnya_core.ReactionCount
+import uniffi.nosnya_core.ZapTotal
 
 /** A reaction's emoji: custom image, or the character ("+" is ♥, "-" is 👎). */
 @Composable
@@ -48,11 +49,12 @@ fun ReactionContent(content: String, url: String?, size: Dp = 15.dp) {
     }
 }
 
-/** The reaction chips under a message or post; tap to add the same reaction or take mine back (iOS ReactionRow). */
+/** The reaction chips under a message or post; tap to add the same reaction or take mine back (iOS ReactionRow). `zaps`: the post screen only; timelines and chats stay as they are. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, modifier: Modifier = Modifier, trailing: Boolean = false) {
-    if (reactions.isEmpty()) return
+fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, modifier: Modifier = Modifier, trailing: Boolean = false, zaps: ZapTotal? = null) {
+    val zapped = zaps?.takeIf { it.count > 0u }
+    if (reactions.isEmpty() && zapped == null) return
     // long press on a chip: who reacted, opened on that reaction (iOS reactorsTarget)
     var reactorsFocus by remember(noteId) { mutableStateOf<String?>(null) }
     FlowRow(
@@ -60,6 +62,7 @@ fun ReactionRow(reactions: List<ReactionCount>, noteId: String, author: String, 
         horizontalArrangement = Arrangement.spacedBy(6.dp, if (trailing) Alignment.End else Alignment.Start),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        zapped?.let { ZapChip(it) { reactorsFocus = ZAP_FOCUS } }
         reactions.forEach { ReactionChip(it, noteId, author) { reactorsFocus = it.content + "|" + (it.url ?: "") } }
     }
     reactorsFocus?.let { ReactorsSheet(noteId, it) { reactorsFocus = null } }

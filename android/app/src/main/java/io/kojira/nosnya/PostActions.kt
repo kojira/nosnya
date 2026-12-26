@@ -58,13 +58,13 @@ fun RepostButton(noteId: String, onQuote: () -> Unit) {
  * (18 dp icons in 32 dp buttons: 14 dp between the buttons).
  */
 @Composable
-fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, reacted: Boolean, zappable: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
+fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, reacted: Boolean, zappable: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, showsZapTotal: Boolean = true) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Ph.ArrowBendUpLeft, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
         RepostButton(noteId, onQuote)
         ReactionButtons(noteId, pubkey, reacted, settings)
-        if (zappable) ZapButton(pubkey, noteId, author)
+        if (zappable) ZapButton(pubkey, noteId, author, showsZapTotal)
         ModerationMenu(pubkey, author, noteId, text)
     }
 }

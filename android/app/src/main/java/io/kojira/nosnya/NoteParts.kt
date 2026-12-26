@@ -32,10 +32,11 @@ import java.util.Date
 import uniffi.nosnya_core.AddrSummary
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
+import uniffi.nosnya_core.ZapTotal
 
 /** The note itself, large, with the full date, the relays it came from and its buttons (iOS NoteView.main). */
 @Composable
-fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
+fun MainNote(n: FeedRow, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -55,8 +56,8 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, seenOn: List<String>, s
             ProtectedMark(n.protected)
         }
         SeenOn(seenOn)
-        ReactionRow(reactions, n.id, n.pubkey)
-        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onQuote)
+        ReactionRow(reactions, n.id, n.pubkey, zaps = zaps)
+        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onQuote, showsZapTotal = false)
     }
 }
 

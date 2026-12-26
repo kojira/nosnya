@@ -1,6 +1,10 @@
 package io.kojira.nosnya
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +19,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -27,6 +36,8 @@ import java.text.NumberFormat
 import java.util.Locale
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ZapInfo
+import uniffi.nosnya_core.ZapTotal
+import uniffi.nosnya_core.Zapper
 import uniffi.nosnya_core.zapSumSats
 
 /** 1234567 -> "1,234,567" */
@@ -85,5 +96,68 @@ fun ZapNotification(r: FeedRow, settings: Settings) {
             if (r.content.isNotEmpty()) Text(r.content, fontSize = settings.bodySize.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (target.isNotEmpty()) TargetBox(target, settings, 3)
         }
+    }
+}
+
+/** "⚡ 1,234" beside the reactions of an opened post; a long press lists the Zaps (iOS ZapChip). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ZapChip(total: ZapTotal, onOpen: () -> Unit) {
+    val dark = LocalDarkTheme.current
+    val accent = MaterialTheme.colorScheme.primary
+    val label = if (total.sats > 0uL) "Zap " + satsText(total.sats) else "Zap"
+    val who = stringResource(R.string.zap_who)
+    Row(
+        Modifier
+            .background(if (total.mine) Theme.accentBg(dark) else MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+            .border(if (total.mine) 1.dp else 0.5.dp, if (total.mine) accent else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                onClick(who) { onOpen(); true }
+            }
+            .combinedClickable(onLongClick = onOpen, onClick = {})
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(Ph.LightningFill, null, Modifier.size(13.dp), tint = Theme.zap(dark))
+        if (total.sats > 0uL) {
+            Text(groupedNumber(total.sats), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (total.mine) accent else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The total and the number of people over the Zaps in the sheet. */
+@Composable
+fun ZapHeader(zaps: List<Zapper>) {
+    val n = zaps.distinctBy { it.pubkey }.size
+    val people = pluralStringResource(R.plurals.people_count, n, n)
+    val total = zapTotalText(zaps.map { it.zap })?.let { stringResource(R.string.zap_total, it) } ?: "Zap"
+    Text(stringResource(R.string.zap_header, total, people), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** One Zap in the "who reacted" sheet (iOS ZapperRow). */
+@Composable
+fun ZapperRow(z: Zapper, settings: Settings, onClick: () -> Unit) {
+    val zapColor = Theme.zap(LocalDarkTheme.current)
+    val anonymous = z.zap.anonymous
+    val person = if (anonymous) stringResource(R.string.zap_anonymous) else z.name
+    val name = if (z.mine) stringResource(R.string.reactor_me, person) else person
+    val amount = zapTotalText(listOf(z.zap))
+    val time = TimeFormat.absolute(z.createdAt, settings)
+    val label = listOf(name, amount ?: "Zap", z.comment, time).filter { it.isNotEmpty() }.joinToString(stringResource(R.string.list_separator))
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = !anonymous, onClick = onClick).semantics { contentDescription = label }.padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ZapperIcon(z.pubkey, z.name, z.picture, anonymous, 36.dp)
+        Column(Modifier.weight(1f).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (amount != null) Text(amount, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = zapColor)
+            if (z.comment.isNotEmpty()) Text(z.comment, fontSize = 15.sp, maxLines = 20, overflow = TextOverflow.Ellipsis)
+            Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Ph.LightningFill, null, Modifier.size(18.dp), tint = zapColor)
     }
 }

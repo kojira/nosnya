@@ -531,6 +531,8 @@
     <string name="reactors_title">リアクションした人</string>
     <string name="reactors_none">まだリアクションはありません</string>
     <string name="reactors_all">すべて %1$d</string>
+    <string name="zap_who">Zap した人を見る</string>
+    <string name="zap_header">%1$s・%2$s</string>
     <string name="reactor_me">%1$s（自分）</string>
     <string name="set_category">カテゴリを付ける</string>
     <string name="remove_my_category">自分のカテゴリを外す</string>

@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -33,11 +35,14 @@ import androidx.compose.ui.unit.sp
 import uniffi.nosnya_core.ReactionGroup
 import uniffi.nosnya_core.Reactor
 
+/** `focus` for the Zaps (a reaction's key always has a "|") */
+const val ZAP_FOCUS = "zap"
+
 /** The same text and the same image (two custom emoji may share a shortcode). */
 private val ReactionGroup.key: String get() = content + "|" + (url ?: "")
 
 /**
- * Who reacted, by reaction (iOS ReactorsView): a tab per reaction plus "All", newest first.
+ * Who zapped and who reacted, by reaction (iOS ReactorsView): a tab per reaction plus "All", newest first.
  * `focus` is the reaction long-pressed to open it; tapping a person opens their profile.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,8 +53,9 @@ fun ReactorsSheet(noteId: String, focus: String?, onDismiss: () -> Unit) {
     val dark = LocalDarkTheme.current
     val tick = model.tick
     val groups = remember(noteId, tick) { runCatching { model.engine.noteReactors(noteId) }.getOrDefault(emptyList()) }
+    val zaps = remember(noteId, tick) { runCatching { model.engine.noteZappers(noteId) }.getOrDefault(emptyList()) }
     var selected by remember { mutableStateOf(focus) }
-    if (selected != null && groups.none { it.key == selected }) selected = null
+    if (selected != null && !(selected == ZAP_FOCUS && zaps.isNotEmpty()) && groups.none { it.key == selected }) selected = null
     val shown = remember(groups, selected) {
         groups.filter { selected == null || it.key == selected }
             .flatMap { g -> g.people.map { Triple(g.content, g.url, it) } }
@@ -57,7 +63,7 @@ fun ReactorsSheet(noteId: String, focus: String?, onDismiss: () -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Text(stringResource(R.string.reactors_title), Modifier.fillMaxWidth().padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (groups.isEmpty()) {
+        if (groups.isEmpty() && zaps.isEmpty()) {
             Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.reactors_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -65,7 +71,13 @@ fun ReactorsSheet(noteId: String, focus: String?, onDismiss: () -> Unit) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ReactorTab(selected == null, { selected = null }) {
-                Text(stringResource(R.string.reactors_all, groups.sumOf { it.people.size }), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.reactors_all, groups.sumOf { it.people.size } + zaps.size), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            if (zaps.isNotEmpty()) {
+                ReactorTab(selected == ZAP_FOCUS, { selected = ZAP_FOCUS }) {
+                    Icon(Ph.LightningFill, "Zap", Modifier.size(14.dp), tint = Theme.zap(dark))
+                    Text("${zaps.size}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
             groups.forEach { g ->
                 ReactorTab(selected == g.key, { selected = g.key }) {
@@ -75,6 +87,10 @@ fun ReactorsSheet(noteId: String, focus: String?, onDismiss: () -> Unit) {
             }
         }
         LazyColumn(Modifier.heightIn(max = 520.dp)) {
+            if (zaps.isNotEmpty() && (selected == null || selected == ZAP_FOCUS)) {
+                item(key = "zaps") { ZapHeader(zaps) }
+                items(zaps, key = { "zap:" + it.id }) { z -> ZapperRow(z, model.settings) { onDismiss(); actions.openProfile(z.pubkey) } }
+            }
             items(shown, key = { it.first + "|" + it.third.pubkey }) { (content, url, p) ->
                 ReactorRow(p, content, url, dark) { onDismiss(); actions.openProfile(p.pubkey) }
             }
