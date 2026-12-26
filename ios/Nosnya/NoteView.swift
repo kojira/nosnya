@@ -43,7 +43,7 @@ struct NoteView: View {
     @ProtectedChoice private var protected
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
 
@@ -289,10 +289,8 @@ struct NoteView: View {
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                TextField(model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""), text: $text, axis: .vertical)
-                    .lineLimit(1...5)
-                    .focused($focused)
-                    .font(.system(size: settings.bodySize))
+                PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
+                              text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)

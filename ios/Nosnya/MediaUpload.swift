@@ -110,6 +110,7 @@ final class Attachment: ObservableObject, Identifiable {
     @Published var status: String?
     /// where it came from, to read it again after a failure
     var item: PhotosPickerItem?
+    var pasted: NSItemProvider?
     var sourceType: UTType?
     var edits: DrawDocument?
     var editable = false
@@ -192,6 +193,26 @@ final class AttachmentTray: ObservableObject {
         }
     }
 
+    /// The photo button and pasting images work with a key that can sign, up to the limit, and not while sending.
+    func canAdd(as model: AppModel) -> Bool {
+        model.npub != nil && model.engine.signerKind() != "readonly" && items.count < Self.limit && !sending
+    }
+
+    /// Add images from the clipboard, as if picked.
+    func add(pasted: [NSItemProvider], engine: Engine, settings: Settings) {
+        guard !sending else { return }
+        for p in pasted.prefix(max(0, Self.limit - items.count)) {
+            let a = Attachment(preview: UIImage(systemName: "photo")!)
+            a.pasted = p
+            items.append(a)
+            read(a, p, engine: engine, settings: settings)
+        }
+    }
+
+    private func read(_ a: Attachment, _ pasted: NSItemProvider, engine: Engine, settings: Settings) {
+        Task { await fill(a, pasted, engine: engine, settings: settings) }
+    }
+
     private func read(_ a: Attachment, _ item: PhotosPickerItem, engine: Engine, settings: Settings) {
         Task { await (a.isVideo ? fillVideo(a, item) : fill(a, item, engine: engine, settings: settings)) }
     }
@@ -206,6 +227,9 @@ final class AttachmentTray: ObservableObject {
         } else if let item = a.item {
             a.error = nil
             read(a, item, engine: engine, settings: settings)
+        } else if let pasted = a.pasted {
+            a.error = nil
+            read(a, pasted, engine: engine, settings: settings)
         }
         objectWillChange.send()
     }
@@ -239,6 +263,20 @@ final class AttachmentTray: ObservableObject {
         guard holds(a) else { return }   // taken out while waiting
         guard let raw = try? await item.loadTransferable(type: Data.self) else { unreadable(a, L("読み込めませんでした")); return }
         await prepare(a, raw: raw, type: item.supportedContentTypes.first, engine: engine, settings: settings, forPost: true)
+    }
+
+    /// The bytes as copied: a GIF keeps moving, HEIC and transparent PNG stay what they are.
+    private func fill(_ a: Attachment, _ pasted: NSItemProvider, engine: Engine, settings: Settings) async {
+        await Self.reading.wait()
+        defer { Task { await Self.reading.signal() } }
+        guard holds(a) else { return }   // taken out while waiting
+        guard let type = PastedImages.type(among: pasted.registeredTypeIdentifiers) else { unreadable(a, L("読み込めませんでした")); return }
+        let raw = await withCheckedContinuation { done in
+            _ = pasted.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in done.resume(returning: data) }
+        }
+        guard let raw else { unreadable(a, L("読み込めませんでした")); return }
+        await prepare(a, raw: raw, type: type, engine: engine, settings: settings, forPost: true)
+        if a.ready { a.pasted = nil }
     }
 
     func prepare(_ a: Attachment, raw: Data, type: UTType?, engine: Engine, settings: Settings, forPost: Bool) async {
@@ -399,7 +437,7 @@ struct AttachButton: View {
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(Color(.tertiarySystemFill)))
         }
-        .disabled(model.npub == nil || model.engine.signerKind() == "readonly" || tray.items.count >= AttachmentTray.limit || tray.sending)
+        .disabled(!tray.canAdd(as: model))
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []

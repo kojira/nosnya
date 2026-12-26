@@ -15,7 +15,7 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
     @State private var joined = false
     @State private var myCategory: String?
@@ -166,10 +166,8 @@ struct ChannelView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", title), text: $text, axis: .vertical)
-                    .focused($composerFocused)
-                    .lineLimit(1...5)
-                    .font(.system(size: settings.bodySize))
+                PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", title),
+                              text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)

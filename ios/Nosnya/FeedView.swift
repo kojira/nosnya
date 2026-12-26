@@ -20,7 +20,7 @@ struct FeedView: View {
     @State private var version = ""
     @State private var text = ""
     @State private var replyTo: FeedRow?
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
     @State private var error: String?
     /// short "sent" note, gone after a moment
@@ -167,10 +167,8 @@ struct FeedView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                TextField(model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")), text: $text, axis: .vertical)
-                    .focused($composerFocused)
-                    .lineLimit(1...5)
-                    .font(.system(size: settings.bodySize))
+                PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")),
+                              text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
@@ -1234,7 +1232,7 @@ struct ComposeSheet: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1247,10 +1245,7 @@ struct ComposeSheet: View {
                 }
                 .frame(height: 34)
             }
-            TextField("いまどうしてる？", text: $text, axis: .vertical)
-                .font(.system(size: settings.bodySize + 1))
-                .lineLimit(5...20)
-                .focused($focused)
+            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20)
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             AttachmentStrip(tray: tray)
             Spacer(minLength: 0)
