@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +47,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /** What a quote points at: a note, posted to the timeline (channelId null) or into a channel (iOS QuoteTarget). */
-data class QuoteTarget(val channelId: String?, val noteId: String, val author: String, val preview: String)
+data class QuoteTarget(val channelId: String?, val noteId: String, val author: String, val preview: String) {
+    companion object {
+        /** the sheet stays open when the screen is rotated */
+        val Saver = listSaver<QuoteTarget?, String?>({ q -> if (q == null) emptyList() else listOf(q.channelId, q.noteId, q.author, q.preview) }) { QuoteTarget(it[0], it[1]!!, it[2]!!, it[3]!!) }
+    }
+}
 
 /**
  * Quote a note into the timeline or a channel message into the same channel.
@@ -61,7 +67,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val settings = model.settings
     val focus = remember { FocusRequester() }
-    val tray = rememberAttachmentTray()
+    val tray = rememberComposerTray(model)
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
@@ -91,10 +97,12 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
-                OutlinedTextField(
-                    field, { field = it }, Modifier.weight(1f).focusRequester(focus), enabled = !tray.sending,
-                    placeholder = { Text(stringResource(R.string.caption)) }, minLines = 3, maxLines = 10,
-                )
+                TakesPastedImages(model, tray) {
+                    OutlinedTextField(
+                        field, { field = it }, Modifier.weight(1f).focusRequester(focus), enabled = !tray.sending,
+                        placeholder = { Text(stringResource(R.string.caption)) }, minLines = 3, maxLines = 10,
+                    )
+                }
             }
             MentionSuggestions(model, text, { emptyList() }) { field = TextFieldValue(it, TextRange(it.length)) }
             ProtectedChip(protection.on, enabled = !tray.sending) { protection.on = false }

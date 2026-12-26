@@ -65,7 +65,7 @@ fun AttachButton(model: AppModel, tray: AttachmentTray) {
     val several = remember(left) { PickInOrder(maxOf(2, left)) }
     val pick = rememberLauncherForActivityResult(several) { add(it) }
     val pickOne = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { add(listOfNotNull(it)) }
-    val enabled = model.canPost && left > 0 && !tray.sending
+    val enabled = model.canPost && tray.canAdd
     Box(
         Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.attach_photo)) {

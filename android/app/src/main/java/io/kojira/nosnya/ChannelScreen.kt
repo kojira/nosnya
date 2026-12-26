@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +52,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     var showInfo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var replyTo by remember(id) { mutableStateOf<Message42?>(null) }
-    var quoting by remember { mutableStateOf<Message42?>(null) }
+    var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(id) { mutableStateOf<String?>(null) }
     val title = shown.first
     val dark = LocalDarkTheme.current
@@ -132,7 +133,7 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                 MessageList(
                     list, model.settings, Modifier.weight(1f),
                     onReply = { replyTo = it },
-                    onQuote = { quoting = it },
+                    onQuote = { quoting = QuoteTarget(id, it.id, it.author, it.content) },
                 )
             }
             Composer(
@@ -156,7 +157,5 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     if (showInfo) {
         ChannelInfoSheet(model, id, status, onToggleJoin = { toggleJoin() }) { showInfo = false; refreshMeta() }
     }
-    quoting?.let { m ->
-        QuoteSheet(model, QuoteTarget(id, m.id, m.author, m.content)) { quoting = null }
-    }
+    quoting?.let { QuoteSheet(model, it) { quoting = null } }
 }

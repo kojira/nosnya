@@ -76,14 +76,13 @@ fun ComposeSheet(
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val protection = rememberProtectedChoice(model.settings)
     var asking by remember { mutableStateOf(false) }
-    val tray = rememberAttachmentTray()
+    val tray = rememberComposerTray(model)
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
     val settings = model.settings
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val recipientNow by rememberUpdatedState(replyTo?.id)
     fun submit(warning: String?) {
         val submitted = field.text
@@ -96,6 +95,8 @@ fun ComposeSheet(
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberSheetState(tray), properties = sheetProperties(tray)) {
+        // in here: a sheet restored after a rotation has no field yet when the code around it runs
+        LaunchedEffect(Unit) { focus.requestFocus() }
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDismiss, enabled = !tray.sending) { Text(stringResource(R.string.close)) }
@@ -114,19 +115,21 @@ fun ComposeSheet(
                 }
             }
             val hint = stringResource(R.string.whats_happening)
-            BasicTextField(
-                field, { field = it },
-                Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus).semantics { contentDescription = hint },
-                enabled = !tray.sending,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (settings.bodySize + 1).sp, color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox = { inner ->
-                    Box {
-                        if (field.text.isEmpty()) Text(hint, color = secondary, fontSize = (settings.bodySize + 1).sp)
-                        inner()
-                    }
-                },
-            )
+            TakesPastedImages(model, tray) {
+                BasicTextField(
+                    field, { field = it },
+                    Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus).semantics { contentDescription = hint },
+                    enabled = !tray.sending,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (settings.bodySize + 1).sp, color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { inner ->
+                        Box {
+                            if (field.text.isEmpty()) Text(hint, color = secondary, fontSize = (settings.bodySize + 1).sp)
+                            inner()
+                        }
+                    },
+                )
+            }
             MentionSuggestions(model, field.text, { listOfNotNull(replyTo?.pubkey) }) { field = TextFieldValue(it, TextRange(it.length)) }
             SigningBanner(model)
             AttachmentStrip(tray)

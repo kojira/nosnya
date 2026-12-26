@@ -91,7 +91,7 @@ fun Composer(
     val settings = model.settings
     val loggedIn = model.npub != null
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val tray = rememberAttachmentTray()
+    val tray = rememberComposerTray(model)
     val scope = rememberCoroutineScope()
     val resolver = LocalContext.current.contentResolver
     val labels = uploadLabels()
@@ -126,23 +126,25 @@ fun Composer(
                 AttachButton(model, tray)
                 if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
                 val shownHint = if (loggedIn) hint else loggedOutHint
-                BasicTextField(
-                    field, { field = it },
-                    Modifier.weight(1f).heightIn(min = 38.dp).focusRequester(fieldFocus).semantics { contentDescription = shownHint },
-                    enabled = loggedIn && !tray.sending,
-                    maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = settings.bodySize.sp, color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner ->
-                        Box(
-                            Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
-                            inner()
-                        }
-                    },
-                )
+                TakesPastedImages(model, tray) {
+                    BasicTextField(
+                        field, { field = it },
+                        Modifier.weight(1f).heightIn(min = 38.dp).focusRequester(fieldFocus).semantics { contentDescription = shownHint },
+                        enabled = loggedIn && !tray.sending,
+                        maxLines = 5,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = settings.bodySize.sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { inner ->
+                            Box(
+                                Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
+                                inner()
+                            }
+                        },
+                    )
+                }
                 SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true },
                     protected = protection.on, toggleProtected = { protection.on = !protection.on },
                     poll = if (onPollSent != null && loggedIn && !tray.sending) ({ focus.clearFocus(); polling = true }) else null,

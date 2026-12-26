@@ -1,19 +1,26 @@
 package io.kojira.nosnya
 
+import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +37,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** One photo or video waiting to be posted (iOS Attachment). It stays on the device until the post is sent. */
-class Attachment(val uri: Uri, val mime: String?) {
+class Attachment(private val source: Uri, mime: String?, private val pasted: File? = null, private var release: (() -> Unit)? = null) {
+    /** where to read it: the photo picked, or our own copy of a pasted one (its source may be readable only for a moment) */
+    val uri: Uri = pasted?.let(Uri::fromFile) ?: source
+    var mime = mime
+        private set
     val isVideo: Boolean = mime?.startsWith("video/") == true
     /** the converted video, deleted once uploaded or removed */
     var videoFile by mutableStateOf<File?>(null)
@@ -49,6 +60,45 @@ class Attachment(val uri: Uri, val mime: String?) {
     val busy: Boolean get() = url == null && error == null && (!ready || status != null)
     /** reading, converting or uploading it; stopped when it is taken out */
     internal var job: Job? = null
+    @Volatile private var dropped = false
+
+    /** Copies a pasted picture into the cache; false when it cannot be read or is too large. Blocks. */
+    internal fun fetch(resolver: ContentResolver): Boolean {
+        val file = pasted ?: return true
+        if (file.exists()) return true
+        file.parentFile?.mkdirs()
+        // complete or not there at all: a copy that was given up may still be running
+        val part = File(file.path + "-" + UUID.randomUUID())
+        try {
+            val whole = resolver.openInputStream(source)?.use { from -> part.outputStream().use { PastedImages.copy(from, it, PastedImages.MAX_BYTES) { dropped } } }
+            if (whole != true) return false
+            if (PastedImages.isGif(part.inputStream().use { s -> ByteArray(6).also { s.read(it) } })) mime = "image/gif"
+            if (!part.renameTo(file)) return false
+        } catch (_: Exception) {
+            // the other app's provider can fail in any way
+            return false
+        } finally {
+            part.delete()
+            if (dropped) file.delete()
+        }
+        letGo()
+        return true
+    }
+
+    /** It is not going to be posted, or it was: its files go. */
+    internal fun drop() {
+        dropped = true
+        job?.cancel()
+        videoFile?.delete()
+        pasted?.delete()
+        letGo()
+    }
+
+    /** the keyboard's permission to read the source, held until it is copied */
+    @Synchronized private fun letGo() {
+        release?.invoke()
+        release = null
+    }
 }
 
 /**
@@ -64,7 +114,11 @@ class AttachmentTray {
     var uploadError by mutableStateOf<String?>(null)
     /** something could not be read (a failed upload is simply tried again by sending) */
     val hasFailed: Boolean get() = items.any { it.error != null && !it.ready }
-    val busy: Boolean get() = sending || items.any { it.busy }
+    /** pasted pictures whose kind is being asked for: they are about to appear in [items] */
+    private var arriving by mutableIntStateOf(0)
+    /** what the photo button needs too: room, and not sending */
+    val canAdd: Boolean get() = !sending && items.size < MAX
+    val busy: Boolean get() = sending || arriving > 0 || items.any { it.busy }
     /** an upload ended, or the items changed: the submission under way takes its next step */
     private val changed = Channel<Unit>(Channel.CONFLATED)
 
@@ -72,19 +126,14 @@ class AttachmentTray {
     fun remove(a: Attachment) {
         uploadError = null
         items.remove(a)
-        drop(a)
+        a.drop()
         changed.trySend(Unit)
     }
 
     fun clear() {
-        items.forEach(::drop)
+        items.forEach { it.drop() }
         items.clear()
         uploadError = null
-    }
-
-    private fun drop(a: Attachment) {
-        a.job?.cancel()
-        a.videoFile?.delete()
     }
 
     /** The text to post: what was typed, then the photo URLs, one per line. */
@@ -101,9 +150,35 @@ class AttachmentTray {
         for (a in added) a.job = launch { read(a, context) }
     }
 
+    /**
+     * Adds pasted pictures like picked ones, from copies of our own. `declared`: the types the
+     * clipboard or the keyboard names; `release`: called when the source is not needed any more.
+     */
+    suspend fun addPasted(uris: List<Uri>, declared: List<String>, context: Context, release: (() -> Unit)? = null) = coroutineScope {
+        val resolver = context.contentResolver
+        arriving++
+        val added = try {
+            val types = away { uris.map { runCatching { resolver.getType(it) }.getOrNull() } }
+            val room = if (sending) 0 else MAX - items.size
+            PastedImages.choose(types, declared, room).map { i -> Attachment(uris[i], types[i], File(pastedDir(context), UUID.randomUUID().toString()), release) }.also(items::addAll)
+        } catch (e: CancellationException) {
+            release?.invoke()
+            throw e
+        } finally {
+            arriving--
+        }
+        if (added.isEmpty()) release?.invoke()
+        for (a in added) a.job = launch { read(a, context) }
+    }
+
+    /** After a rotation: what was being read when the old screen went is read again. */
+    suspend fun resume(context: Context) = coroutineScope {
+        for (a in items) if (!a.ready && a.error == null && a.job?.isActive != true) a.job = launch { read(a, context) }
+    }
+
     private suspend fun read(a: Attachment, context: Context) {
         if (a.isVideo) { fillVideo(a, context); return }
-        val thumb = away { decoding.withLock { ImageCompressor.decode(context.contentResolver, a.uri, THUMB_PX) } }
+        val thumb = away { if (a.fetch(context.contentResolver)) decoding.withLock { ImageCompressor.decode(context.contentResolver, a.uri, THUMB_PX) } else null }
         if (thumb == null) fail(a, context.getString(R.string.could_not_load)) else a.preview = thumb
     }
 
@@ -242,6 +317,12 @@ class AttachmentTray {
         private val converting = Mutex()
         private val sendingVideo = Mutex()
         private const val THUMB_PX = 240
+
+        private fun pastedDir(context: Context) = File(context.cacheDir, "pasted")
+
+        /** At launch: copies left by a process that was ended while composing. */
+        fun deleteLeftovers(context: Context) { pastedDir(context).deleteRecursively() }
+
         /** the photo shown in the editor (iOS Attachment.large) */
         const val EDIT_PX = 1600
 
@@ -283,7 +364,32 @@ class AttachmentTray {
 /** Localized status lines for the tray (resolved in composition). */
 class UploadLabels(val uploading: String, val checking: String, val conversionFailed: String)
 
-/** The tray of one composer; what it holds goes when the composer goes. */
+/** The trays of the open composers; kept here so that they outlive a rotation. */
+class ComposerTrays {
+    private val trays = mutableMapOf<String, AttachmentTray>()
+    fun get(key: String): AttachmentTray = trays.getOrPut(key) { AttachmentTray() }
+    fun close(key: String) { trays.remove(key)?.clear() }
+    fun closeAll() { trays.keys.toList().forEach(::close) }
+}
+
+/** The tray of one post being written: stays, like its text, when the screen is rotated, and goes when the composer goes. */
+@Composable
+fun rememberComposerTray(model: AppModel): AttachmentTray {
+    val key = rememberSaveable { UUID.randomUUID().toString() }
+    val tray = remember(key) { model.composerTrays.get(key) }
+    val context = LocalContext.current
+    DisposableEffect(key) { onDispose { if (!isRotating(context)) model.composerTrays.close(key) } }
+    LaunchedEffect(tray) { tray.resume(context) }
+    return tray
+}
+
+private tailrec fun isRotating(context: Context): Boolean = when (context) {
+    is Activity -> context.isChangingConfigurations
+    is ContextWrapper -> isRotating(context.baseContext)
+    else -> false
+}
+
+/** The tray of one picture field; what it holds goes when the field goes. */
 @Composable
 fun rememberAttachmentTray(): AttachmentTray {
     val tray = remember { AttachmentTray() }

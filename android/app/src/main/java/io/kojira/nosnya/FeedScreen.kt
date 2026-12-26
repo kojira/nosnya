@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +56,8 @@ fun FeedScreen(
     val engine = model.engine
     val scope = rememberCoroutineScope()
     val window = remember(feed) { FeedWindow(engine, feed, scope) }
-    var replyTo by remember(feed) { mutableStateOf<NoteRef?>(null) }
-    var quoting by remember { mutableStateOf<QuoteTarget?>(null) }
+    var replyTo by rememberSaveable(feed, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
+    var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(feed) { mutableStateOf<String?>(null) }
     val noRelays = stringResource(R.string.no_relays_will_send)
     val replySent = stringResource(R.string.reply_sent)
@@ -71,7 +72,7 @@ fun FeedScreen(
     OnAppReturn { window.fill(); returns++ }
     OnRelaysReplaced(model) { window.askNewRelays() }
     if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
-    var sheetOpen by remember { mutableStateOf(false) }
+    var sheetOpen by rememberSaveable { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
     fun send(text: String, warning: String?, protected: Boolean): Boolean {
         val target = replyTo

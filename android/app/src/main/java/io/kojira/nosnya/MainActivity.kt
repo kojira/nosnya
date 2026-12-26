@@ -57,6 +57,11 @@ class MainActivity : ComponentActivity() {
         (application as NosnyaApplication).model.onboarding?.let { outState.putBundle(ONBOARDING, it.save()) }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) (application as NosnyaApplication).model.composerTrays.closeAll()
+    }
+
     override fun onResume() {
         super.onResume()
         // back in the foreground: retry relays that gave up while we were away

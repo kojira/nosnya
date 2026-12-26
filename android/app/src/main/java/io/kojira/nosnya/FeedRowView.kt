@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,7 +31,12 @@ import uniffi.nosnya_core.RepostedNote
 import uniffi.nosnya_core.Segment
 
 /** What reply / react / quote act on: a repost acts on the reposted note (iOS asReplyTarget). */
-data class NoteRef(val id: String, val pubkey: String, val author: String, val text: String)
+data class NoteRef(val id: String, val pubkey: String, val author: String, val text: String) {
+    companion object {
+        /** what is being replied to stays when the screen is rotated */
+        val Saver = listSaver<NoteRef?, String>({ n -> if (n == null) emptyList() else listOf(n.id, n.pubkey, n.author, n.text) }) { NoteRef(it[0], it[1], it[2], it[3]) }
+    }
+}
 
 fun FeedRow.noteRef(): NoteRef {
     val o = reposted

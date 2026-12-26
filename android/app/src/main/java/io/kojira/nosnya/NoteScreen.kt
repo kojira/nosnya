@@ -62,7 +62,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     var thread by remember(id) { mutableStateOf(Thread(null, null, emptyList(), emptyList(), emptyList())) }
     var waited by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf<String?>(null) }
-    var quoting by remember { mutableStateOf<QuoteTarget?>(null) }
+    var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var showJson by rememberSaveable { mutableStateOf(false) }
     var focusSeq by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()

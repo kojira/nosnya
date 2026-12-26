@@ -15,6 +15,7 @@ class NosnyaApplication : Application(), SingletonImageLoader.Factory {
         DrawDrafts.init(this)
         StudioDraft.init(this)
         PaletteBook.init(this)
+        AttachmentTray.deleteLeftovers(this)
         model = AppModel(this)
     }
 

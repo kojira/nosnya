@@ -57,6 +57,9 @@ class AppModel(private val context: Context) {
     /** badge changes not saved yet; here so that they outlive a rotation */
     val badgeChanges = BadgeChanges(this)
 
+    /** photos of the posts being written */
+    val composerTrays = ComposerTrays()
+
     /** the first-launch screens, or "how to start" for someone who tried to write without an account (iOS OnboardingGate) */
     var onboarding by mutableStateOf<OnboardingFlow?>(null)
         private set
