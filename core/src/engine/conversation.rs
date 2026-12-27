@@ -232,6 +232,8 @@ type Drawn = (Option<([u64; 5], bool, Option<String>)>, HashMap<String, Option<F
 
 struct Session {
     id: String,
+    /// no two openings share it: a screen that comes back compares with what it had before
+    opening: u64,
     /// screens showing it
     screens: Mutex<u32>,
     tree: Mutex<Tree>,
@@ -246,7 +248,9 @@ struct Session {
 
 impl Session {
     fn new(id: String) -> Self {
+        static OPENINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            opening: OPENINGS.fetch_add(1, Ordering::Relaxed),
             screens: Mutex::new(1),
             tree: Mutex::new(Tree::new(id.clone())),
             id,
@@ -510,7 +514,7 @@ impl Engine {
     pub fn conversation_version(&self, id: String) -> String {
         let Some(s) = self.conversations.0.lock().unwrap().get(&id).cloned() else { return String::new() };
         let changed = *s.changed.borrow();
-        format!("{changed}:{:?}:{}", self.drawn_from(), self.rx_gen.load(Ordering::Acquire))
+        format!("{}:{changed}:{:?}:{}", s.opening, self.drawn_from(), self.rx_gen.load(Ordering::Acquire))
     }
 
     /// The posts above and below an open post. Muted people's posts above are kept
@@ -829,6 +833,23 @@ mod tests {
             let c = en.conversation(hex.clone());
             texts(&c.above) == ["0", "1", "2", "3", "4"] && texts(&c.replies) == ["6", "7", "8"]
         });
+    }
+
+    #[test]
+    fn a_reply_that_came_while_it_was_closed_changes_the_version() {
+        let en = engine("conv-again");
+        let k = Keys::generate();
+        let top = say(&k, 1, "top", 100, &[]);
+        let reply = say(&k, 1, "reply", 101, &[e(&top, "root")]);
+        en.store.ingest_own_event(&top.as_json()).unwrap();
+        let hex = top.id.to_hex();
+        en.open_conversation(hex.clone());
+        let before = en.conversation_version(hex.clone());
+        en.close_conversation(hex.clone());
+        en.store.ingest_own_event(&reply.as_json()).unwrap();
+        en.open_conversation(hex.clone());
+        assert_eq!(texts(&en.conversation(hex.clone()).replies), ["reply"]);
+        assert_ne!(en.conversation_version(hex), before);
     }
 
     #[test]
