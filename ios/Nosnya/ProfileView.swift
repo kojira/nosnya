@@ -184,6 +184,7 @@ struct ProfileView: View {
     @State private var relayCount: Int?
     @State private var muteState = ""
     @State private var badges: [ProfileBadge] = []
+    @State private var pinned: [FeedRow] = []
     @State private var openedBadge: ProfileBadge?
     @State private var choosingBadges = false
     @State private var givingBadge = false
@@ -193,7 +194,8 @@ struct ProfileView: View {
     var body: some View {
         // the profile scrolls away with the posts (newest first)
         FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true,
-                 header: p.map { AnyView(header($0).environmentObject(model).environmentObject(settings)) })
+                 header: p.map { AnyView(header($0).environmentObject(model).environmentObject(settings)) },
+                 pinned: pinned)
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
@@ -247,6 +249,7 @@ struct ProfileView: View {
         .onAppear {
             model.engine.openProfile(pubkey: pubkey)
             model.engine.openBadges(pubkey: pubkey)
+            model.engine.openPins(pubkey: pubkey)
             reload()
         }
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
@@ -293,6 +296,8 @@ struct ProfileView: View {
         if rc != relayCount { relayCount = rc }
         let bs = model.engine.profileBadges(pubkey: pubkey, px: UInt32(BadgeRow.size * displayScale))
         if bs != badges { badges = bs }
+        let pins = model.engine.pinnedPosts(pubkey: pubkey)
+        if pins != pinned { pinned = pins }
         // UI test hook: -testFollowTap YES presses フォロー once
         if UserDefaults.standard.bool(forKey: "testFollowTap"), !Self.testFollowTapped, !n.isMe, model.npub != nil,
            model.engine.profile(pubkey: model.engine.myPubkey() ?? "").following != nil {
