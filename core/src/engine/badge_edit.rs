@@ -211,6 +211,32 @@ async fn read_outside(url: &str, filters: &str, max: usize) -> Option<Vec<String
     }
 }
 
+/// The next version of one of our lists, signed: newer than `prev`, and
+/// exactly as asked for.
+pub(super) fn sign_list(
+    me: &str,
+    kind: u32,
+    tags: &[Vec<String>],
+    content: &str,
+    prev: u64,
+    sign: &impl Fn(EventBuilder) -> Result<Event, NosnyaError>,
+    too_big: &str,
+) -> Result<(Event, String), NosnyaError> {
+    let parsed = tags.iter().map(|t| Tag::parse(t.iter().map(String::as_str))).collect::<Result<Vec<_>, _>>()?;
+    let at = Timestamp::from(Timestamp::now().as_secs().max(prev + 1));
+    let ev = sign(EventBuilder::new(Kind::from(kind as u16), content).tags(parsed).custom_created_at(at))?;
+    // nothing may be lost on the way through a signer
+    let signed = note_of(&ev);
+    if signed.tags != tags || signed.content != content || signed.kind != kind || signed.pubkey != me {
+        return Err(NosnyaError::Msg("署名アプリが内容を変えたため、保存していません".into()));
+    }
+    let json = ev.as_json();
+    if json.len() > 127_000 {
+        return Err(NosnyaError::Msg(too_big.into()));
+    }
+    Ok((ev, json))
+}
+
 impl Engine {
     /// Our events matching `filters` (comma-joined) as the write relays have
     /// them now. None unless more than half of those relays answered in full.
@@ -296,18 +322,7 @@ impl Engine {
         // the second signature leaves the change visible and the save repeatable
         for (kind, next) in [(KIND_LIST, current), (KIND_SET, legacy)] {
             let Some((tags, content)) = next else { continue };
-            let parsed = tags.iter().map(|t| Tag::parse(t.iter().map(String::as_str))).collect::<Result<Vec<_>, _>>()?;
-            let at = Timestamp::from(Timestamp::now().as_secs().max(prev + 1));
-            let ev = sign(EventBuilder::new(Kind::from(kind as u16), content.as_str()).tags(parsed).custom_created_at(at))?;
-            // nothing may be lost on the way through a signer
-            let signed = note_of(&ev);
-            if signed.tags != tags || signed.content != content || signed.kind != kind || signed.pubkey != me {
-                return Err(NosnyaError::Msg("署名アプリが内容を変えたため、保存していません".into()));
-            }
-            let json = ev.as_json();
-            if json.len() > 127_000 {
-                return Err(NosnyaError::Msg(TOO_BIG.into()));
-            }
+            let (ev, json) = sign_list(me, kind, &tags, &content, prev, &sign, TOO_BIG)?;
             if slow {
                 let now = self.newest_badge_lists(me)?;
                 let same = if kind == KIND_LIST { id(&now.current) == id(&lists.current) && id(&now.legacy) == id(&lists.legacy) } else { id(&now.legacy) == id(&lists.legacy) };

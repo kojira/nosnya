@@ -210,3 +210,27 @@ async fn leaving_a_relay_that_is_still_connecting_closes_it() {
         while tokio::io::AsyncReadExt::read(&mut tcp, &mut buf).await.is_ok_and(|n| n > 0) {}
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_pin_list_goes_to_the_owners_write_relays_only() {
+    let pool = pool();
+    let (me, named) = (Keys::generate(), Keys::generate());
+    let mut writer = Mock::start(vec![]).await;
+    let mut reader = Mock::start(vec![]).await;
+    let mut inbox = Mock::start(vec![]).await;
+    let ours = EventBuilder::new(Kind::RelayList, "")
+        .tag(Tag::parse(["r", &reader.url, "read"]).unwrap())
+        .tag(Tag::parse(["r", &writer.url, "write"]).unwrap())
+        .finalize(&me).unwrap();
+    let theirs = EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", &inbox.url, "read"]).unwrap()).finalize(&named).unwrap();
+    for list in [&ours, &theirs] { pool.store.ingest_own_event(&list.as_json()).unwrap(); }
+    // the write relay is outside the pool
+    connect(&pool, std::slice::from_ref(&reader.url)).await;
+    let pins = EventBuilder::new(Kind::from(10001), "").tag(Tag::public_key(named.public_key())).finalize(&me).unwrap();
+    pool.publish_signed(&pins, &pins.as_json());
+    assert_eq!(writer.next("EVENT").await[1], json!(pins));
+    sleep(Duration::from_millis(100)).await;
+    for relay in [&mut reader, &mut inbox] {
+        while let Ok(v) = relay.messages.try_recv() { assert_ne!(v[0], "EVENT"); }
+    }
+}

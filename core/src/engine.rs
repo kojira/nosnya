@@ -17,6 +17,7 @@ mod live_reactions;
 mod mentions;
 mod nip05;
 mod people_pick;
+mod pins;
 mod profile_refresh;
 mod work_reactions;
 mod zaps;
@@ -591,6 +592,7 @@ pub struct Engine {
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
     badges: Arc<badges::BadgeState>,
+    pins: Arc<pins::PinState>,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
     /// app container directory (nostrdb, link cards, small JSON files)
@@ -757,6 +759,7 @@ impl Engine {
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
             badges: Default::default(),
+            pins: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -791,7 +794,7 @@ impl Engine {
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
-            let badge_sub = engine.store.subscribe_kinds(&[8, 10008, 30008, 30009])?;
+            let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -3646,7 +3649,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10000, 10002, 10005, 10030], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10000, 10001, 10002, 10005, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 1068, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );
