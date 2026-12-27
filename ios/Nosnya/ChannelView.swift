@@ -447,7 +447,7 @@ struct MessageList: UIViewRepresentable {
         cfg.headerMode = .supplementary
         // no swipe actions on messages: reply and reactions are in the row and the long-press menu
         let layout = UICollectionViewCompositionalLayout.unpinnedList(using: cfg)
-        let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let cv = RowsCollectionView(frame: .zero, collectionViewLayout: layout)
         // late cards (link preview, quote) resize their row instead of overlapping
         cv.selfSizingInvalidation = .enabledIncludingConstraints
         cv.keyboardDismissMode = .interactive
@@ -463,7 +463,7 @@ struct MessageList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
-        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+        let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })

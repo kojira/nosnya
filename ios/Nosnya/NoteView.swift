@@ -23,7 +23,7 @@ extension EnvironmentValues {
 
 struct NoteRoute: Hashable { let id: String; var destination: QuoteDestination = .timeline }
 
-/// Single note: its parent above, the note itself, replies below, and a reply box.
+/// Single note: the posts it answers above, the note itself, all replies below, and a reply box.
 struct NoteView: View {
     let id: String
     @EnvironmentObject var model: AppModel
@@ -31,8 +31,9 @@ struct NoteView: View {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openNote) private var openNote
     @State private var note: FeedRow?
-    @State private var parent: FeedRow?
-    @State private var replies: [FeedRow] = []
+    /// nil until it was read once: the opened post and the posts above come together
+    @State private var talk: Conversation?
+    @State private var talkVersion = ""
     @State private var reactions: [ReactionCount] = []
     @State private var zaps: ZapTotal?
     @State private var seenOn: [String] = []
@@ -50,47 +51,10 @@ struct NoteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if let p = parent {
-                            MutedFold(muted: p.muted, inset: 16) {
-                                Button { openNote(p.id) } label: { compact(p) }.buttonStyle(.plain)
-                            }
-                            .id(p.id)
-                            Rectangle().fill(Color(.separator)).frame(width: 2, height: 14).padding(.leading, 34)
-                        }
-                        if let n = note {
-                            // opened on purpose (e.g. from a revealed quote): shown even when muted
-                            if Self.isEventLike(n) {
-                                // not a post: show it as an event (who, what, to whom)
-                                eventCard(n).id("main")
-                            } else {
-                                main(n).id("main")
-                            }
-                        } else if waited {
-                            VStack(spacing: 8) {
-                                Image(systemName: "questionmark.bubble").font(.title2).foregroundStyle(.secondary)
-                                Text("このイベントが見つかりません").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity).padding(40)
-                        } else {
-                            HStack { Spacer(); ProgressView(); Spacer() }.padding(40)
-                        }
-                        Divider()
-                        if !replies.isEmpty {
-                            Text(L("返信 %@", replies.count)).font(.footnote.bold()).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 10)
-                        }
-                        ForEach(replies, id: \.id) { r in
-                            Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
-                            Divider().padding(.leading, 60)
-                        }
-                    }
-                    // a tap on the thread while typing only closes the keyboard
-                    .background(KeyboardTapDismissInstaller())
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: parent?.id) { _, _ in proxy.scrollTo("main", anchor: .top) }
+            if let talk {
+                ThreadList(above: talk.above, replies: talk.replies, moreAbove: talk.moreAbove, moreReplies: talk.moreReplies, mainKey: mainKey, main: opened, fontStep: settings.fontStep, locale: settings.language.locale)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             // reactions, Yo and profiles are not replied to
             if !(note.map(Self.isEventLike) ?? false) { composer }
@@ -113,22 +77,21 @@ struct NoteView: View {
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
         .onAppear {
             MemLog.shared.mark("note")
-            model.engine.openThread(id: id)
+            let engine = model.engine, id = id
+            Self.reader.async { engine.openConversation(id: id) }
             reload()
         }
-        .onDisappear { model.engine.closeThread(id: id) }
+        .onDisappear {
+            let engine = model.engine, id = id
+            Self.reader.async { engine.closeConversation(id: id) }
+        }
         .onCoreChange { reload() }
     }
 
     private func reload() {
         let n = model.engine.note(id: id)
         if n != note { note = n }
-        if let pid = model.engine.parentId(id: id) {
-            let p = model.engine.note(id: pid)
-            if p != parent { parent = p }
-        }
-        let r = model.engine.replies(id: id, limit: 300)
-        if r != replies { replies = r }
+        readConversation()
         let rx = model.engine.noteReactions(id: id)
         if rx != reactions { reactions = rx }
         let z = model.engine.noteZaps(id: id)
@@ -141,6 +104,58 @@ struct NoteView: View {
         if t?.0 != target?.0 || t?.1 != target?.1 { target = t }
         let a = model.engine.eventSummary(id: n.id)
         if a != summary { summary = a }
+    }
+
+    /// Conversations are opened, read and closed here, in that order: a long one takes a while.
+    private static let reader = DispatchQueue(label: "nosnya.conversation", qos: .userInitiated)
+
+    private func readConversation() {
+        let engine = model.engine, id = id, seen = talkVersion
+        Self.reader.async {
+            let version = engine.conversationVersion(id: id)
+            // empty: closed meanwhile
+            guard version != seen, !version.isEmpty else { return }
+            let c = engine.conversation(id: id)
+            DispatchQueue.main.async {
+                talkVersion = version
+                if c != talk { talk = c }
+            }
+        }
+    }
+
+    /// What the opened post is drawn from.
+    private struct MainKey: Equatable {
+        let note: FeedRow?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
+        let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
+    }
+
+    private var mainKey: MainKey {
+        MainKey(note: note, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
+                waited: waited, via: settings.showVia, clock24: settings.use24h)
+    }
+
+    private var opened: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let n = note {
+                // opened on purpose (e.g. from a revealed quote): shown even when muted
+                if Self.isEventLike(n) {
+                    // not a post: show it as an event (who, what, to whom)
+                    eventCard(n)
+                } else {
+                    main(n)
+                }
+            } else if waited {
+                VStack(spacing: 8) {
+                    Image(systemName: "questionmark.bubble").font(.title2).foregroundStyle(.secondary)
+                    Text("このイベントが見つかりません").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity).padding(40)
+            } else {
+                HStack { Spacer(); ProgressView(); Spacer() }.padding(40)
+            }
+            Divider()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The note itself, large.
@@ -164,6 +179,20 @@ struct NoteView: View {
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 ProtectedMark(shown: n.protected)
+                if n.kind == 1 || n.kind == 1068 || n.kind == 30023 {
+                    NavigationLink(value: MomentRoute(id: n.id, pubkey: n.pubkey, createdAt: n.createdAt)) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    // a list would add an arrow at the end of the line (Xcode 16 cannot say so)
+                    #if compiler(>=6.2)
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    #endif
+                    // the area to press reaches into the gaps above and below the line
+                    .padding(.vertical, -12)
+                    .accessibilityLabel("この時点のタイムラインを見る")
+                }
             }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)
@@ -255,31 +284,6 @@ struct NoteView: View {
     private func targetPerson(_ n: FeedRow) -> (String, String)? {
         guard let pk = model.engine.eventRecipient(id: n.id) else { return nil }
         return (pk, model.engine.authorName(pubkey: pk))
-    }
-
-    /// Parent / replies, compact.
-    @ViewBuilder private func compact(_ r: FeedRow) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            RemoteImage(url: r.picture, size: 36) {
-                Theme.color(for: r.pubkey).overlay(Text(String(r.author.prefix(1))).font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
-            }
-            .clipShape(Circle())
-            .onTapGesture { openProfile(r.pubkey) }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    Spacer()
-                    ProtectedMark(shown: r.protected)
-                    Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                ContentWarningCover(id: r.id, reason: r.contentWarning) {
-                    RichContent(segments: r.segments, fontSize: settings.bodySize - 1, foreground: .primary, linkColor: Theme.accent, depth: 1, foldID: r.id)
-                }
-                ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .contentShape(Rectangle())
     }
 
     private var composer: some View {

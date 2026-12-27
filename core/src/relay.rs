@@ -374,6 +374,12 @@ impl RelayPool {
 
     /// Like `query`, also returning how many relays answered EOSE.
     pub async fn query_eose(&self, filters: &[String], timeout: Duration) -> (usize, Option<u64>, usize) {
+        self.query_until(filters, timeout, None, std::future::pending()).await
+    }
+
+    /// Like `query_eose`, but also ends (and closes the request) when `stop` does,
+    /// and, with `slow`, that long after half of the relays have answered.
+    pub async fn query_until(&self, filters: &[String], timeout: Duration, slow: Option<Duration>, stop: impl std::future::Future<Output = ()>) -> (usize, Option<u64>, usize) {
         let id = format!("q{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
@@ -402,9 +408,21 @@ impl RelayPool {
             }
         }
         let (mut n, mut oldest, mut eose) = (0usize, None::<u64>, 0usize);
-        let deadline = tokio::time::Instant::now() + timeout;
+        let mut deadline = tokio::time::Instant::now() + timeout;
+        let asked = waiting;
+        let mut slow = slow;
+        tokio::pin!(stop);
         while waiting > 0 {
-            match tokio::time::timeout_at(deadline, rx.recv()).await {
+            if waiting * 2 <= asked {
+                if let Some(s) = slow.take() {
+                    deadline = deadline.min(tokio::time::Instant::now() + s);
+                }
+            }
+            let next = tokio::select! {
+                r = tokio::time::timeout_at(deadline, rx.recv()) => r,
+                _ = &mut stop => break,
+            };
+            match next {
                 Ok(Some(QueryReply::Event(t))) => {
                     n += 1;
                     oldest = Some(oldest.map_or(t, |o| o.min(t)));
@@ -432,6 +450,12 @@ impl RelayPool {
     /// own id, so each answer says how far back that relay went for that filter.
     /// Once half have answered, the slow ones get 3 more seconds.
     pub async fn query_pages(&self, filters: &[String], timeout: Duration) -> Vec<PageAnswer> {
+        self.query_pages_until(filters, timeout, || false).await
+    }
+
+    /// Like `query_pages`, but also ends (and closes the requests) once `stop_now` says so.
+    /// The answers come relay by relay, in the order of the filters.
+    pub async fn query_pages_until(&self, filters: &[String], timeout: Duration, stop_now: impl Fn() -> bool) -> Vec<PageAnswer> {
         let targets: Vec<mpsc::UnboundedSender<Cmd>> =
             self.relays.lock().unwrap().values().filter(|h| h.status.lock().unwrap().state == ConnState::Connected).map(|h| h.tx.clone()).collect();
         let deadline = tokio::time::Instant::now() + timeout;
@@ -469,7 +493,7 @@ impl RelayPool {
                 half = true;
                 stop = deadline.min(tokio::time::Instant::now() + Duration::from_secs(3));
             }
-            if done == open.len() || tokio::time::Instant::now() >= stop {
+            if done == open.len() || tokio::time::Instant::now() >= stop || stop_now() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(30)).await;

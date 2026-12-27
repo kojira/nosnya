@@ -7,6 +7,7 @@ mod badges;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod conversation;
 mod follows;
 mod private_mutes;
 mod push;
@@ -593,6 +594,7 @@ pub struct Engine {
     followers: followers::FollowerSessions,
     badges: Arc<badges::BadgeState>,
     pins: Arc<pins::PinState>,
+    conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
     /// app container directory (nostrdb, link cards, small JSON files)
@@ -760,6 +762,7 @@ impl Engine {
             followers: followers::FollowerSessions::default(),
             badges: Default::default(),
             pins: Default::default(),
+            conversations: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -795,6 +798,7 @@ impl Engine {
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
+            let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -862,6 +866,8 @@ impl Engine {
                         e.card_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
+                    // before the screens are told that notes came
+                    e.poll_conversations(talk_sub);
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
                         e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -3016,6 +3022,15 @@ pub(crate) fn content_warning_of(tags: &[Vec<String>]) -> Option<String> {
         .map(|t| t.get(1).map(|r| r.trim().to_owned()).unwrap_or_default())
 }
 
+/// What a preview of a post in another row may say: a warned post (NIP-36) keeps its
+/// text for its own row, where it opens on request.
+fn quotable(n: &crate::store::FeedNote) -> std::borrow::Cow<'_, str> {
+    match content_warning_of(&n.tags) {
+        Some(reason) => format!("⚠️ {reason}").trim_end().to_owned().into(),
+        None => n.content.as_str().into(),
+    }
+}
+
 /// `p` tags for `nostr:npub…` / `nostr:nprofile…` mentions in content
 /// (skips pubkeys that already have a p tag).
 fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
@@ -3740,7 +3755,7 @@ impl Engine {
                     _ => None,
                 };
                 let target_content = target.as_ref().and_then(|t| {
-                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { x.content.chars().take(200).collect() })
+                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { quotable(&x).chars().take(200).collect() })
                 });
                 let mut segments = if song_identifier(&n).is_some() {
                     vec![crate::content::Segment::Song { id: n.id.clone() }]
@@ -3995,7 +4010,7 @@ impl Engine {
                 }
                 let reply_preview = m.reply_to.as_ref().and_then(|r| {
                     let n = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok()?.into_iter().next()?;
-                    Some(format!("{}: {}", self.name_of(&n.pubkey), n.content.lines().next().unwrap_or("").chars().take(80).collect::<String>()))
+                    Some(format!("{}: {}", self.name_of(&n.pubkey), quotable(&n).lines().next().unwrap_or("").chars().take(80).collect::<String>()))
                 });
                 let reactions = by_target.remove(&m.id).unwrap_or_default();
                 Message42 {
