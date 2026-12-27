@@ -359,7 +359,7 @@ struct FeedView: View {
         let new = add.filter { seen.insert($0.id).inserted }
         guard !new.isEmpty else { return false }
         var next = new.sorted { $0.createdAt < $1.createdAt } + rows
-        if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false }
+        if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false; paging.solid = nil }
         rows = next
         paged = true
         return true
@@ -416,8 +416,9 @@ struct FeedView: View {
             var asked = 0
             while asked < 12 {
                 guard !Task.isCancelled, !atLatest, let last = rows.last?.createdAt else { return }
-                // up to here the rows on screen have no holes
-                let base = min(paging.solid ?? last, last)
+                // up to here there are no holes (it may be past the last row, over a
+                // stretch without posts: going back to that row would never end)
+                let base = paging.solid ?? last
                 var up = engine.historyCoveredAfter(name: feed, after: base)
                 // up to a moment ago: the live subscription has the rest
                 let latest = up + 60 >= History.present
