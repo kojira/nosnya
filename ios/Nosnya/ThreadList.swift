@@ -55,7 +55,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
     }
 }
 
-final class ThreadCollectionView: UICollectionView {
+final class ThreadCollectionView: RowsCollectionView {
     var laidOut: (() -> Void)?
     /// the offset is being changed by layout, not by a person
     private(set) var layingOut = false
@@ -92,7 +92,7 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
 
     func attach(_ cv: ThreadCollectionView) {
         self.cv = cv
-        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+        let reg = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self else { return }
             let view: AnyView
             if id == Self.mainId {

@@ -662,7 +662,7 @@ struct FeedList: UIViewRepresentable {
         }
         // the "older history" row sits where older posts are: top, or bottom when newest is first
         if top { cfg.footerMode = .supplementary } else { cfg.headerMode = .supplementary }
-        let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.unpinnedList(using: cfg))
+        let cv = RowsCollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.unpinnedList(using: cfg))
         // cards that load later (link preview, quote, drawing) change a row's height:
         // let the cell grow / shrink instead of overlapping the next row
         cv.selfSizingInvalidation = .enabledIncludingConstraints
@@ -690,12 +690,12 @@ struct FeedList: UIViewRepresentable {
                 DispatchQueue.main.async { co?.holdMarked() }
             }
         }
-        let headerReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, _ in
+        let headerReg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, _ in
             guard let co, let h = co.header else { return }
             cell.contentConfiguration = UIHostingConfiguration { h.environment(\.locale, Settings.shared.language.locale) }.margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
-        let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+        let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
@@ -711,7 +711,7 @@ struct FeedList: UIViewRepresentable {
             if id == co.marked { background.backgroundColor = UIColor(Theme.accentBg) }
             cell.backgroundConfiguration = background
         }
-        let pinsReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+        let pinsReg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             cell.contentConfiguration = UIHostingConfiguration {
                 Group {
                     if id == FeedList.pinsId {
