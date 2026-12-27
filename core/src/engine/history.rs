@@ -52,7 +52,7 @@ impl Spans {
 
 /// How far back a page that ends before `before` is complete: the relay that got
 /// least far decides. None when no relay answered.
-fn covered(answers: &[PageAnswer], before: u64) -> Option<u64> {
+pub(super) fn covered(answers: &[PageAnswer], before: u64) -> Option<u64> {
     answers
         .iter()
         // cut short by the clock, a long answer still says how far it got

@@ -95,7 +95,14 @@ pub(super) mod tests {
                             continue;
                         }
                         let filters: Vec<Filter> = v.as_array().unwrap()[2..].iter().map(|f| Filter::from_json(f.to_string()).unwrap()).collect();
-                        let hits: Vec<Event> = events.lock().unwrap().iter().filter(|e| filters.iter().any(|f| f.match_event(e, MatchEventOptions::new()))).cloned().collect();
+                        // the newest of each filter, up to its limit
+                        let mut hits: Vec<Event> = vec![];
+                        for f in &filters {
+                            let mut m: Vec<Event> = events.lock().unwrap().iter().filter(|e| f.match_event(e, MatchEventOptions::new())).cloned().collect();
+                            m.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+                            m.truncate(f.limit.unwrap_or(usize::MAX));
+                            hits.extend(m);
+                        }
                         for e in hits {
                             let _ = ws.send(Message::text(format!("[\"EVENT\",{},{}]", v[1], e.as_json()))).await;
                         }

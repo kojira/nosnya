@@ -1,7 +1,9 @@
 //! The whole conversation around an opened post: every post it answers, up to
 //! the first one, and every reply below it, branch by branch.
 use super::badges::{is_hex64, settle};
+use super::history::covered;
 use super::*;
+use crate::relay::PageAnswer;
 use crate::store::FeedNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -11,6 +13,8 @@ use tokio::time::Instant as Clock;
 const MAX_ABOVE: usize = 100;
 const MAX_REPLIES: usize = 500;
 const MAX_DEPTH: u32 = 100;
+/// how often the next page of replies is asked for (relays send up to a few hundred at once)
+const PAGES: usize = 4;
 /// ids named in one filter
 const PER_FILTER: usize = 150;
 const ASK: Duration = Duration::from_secs(8);
@@ -358,6 +362,56 @@ impl Look {
         }
     }
 
+    /// Asks for everything that names one of `ids`, page by page: relays send the
+    /// newest first, and only so many at once.
+    async fn replies_to(&self, ids: &[String], kinds: &[u32]) {
+        let mut open: Vec<(serde_json::Value, u64)> =
+            ids.chunks(PER_FILTER).map(|c| (serde_json::json!({"kinds": kinds, "#e": c, "limit": MAX_REPLIES}), u64::MAX)).collect();
+        for _ in 0..PAGES {
+            let f: Vec<String> = open.iter().map(|(f, _)| f.to_string()).collect();
+            let mut answers: Vec<Vec<PageAnswer>> = f.iter().map(|_| vec![]).collect();
+            for (i, a) in self.pool.query_pages_until(&f, ASK, || self.closed()).await.into_iter().enumerate() {
+                answers[i % f.len()].push(a);
+            }
+            let mut left: Vec<String> = answers.iter().flatten().flat_map(|a| &a.events).map(|e| e.0.clone()).collect();
+            for _ in 0..30 {
+                left.retain(|i| !self.store.has_note(i));
+                if left.is_empty() || self.closed() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            open = open
+                .into_iter()
+                .zip(answers)
+                .filter_map(|((mut f, before), a)| {
+                    let from = covered(&a, before).filter(|from| *from > 0)?;
+                    f["until"] = (from - 1).into();
+                    Some((f, from))
+                })
+                .collect();
+            if open.is_empty() || self.closed() {
+                return;
+            }
+        }
+    }
+
+    /// Too many replies: which ones came first is chance. Keeps the ones nearest to
+    /// the opened post, the oldest of them first.
+    fn keep_oldest(&self) {
+        let mut t = self.s.tree.lock().unwrap();
+        if !t.more_replies {
+            return;
+        }
+        let mut again = Tree::new(t.id.clone());
+        again.read(&self.store, vec![t.id.clone()]);
+        if again.depth != t.depth {
+            *t = again;
+            drop(t);
+            self.redraw();
+        }
+    }
+
     /// Replies, level by level: many do not name the first post.
     async fn down(&self) {
         let mut seen = self.s.changed.subscribe();
@@ -402,13 +456,12 @@ impl Look {
                 self.pause(&mut seen).await;
                 continue;
             }
-            let f: Vec<String> = due.chunks(PER_FILTER).map(|c| serde_json::json!({"kinds": with_deletions, "#e": c, "limit": MAX_REPLIES}).to_string()).collect();
-            self.pool.query_until(&f, ASK, Some(SLOW), self.until_closed()).await;
-            settle().await;
+            self.replies_to(&due, &with_deletions).await;
             for d in &due {
                 asked.entry(d.clone()).or_default().extend(relays.iter().cloned());
             }
             self.read(due);
+            self.keep_oldest();
         }
     }
 }
@@ -733,6 +786,26 @@ mod tests {
             ids("REQ").difference(&ids("CLOSE")).filter(|i| i.starts_with("\"cv") || i.starts_with("\"q")).count()
         };
         until("closed", || open() == 0);
+    }
+
+    #[test]
+    fn of_too_many_replies_the_oldest_stay() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let k = Keys::generate();
+        let top = say(&k, 1, "top", 100, &[]);
+        // more than a relay sends at once
+        let mut v = vec![top.clone()];
+        v.extend((0..560).map(|i| say(&k, 1, &i.to_string(), 101 + i, &[e(&top, "root")])));
+        let (url, _) = relay(&rt, Arc::new(Mutex::new(v)));
+        let en = engine("conv-many");
+        en.set_fallback_relays(vec![url]);
+        en.clone().start();
+        let hex = top.id.to_hex();
+        en.open_conversation(hex.clone());
+        until("the oldest", || {
+            let c = en.conversation(hex.clone());
+            c.more_replies && texts(&c.replies) == (0..500).map(|i| i.to_string()).collect::<Vec<_>>()
+        });
     }
 
     #[test]
