@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
+import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.FollowEdit
 import uniffi.nosnya_core.Profile
 import uniffi.nosnya_core.ProfileBadge
@@ -50,6 +51,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     // relays in their NIP-65 list (null when it is not known)
     var relayCount by remember(pubkey) { mutableStateOf<Int?>(null) }
     var badges by remember(pubkey) { mutableStateOf(emptyList<ProfileBadge>()) }
+    var pinned by remember(pubkey) { mutableStateOf(emptyList<FeedRow>()) }
     var openedBadge by rememberSaveable(pubkey) { mutableStateOf<String?>(null) }
     val badgePx = with(LocalDensity.current) { BADGE_ROW_SIZE.roundToPx() }.toUInt()
     val actions = LocalRichTextActions.current
@@ -58,6 +60,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     DisposableEffect(pubkey) {
         engine.openProfile(pubkey)
         engine.openBadges(pubkey)
+        engine.openPins(pubkey)
         onDispose { engine.closeProfile(pubkey) }
     }
     OnCoreChange(model, pubkey) {
@@ -67,6 +70,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
         if (rc != relayCount) relayCount = rc
         val bs = model.read { it.profileBadges(pubkey, badgePx) }
         if (bs != badges) badges = bs
+        val pins = model.read { it.pinnedPosts(pubkey) }
+        if (pins != pinned) pinned = pins
     }
     val messages = followMessages()
     // follow / unfollow: editFollows asks the relays for our newest list first, then
@@ -102,7 +107,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
         )
     }) { inner ->
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
-            FeedScreen(model, "user:$pubkey", composer = false, newestFirst = true, header = {
+            FeedScreen(model, "user:$pubkey", composer = false, newestFirst = true, pinned = pinned, header = {
                 // never empty: a zero-height first row would leave the list anchored on the posts
                 val profile = p
                 if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else {

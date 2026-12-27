@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.Engine
+import uniffi.nosnya_core.FeedRow
 
 /** Which tab a feed is the root of (re-tapping that tab acts on it). */
 const val TAB_TIMELINE = 1
@@ -50,7 +51,7 @@ const val TAB_NOTIFICATIONS = 2
 fun FeedScreen(
     model: AppModel, feed: String, composer: Boolean, modifier: Modifier = Modifier,
     tabTag: Int = -1, newestFirst: Boolean? = null, listState: LazyListState = rememberLazyListState(),
-    header: (@Composable () -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null, pinned: List<FeedRow> = emptyList(),
 ) {
     val settings = model.settings
     val engine = model.engine
@@ -114,7 +115,7 @@ fun FeedScreen(
                 window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
                 onReply = { replyTo = it; status = null },
                 onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
-                header = header, grouped = feed == "notifications",
+                header = header, pinned = pinned, grouped = feed == "notifications",
                 bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
             )
             val t = window.travelUntil

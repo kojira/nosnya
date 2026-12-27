@@ -466,6 +466,18 @@
     <string name="remove_from_mute_list">ミュートリストから外す</string>
     <string name="broadcast">ブロードキャスト</string>
     <string name="broadcast_none">接続中のリレーがありません</string>
+    <string name="pinned">ピン留め</string>
+    <string name="pin_to_profile">プロフィールにピン留め</string>
+    <string name="unpin">ピン留めを外す</string>
+    <string name="pinned_done">ピン留めしました</string>
+    <string name="unpinned_done">ピン留めを外しました</string>
+    <string name="pin_err_not_read">今のピン留めをリレーで確かめられませんでした。変更は保存していません。もう一度試してください</string>
+    <string name="pin_err_changed">保存している間に、別の端末でピン留めが変わりました。もう一度試してください</string>
+    <string name="pin_err_too_big">ピン留めの一覧が大きすぎて保存できません</string>
+    <string name="pin_err_unpinnable">この投稿はピン留めできません</string>
+    <plurals name="show_more_pins">
+        <item quantity="other">ほか %1$d 件を見る</item>
+    </plurals>
     <string name="delete_message">このメッセージを消す</string>
     <string name="delete_failed">消せませんでした：%1$s</string>
     <plurals name="broadcast_sent">

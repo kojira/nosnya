@@ -478,6 +478,19 @@
     <string name="remove_from_mute_list">Remove from mute list</string>
     <string name="broadcast">Broadcast</string>
     <string name="broadcast_none">No relays connected</string>
+    <string name="pinned">Pinned</string>
+    <string name="pin_to_profile">Pin to profile</string>
+    <string name="unpin">Unpin</string>
+    <string name="pinned_done">Pinned to your profile</string>
+    <string name="unpinned_done">Unpinned</string>
+    <string name="pin_err_not_read">Couldn\'t check your current pins on the relays. Nothing was saved. Please try again.</string>
+    <string name="pin_err_changed">Your pins changed on another device while saving. Please try again.</string>
+    <string name="pin_err_too_big">Your list of pins is too large to save.</string>
+    <string name="pin_err_unpinnable">This post can\'t be pinned</string>
+    <plurals name="show_more_pins">
+        <item quantity="one">Show %1$d more</item>
+        <item quantity="other">Show %1$d more</item>
+    </plurals>
     <string name="delete_message">Delete this message</string>
     <string name="delete_failed">Could not delete: %1$s</string>
     <plurals name="broadcast_sent">

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
 /** Sends a post again to the relays connected now (iOS BroadcastPost), with a short notice. */
@@ -32,6 +33,30 @@ fun broadcastPost(context: Context, model: AppModel, id: String) {
         { coreMessage(it) },
     )
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
+/**
+ * Pins my own post to my profile, or takes it off (iOS PinPost). Reads the list from the
+ * relays and may wait for a remote signer; the row it was asked from may go meanwhile.
+ */
+fun pinPost(context: Context, model: AppModel, id: String, pin: Boolean) {
+    if (model.engine.signerKind() == "remote") Toast.makeText(context, R.string.awaiting_approval, Toast.LENGTH_SHORT).show()
+    MainScope().launch {
+        val message = runCatching { model.read { it.setPinned(id, pin) } }.fold(
+            { context.getString(if (pin) R.string.pinned_done else R.string.unpinned_done) },
+            { pinMessage(context, coreMessage(it)) },
+        )
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** The core's messages about pins, in the app's language. */
+private fun pinMessage(context: Context, raw: String): String = when (raw) {
+    "今のピン留めをリレーで確かめられませんでした。変更は保存していません。もう一度試してください" -> context.getString(R.string.pin_err_not_read)
+    "保存している間に、別の端末でピン留めが変わりました。もう一度試してください" -> context.getString(R.string.pin_err_changed)
+    "ピン留めの一覧が大きすぎて保存できません" -> context.getString(R.string.pin_err_too_big)
+    "この投稿はピン留めできません" -> context.getString(R.string.pin_err_unpinnable)
+    else -> raw
 }
 
 /** Deletes my post or message (NIP-09; iOS DeletePost.run). */
@@ -54,7 +79,7 @@ fun DeleteConfirm(onDismiss: () -> Unit, onDelete: () -> Unit) {
 }
 
 /**
- * "…" on posts: copy, broadcast, mute (this device or encrypted), report and
+ * "…" on posts: copy, broadcast, pin my own, mute (this device or encrypted), report and
  * delete my own (iOS ModerationMenu).
  */
 @Composable
@@ -77,6 +102,14 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
             }
             if (noteId != null && model.engine.canBroadcast(noteId)) {
                 DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { open = false; broadcastPost(context, model, noteId) }, leadingIcon = { Icon(Ph.Broadcast, null) })
+            }
+            if (noteId != null && model.engine.canPin(noteId)) {
+                val pinned = model.engine.isPinned(noteId)
+                DropdownMenuItem(
+                    { Text(stringResource(if (pinned) R.string.unpin else R.string.pin_to_profile)) },
+                    { open = false; pinPost(context, model, noteId, !pinned) },
+                    leadingIcon = { Icon(if (pinned) Ph.PushPinSlash else Ph.PushPin, null) },
+                )
             }
             if (notMe) {
                 DropdownMenuItem({ Text(stringResource(R.string.mute_person, name)) }, { open = false; muteOpen = true }, leadingIcon = { Icon(Ph.SpeakerSlash, null) })
