@@ -891,6 +891,26 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_does_not_tell_what_a_warned_post_hides() {
+        let en = engine("quote-warned");
+        let k = Keys::generate();
+        let room = id(1);
+        let place = t(&["e", &room, "", "root"]);
+        let post = say(&k, 1, "the ending", 100, &[t(&["content-warning", "spoiler"])]);
+        let bare = say(&k, 1, "the ending", 101, &[t(&["content-warning"])]);
+        let chat = say(&k, 42, "the ending", 102, &[place.clone(), t(&["content-warning", "spoiler"])]);
+        let answers = [say(&k, 1, "a", 103, &[e(&post, "root")]), say(&k, 1, "b", 104, &[e(&bare, "root")])];
+        let chat_answer = say(&k, 42, "c", 105, &[place, e(&chat, "reply")]);
+        for ev in [&post, &bare, &chat, &answers[0], &answers[1], &chat_answer] {
+            en.store.ingest_own_event(&ev.as_json()).unwrap();
+        }
+        let shown = answers.map(|a| en.feed_rows(vec![en.store.note(&a.id.to_hex()).unwrap()]).remove(0).target_content.unwrap());
+        assert_eq!(shown, ["⚠️ spoiler", "⚠️"]);
+        let m = en.messages(room, 10, None).into_iter().find(|m| m.id == chat_answer.id.to_hex()).unwrap();
+        assert!(m.reply_preview.unwrap().ends_with(": ⚠️ spoiler"));
+    }
+
+    #[test]
     fn a_reply_that_came_while_it_was_closed_changes_the_version() {
         let en = engine("conv-again");
         let k = Keys::generate();

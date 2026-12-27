@@ -3022,6 +3022,15 @@ pub(crate) fn content_warning_of(tags: &[Vec<String>]) -> Option<String> {
         .map(|t| t.get(1).map(|r| r.trim().to_owned()).unwrap_or_default())
 }
 
+/// What a preview of a post in another row may say: a warned post (NIP-36) keeps its
+/// text for its own row, where it opens on request.
+fn quotable(n: &crate::store::FeedNote) -> std::borrow::Cow<'_, str> {
+    match content_warning_of(&n.tags) {
+        Some(reason) => format!("⚠️ {reason}").trim_end().to_owned().into(),
+        None => n.content.as_str().into(),
+    }
+}
+
 /// `p` tags for `nostr:npub…` / `nostr:nprofile…` mentions in content
 /// (skips pubkeys that already have a p tag).
 fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
@@ -3746,7 +3755,7 @@ impl Engine {
                     _ => None,
                 };
                 let target_content = target.as_ref().and_then(|t| {
-                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { x.content.chars().take(200).collect() })
+                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { quotable(&x).chars().take(200).collect() })
                 });
                 let mut segments = if song_identifier(&n).is_some() {
                     vec![crate::content::Segment::Song { id: n.id.clone() }]
@@ -4001,7 +4010,7 @@ impl Engine {
                 }
                 let reply_preview = m.reply_to.as_ref().and_then(|r| {
                     let n = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok()?.into_iter().next()?;
-                    Some(format!("{}: {}", self.name_of(&n.pubkey), n.content.lines().next().unwrap_or("").chars().take(80).collect::<String>()))
+                    Some(format!("{}: {}", self.name_of(&n.pubkey), quotable(&n).lines().next().unwrap_or("").chars().take(80).collect::<String>()))
                 });
                 let reactions = by_target.remove(&m.id).unwrap_or_default();
                 Message42 {
