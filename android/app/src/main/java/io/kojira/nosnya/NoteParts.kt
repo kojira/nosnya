@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +55,12 @@ fun MainNote(n: FeedRow, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
             ProtectedMark(n.protected)
+            // (a channel message is in no timeline)
+            if (n.kind != 42u) {
+                IconButton(onClick = { actions.openMoment(n) }, Modifier.size(48.dp)) {
+                    Icon(Ph.ClockCounterClockwise, stringResource(R.string.timeline_around_post), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey, zaps = zaps)

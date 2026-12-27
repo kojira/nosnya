@@ -21,10 +21,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
  */
 @Composable
 fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable () -> Unit) {
-    val actions = remember(stack) { RichTextActions(
+    val actions = remember(model, stack) { RichTextActions(
             openProfile = { stack.push(PostRoute.Profile(it)) },
             openHashtag = { stack.push(PostRoute.Search(initial = "#$it")) },
             openNote = { stack.pushNote(it) },
+            openMoment = { stack.push(PostRoute.Moment(MomentTimeline(model, it))) },
             openSong = { stack.push(PostRoute.Song(it)) },
             startDrawing = { pixel, grid -> stack.push(PostRoute.DrawEdit(DrawStart.New(pixel, grid))) },
         ) }
@@ -61,6 +62,7 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.PickPeople -> PickBadgePeopleScreen(model, r) { stack.pop() }
         is PostRoute.EditBadge -> BadgeEditorScreen(model, r.making) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
+        is PostRoute.Moment -> MomentScreen(model, r.timeline) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
         is PostRoute.Drawing -> DrawingScreen(model, r.pubkey, r.identifier, stack) { stack.pop() }
         is PostRoute.Song -> SongDetailScreen(model, r.id, stack) { stack.pop() }

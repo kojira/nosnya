@@ -176,6 +176,22 @@ class AppModel(private val context: Context) {
         return withContext(Dispatchers.IO) { runCatching { edit(engine, session) }.exceptionOrNull()?.let(::coreMessage) }
     }
 
+    /** how many screens show each feed: a timeline may be open over the one of the tab */
+    private val openFeeds = HashMap<String, Int>()
+
+    /** Subscribes a feed; it stays so until every screen that opened it closed it. Main thread only. */
+    fun openFeed(feed: String) {
+        openFeeds[feed] = (openFeeds[feed] ?: 0) + 1
+        engine.openFeed(feed)
+    }
+
+    fun closeFeed(feed: String) {
+        val left = (openFeeds[feed] ?: 1) - 1
+        if (left > 0) { openFeeds[feed] = left; return }
+        openFeeds.remove(feed)
+        engine.closeFeed(feed)
+    }
+
     /** Reads from the core off the main thread; screens assign the result (an equal value does not redraw). */
     suspend fun <T> read(block: (Engine) -> T): T = withContext(Dispatchers.IO) { block(engine) }
 

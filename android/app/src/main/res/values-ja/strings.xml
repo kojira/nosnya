@@ -159,6 +159,7 @@
     <string name="write_reply">返信を書く</string>
     <string name="jump_latest_up">↑ 最新へ</string>
     <string name="around_time">%1$s ごろ</string>
+    <string name="timeline_around_post">この時点のタイムラインを見る</string>
     <string name="key_needed_to_view">「自分」で鍵を設定すると表示されます</string>
     <string name="feed_following">フォロー</string>
     <string name="feed_global">グローバル</string>

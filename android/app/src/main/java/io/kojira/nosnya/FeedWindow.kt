@@ -19,23 +19,36 @@ import uniffi.nosnya_core.FeedRow
  * pages of [PAGE_SIZE] from nostrdb, shown only as far as the relays have answered
  * for (see [History]). The state changes on one IO thread at a time, in call order
  * (while a relay is asked, other work goes on); the screen only observes.
+ *
+ * With `around` the window opens at the time of that post and always holds it, also when
+ * the feed does not (see [MomentTimeline]).
  */
-class FeedWindow(private val engine: Engine, val feed: String, private val scope: CoroutineScope) {
-    var rows by mutableStateOf(emptyList<FeedRow>())
+class FeedWindow(private val engine: Engine, val feed: String, private val scope: CoroutineScope, around: FeedRow? = null) {
+    /** the post the window was opened around */
+    val aroundId: String? = around?.id
+    /** its row as shown when the feed does not have it (null once it is deleted) */
+    private var origin = around
+    var rows by mutableStateOf(listOfNotNull(around))
         private set
     /** true while the window ends at the newest row (new rows are appended) */
-    var atLatest by mutableStateOf(true)
+    var atLatest by mutableStateOf(around == null)
         private set
     var olderState by mutableStateOf(OlderState.IDLE)
         private set
     /** a new one scrolls the list (jump to latest, a travel step, our post arrived) */
-    var scrollTo by mutableStateOf(ScrollTo(null))
+    var scrollTo by mutableStateOf(ScrollTo(null).apply { done = around != null })
         private set
     /** time travel: showing rows up to this time (null = following the latest) */
-    var travelUntil by mutableStateOf<ULong?>(null)
+    var travelUntil by mutableStateOf(around?.createdAt)
         private set
     /** waiting for relays to fill the travel point */
-    var travelFetching by mutableStateOf(false)
+    var travelFetching by mutableStateOf(around != null)
+        private set
+    /**
+     * opened around a post: there is free space at both ends of the list, so that the post
+     * can be in the middle before its neighbours are there. Stays once the list was touched.
+     */
+    var hasRoom by mutableStateOf(around != null)
         private set
     private var awaitingMine = false
     private var version = ""
@@ -46,8 +59,12 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     private var paged = false
     private var loadingOlder = false
     private var newer: Job? = null
-    /** the user scrolled since the last step back in time */
-    @Volatile private var touched = false
+    /** the user scrolled since the last step back in time (with `around`: touched the list) */
+    var touched by mutableStateOf(false)
+        private set
+    /** opened around a post: the rows before / after it were asked for */
+    private var filledOlder = false
+    private var filledNewer = false
     /** time travel: rows up to here have no holes (null: all of them) */
     private var solid: ULong? = null
     /** how far one step back goes, in seconds */
@@ -71,8 +88,34 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         if (t == r.targetContent && o == r.reposted) r else r.copy(targetContent = t, reposted = o)
     }
 
+    /**
+     * `list` with the post the window was opened around, when its time is within
+     * `from`..`upTo` (what the list stands for) and the feed did not have it.
+     */
+    private fun withOrigin(list: List<FeedRow>, from: ULong? = list.firstOrNull()?.createdAt, upTo: ULong? = list.lastOrNull()?.createdAt): List<FeedRow> {
+        val o = origin ?: return list
+        if (from == null || upTo == null || o.createdAt < from || o.createdAt > upTo || list.any { it.id == o.id }) return list
+        val at = list.indexOfFirst { it.createdAt > o.createdAt }
+        return if (at < 0) list + o else list.subList(0, at) + o + list.subList(at, list.size)
+    }
+
+    /** The rows around a post: what is stored at once, then what the relays have. Again after the screen was covered: goes on where it was. */
+    private fun openAround(o: FeedRow) {
+        if (version.isEmpty()) {
+            version = engine.feedVersion(feed)
+            origin = readable(listOf(o)).first()
+            rows = withOrigin(pageDownTo(0u, PAGE_SIZE, o.createdAt + 1u), from = 0u, upTo = o.createdAt)
+        } else {
+            reloadNow()
+        }
+        if (atLatest) { fillNow(); return }
+        if (!filledOlder) { travelFetching = true; fillNow() }
+        if (!filledNewer) loadNewerNow(ahead = true)
+    }
+
     /** The screen came up (or the account changed): start from the latest page. */
     fun open() = run {
+        if (aroundId != null) { origin?.let(::openAround); return@run }
         version = ""
         rows = emptyList()
         paged = false
@@ -82,7 +125,10 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     }
 
     /** Back in the app: posts from while it was away. */
-    fun fill() = run { fillNow() }
+    fun fill() = run {
+        val o = origin
+        if (o != null) openAround(o) else fillNow()
+    }
 
     /** Other relays are in use: they may have more, also below the oldest row. */
     fun askNewRelays() = run {
@@ -91,7 +137,15 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     }
 
     /** The screen went away. */
-    fun close() = run { filling?.cancel(); filling = null }
+    fun close() = run {
+        filling?.cancel()
+        filling = null
+        if (aroundId == null) return@run
+        // this window is shown again: nothing moves in it meanwhile
+        newer?.cancel()
+        newer = null
+        travelFetching = false
+    }
 
     fun touch() { touched = true }
 
@@ -105,10 +159,14 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         // the last field is the mute generation: rebuild the window on mute changes
         val mutesChanged = version.substringAfterLast(':') != v.substringAfterLast(':')
         version = v
+        // (late name, picture, reactions; muted or not)
+        origin = origin?.let { o -> engine.note(o.id)?.let { readable(listOf(it)).first() } ?: o }
         if (rows.isEmpty() || mutesChanged || (feed == "notifications" && atLatest && metaChanged)) {
             val before = if (atLatest) null else (rows.lastOrNull()?.createdAt ?: travelUntil)?.plus(1u)
             val first = rows.firstOrNull()
-            rows = if (first == null) page(PAGE_SIZE, before) else pageDownTo(first.createdAt, maxOf(PAGE_SIZE, rows.size.toUInt()), before ?: History.now)
+            val last = rows.lastOrNull()?.createdAt
+            rows = if (first == null) page(PAGE_SIZE, before)
+            else withOrigin(pageDownTo(first.createdAt, maxOf(PAGE_SIZE, rows.size.toUInt()), before ?: History.now), first.createdAt, last)
             return
         }
         val last = rows.lastOrNull()
@@ -124,6 +182,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         // deleted by their authors (NIP-09): gone at once, with reactions / zaps on them
         val gone = engine.deletedAmong(rows.flatMap { listOfNotNull(it.id, it.target) }).toSet()
         if (gone.isNotEmpty()) {
+            if (origin?.id in gone) origin = null
             rows = refreshed(rows.filter { r -> r.id !in gone && !((r.kind == 7u || r.kind == 9735u) && r.target in gone) })
         }
     }
@@ -134,7 +193,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         val last = list.last().createdAt
         val fresh = pageDownTo(first.createdAt, (list.size + 50).toUInt(), last + 1u)
         val byId = fresh.associateBy { it.id }
-        val out = list.map { byId[it.id] ?: it }
+        val out = list.map { byId[it.id] ?: origin?.takeIf { o -> o.id == it.id } ?: it }
         val seen = out.mapTo(HashSet()) { it.id }
         val added = fresh.filter { it.createdAt <= last && seen.add(it.id) }
         return if (added.isEmpty()) out else (out + added).sortedBy { it.createdAt }
@@ -148,6 +207,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     private fun fillNow(keepRows: Boolean = false) {
         if (!(atLatest || travelUntil != null) || (feed != "global" && engine.myPubkey() == null)) return
         val travel = if (atLatest) null else travelUntil
+        // opened around a post: what is before it (loadNewer has the rest)
+        if (travel != null && aroundId != null && !filledOlder && !keepRows) { fillBefore(travel); return }
         // the list may have been scrolled on past the travel point
         val top = travel?.let { maxOf(it, rows.lastOrNull()?.createdAt ?: 0u) + 1u } ?: History.present
         // newer rows may be added meanwhile (that sets `paged`)
@@ -177,6 +238,30 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         }
     }
 
+    /** Opened around a post at `t`: the rows up to it without holes, a page of them unless the user went further. */
+    private fun fillBefore(t: ULong) {
+        filling?.cancel()
+        filling = scope.launch(SERIAL) {
+            // (a post dated in the future: relays answer up to now)
+            val floor = History.fill(engine, feed, minOf(t + 1u, History.present), { rows.firstOrNull()?.createdAt }) { floor ->
+                !touched && engine.feedPage(feed, 30u, t + 1u, floor).size >= 30
+            }
+            if (floor != null && !atLatest) {
+                filledOlder = true
+                val after = rows.filter { it.createdAt > t }
+                val page = pageDownTo(floor, if (touched) (WINDOW - after.size).toUInt() else PAGE_SIZE, t + 1u)
+                rows = withOrigin(page, from = 0u, upTo = t) + after
+            }
+            filling = null
+            if (newer == null) fetched()
+        }
+    }
+
+    private fun fetched() {
+        travelFetching = false
+        if (!touched) hasRoom = false
+    }
+
     /** Replace the rows; `scroll`: and go to the newest of them (rows added later do not move the target). */
     private fun show(next: List<FeedRow>, scroll: Boolean) = Snapshot.withMutableSnapshot {
         rows = next
@@ -194,7 +279,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         val seen = rows.mapTo(HashSet()) { it.id }
         val new = add.filter { seen.add(it.id) }
         if (new.isEmpty()) return false
-        var next = new.sortedBy { it.createdAt } + rows
+        var next = withOrigin(new.sortedBy { it.createdAt } + rows)
         if (next.size > WINDOW) { next = next.take(WINDOW); atLatest = false }
         rows = next
         paged = true
@@ -220,7 +305,11 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         repeat(9) {
             val floor = engine.historyCovered(feed, before)
             if (floor < before && showOlder(first, floor)) return
-            if (floor == 0uL) { olderState = OlderState.NONE; return }
+            if (floor == 0uL) {
+                rows = withOrigin(rows, from = 0u)
+                olderState = OlderState.NONE
+                return
+            }
             olderState = OlderState.FETCHING
             val ok = History.load(engine, feed, floor)
             if (rows.firstOrNull()?.id != first.id) return
@@ -242,15 +331,18 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         newer?.cancel()
         if (ahead) solid = travelUntil
         // ask for about as long a stretch as a page took so far
-        val span = maxOf(600uL, end - rows[maxOf(0, rows.size - PAGE_SIZE.toInt())].createdAt)
+        // (opened around a post, stored rows may lie far apart until the holes are filled)
+        val holes = aroundId != null && (ahead || (solid ?: end) < end)
+        val span = if (holes) 600uL else maxOf(600uL, end - rows[maxOf(0, rows.size - PAGE_SIZE.toInt())].createdAt)
         newer = scope.launch(SERIAL) {
             try {
                 goOn(ahead, span)
+                if (ahead) filledNewer = true
             } finally {
                 // (a cancelled run leaves the state to the one that replaced it)
                 if (newer === coroutineContext.job) {
                     newer = null
-                    if (filling == null) travelFetching = false
+                    if (filling == null) fetched()
                 }
             }
         }
@@ -290,7 +382,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
                 solid = reached ?: (up - 1u)
                 addNewer(page)
                 if (reached != null) {
-                    if (reached > last) return
+                    // opened around a post: enough after it to have it in the middle
+                    if (reached > last && !(ahead && aroundId != null && rows.count { it.createdAt > (t ?: 0u) } < 20)) return
                     continue
                 }
                 quiet = up - 1u
@@ -308,7 +401,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             if (atLatest) return
             if (!ok) {
                 // offline: go on with what is stored
-                if (engine.connectedRelays() != 0u) return
+                if (engine.connectedRelays() != 0u && !(ahead && aroundId != null)) return
                 val page = History.away { pageUpTo(History.now, last) }
                 if (!atLatest && !addNewer(page) && !ahead) followLatest()
                 return
@@ -318,6 +411,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     }
 
     private fun followLatest() {
+        rows = withOrigin(rows, upTo = History.now)
         travelUntil = null
         atLatest = true
     }
@@ -327,7 +421,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         val seen = rows.mapTo(HashSet()) { it.id }
         val new = add.filter { seen.add(it.id) }
         if (new.isEmpty()) return false
-        var next = (rows + new).sortedBy { it.createdAt }
+        var next = withOrigin((rows + new).sortedBy { it.createdAt })
         if (next.size > WINDOW) { next = next.drop(next.size - WINDOW); if (olderState == OlderState.NONE) olderState = OlderState.IDLE }
         rows = next
         paged = true
@@ -337,6 +431,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     /** `awaitMine`: after posting, scroll again when our note arrives. */
     fun jumpToLatest(awaitMine: Boolean = false) = run {
         awaitingMine = awaitMine
+        touched = true
+        hasRoom = false
         atLatest = true
         olderState = OlderState.IDLE
         travelUntil = null
@@ -345,7 +441,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         newer?.cancel()
         newer = null
         solid = null
-        val latest = page(PAGE_SIZE, null)
+        val latest = withOrigin(page(PAGE_SIZE, null))
         Snapshot.withMutableSnapshot { rows = latest; scrollTo = ScrollTo(null) }
         fillNow()
     }
@@ -385,7 +481,10 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     }
 
     /** where to scroll: the row `id`, or the newest one (null); each request is a new object */
-    class ScrollTo(val id: String?)
+    class ScrollTo(val id: String?) {
+        /** the list went there (it may be shown anew, see [MomentTimeline]) */
+        var done = false
+    }
 
     companion object {
         const val WINDOW = 600

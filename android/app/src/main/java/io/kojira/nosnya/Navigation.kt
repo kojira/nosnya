@@ -35,6 +35,8 @@ sealed interface PostRoute {
     class PickPeople(val badge: String, val giving: BadgeGiving, val picking: PeoplePicking) : PostRoute
     class EditBadge(val making: BadgeMaking) : PostRoute
     data object Yo : PostRoute
+    /** the timeline around the time of a post; the route holds its rows and place, so they are there on the way back */
+    class Moment(val timeline: MomentTimeline) : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
     data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute
     /** a posted drawing (iOS DrawingRoute) */

@@ -46,12 +46,7 @@ fun TimelineTab(model: AppModel) {
             if (model.npub == null) {
                 Text(stringResource(R.string.feed_global), style = MaterialTheme.typography.titleMedium)
             } else {
-                SingleChoiceSegmentedButtonRow(Modifier.width(240.dp)) {
-                    val feeds = listOf("home" to R.string.feed_following, "global" to R.string.feed_global)
-                    feeds.forEachIndexed { i, (f, label) ->
-                        SegmentedButton(selected = feed == f, onClick = { feed = f }, shape = SegmentedButtonDefaults.itemShape(i, feeds.size)) { Text(stringResource(label)) }
-                    }
-                }
+                FeedSwitch(feed) { feed = it }
             }
         }, navigationIcon = {
             IconButton(onClick = { model.timelineStack.push(PostRoute.Search()) }) { Icon(Ph.MagnifyingGlass, stringResource(R.string.search)) }
@@ -60,6 +55,18 @@ fun TimelineTab(model: AppModel) {
         // the root already keeps clear of the tab bar
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
             FeedScreen(model, shown, composer = true, tabTag = TAB_TIMELINE, listState = listState)
+        }
+    }
+}
+
+/** フォロー / グローバル in the title. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeedSwitch(feed: String, onChange: (String) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.width(240.dp)) {
+        val feeds = listOf("home" to R.string.feed_following, "global" to R.string.feed_global)
+        feeds.forEachIndexed { i, (f, label) ->
+            SegmentedButton(selected = feed == f, onClick = { onChange(f) }, shape = SegmentedButtonDefaults.itemShape(i, feeds.size)) { Text(stringResource(label)) }
         }
     }
 }

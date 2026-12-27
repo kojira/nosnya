@@ -160,6 +160,7 @@
     <string name="write_reply">Write a reply</string>
     <string name="jump_latest_up">↑ Latest</string>
     <string name="around_time">Around %1$s</string>
+    <string name="timeline_around_post">See the timeline around this post</string>
     <string name="key_needed_to_view">Set up a key in Me to view</string>
     <string name="feed_following">Following</string>
     <string name="feed_global">Global</string>

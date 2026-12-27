@@ -46,28 +46,35 @@ const val TAB_NOTIFICATIONS = 2
  * A feed of notes (iOS FeedView): "home", "global", "notifications" or "user:<pubkey>".
  * With `composer` the input bar sits under the list. On the timeline tab, re-tapping
  * the tab jumps to the latest or goes back in time (settings.tabReselect).
+ * `around`: the window of a [MomentTimeline] to show instead of one that starts at the latest.
  */
 @Composable
 fun FeedScreen(
     model: AppModel, feed: String, composer: Boolean, modifier: Modifier = Modifier,
     tabTag: Int = -1, newestFirst: Boolean? = null, listState: LazyListState = rememberLazyListState(),
     header: (@Composable () -> Unit)? = null, pinned: List<FeedRow> = emptyList(),
+    around: FeedWindow? = null,
 ) {
     val settings = model.settings
     val engine = model.engine
     val scope = rememberCoroutineScope()
-    val window = remember(feed) { FeedWindow(engine, feed, scope) }
+    val window = remember(feed, around) { around ?: FeedWindow(engine, feed, scope) }
     var replyTo by rememberSaveable(feed, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(feed) { mutableStateOf<String?>(null) }
     val noRelays = stringResource(R.string.no_relays_will_send)
     val replySent = stringResource(R.string.reply_sent)
 
-    DisposableEffect(feed, model.npub) {
-        engine.openFeed(feed)
+    // new posts are of no use at an earlier time: subscribed once the list is at the latest
+    val live = around == null || window.atLatest
+    DisposableEffect(feed, model.npub, live) {
+        if (live) model.openFeed(feed)
+        onDispose { if (live) model.closeFeed(feed) }
+    }
+    DisposableEffect(window, model.npub) {
         if (tabTag == TAB_TIMELINE && settings.tabReselect == 1) window.freeze()
         window.open()
-        onDispose { window.close(); engine.closeFeed(feed) }
+        onDispose { window.close() }
     }
     var returns by remember { mutableIntStateOf(0) }
     OnAppReturn { window.fill(); returns++ }

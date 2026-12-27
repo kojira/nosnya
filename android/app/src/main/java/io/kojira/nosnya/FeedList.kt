@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -70,14 +72,22 @@ fun FeedList(
     // what is above the posts: the header, then the pinned posts with their heading and end
     fun postsStart() = if (header == null || !newestFirst) 0 else if (shownPins.value.isEmpty()) 1 else shownPins.value.size + 3
     LaunchedEffect(window.scrollTo) {
-        if (rows.isEmpty()) return@LaunchedEffect
-        val target = window.scrollTo.id
+        val scrollTo = window.scrollTo
+        if (rows.isEmpty() || scrollTo.done) return@LaunchedEffect
+        scrollTo.done = true
+        val target = scrollTo.id
         // (rows newer than the travel point may be there already)
         state.scrollToItem(maxOf(0, if (target == null) 0 else shownRows.value.indexOfFirst { it.key == target }))
     }
-    ListPosition(state, window, rows, followsLatest = { window.atLatest }) { key ->
-        val i = newestFirstRows.indexOfFirst { it.key == key }
-        if (i >= 0) i + postsStart() else i
+    val around = window.aroundId
+    val room = if (window.hasRoom) (LocalConfiguration.current.screenHeightDp / 2).dp else 0.dp
+    if (around != null && !window.touched) {
+        KeepInMiddle(state, window, rows, around, newestFirst, room) { key -> shownRows.value.indexOfFirst { it.key == key } }
+    } else {
+        ListPosition(state, window, rows, followsLatest = { window.atLatest }, startsAtLatest = around == null, keep = around) { key ->
+            val i = newestFirstRows.indexOfFirst { it.key == key }
+            if (i >= 0) i + postsStart() else i
+        }
     }
     KeepPlaceUnderPins(state, pinned) { key -> newestFirstRows.indexOfFirst { it.key == key }.let { if (it >= 0) it + postsStart() else it } }
     // paging: older near the far end, newer near index 0 while the window is not at the latest
@@ -104,8 +114,8 @@ fun FeedList(
         if (i >= 0) i + 2 else i
     }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
-    Box(modifier) {
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst) {
+    Box(if (around == null) modifier else modifier.onFirstTouch { window.touch() }) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst, contentPadding = PaddingValues(vertical = room)) {
             if (header != null && newestFirst) item(key = "header", contentType = "header") { header() }
             if (shownPins.value.isNotEmpty()) {
                 item(key = PINS, contentType = PINS) { PinsHeading() }
@@ -131,7 +141,7 @@ fun FeedList(
                 contentType = { shownRows.value.getOrNull(it)?.let(::contentTypeOf) },
             ) { index ->
                 val item = shownRows.value.getOrNull(index) ?: return@items
-                PostRow({ openTarget(item.head)?.let(actions.openNote) }) {
+                PostRow({ openTarget(item.head)?.let(actions.openNote) }, marked = item.head.id == around) {
                     if (item.grouped) GroupedNotification(item.members, settings)
                     else CompositionLocalProvider(LocalFoldPlace provides foldPlace) { FeedRowView(item.head, settings, onReply, onQuote, bubbles) }
                 }
@@ -149,8 +159,9 @@ fun FeedList(
 }
 
 @Composable
-private fun PostRow(onOpen: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+private fun PostRow(onOpen: () -> Unit, marked: Boolean = false, content: @Composable () -> Unit) {
+    val mark = if (marked) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)) else Modifier
+    Column(Modifier.fillMaxWidth().then(mark).clickable(onClick = onOpen)) {
         Box(Modifier.padding(vertical = 8.dp)) { content() }
         HorizontalDivider(thickness = 0.5.dp)
     }

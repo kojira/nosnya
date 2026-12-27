@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.Segment
 
 /** Where taps in post text go; screens that can open profiles / searches / notes provide these. */
@@ -33,6 +34,8 @@ class RichTextActions(
     val openProfile: (String) -> Unit = {},
     val openHashtag: (String) -> Unit = {},
     val openNote: (String) -> Unit = {},
+    /** the timeline around the time of a post */
+    val openMoment: (FeedRow) -> Unit = {},
     /** a song's screen, by song event id */
     val openSong: (String) -> Unit = {},
     /** a new drawing (after "use this palette" on a palette card) */
