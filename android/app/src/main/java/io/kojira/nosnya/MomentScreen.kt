@@ -38,9 +38,9 @@ class MomentTimeline(private val model: AppModel, private val post: FeedRow) {
     /** the row at the start of the list and its scroll offset when the screen went away */
     private var place: Pair<Any, Int>? = null
 
-    /** the timeline its author is in */
+    /** the timeline its author is in (`post.mine` is of the account it was opened with) */
     private fun firstFeed(): String =
-        if (model.npub != null && (post.mine || model.engine.profile(post.pubkey).followedByMe)) "home" else "global"
+        if (model.npub != null && (post.pubkey == model.engine.myPubkey() || model.engine.profile(post.pubkey).followedByMe)) "home" else "global"
 
     private fun open(feed: String) = FeedWindow(model.engine, feed, scope, around = post)
 
