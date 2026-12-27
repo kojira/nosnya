@@ -52,11 +52,12 @@ import uniffi.nosnya_core.FeedRow
  * The conversation around an opened post (iOS ThreadList): the posts above it, the post
  * itself (`main`), a heading and the replies. The opened post is at the top when the
  * screen opens, and what is on screen stays put when posts arrive above it.
+ * `opening`: the place is kept for this one (see [PostRoute.Note]).
  */
 @Composable
-fun ThreadList(talk: Conversation, settings: Settings, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
+fun ThreadList(talk: Conversation, opening: Int, settings: Settings, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
     // named: the key made from the composition is another one after a rotation when posts were opened from posts
-    val place = rememberSaveable(saver = ThreadPlace.Saver, key = "thread") { ThreadPlace() }
+    val place = rememberSaveable(saver = ThreadPlace.Saver, key = "thread:$opening") { ThreadPlace() }
     val peek = with(LocalDensity.current) { PEEK.roundToPx() }
     val keys = remember(talk) { threadKeys(talk) }
     val foldPlace = rememberFoldPlace(place.list) { place.indexOf(it) }

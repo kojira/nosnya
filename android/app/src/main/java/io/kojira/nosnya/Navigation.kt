@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import androidx.compose.runtime.mutableStateListOf
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A tab's back stack (the NavigationStack path on iOS). Empty = the tab's root screen. */
 class NavStack<R> {
@@ -16,9 +17,14 @@ sealed interface ChatRoute {
     data class Channel(val id: String, val name: String, val picture: String?) : ChatRoute
 }
 
+private val openings = AtomicInteger()
+
 /** Screens any tab can push from a post (iOS profileNavigation): notes, profiles and follow lists. */
 sealed interface PostRoute {
-    data class Note(val id: String) : PostRoute
+    data class Note(val id: String) : PostRoute {
+        /** another one each time a post is opened: only going back to it finds the place it was left at */
+        val opening = openings.incrementAndGet()
+    }
     data class Profile(val pubkey: String) : PostRoute
     data class Follows(val pubkey: String) : PostRoute
     data class Followers(val pubkey: String) : PostRoute

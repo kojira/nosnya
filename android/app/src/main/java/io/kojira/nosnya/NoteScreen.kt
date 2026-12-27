@@ -53,10 +53,10 @@ private val conversations = CoroutineScope(SupervisorJob() + Dispatchers.IO.limi
 /**
  * One note (iOS NoteView): the posts it answers above, the note itself large, all
  * replies below and a reply box. Reactions / Yo / profile events show as an event card
- * and get no reply box.
+ * and get no reply box. `opening`: see [PostRoute.Note].
  */
 @Composable
-fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
+fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
     val engine = model.engine
     val settings = model.settings
     var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList())) }
@@ -95,7 +95,7 @@ fun NoteScreen(model: AppModel, id: String, onBack: () -> Unit) {
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
             talk?.let {
-                ThreadList(it, settings, Modifier.weight(1f).keyboardTapDismiss()) {
+                ThreadList(it, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
                     when {
                         note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
                         note != null -> MainNote(note, opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {

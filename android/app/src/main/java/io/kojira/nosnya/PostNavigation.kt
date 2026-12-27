@@ -49,7 +49,7 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
 @Composable
 private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostRoute>) {
     when (r) {
-        is PostRoute.Note -> NoteScreen(model, r.id) { stack.pop() }
+        is PostRoute.Note -> NoteScreen(model, r.id, r.opening) { stack.pop() }
         is PostRoute.Profile -> ProfileScreen(model, r.pubkey, stack, onBack = { stack.pop() })
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
