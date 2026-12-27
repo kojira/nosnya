@@ -595,6 +595,16 @@ impl Store {
         self.ndb.poll_for_notes(sub, max).len()
     }
 
+    /// The new notes themselves on a subscription since the last call.
+    pub fn poll_notes(&self, sub: nostrdb::Subscription, max: u32) -> Vec<FeedNote> {
+        let keys = self.ndb.poll_for_notes(sub, max);
+        if keys.is_empty() {
+            return vec![];
+        }
+        let Ok(txn) = Transaction::new(&self.ndb) else { return vec![] };
+        keys.into_iter().filter_map(|k| self.ndb.get_note_by_key(&txn, k).ok()).map(|n| OwnedNote::from(&n).into()).collect()
+    }
+
     /// Number of stored notes matching a filter (bounded by `max`).
     pub fn count(&self, filter_json: &str, max: i32) -> usize {
         // per kind (see `feed`): nostrdb's limit is filled kind by kind
