@@ -106,7 +106,10 @@ fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
                     }
                     HorizontalDivider(thickness = 0.5.dp)
                 }
-            } ?: Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { LoadingNote(stringResource(R.string.loading)) }
+            } ?: Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // (stays so for an id that is none)
+                LoadingNote(stringResource(if (waited) R.string.event_not_found else R.string.loading))
+            }
             if (!eventLike) {
                 Composer(
                     model, stringResource(R.string.reply_to_name, note?.author ?: ""), replyLine = null, onCancelReply = {}, error = error,
