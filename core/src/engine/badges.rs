@@ -20,7 +20,7 @@ const MAX_BADGES: usize = 100;
 /// the person's own write relays asked (those we are not connected to)
 const PERSON_RELAYS: usize = 4;
 /// hinted relays and issuers' write relays asked per opening
-const OTHER_RELAYS: usize = 8;
+pub(super) const OTHER_RELAYS: usize = 8;
 /// relays one missing badge is looked for on, at most
 const RELAYS_PER_BADGE: usize = 2;
 const CONNECTIONS_AT_ONCE: usize = 6;
@@ -28,7 +28,7 @@ pub(super) const POOL_TIMEOUT: Duration = Duration::from_secs(5);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(6);
 const OUTSIDE_TIMEOUT: Duration = Duration::from_secs(12);
 /// seconds before badges nobody had are looked for again
-const RETRY: u64 = 600;
+pub(super) const RETRY: u64 = 600;
 /// size of one definition filter, and messages read per relay
 const FILTER_BYTES: usize = 32 * 1024;
 const MESSAGES_MAX: usize = 1000;
@@ -270,7 +270,7 @@ pub(super) fn stranger_relay(url: &str) -> Option<String> {
 
 /// The few relays most likely to have the missing badges: each step takes the
 /// one that serves the most badges not yet given `RELAYS_PER_BADGE` relays.
-fn pick_relays(wanted: &[Vec<String>], skip: &[String], max: usize) -> Vec<String> {
+pub(super) fn pick_relays(wanted: &[Vec<String>], skip: &[String], max: usize) -> Vec<String> {
     let mut need = vec![RELAYS_PER_BADGE; wanted.len()];
     let mut all: Vec<&String> = vec![];
     for u in wanted.iter().flatten() {
@@ -346,7 +346,7 @@ impl Fetch {
         BadgeLists::load(&self.store, &self.owner).shown().cloned()
     }
 
-    fn person_relays(&self) -> Vec<String> {
+    pub(super) fn person_relays(&self) -> Vec<String> {
         let list: Vec<_> = self.store.relay_list(&self.owner).unwrap_or_default().into_iter().filter(|(u, _, _)| stranger_relay(u).is_some()).collect();
         outside_write_relays(&list, &self.pool.urls(), PERSON_RELAYS)
     }
@@ -363,6 +363,22 @@ impl Fetch {
         }
     }
 
+    /// Asks our relays and the person's own write relays for lists of theirs.
+    pub(super) async fn ask_lists(&self, f: &[String]) {
+        let mut ours = f.to_vec();
+        let known = self.store.relay_list(&self.owner).is_some();
+        if !known {
+            ours.push(serde_json::json!({"kinds": [10002], "authors": [self.owner]}).to_string());
+        }
+        if known {
+            tokio::join!(self.pool.query(&ours, POOL_TIMEOUT), ask_all(self.person_relays(), f, &self.store));
+        } else {
+            self.pool.query(&ours, POOL_TIMEOUT).await;
+            settle().await;
+            ask_all(self.person_relays(), f, &self.store).await;
+        }
+    }
+
     pub(super) async fn run(&self) {
         self.connected().await;
         let asked = AtomicBool::new(false);
@@ -371,18 +387,7 @@ impl Fetch {
                 serde_json::json!({"kinds": [KIND_LIST], "authors": [self.owner]}).to_string(),
                 serde_json::json!({"kinds": [KIND_SET], "authors": [self.owner], "#d": [LEGACY_D]}).to_string(),
             ];
-            let mut ours = f.to_vec();
-            let known = self.store.relay_list(&self.owner).is_some();
-            if !known {
-                ours.push(serde_json::json!({"kinds": [10002], "authors": [self.owner]}).to_string());
-            }
-            if known {
-                tokio::join!(self.pool.query(&ours, POOL_TIMEOUT), ask_all(self.person_relays(), &f, &self.store));
-            } else {
-                self.pool.query(&ours, POOL_TIMEOUT).await;
-                settle().await;
-                ask_all(self.person_relays(), &f, &self.store).await;
-            }
+            self.ask_lists(&f).await;
             asked.store(true, Ordering::Release);
         };
         // the first list to arrive is worked on while slower relays still answer

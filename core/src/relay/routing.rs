@@ -55,7 +55,7 @@ impl RelayPool {
 
     pub(crate) fn publish_signed(self: &Arc<Self>, event: &Event, json: &str) -> Vec<String> {
         let (protected, busy) = self.follow_protected(event);
-        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10008 | 30008 | 30009) {
+        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10001 | 10008 | 30008 | 30009) {
             return self.publish(json);
         }
         let author = event.pubkey.to_hex();
@@ -68,7 +68,8 @@ impl RelayPool {
         let sent = self.publish_to(json, &pooled, metadata.as_deref(), metadata.is_none());
         // Cluster mode or a recently changed list may leave some writes outside the pool.
         let extra: Urls = writes.difference(&pool).cloned().collect();
-        let people: BTreeSet<_> = event.tags.public_keys().filter(|pk| pk != &event.pubkey).map(|pk| pk.to_hex()).collect();
+        // a pin list is for its owner's relays, whoever its tags name
+        let people: BTreeSet<_> = event.tags.public_keys().filter(|pk| pk != &event.pubkey && event.kind.as_u16() != 10001).map(|pk| pk.to_hex()).collect();
         if people.is_empty() && extra.is_empty() { return sent; }
         let Ok(permit) = self.routes.lane(protected).posts.clone().try_acquire_owned() else { return sent };
         let msg = format!(r#"["EVENT",{json}]"#);

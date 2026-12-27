@@ -185,11 +185,8 @@ struct NoteView: View {
     @ViewBuilder private func eventCard(_ n: FeedRow) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                RemoteImage(url: n.picture, size: 44) {
-                    Theme.color(for: n.pubkey).overlay(Text(String(n.author.prefix(1))).font(.system(size: 18, weight: .bold)).foregroundStyle(.white))
-                }
-                .clipShape(Circle())
-                .onTapGesture { openProfile(n.pubkey) }
+                ZapperIcon(pubkey: n.pubkey, name: n.author, picture: n.picture, anonymous: n.zap?.anonymous == true, size: 44)
+                    .onTapGesture { if n.zap?.anonymous != true { openProfile(n.pubkey) } }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(n.shownAuthor).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
                     Text(kindLabel(n)).font(.footnote).foregroundStyle(.secondary)
