@@ -185,6 +185,8 @@ struct NoteView: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                    // a list would add an arrow at the end of the line
+                    .navigationLinkIndicatorVisibility(.hidden)
                     // the area to press reaches into the gaps above and below the line
                     .padding(.vertical, -12)
                     .accessibilityLabel("この時点のタイムラインを見る")
