@@ -57,12 +57,14 @@ enum TimeFormat {
         return f.string(from: d)
     }
 
-    /// Always absolute, with date (for the time-travel label).
+    /// Always absolute, with date, and the year when it is another one (for the time-travel label).
     static func absolute(_ ts: UInt64, settings: Settings) -> String {
         let f = DateFormatter()
         f.locale = AppLanguage.current.locale
-        f.dateFormat = settings.use24h ? "MM/dd HH:mm" : "MM/dd h:mm a"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
+        let d = Date(timeIntervalSince1970: TimeInterval(ts))
+        let year = cal.isDate(d, equalTo: Date(), toGranularity: .year) ? "" : "yyyy/"
+        f.dateFormat = year + (settings.use24h ? "MM/dd HH:mm" : "MM/dd h:mm a")
+        return f.string(from: d)
     }
 
     private static func relative(_ d: Date, now: Date) -> String {
