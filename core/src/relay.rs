@@ -374,6 +374,12 @@ impl RelayPool {
 
     /// Like `query`, also returning how many relays answered EOSE.
     pub async fn query_eose(&self, filters: &[String], timeout: Duration) -> (usize, Option<u64>, usize) {
+        self.query_until(filters, timeout, None, std::future::pending()).await
+    }
+
+    /// Like `query_eose`, but also ends (and closes the request) when `stop` does,
+    /// and, with `slow`, that long after half of the relays have answered.
+    pub async fn query_until(&self, filters: &[String], timeout: Duration, slow: Option<Duration>, stop: impl std::future::Future<Output = ()>) -> (usize, Option<u64>, usize) {
         let id = format!("q{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
@@ -402,9 +408,21 @@ impl RelayPool {
             }
         }
         let (mut n, mut oldest, mut eose) = (0usize, None::<u64>, 0usize);
-        let deadline = tokio::time::Instant::now() + timeout;
+        let mut deadline = tokio::time::Instant::now() + timeout;
+        let asked = waiting;
+        let mut slow = slow;
+        tokio::pin!(stop);
         while waiting > 0 {
-            match tokio::time::timeout_at(deadline, rx.recv()).await {
+            if waiting * 2 <= asked {
+                if let Some(s) = slow.take() {
+                    deadline = deadline.min(tokio::time::Instant::now() + s);
+                }
+            }
+            let next = tokio::select! {
+                r = tokio::time::timeout_at(deadline, rx.recv()) => r,
+                _ = &mut stop => break,
+            };
+            match next {
                 Ok(Some(QueryReply::Event(t))) => {
                     n += 1;
                     oldest = Some(oldest.map_or(t, |o| o.min(t)));

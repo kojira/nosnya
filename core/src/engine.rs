@@ -7,6 +7,7 @@ mod badges;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod conversation;
 mod follows;
 mod private_mutes;
 mod push;
@@ -593,6 +594,7 @@ pub struct Engine {
     followers: followers::FollowerSessions,
     badges: Arc<badges::BadgeState>,
     pins: Arc<pins::PinState>,
+    conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
     /// app container directory (nostrdb, link cards, small JSON files)
@@ -760,6 +762,7 @@ impl Engine {
             followers: followers::FollowerSessions::default(),
             badges: Default::default(),
             pins: Default::default(),
+            conversations: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
@@ -795,6 +798,7 @@ impl Engine {
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
+            let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -862,6 +866,8 @@ impl Engine {
                         e.card_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
+                    // before the screens are told that notes came
+                    e.poll_conversations(talk_sub);
                     let notes_n = e.store.poll_new(note_sub, 1024);
                     if notes_n > 0 {
                         e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
