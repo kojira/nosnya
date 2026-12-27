@@ -79,6 +79,11 @@ pub(super) mod tests {
 
     /// A relay with a list of events that can grow; logs what it is sent.
     pub(in crate::engine) fn relay(rt: &tokio::runtime::Runtime, events: Shared<Event>) -> (String, Shared<serde_json::Value>) {
+        relay_sending(rt, events, usize::MAX)
+    }
+
+    /// The same, but it sends `cap` events per filter at most, whatever is asked for.
+    pub(in crate::engine) fn relay_sending(rt: &tokio::runtime::Runtime, events: Shared<Event>, cap: usize) -> (String, Shared<serde_json::Value>) {
         let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("ws://{}/", listener.local_addr().unwrap());
         let log: Shared<serde_json::Value> = Arc::default();
@@ -100,7 +105,7 @@ pub(super) mod tests {
                         for f in &filters {
                             let mut m: Vec<Event> = events.lock().unwrap().iter().filter(|e| f.match_event(e, MatchEventOptions::new())).cloned().collect();
                             m.sort_by_key(|e| std::cmp::Reverse(e.created_at));
-                            m.truncate(f.limit.unwrap_or(usize::MAX));
+                            m.truncate(f.limit.unwrap_or(usize::MAX).min(cap));
                             hits.extend(m);
                         }
                         for e in hits {
