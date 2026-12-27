@@ -6,15 +6,19 @@ use super::*;
 use crate::relay::PageAnswer;
 use crate::store::FeedNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 use tokio::time::Instant as Clock;
 
 const MAX_ABOVE: usize = 100;
 const MAX_REPLIES: usize = 500;
 const MAX_DEPTH: u32 = 100;
-/// how often the next page of replies is asked for (relays send up to a few hundred at once)
-const PAGES: usize = 4;
+/// one more than is shown, to notice that there are more
+const ASK_REPLIES: usize = MAX_REPLIES + 1;
+/// how often the next page of replies is asked for (many relays send at most 500, some 100)
+const PAGES: usize = 12;
+/// no further page once this many came
+const MAX_FETCHED: usize = 2000;
 /// ids named in one filter
 const PER_FILTER: usize = 150;
 const ASK: Duration = Duration::from_secs(8);
@@ -239,6 +243,8 @@ struct Session {
     tree: Mutex<Tree>,
     /// posts nobody had
     missing: Mutex<HashSet<String>>,
+    /// relays may have more replies than were fetched
+    unfetched: AtomicBool,
     drawn: Mutex<Drawn>,
     changed: watch::Sender<u64>,
     closed: watch::Sender<bool>,
@@ -255,6 +261,7 @@ impl Session {
             tree: Mutex::new(Tree::new(id.clone())),
             id,
             missing: Default::default(),
+            unfetched: Default::default(),
             drawn: Default::default(),
             changed: watch::channel(0).0,
             closed: watch::channel(false).0,
@@ -367,12 +374,14 @@ impl Look {
     }
 
     /// Asks for everything that names one of `ids`, page by page: relays send the
-    /// newest first, and only so many at once.
-    async fn replies_to(&self, ids: &[String], kinds: &[u32]) {
-        let mut open: Vec<(serde_json::Value, u64)> =
-            ids.chunks(PER_FILTER).map(|c| (serde_json::json!({"kinds": kinds, "#e": c, "limit": MAX_REPLIES}), u64::MAX)).collect();
+    /// newest first, and only so many at once. False when there may be more.
+    async fn replies_to(&self, ids: &[String], kinds: &[u32]) -> bool {
+        let mut all = true;
+        // filter, how far back it was answered, how many came
+        let mut open: Vec<(serde_json::Value, u64, usize)> =
+            ids.chunks(PER_FILTER).map(|c| (serde_json::json!({"kinds": kinds, "#e": c, "limit": ASK_REPLIES}), u64::MAX, 0)).collect();
         for _ in 0..PAGES {
-            let f: Vec<String> = open.iter().map(|(f, _)| f.to_string()).collect();
+            let f: Vec<String> = open.iter().map(|(f, ..)| f.to_string()).collect();
             let mut answers: Vec<Vec<PageAnswer>> = f.iter().map(|_| vec![]).collect();
             for (i, a) in self.pool.query_pages_until(&f, ASK, || self.closed()).await.into_iter().enumerate() {
                 answers[i % f.len()].push(a);
@@ -388,16 +397,25 @@ impl Look {
             open = open
                 .into_iter()
                 .zip(answers)
-                .filter_map(|((mut f, before), a)| {
-                    let from = covered(&a, before).filter(|from| *from > 0)?;
+                .filter_map(|((mut f, before, got), a)| {
+                    let from = covered(&a, before);
+                    // a page came before, but not the one after it
+                    all &= from.is_some() || before == u64::MAX;
+                    let from = from.filter(|from| *from > 0)?;
+                    let got = got + a.iter().map(|a| a.events.len()).max().unwrap_or(0);
+                    if got >= MAX_FETCHED {
+                        all = false;
+                        return None;
+                    }
                     f["until"] = (from - 1).into();
-                    Some((f, from))
+                    Some((f, from, got))
                 })
                 .collect();
             if open.is_empty() || self.closed() {
-                return;
+                return all;
             }
         }
+        false
     }
 
     /// Too many replies: which ones came first is chance. Keeps the ones nearest to
@@ -436,7 +454,7 @@ impl Look {
                 serde_json::json!({"kinds": [1, 7, 42, 1068], "#e": [id], "limit": 300}).to_string(),
                 serde_json::json!({"kinds": [9735], "#e": [id], "limit": 300}).to_string(),
             ];
-            f.extend(root.map(|r| serde_json::json!({"kinds": kinds, "#e": [r], "limit": MAX_REPLIES}).to_string()));
+            f.extend(root.map(|r| serde_json::json!({"kinds": kinds, "#e": [r], "limit": ASK_REPLIES}).to_string()));
             if f != base {
                 self.subscribe("cv", &f);
                 base = f;
@@ -460,7 +478,9 @@ impl Look {
                 self.pause(&mut seen).await;
                 continue;
             }
-            self.replies_to(&due, &with_deletions).await;
+            if !self.replies_to(&due, &with_deletions).await && !self.closed() && !self.s.unfetched.swap(true, Ordering::AcqRel) {
+                self.redraw();
+            }
             for d in &due {
                 asked.entry(d.clone()).or_default().extend(relays.iter().cloned());
             }
@@ -531,7 +551,7 @@ impl Engine {
         }
         let (above, replies, depth, parents) = {
             let t = s.tree.lock().unwrap();
-            (out.more_above, out.more_replies) = (t.more_above, t.more_replies);
+            (out.more_above, out.more_replies) = (t.more_above, t.more_replies || s.unfetched.load(Ordering::Acquire));
             let mut above: Vec<(String, Option<FeedNote>)> = t.above.iter().map(|i| (i.clone(), t.notes.get(i).cloned())).collect();
             // the declared first post, over the gap
             above.extend(t.root.as_ref().and_then(|r| t.notes.get(r)).map(|n| (n.id.clone(), Some(n.clone()))));
@@ -623,7 +643,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::super::badges::tests::{engine, event, hex_of, t};
-    use super::super::profile_refresh::tests::{relay, until, Shared};
+    use super::super::profile_refresh::tests::{relay, relay_sending, until, Shared};
     use super::*;
 
     fn id(n: u32) -> String {
@@ -810,6 +830,41 @@ mod tests {
             let c = en.conversation(hex.clone());
             c.more_replies && texts(&c.replies) == (0..500).map(|i| i.to_string()).collect::<Vec<_>>()
         });
+    }
+
+    /// Opens a post with `replies` replies, and `others` newer events that name it, on a
+    /// relay that sends `cap` events at most. Returns what is shown once all was asked.
+    fn from_capped_relay(name: &str, cap: usize, replies: u64, others: u64) -> (Vec<String>, bool) {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let k = Keys::generate();
+        let top = say(&k, 1, "top", 100, &[]);
+        let mut v = vec![top.clone()];
+        v.extend((0..replies).map(|i| say(&k, 1, &i.to_string(), 101 + i, &[e(&top, "root")])));
+        // deletions by someone else: they count for the relay and change nothing here
+        let other = Keys::generate();
+        v.extend((0..others).map(|i| say(&other, 5, "", 101 + replies + i, &[e(&top, "")])));
+        let (url, log) = relay_sending(&rt, Arc::new(Mutex::new(v)), cap);
+        let en = engine(name);
+        en.set_fallback_relays(vec![url]);
+        en.clone().start();
+        let hex = top.id.to_hex();
+        en.open_conversation(hex.clone());
+        // new replies are listened for once every answer is in
+        until("all asked", || log.lock().unwrap().iter().any(|m| m[0] == "REQ" && m[1].as_str().is_some_and(|s| s.starts_with("cvl-"))));
+        let c = en.conversation(hex);
+        (texts(&c.replies), c.more_replies)
+    }
+
+    #[test]
+    fn a_relay_that_sends_few_at_once_hides_no_replies() {
+        let first = |n: u64| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+        assert!(from_capped_relay("conv-cap-more", 500, 520, 0) == (first(500), true));
+        assert!(from_capped_relay("conv-cap-one", 500, 501, 0) == (first(500), true));
+        assert!(from_capped_relay("conv-cap-full", 500, 500, 0) == (first(500), false), "these are all");
+        assert!(from_capped_relay("conv-cap-low", 100, 520, 0) == (first(500), true));
+        assert!(from_capped_relay("conv-cap-low-all", 100, 380, 0) == (first(380), false));
+        // given up before the end: the live request brought these, there may be others
+        assert_eq!(from_capped_relay("conv-cap-end", 60, 10, 800), (first(10), true));
     }
 
     #[test]
