@@ -65,6 +65,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     /** opened around a post: the rows before / after it were asked for */
     private var filledOlder = false
     private var filledNewer = false
+    /** the relays answered the last time newer rows were asked for */
+    private var newerAnswered = true
     /** time travel: rows up to here have no holes (null: all of them) */
     private var solid: ULong? = null
     /** how far one step back goes, in seconds */
@@ -259,7 +261,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
 
     private fun fetched() {
         travelFetching = false
-        if (!touched) hasRoom = false
+        // (no answer: there may be too few rows to hold the post in the middle)
+        if (!touched && filledOlder && filledNewer) hasRoom = false
     }
 
     /** Replace the rows; `scroll`: and go to the newest of them (rows added later do not move the target). */
@@ -337,7 +340,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         newer = scope.launch(SERIAL) {
             try {
                 goOn(ahead, span)
-                if (ahead) filledNewer = true
+                if (ahead) filledNewer = newerAnswered
             } finally {
                 // (a cancelled run leaves the state to the one that replaced it)
                 if (newer === coroutineContext.job) {
@@ -350,6 +353,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
 
     private suspend fun goOn(ahead: Boolean, firstSpan: ULong) {
         var span = firstSpan
+        newerAnswered = true
         val t = travelUntil
         if (ahead && t != null) {
             // what the device has can be scrolled to at once; holes are filled below
@@ -400,6 +404,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             val ok = History.away { engine.loadHistoryAfter(feed, base, stretch) }
             if (atLatest) return
             if (!ok) {
+                newerAnswered = false
                 // offline: go on with what is stored
                 if (engine.connectedRelays() != 0u && !(ahead && aroundId != null)) return
                 val page = History.away { pageUpTo(History.now, last) }
