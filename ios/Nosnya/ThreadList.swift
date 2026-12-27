@@ -7,6 +7,9 @@ import UIKit
 struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
     let above: [ConversationPost]
     let replies: [ConversationPost]
+    /// there are more posts above / replies than are shown
+    let moreAbove: Bool
+    let moreReplies: Bool
     /// `main` is drawn again when this changes
     let mainKey: Key
     let main: Main
@@ -48,7 +51,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
         let style = "\(fontStep) \(locale.identifier)"
         let mainChanged = (co.mainKey as? Key) != mainKey
         co.mainKey = mainKey
-        co.show(above: above, replies: replies, mainChanged: mainChanged, style: style)
+        co.show(above: above, replies: replies, moreAbove: moreAbove, moreReplies: moreReplies, mainChanged: mainChanged, style: style)
     }
 }
 
@@ -69,6 +72,8 @@ final class ThreadCollectionView: UICollectionView {
 final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
     private static let mainId = "__main"
     private static let headingId = "__replies"
+    private static let moreAboveId = "__moreAbove"
+    private static let moreRepliesId = "__moreReplies"
     /// how much of the post above shows over the opened one
     private static let peek: CGFloat = 44
 
@@ -94,6 +99,8 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
                 view = main
             } else if id == Self.headingId {
                 view = AnyView(ThreadHeading(count: replyCount))
+            } else if id == Self.moreAboveId || id == Self.moreRepliesId {
+                view = AnyView(ThreadCut())
             } else if let row = rows[id] {
                 view = AnyView(row)
             } else {
@@ -109,12 +116,13 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
         cv.laidOut = { [weak self] in self?.laidOut() }
     }
 
-    func show(above: [ConversationPost], replies: [ConversationPost], mainChanged: Bool, style: String) {
+    func show(above: [ConversationPost], replies: [ConversationPost], moreAbove: Bool, moreReplies: Bool, mainChanged: Bool, style: String) {
         guard let cv, let dataSource else { return }
         var next: [String: ThreadRow] = [:]
         for (i, p) in above.enumerated() { next[p.id] = ThreadRow(post: p, place: .above(first: i == 0)) }
         for p in replies { next[p.id] = ThreadRow(post: p, place: .reply) }
-        let nextIds = above.map(\.id) + [Self.mainId] + (replies.isEmpty ? [] : [Self.headingId] + replies.map(\.id))
+        let nextIds = (moreAbove ? [Self.moreAboveId] : []) + above.map(\.id) + [Self.mainId]
+            + (replies.isEmpty ? [] : [Self.headingId] + replies.map(\.id)) + (moreReplies ? [Self.moreRepliesId] : [])
         let restyled = style != self.style
         let changed = nextIds.filter { id in
             guard ids.contains(id) else { return false }
@@ -122,6 +130,7 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
             switch id {
             case Self.mainId: return mainChanged
             case Self.headingId: return replyCount != replies.count
+            case Self.moreAboveId, Self.moreRepliesId: return false
             default: return rows[id] != next[id]
             }
         }
@@ -196,6 +205,16 @@ private struct ThreadHeading: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 10)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Where a conversation longer than the limits is cut off.
+private struct ThreadCut: View {
+    var body: some View {
+        Text("これより先は省略しています").font(.footnote).foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.vertical, 12)
     }
 }
 

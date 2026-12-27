@@ -6563,6 +6563,23 @@
         }
       }
     },
+    "これより先は省略しています": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rest is not shown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これより先は省略しています"
+          }
+        }
+      }
+    },
     "この時点のタイムラインを見る": {
       "extractionState": "manual",
       "localizations": {

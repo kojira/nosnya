@@ -52,7 +52,7 @@ struct NoteView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let talk {
-                ThreadList(above: talk.above, replies: talk.replies, mainKey: mainKey, main: opened, fontStep: settings.fontStep, locale: settings.language.locale)
+                ThreadList(above: talk.above, replies: talk.replies, moreAbove: talk.moreAbove, moreReplies: talk.moreReplies, mainKey: mainKey, main: opened, fontStep: settings.fontStep, locale: settings.language.locale)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
