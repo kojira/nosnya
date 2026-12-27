@@ -120,7 +120,7 @@ struct OnboardingView: View {
         case .accountLogin:
             OnboardingSecretForm(creating: false, displayName: "", icon: nil) { afterSignIn() }
         case .signer:
-            RemoteLoginView().onChange(of: model.npub) { _, n in if n != nil { afterSignIn() } }
+            RemoteLoginView(onDone: afterSignIn)
         case .channels:
             OnboardingChannels(featured: featured ?? FeaturedChannels(defaults: [], picks: []), canJoin: chosen != .look, picked: $picked) { channelsDone() }
         case .notify:
@@ -161,9 +161,13 @@ struct OnboardingView: View {
         }
     }
 
+    private var pastSignIn: Bool { stack.contains { [.channels, .notify, .rules].contains($0) } }
+
     private func afterSignIn() {
-        guard model.npub != nil, !stack.contains(.channels), !stack.contains(.notify), !stack.contains(.rules) else { return }
+        guard model.npub != nil, !pastSignIn else { return }
         withFeatured { any in
+            // signed in twice while the channels were loading: go on once
+            guard !pastSignIn else { return }
             if any { stack.append(.channels) } else if PushNotifications.service != nil { stack.append(.notify) } else { notifyDone() }
         }
     }
