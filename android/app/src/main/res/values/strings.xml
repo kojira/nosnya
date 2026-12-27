@@ -173,6 +173,8 @@
     <string name="delete">Delete</string>
     <string name="delete_note_footer">Request deletion from relays (NIP-09). Copies may remain on unsupported relays, apps and other devices.</string>
     <string name="event_not_found">Event not found</string>
+    <string name="post_not_found">Post not found.</string>
+    <string name="conversation_omitted">More posts are not shown</string>
     <string name="replies_count">Replies: %1$d</string>
     <string name="copy_content">Copy content</string>
     <string name="copy_note_id">Copy note ID</string>

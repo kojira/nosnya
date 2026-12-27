@@ -172,6 +172,8 @@
     <string name="delete">消す</string>
     <string name="delete_note_footer">リレーに削除をお願いします（NIP-09）。対応していないリレーやアプリ、すでに見た人の端末には残ることがあります。</string>
     <string name="event_not_found">このイベントが見つかりません</string>
+    <string name="post_not_found">投稿が見つかりません</string>
+    <string name="conversation_omitted">これより先は省略しています</string>
     <string name="replies_count">返信 %1$d</string>
     <string name="copy_content">本文をコピー</string>
     <string name="copy_note_id">note ID をコピー</string>
