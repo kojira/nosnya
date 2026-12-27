@@ -50,7 +50,7 @@ struct QuoteSheet: View {
     /// the next post is protected (NIP-70); as the setting says again after each one
     @ProtectedChoice private var protected
     @State private var error: String?
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     private var ready: Bool {
         !tray.uploading && !tray.hasFailed
@@ -69,7 +69,7 @@ struct QuoteSheet: View {
                         HStack(alignment: .bottom) {
                             AttachButton(tray: tray)
                                 .accessibilityLabel("写真・動画を添付")
-                            TextField("ひとこと", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
+                            PostTextField(placeholder: L("ひとこと"), text: $text, focused: $focused, tray: tray, lines: 3...10)
                         }
                         MentionSuggestions(text: $text)
                         ProtectedChip(isOn: $protected)

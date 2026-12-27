@@ -14,6 +14,8 @@ echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
 echo "== photo crop (export geometry)"
 scripts/photo-crop-test.sh
+echo "== paste image (text or images)"
+scripts/paste-image-test.sh
 echo "== studio score (editable songs)"
 scripts/studio-score-test.sh
 echo "== xcframework (debug)"

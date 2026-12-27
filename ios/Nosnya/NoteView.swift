@@ -34,6 +34,7 @@ struct NoteView: View {
     @State private var parent: FeedRow?
     @State private var replies: [FeedRow] = []
     @State private var reactions: [ReactionCount] = []
+    @State private var zaps: ZapTotal?
     @State private var seenOn: [String] = []
     /// who a reaction / Yo is addressed to, and what an unknown event says
     @State private var target: (String, String)?
@@ -43,7 +44,7 @@ struct NoteView: View {
     @ProtectedChoice private var protected
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
 
@@ -130,6 +131,8 @@ struct NoteView: View {
         if r != replies { replies = r }
         let rx = model.engine.noteReactions(id: id)
         if rx != reactions { reactions = rx }
+        let z = model.engine.noteZaps(id: id)
+        if z != zaps { zaps = z }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
         // only the event page (not a post) shows these
@@ -163,12 +166,12 @@ struct NoteView: View {
                 ProtectedMark(shown: n.protected)
             }
             SeenOn(relays: seenOn)
-            ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
+            ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
                 RepostButton(destination: openNote.destination, noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
-                if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author) }
+                if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author, showsTotal: false) }
                 ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content)
                 ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
             }
@@ -182,13 +185,10 @@ struct NoteView: View {
     @ViewBuilder private func eventCard(_ n: FeedRow) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                RemoteImage(url: n.picture, size: 44) {
-                    Theme.color(for: n.pubkey).overlay(Text(String(n.author.prefix(1))).font(.system(size: 18, weight: .bold)).foregroundStyle(.white))
-                }
-                .clipShape(Circle())
-                .onTapGesture { openProfile(n.pubkey) }
+                ZapperIcon(pubkey: n.pubkey, name: n.author, picture: n.picture, anonymous: n.zap?.anonymous == true, size: 44)
+                    .onTapGesture { if n.zap?.anonymous != true { openProfile(n.pubkey) } }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    Text(n.shownAuthor).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
                     Text(kindLabel(n)).font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -289,10 +289,8 @@ struct NoteView: View {
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                TextField(model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""), text: $text, axis: .vertical)
-                    .lineLimit(1...5)
-                    .focused($focused)
-                    .font(.system(size: settings.bodySize))
+                PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
+                              text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(Color(.tertiarySystemFill)))
                     .disabled(model.npub == nil)
