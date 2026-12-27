@@ -450,6 +450,12 @@ impl RelayPool {
     /// own id, so each answer says how far back that relay went for that filter.
     /// Once half have answered, the slow ones get 3 more seconds.
     pub async fn query_pages(&self, filters: &[String], timeout: Duration) -> Vec<PageAnswer> {
+        self.query_pages_until(filters, timeout, || false).await
+    }
+
+    /// Like `query_pages`, but also ends (and closes the requests) once `stop_now` says so.
+    /// The answers come relay by relay, in the order of the filters.
+    pub async fn query_pages_until(&self, filters: &[String], timeout: Duration, stop_now: impl Fn() -> bool) -> Vec<PageAnswer> {
         let targets: Vec<mpsc::UnboundedSender<Cmd>> =
             self.relays.lock().unwrap().values().filter(|h| h.status.lock().unwrap().state == ConnState::Connected).map(|h| h.tx.clone()).collect();
         let deadline = tokio::time::Instant::now() + timeout;
@@ -487,7 +493,7 @@ impl RelayPool {
                 half = true;
                 stop = deadline.min(tokio::time::Instant::now() + Duration::from_secs(3));
             }
-            if done == open.len() || tokio::time::Instant::now() >= stop {
+            if done == open.len() || tokio::time::Instant::now() >= stop || stop_now() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
