@@ -12,6 +12,9 @@ struct FeedView: View {
     var newestFirst: Bool? = nil
     /// shown above the posts, scrolling with them (profile header)
     var header: AnyView? = nil
+    /// posts pinned to the profile, under its header
+    var pinned: [FeedRow] = []
+    @State private var pinsOpen = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var rows: [FeedRow] = []
@@ -56,7 +59,7 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, pinned: pinned, pinsOpen: pinsOpen, onPins: { pinsOpen.toggle() }, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging,
                          onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
@@ -537,6 +540,9 @@ struct FeedList: UIViewRepresentable {
     let bubbles: Bool
     let newestFirst: Bool
     var header: AnyView? = nil
+    var pinned: [FeedRow] = []
+    var pinsOpen = false
+    var onPins: () -> Void = {}
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     var scrollToken = 0
@@ -551,6 +557,18 @@ struct FeedList: UIViewRepresentable {
 
     /// item id of the header cell (always the first item when there is a header)
     static let headerId = "__header"
+    /// the pinned posts between the header and the posts: a heading, the rows
+    /// (they may be in the list too, so their ids differ), and what ends them
+    static let pinsId = "__pins"
+    static let pinPrefix = "__pin:"
+    static let pinsEndPrefix = "__pinsEnd:"
+
+    private var pinIds: [String] {
+        guard header != nil, !pinned.isEmpty else { return [] }
+        // the end says how many are hidden, or that they can be hidden again
+        let end = pinned.count == 1 ? "" : pinsOpen ? "open" : String(pinned.count - 1)
+        return [Self.pinsId] + pinned.prefix(pinsOpen ? pinned.count : 1).map { Self.pinPrefix + $0.id } + [Self.pinsEndPrefix + end]
+    }
 
     func makeUIView(context: Context) -> UIView {
         let container = KeepBottomContainer()
@@ -560,6 +578,14 @@ struct FeedList: UIViewRepresentable {
         var cfg = UICollectionLayoutListConfiguration(appearance: .plain)
         cfg.showsSeparators = true
         cfg.backgroundColor = .systemBackground
+        cfg.itemSeparatorHandler = { [weak co = context.coordinator] ip, c in
+            guard let co, ip.item < co.ids.count else { return c }
+            let id = co.ids[ip.item]
+            var c = c
+            // the heading belongs to the pinned post; a band ends the pinned ones
+            if id == FeedList.pinsId || id.hasPrefix(FeedList.pinsEndPrefix) { c.bottomSeparatorVisibility = .hidden }
+            return c
+        }
         // the "older history" row sits where older posts are: top, or bottom when newest is first
         if top { cfg.footerMode = .supplementary } else { cfg.headerMode = .supplementary }
         let cv = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.unpinnedList(using: cfg))
@@ -601,13 +627,28 @@ struct FeedList: UIViewRepresentable {
             .margins(.vertical, 8)
             cell.backgroundConfiguration = .clear()
         }
+        let pinsReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
+            cell.contentConfiguration = UIHostingConfiguration {
+                Group {
+                    if id == FeedList.pinsId {
+                        PinsHeading()
+                    } else {
+                        PinsEnd(state: String(id.dropFirst(FeedList.pinsEndPrefix.count))) { [weak co] in co?.onPins?() }
+                    }
+                }
+                .environment(\.locale, Settings.shared.language.locale)
+            }
+            .margins(.all, 0)
+            cell.backgroundConfiguration = .clear()
+        }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: top ? UICollectionView.elementKindSectionFooter : UICollectionView.elementKindSectionHeader) { [weak co] cell, _, _ in
             co?.historyCell = cell
             co?.showHistoryState()
             cell.backgroundConfiguration = .clear()
         }
         co.dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, ip, id in
-            id == FeedList.headerId ? cv.dequeueConfiguredReusableCell(using: headerReg, for: ip, item: id) : cv.dequeueConfiguredReusableCell(using: reg, for: ip, item: id)
+            let special = id == FeedList.headerId ? headerReg : id == FeedList.pinsId || id.hasPrefix(FeedList.pinsEndPrefix) ? pinsReg : reg
+            return cv.dequeueConfiguredReusableCell(using: special, for: ip, item: id)
         }
         co.dataSource?.supplementaryViewProvider = { cv, _, ip in cv.dequeueConfiguredReusableSupplementary(using: header, for: ip) }
         let jump = UIButton(configuration: {
@@ -631,7 +672,7 @@ struct FeedList: UIViewRepresentable {
         let co = context.coordinator
         guard let cv = co.cv else { return }
         co.settings = settings
-        co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest
+        co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
         co.openProfile = openProfile
         co.openSearch = openSearch
         co.openNote = openNote
@@ -655,7 +696,8 @@ struct FeedList: UIViewRepresentable {
                 ds.apply(snap, animatingDifferences: false)
             }
         }
-        let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let pinIds = pinIds
+        let byId = Dictionary(rows.map { ($0.id, $0) } + pinned.map { (Self.pinPrefix + $0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<String>()
         let chrono = rows.map(\.id).filter { seen.insert($0).inserted }
         let top = co.newestFirst
@@ -668,8 +710,8 @@ struct FeedList: UIViewRepresentable {
                 ds.apply(snap, animatingDifferences: false)
             }
         }
-        let ids = (header == nil ? [] : [FeedList.headerId]) + (top ? Array(chrono.reversed()) : chrono)
-        let changed = ids.filter { co.byId[$0].map { $0 != byId[$0.id] } ?? false }
+        let ids = (header == nil ? [] : [FeedList.headerId]) + pinIds + (top ? Array(chrono.reversed()) : chrono)
+        let changed = ids.filter { id in co.byId[id].map { $0 != byId[id] } ?? false }
         let forceBottom = co.scrollToken != scrollToken
         co.scrollToken = scrollToken
         let relayout = co.fontStep != settings.fontStep || co.bubbles != bubbles
@@ -686,12 +728,21 @@ struct FeedList: UIViewRepresentable {
             : cv.contentOffset.y + cv.bounds.height >= cv.contentSize.height - 80)
         let first = co.ids.isEmpty || forceBottom
         co.bubbles = bubbles
+        // only the pinned posts came, opened or closed: what is on screen stays
+        let pinsOnly = !first && pinIds != co.pinIds && ids.dropFirst(1 + pinIds.count).elementsEqual(co.ids.dropFirst(1 + co.pinIds.count))
+        let pinsToggled = co.pinsOpen != pinsOpen
+        co.pinsOpen = pinsOpen
         let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
+            guard !first, let ip = cv.indexPathsForVisibleItems.sorted().first(where: {
+                // a pinned row may be the one that went: hold on to a post of the list
+                !pinsOnly || pinsToggled || ($0.item < co.ids.count && !co.pinIds.contains(co.ids[$0.item]))
+            }), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
             return (co.ids[ip.item], a.frame.minY)
         }()
         // older history arrived at the far end from the latest edge
+        let offsetY = cv.contentOffset.y
         let prepended = top ? false : (!first && co.ids.first != ids.first && ids.contains(co.ids.first ?? ""))
+        co.pinIds = pinIds
         co.byId = byId; co.ids = ids; co.fontStep = settings.fontStep
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0]); snap.appendItems(ids)
@@ -701,7 +752,7 @@ struct FeedList: UIViewRepresentable {
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
+            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended && !pinsOnly) {
                 if top {
                     // newest first: stay at the top
                     let firstIP = IndexPath(item: 0, section: 0)
@@ -714,6 +765,18 @@ struct FeedList: UIViewRepresentable {
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
                 cv.layoutIfNeeded()
                 if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - a.minY) }
+                // the list may have shifted itself, and rows put in above get
+                // their real heights only once laid out: settle on the place it had
+                if pinsOnly, !cv.userScrolling {
+                    for _ in 0..<3 {
+                        cv.layoutIfNeeded()
+                        guard let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { break }
+                        cv.keepAnchor(movedBy: (attr.frame.minY - cv.contentOffset.y) - (a.minY - offsetY))
+                    }
+                }
+            } else if pinsOnly, let i = ids.firstIndex(of: Self.pinsId) {
+                // closed from further down: back to the pinned post
+                cv.layoutIfNeeded(); cv.safeScrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
             }
             co.updateJump()
         }
@@ -726,6 +789,8 @@ struct FeedList: UIViewRepresentable {
         var dataSource: UICollectionViewDiffableDataSource<Int, String>?
         var byId: [String: FeedRow] = [:]
         var ids: [String] = []
+        var pinIds: [String] = []
+        var pinsOpen = false
         var scrollToken = 0
         var locale: Locale?
         var fontStep = -1
@@ -742,6 +807,7 @@ struct FeedList: UIViewRepresentable {
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
+        var onPins: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
         var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
@@ -806,7 +872,7 @@ struct FeedList: UIViewRepresentable {
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
                     UIAction(title: L("いいね"), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
-                ] + BroadcastPost.actions(r.id) + (r.mine ? [
+                ] + BroadcastPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
                     UIAction(title: L("この投稿を消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
                     UIAction(title: L("%@ さんをこの端末でミュート", r.shownAuthor), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
@@ -835,6 +901,41 @@ extension FeedRow {
         r.kind = 1
         r.reposted = nil
         return r
+    }
+}
+
+private struct PinsHeading: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pin.fill").accessibilityHidden(true)
+            Text("ピン留め")
+        }
+        .font(.footnote.bold()).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Shows or hides the other pinned posts, and sets the pinned ones off from the posts.
+private struct PinsEnd: View {
+    /// "": a single one, "open": all are shown, else how many are hidden
+    let state: String
+    let toggle: () -> Void
+    var body: some View {
+        VStack(spacing: 0) {
+            if !state.isEmpty {
+                Button(action: toggle) {
+                    Text(state == "open" ? L("閉じる") : L("ほか %@ 件を見る", state))
+                        .font(.footnote.bold()).foregroundStyle(Theme.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Color(.secondarySystemBackground).frame(height: 8).accessibilityHidden(true)
+        }
     }
 }
 

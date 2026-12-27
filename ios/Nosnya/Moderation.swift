@@ -136,6 +136,30 @@ struct ReportSheet: View {
     }
 }
 
+/// Pinning my own post to my profile, or taking it off.
+@MainActor enum PinPost {
+    static func title(_ pinned: Bool) -> String { pinned ? L("ピン留めを外す") : L("プロフィールにピン留め") }
+    static func icon(_ pinned: Bool) -> String { pinned ? "pin.slash" : "pin" }
+
+    static func actions(_ id: String) -> [UIAction] {
+        guard let model = AppModel.shared, model.engine.canPin(id: id) else { return [] }
+        let pinned = model.engine.isPinned(id: id)
+        return [UIAction(title: title(pinned), image: UIImage(systemName: icon(pinned))) { _ in run(id, pin: !pinned, model: model) }]
+    }
+
+    /// Reads the list from the relays and may wait for a remote signer: off the main thread.
+    static func run(_ id: String, pin: Bool, model: AppModel) {
+        let engine = model.engine
+        if engine.signerKind() == "remote" { model.toast = L("署名アプリの承認を待っています") }
+        Task {
+            let failure = await Task.detached { () -> String? in
+                do { try engine.setPinned(id: id, pinned: pin); return nil } catch { return error.message }
+            }.value
+            model.toast = failure ?? (pin ? L("ピン留めしました") : L("ピン留めを外しました"))
+        }
+    }
+}
+
 struct ModerationMenu: View {
     let pubkey: String
     let name: String
@@ -169,6 +193,12 @@ private struct ModerationMenuItems: View {
             if let noteId, model.engine.canBroadcast(id: noteId) {
                 Button { BroadcastPost.run(noteId, model: model) } label: {
                     Label(BroadcastPost.title, systemImage: BroadcastPost.icon)
+                }
+            }
+            if let noteId, model.engine.canPin(id: noteId) {
+                let pinned = model.engine.isPinned(id: noteId)
+                Button { PinPost.run(noteId, pin: !pinned, model: model) } label: {
+                    Label(PinPost.title(pinned), systemImage: PinPost.icon(pinned))
                 }
             }
             if notMe {
