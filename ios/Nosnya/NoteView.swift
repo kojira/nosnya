@@ -164,6 +164,16 @@ struct NoteView: View {
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 ProtectedMark(shown: n.protected)
+                if n.kind == 1 || n.kind == 1068 || n.kind == 30023 {
+                    NavigationLink(value: MomentRoute(id: n.id, pubkey: n.pubkey, createdAt: n.createdAt)) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    // the area to press reaches into the gaps above and below the line
+                    .padding(.vertical, -12)
+                    .accessibilityLabel("この時点のタイムラインを見る")
+                }
             }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)

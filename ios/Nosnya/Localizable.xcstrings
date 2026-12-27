@@ -6563,6 +6563,23 @@
         }
       }
     },
+    "この時点のタイムラインを見る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the timeline around this post"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この時点のタイムラインを見る"
+          }
+        }
+      }
+    },
     "このイベントが見つかりません": {
       "extractionState": "manual",
       "localizations": {

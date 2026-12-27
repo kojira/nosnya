@@ -14,7 +14,11 @@ struct FeedView: View {
     var header: AnyView? = nil
     /// posts pinned to the profile, under its header
     var pinned: [FeedRow] = []
+    /// open at this post, with what was posted before and after it, instead of at the latest
+    var moment: MomentRoute? = nil
     @State private var pinsOpen = false
+    /// tells this view from others showing the same feed (see FeedSubscriptions)
+    @State private var subscriber = UUID()
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var rows: [FeedRow] = []
@@ -59,8 +63,8 @@ struct FeedView: View {
                 Spacer()
             } else {
                 ZStack(alignment: .top) {
-                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, pinned: pinned, pinsOpen: pinsOpen, onPins: { pinsOpen.toggle() }, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging,
-                         onReply: { replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
+                FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, pinned: pinned, pinsOpen: pinsOpen, onPins: { pinsOpen.toggle() }, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging, marked: moment?.id,
+                         onReply: { paging.touched = true; replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
                     if let t = travelUntil, !atLatest {
@@ -109,7 +113,13 @@ struct FeedView: View {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
             if composer, let p = UserDefaults.standard.string(forKey: "testAttachPhoto"), tray.items.isEmpty { tray.addTestPhoto(path: p, engine: model.engine, settings: settings) }
-            model.engine.openFeed(name: feed)
+            if let moment {
+                if atLatest, !rows.isEmpty { subscribe() }
+                // back from a screen opened from here: the place read is kept
+                if rows.isEmpty { openMoment(moment) } else { reload(); fill() }
+                return
+            }
+            subscribe()
             if tabTag == 1 {
                 // Settings may have changed while another tab was visible.
                 if settings.tabReselect == 1 {
@@ -128,7 +138,7 @@ struct FeedView: View {
             fill()
             refreshNames()
         }
-        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; model.engine.closeFeed(name: feed) }
+        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
         // posts from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill(); refreshNames() }
         .onChange(of: settings.tabReselect) { _, mode in
@@ -138,6 +148,11 @@ struct FeedView: View {
             } else {
                 jumpToLatest()
             }
+        }
+        // around a post nothing new is shown until the list has reached the latest
+        .onChange(of: atLatest) { _, latest in
+            guard moment != nil else { return }
+            if latest { subscribe() } else { FeedSubscriptions.close(feed, by: subscriber, model.engine) }
         }
         .onReceive(model.tabReselected) { t in
             guard t == tabTag else { return }
@@ -149,8 +164,13 @@ struct FeedView: View {
             if olderState == .none { olderState = .idle }
             fill()
         }
-        .onChange(of: model.npub) { _, _ in rows = []; version = ""; paged = false; olderState = .idle; model.engine.openFeed(name: feed); reload(); fill() }
+        .onChange(of: model.npub) { _, _ in
+            if let moment { openMoment(moment); return }
+            rows = []; version = ""; paged = false; olderState = .idle; subscribe(); reload(); fill()
+        }
     }
+
+    private func subscribe() { FeedSubscriptions.open(feed, by: subscriber, model.engine) }
 
     private var composerBar: some View {
         VStack(spacing: 6) {
@@ -259,7 +279,7 @@ struct FeedView: View {
         if rows.isEmpty || mutesChanged || (feed == "notifications" && atLatest && metaChanged) {
             let before = atLatest ? nil : (rows.last?.createdAt ?? travelUntil).map { $0 + 1 }
             if let first = rows.first {
-                rows = model.engine.feedPage(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before ?? History.now, floor: first.createdAt)
+                rows = withMoment(model.engine.feedPage(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before ?? History.now, floor: first.createdAt), shown: rows)
             } else {
                 rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before)
             }
@@ -291,7 +311,46 @@ struct FeedView: View {
     private func refreshed(_ list: [FeedRow]) -> [FeedRow] {
         guard let first = list.first, let last = list.last else { return list }
         let fresh = model.engine.feedPage(name: feed, limit: UInt32(list.count + 50), before: last.createdAt + 1, floor: first.createdAt)
-        return mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
+        var next = mergedInRange(list, fresh, last: last.createdAt, at: \.createdAt)
+        // the post opened from may not be one of this feed
+        if let id = moment?.id, let i = next.firstIndex(where: { $0.id == id }), !fresh.contains(where: { $0.id == id }), let row = momentRow() {
+            next[i] = row
+        }
+        return next
+    }
+
+    /// Show the feed at the time of a post: what is stored at once, the rest as it comes.
+    private func openMoment(_ m: MomentRoute) {
+        atLatest = false
+        travelUntil = m.createdAt
+        olderState = .idle
+        paged = false
+        paging.touched = false
+        paging.solid = nil
+        rows = withMoment(model.engine.feed(name: feed, limit: Self.pageSize, before: m.createdAt + 1), opening: true)
+        version = model.engine.feedVersion(name: feed)
+        travelFetching = true
+        fill()
+        loadNewer(ahead: true)
+    }
+
+    /// The post opened from, read on its own: the feed leaves out people not followed or muted.
+    private func momentRow() -> FeedRow? {
+        guard let moment, var row = model.engine.note(id: moment.id) else { return nil }
+        if settings.feedReactions { row.reactions = model.engine.noteReactions(id: moment.id) }
+        return row
+    }
+
+    /// `list` with the post opened from in its place, when that is in the stretch
+    /// `list` covers or the post was among the rows `shown` before.
+    private func withMoment(_ list: [FeedRow], shown: [FeedRow] = [], opening: Bool = false) -> [FeedRow] {
+        guard let moment, !list.contains(where: { $0.id == moment.id }) else { return list }
+        let at = moment.createdAt
+        let inside = list.first.map { $0.createdAt <= at } == true && list.last.map { $0.createdAt >= at } == true
+        guard opening || inside || shown.contains(where: { $0.id == moment.id }), let row = momentRow() else { return list }
+        var next = list
+        next.insert(row, at: list.firstIndex { $0.createdAt > at } ?? list.count)
+        return next
     }
 
     /// Rows the relays have but the device misses, from the newest (or the travel
@@ -300,18 +359,24 @@ struct FeedView: View {
         guard atLatest || travelUntil != nil, model.npub != nil || feed == "global" else { return }
         let travel = atLatest ? nil : travelUntil
         // the list may have been scrolled on past the travel point
-        let top = travel.map { max($0, rows.last?.createdAt ?? 0) + 1 } ?? History.present
+        var top = travel.map { max($0, rows.last?.createdAt ?? 0) + 1 } ?? History.present
+        if let moment, travel != nil {
+            // scrolled on so far that the post itself is no longer among the rows
+            if let first = rows.first, first.createdAt > moment.createdAt { return }
+            // newer rows are filled going up from it (its date may be in the future)
+            top = min(moment.createdAt + 1, History.present)
+        }
         let engine = model.engine
         // newer rows may be added meanwhile (that sets `paged`)
         let paged = paged
         filling?.cancel()
-        filling = Task {
+        filling = Task { [top] in
             let floor = await History.fill(engine, feed, top: top, oldest: { rows.first?.createdAt }) { floor in
                 !paged && engine.feedPage(name: feed, limit: 30, before: top, floor: floor).count >= 30
             }
             guard !Task.isCancelled else { return }
             filling = nil
-            travelFetching = false
+            travelFetching = moment != nil && paging.newer != nil
             guard let floor, travel == (atLatest ? nil : travelUntil) else { return }
             // rows below a hole that was too long to fill are loaded again by scrolling
             let from = rows.isEmpty || (travel != nil && !paged) ? floor : max(floor, rows.first?.createdAt ?? 0)
@@ -321,8 +386,8 @@ struct FeedView: View {
             let page = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
             // not scrolled since the jump: show the travel point itself (the stored
             // rows may have ended well before it); the newer rows follow again below
-            let settle = travel != nil && !paged && !paging.touched
-            let next = settle ? page : page + newer
+            let settle = moment == nil && travel != nil && !paged && !paging.touched
+            let next = settle ? page : withMoment(page + newer, shown: rows)
             guard !page.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
             let newEnd = settle && next.last?.id != rows.last?.id
             rows = next
@@ -360,7 +425,7 @@ struct FeedView: View {
         guard !new.isEmpty else { return false }
         var next = new.sorted { $0.createdAt < $1.createdAt } + rows
         if next.count > Self.window { next.removeLast(next.count - Self.window); atLatest = false; paging.solid = nil }
-        rows = next
+        rows = withMoment(next)
         paged = true
         return true
     }
@@ -383,7 +448,7 @@ struct FeedView: View {
                 guard rows.first?.id == first.id else { return }
                 if !ok {
                     // offline: what is stored is all there is to show
-                    if engine.connectedRelays() == 0 { _ = await showOlder(than: first, floor: 0) }
+                    if moment != nil || engine.connectedRelays() == 0 { _ = await showOlder(than: first, floor: 0) }
                     return
                 }
             }
@@ -403,13 +468,15 @@ struct FeedView: View {
         let engine = model.engine, feed = feed
         // ask for about as long a stretch as a page took so far
         var span = max(600, end - rows[max(0, rows.count - Int(Self.pageSize))].createdAt)
-        let step = UInt64(max(5, settings.timeTravelMinutes)) * 60
-        if ahead { paging.solid = travelUntil }
+        let step = moment == nil ? UInt64(max(5, settings.timeTravelMinutes)) * 60 : 3600
+        if ahead { paging.solid = travelUntil.map { min($0, History.present - 1) } }
         paging.newer = Task {
             defer { if paging.newerRun == run { paging.newer = nil; if filling == nil { travelFetching = false } } }
             if ahead, let t = travelUntil {
                 // what the device has can be scrolled to at once; holes are filled below
-                let stored = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: t, ceil: min(t + step, History.now)) }
+                let offline = moment != nil && engine.connectedRelays() == 0
+                let ceil = offline ? History.now : min(t + step, History.now)
+                let stored = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: t, ceil: ceil) }
                 guard !Task.isCancelled, !atLatest else { return }
                 addNewer(stored)
             }
@@ -434,7 +501,9 @@ struct FeedView: View {
                     paging.solid = reached ?? (up - 1)
                     addNewer(page)
                     if let reached {
-                        if reached > last { return }
+                        // around a post: enough to fill the screen below it too
+                        let few = ahead && moment.map { m in rows.filter { $0.createdAt > m.createdAt }.count < 30 } == true
+                        if reached > last, !few { return }
                         continue
                     }
                     if latest {
@@ -452,10 +521,11 @@ struct FeedView: View {
                 guard !Task.isCancelled, !atLatest else { return }
                 if !ok {
                     // offline: go on with what is stored
-                    guard engine.connectedRelays() == 0 else { return }
+                    let offline = engine.connectedRelays() == 0
+                    guard offline || moment != nil else { return }
                     let page = await History.away { engine.feedPageAfter(name: feed, limit: Self.pageSize, after: last, ceil: History.now) }
                     guard !Task.isCancelled, !atLatest else { return }
-                    if !addNewer(page), !ahead {
+                    if !addNewer(page), !ahead, offline {
                         travelUntil = nil
                         atLatest = true
                     }
@@ -476,7 +546,7 @@ struct FeedView: View {
             .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
             .map(\.element)
         if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
-        rows = next
+        rows = withMoment(next)
         paged = true
         return true
     }
@@ -487,6 +557,7 @@ struct FeedView: View {
         travelUntil = nil
         travelFetching = false
         paged = false
+        paging.touched = true
         paging.newer?.cancel()
         paging.solid = nil
         rows = model.engine.feed(name: feed, limit: Self.pageSize, before: nil)
@@ -548,6 +619,8 @@ struct FeedList: UIViewRepresentable {
     let followsLatest: Bool
     var scrollToken = 0
     var paging: Paging?
+    /// a row set off from the others, in the middle of the screen until the user scrolls
+    var marked: String?
     let onReply: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
@@ -609,6 +682,14 @@ struct FeedList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
+        co.marked = marked
+        if marked != nil {
+            // pictures and cards that load later must not push the marked row away
+            co.sizeWatch = cv.observe(\.contentSize, options: [.old, .new]) { [weak co] _, ch in
+                guard ch.oldValue != ch.newValue else { return }
+                DispatchQueue.main.async { co?.holdMarked() }
+            }
+        }
         let headerReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, _ in
             guard let co, let h = co.header else { return }
             cell.contentConfiguration = UIHostingConfiguration { h.environment(\.locale, Settings.shared.language.locale) }.margins(.all, 0)
@@ -626,7 +707,9 @@ struct FeedList: UIViewRepresentable {
                     .environment(\.locale, Settings.shared.language.locale)
             }
             .margins(.vertical, 8)
-            cell.backgroundConfiguration = .clear()
+            var background = UIBackgroundConfiguration.clear()
+            if id == co.marked { background.backgroundColor = UIColor(Theme.accentBg) }
+            cell.backgroundConfiguration = background
         }
         let pinsReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
             cell.contentConfiguration = UIHostingConfiguration {
@@ -749,11 +832,13 @@ struct FeedList: UIViewRepresentable {
         snap.appendSections([0]); snap.appendItems(ids)
         if relayout { snap.reconfigureItems(ids) } else if !changed.isEmpty { snap.reconfigureItems(changed) }
         // newer rows added below the travel point: stay, do not follow them down
-        if !first, !followsLatest, !top { (view as? KeepBottomContainer)?.unpin() }
+        if !first || marked != nil, !followsLatest, !top { (view as? KeepBottomContainer)?.unpin() }
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended && !pinsOnly) {
+            if co.holdsMarked || (first && !followsLatest && marked.map(ids.contains) == true) {
+                co.placeMarked()
+            } else if !ids.isEmpty, first || (atBottom && followsLatest && !prepended && !pinsOnly) {
                 if top {
                     // newest first: stay at the top
                     let firstIP = IndexPath(item: 0, section: 0)
@@ -830,6 +915,63 @@ struct FeedList: UIViewRepresentable {
                 .flatMap { [$0.pubkey] + ($0.reposted.map { [$0.pubkey] } ?? []) }
         }
 
+        var marked: String?
+        var sizeWatch: NSKeyValueObservation?
+
+        /// Where the user's scrolling left the marked row, from the top of the visible
+        /// part (nil: it went off the screen), and how high that part was then.
+        private var markedPlace: (y: CGFloat, height: CGFloat)?
+
+        private func visibleHeight(_ cv: UICollectionView) -> CGFloat {
+            cv.bounds.height - cv.adjustedContentInset.top - cv.adjustedContentInset.bottom
+        }
+
+        /// The marked row stays where it is whatever loads around it: in the middle
+        /// at first, then where the user scrolled it to, while it is on screen.
+        var holdsMarked: Bool {
+            guard let marked, let cv, let paging else { return false }
+            return !followsLatest && !cv.userScrolling && ids.contains(marked) && (!paging.touched || markedPlace != nil)
+        }
+
+        func holdMarked() {
+            if !applying, holdsMarked { placeMarked() }
+        }
+
+        /// Remember where the marked row is now.
+        func noteMarked() {
+            markedPlace = nil
+            guard let marked, let cv, let i = ids.firstIndex(of: marked) else { return }
+            let ip = IndexPath(item: i, section: 0)
+            guard cv.indexPathsForVisibleItems.contains(ip), let row = cv.layoutAttributesForItem(at: ip)?.frame else { return }
+            markedPlace = (row.minY - cv.contentOffset.y - cv.adjustedContentInset.top, visibleHeight(cv))
+        }
+
+        /// Rows get their real heights only once laid out: settles in a few rounds.
+        func placeMarked() {
+            guard let cv, let marked, let i = ids.firstIndex(of: marked) else { return }
+            let ip = IndexPath(item: i, section: 0)
+            let touched = paging?.touched == true
+            // the keyboard came or went: the list has moved for that already
+            if touched, let p = markedPlace, abs(p.height - visibleHeight(cv)) > 0.5 { noteMarked(); return }
+            cv.layoutIfNeeded()
+            if !cv.indexPathsForVisibleItems.contains(ip) { cv.safeScrollToItem(at: ip, at: .centeredVertically, animated: false) }
+            for _ in 0..<4 {
+                cv.layoutIfNeeded()
+                guard i < cv.numberOfItems(inSection: 0), let row = cv.layoutAttributesForItem(at: ip)?.frame else { return }
+                let inset = cv.adjustedContentInset
+                // in the middle; a post taller than the screen starts at the top
+                let place = touched ? markedPlace?.y : nil
+                let wanted = row.minY - inset.top - (place ?? max(0, (visibleHeight(cv) - row.height) / 2))
+                let end = cv.contentSize.height - cv.bounds.height + inset.bottom
+                let y = max(-inset.top, min(wanted, end))
+                guard abs(y - cv.contentOffset.y) > 0.5 else { return }
+                cv.contentOffset.y = y
+            }
+        }
+
+        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate: Bool) { if !willDecelerate { noteMarked() } }
+        func scrollViewDidEndDecelerating(_ sv: UIScrollView) { noteMarked() }
+
         weak var paging: Paging?
         weak var historyCell: UICollectionViewListCell?
         func showHistoryState() {
@@ -839,7 +981,10 @@ struct FeedList: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             (sv.superview as? KeepBottomContainer)?.scrolled()
-            if sv.userScrolling { paging?.touched = true }
+            if sv.userScrolling {
+                paging?.touched = true
+                if marked != nil { noteMarked() }
+            }
             guard !applying, !ids.isEmpty else { return }
             let nearTop = sv.contentOffset.y + sv.adjustedContentInset.top < sv.bounds.height * 1.5
             let nearBottom = sv.contentOffset.y + sv.bounds.height > sv.contentSize.height - sv.bounds.height * 1.5

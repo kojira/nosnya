@@ -252,15 +252,7 @@ struct TimelineView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) { SignalButton() }
                     ToolbarItem(placement: .principal) {
-                        if model.npub == nil {
-                            Text("グローバル").font(.headline)
-                        } else {
-                            Picker("", selection: $feed) {
-                                Text("フォロー").tag("home")
-                                Text("グローバル").tag("global")
-                            }
-                            .pickerStyle(.segmented).frame(width: 220)
-                        }
+                        FeedPicker(feed: $feed)
                     }
                 }
         }
