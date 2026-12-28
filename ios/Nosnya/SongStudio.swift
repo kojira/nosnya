@@ -68,6 +68,7 @@ struct StudioDetail: View {
             scenes = model.engine.scoreScenes(id: id)
             refreshPermission()
         }
+        .showsPosts([history.first, selected, history.last].compactMap { $0?.id })
         .onChange(of: phase) { _, p in if p != .active { stop() } }
         .onAppear { MemLog.shared.mark("song") }
         .onDisappear { stop(); model.engine.closeSong(token: token) }

@@ -95,6 +95,7 @@ final class AppModel: ObservableObject {
             engine.configureCluster(enabled: false)
         }
         MemLog.shared.start()
+        ShownPosts.shared.start(engine)
         engine.setObserver(observer: ChangeRelay { [weak self] in
             Task { @MainActor in self?.coreChanged() }
         })

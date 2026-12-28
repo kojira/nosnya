@@ -682,6 +682,7 @@ struct FeedList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
+        cv.postsOfRow = { [weak co] in co?.posts(ofRow: $0) ?? [] }
         co.marked = marked
         if marked != nil {
             // pictures and cards that load later must not push the marked row away
@@ -905,6 +906,12 @@ struct FeedList: UIViewRepresentable {
             // A Yo points at a profile (kind 0), so it opens the Yo event itself.
             let target = r.isYo ? r.id : ((r.kind == 6 || r.kind == 16 || r.kind == 7 || r.kind == 9735) ? r.target : r.id)
             if let t = target { openNote(t) }
+        }
+
+        /// The events a row shows (a row of notifications stands for several).
+        func posts(ofRow i: Int) -> [String] {
+            guard i < ids.count, let r = byId[ids[i]] else { return [] }
+            return NotificationGroup.members[r.id].map { $0.map(\.id) } ?? [r.id]
         }
 
         /// Everyone whose name or picture is on screen as an author.

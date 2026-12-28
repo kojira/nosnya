@@ -463,6 +463,7 @@ struct MessageList: UIViewRepresentable {
         ])
         let co = context.coordinator
         co.cv = cv
+        cv.postsOfRow = { [weak co] i in co.flatMap { i < $0.ids.count ? [$0.ids[i]] : nil } ?? [] }
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {

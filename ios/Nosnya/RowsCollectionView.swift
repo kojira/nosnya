@@ -8,6 +8,8 @@ import UIKit
 /// (`RowCell`) are told again here.
 class RowsCollectionView: UICollectionView {
     fileprivate private(set) var measuring = false
+    /// ids of the events the row at an index shows (`ShownPosts`)
+    var postsOfRow: ((Int) -> [String])? { didSet { ShownPosts.shared.add(self) } }
 
     override func layoutSubviews() {
         let outer = measuring
