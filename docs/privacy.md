@@ -8,6 +8,7 @@
 ## 端末に保存するもの
 - 秘密鍵は端末の中だけ（iOS はキーチェーン、Android は Android キーストアで暗号化）に保存し、外に送りません。
 - 投稿、プロフィール、画像などのキャッシュ、設定は端末に保存します。設定の「キャッシュ」から消せます。アプリを削除すると、すべて消えます。
+- 全画面で保存ボタンを押した写真と動画は、端末の写真に入ります。アプリを削除しても残ります。
 
 ## 外に送るもの
 - 投稿、リアクション、フォロー、投票、リレーのリストなどは、あなたの鍵で署名して、あなたが選んだリレー（Nostr のサーバー）に送ります。これらは公開され、リレーの運営者やほかのアプリが見られます。同期するミュートは自分宛てに暗号化します。
@@ -44,6 +45,7 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 ## Stored on your device
 - Your secret key stays on the device only (the Keychain on iOS, encrypted with the Android Keystore on Android) and is never sent anywhere.
 - Caches of posts, profiles and pictures, and your settings, are stored on the device. You can clear them in Settings → Cache. Deleting the app removes everything.
+- Pictures and videos you save with the save button in full screen go to your device's photo library. They stay there after you delete the app.
 
 ## Sent off the device
 - Posts, reactions, follows, poll votes, relay lists and the like are signed with your key and sent to the relays (Nostr servers) you choose. They are public; relay operators and other apps can see them. A synced mute list is encrypted to yourself.
