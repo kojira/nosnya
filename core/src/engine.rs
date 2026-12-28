@@ -14,6 +14,7 @@ mod push;
 mod polls;
 mod watched;
 mod history;
+mod store_limit;
 mod live_reactions;
 mod mentions;
 mod nip05;
@@ -664,10 +665,17 @@ impl Engine {
     /// `data_dir`: app container directory for nostrdb.
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, NosnyaError> {
+        Self::open(data_dir, DEFAULT_MAPSIZE)
+    }
+}
+
+impl Engine {
+    /// `limit`: bytes the event store may take.
+    fn open(data_dir: String, limit: usize) -> Result<Arc<Self>, NosnyaError> {
         install_crypto();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         cache::apply_database_reset(std::path::Path::new(&data_dir));
-        let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), DEFAULT_MAPSIZE)?);
+        let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), limit)?);
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -894,7 +902,10 @@ impl Engine {
         }
         Ok(engine)
     }
+}
 
+#[uniffi::export]
+impl Engine {
     /// Relays used when no cluster member is usable. Call before `start`.
     pub fn set_fallback_relays(&self, urls: Vec<String>) {
         *self.fallback.lock().unwrap() = urls;
@@ -925,6 +936,7 @@ impl Engine {
     /// every 5 minutes. Subscribes to public chat.
     pub fn start(self: Arc<Self>) {
         let fallback = self.fallback_relays();
+        self.watch_store_limit();
         self.pool.set_relays(&fallback);
         self.pool.subscribe(
             "chat",
