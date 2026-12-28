@@ -589,13 +589,16 @@ struct ImageGallery: View {
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.white.opacity(0.18)))
                 }
                 Spacer()
+                if urls.indices.contains(page) { SaveMediaButton(url: urls[page].url) }
                 Button { closing.fire(); dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.18)))
+                    GalleryButtonFace { Image(systemName: "xmark") }
                 }
             }
             .padding(.horizontal).padding(.top, 8)
             .opacity(chrome && fade > 0.95 ? 1 : 0)
+            if urls.indices.contains(page) {
+                SaveMediaMessage(url: urls[page].url).padding(.top, 60).opacity(fade > 0.95 ? 1 : 0)
+            }
         }
         .statusBarHidden()
         .presentationBackground(.clear)

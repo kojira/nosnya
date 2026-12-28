@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "Nosnya";
 "NSPhotoLibraryUsageDescription" = "Choose photos and videos to attach to your post.";
+"NSPhotoLibraryAddUsageDescription" = "Save photos and videos to your library.";
