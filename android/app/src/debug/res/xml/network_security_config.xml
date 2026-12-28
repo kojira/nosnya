@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug builds only: plain http to the host machine (local test relay and upload server on the emulator).
-     This file replaces the one rustls-platform-verifier brings, which release builds use and which lists the hosts of
+     This file replaces the one in src/main (from rustls-platform-verifier), which release builds use and which lists the hosts of
      certificate revocation lists (signed, served over plain http only). So the ones we meet most are repeated here;
      without them the certificate check fails for certificates that name no OCSP server. -->
 <network-security-config>

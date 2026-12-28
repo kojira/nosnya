@@ -58,7 +58,7 @@ EXTRA_TEXTS = {
     "flatbuffers": ("Apache-2.0", ["Apache-2.0.txt"]),
     # jni-rs/jni-rs
     "jni": ("MIT OR Apache-2.0", ["jni.txt"], "MIT"),
-    # rustls/rustls-platform-verifier
+    # rustls/rustls-platform-verifier (also its Kotlin half, copied into android/app/src/main/java/org/rustls)
     "rustls-platform-verifier-android": ("MIT OR Apache-2.0", ["rustls-platform-verifier.txt"], "MIT"),
     # mozilla/uniffi-rs
     "uniffi": ("MPL-2.0", ["MPL-2.0.txt"]),
@@ -370,10 +370,6 @@ def maven(book):
     if not deps:
         fail("Gradle listed no dependencies")
     for name, version, names, url, file in deps:
-        if name == "org.rustls:rustls-platform-verifier":
-            # the POM names no license; same repository as the crate
-            book.add(name, version, "MIT", "https://github.com/rustls/rustls-platform-verifier", [own("rustls-platform-verifier.txt")])
-            continue
         ids = [MAVEN_LICENSE[n] for n in names.split("|") if n in MAVEN_LICENSE]
         # JNA: LGPL or Apache, at our choice
         if not ids or (len(names.split("|")) > 1 and name != "net.java.dev.jna:jna"):

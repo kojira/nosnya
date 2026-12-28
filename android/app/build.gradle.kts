@@ -64,41 +64,6 @@ kotlin {
     }
 }
 
-// rustls-platform-verifier's Kotlin component must match the crate version in core/Cargo.lock
-abstract class RustlsVersion : ValueSource<String, RustlsVersion.Params> {
-    interface Params : ValueSourceParameters {
-        val lockFile: RegularFileProperty
-    }
-
-    companion object {
-        const val CRATE_NAME = "rustls-platform-verifier-android"
-    }
-
-    override fun obtain(): String {
-        val lines = parameters.lockFile.get().asFile.readLines()
-        val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
-        val version = if (nameIdx < 0) null else lines.drop(nameIdx + 1)
-            .firstOrNull { it.trimStart().startsWith("version = ") }
-            ?.substringAfter('"', "")
-            ?.substringBefore('"', "")
-            ?.takeIf { it.isNotEmpty() }
-        return version ?: error("$CRATE_NAME not found in Cargo.lock")
-    }
-}
-
-val rustlsPlatformVerifierVersion = providers.of(RustlsVersion::class.java) {
-    parameters.lockFile.set(rootProject.layout.projectDirectory.file("../core/Cargo.lock"))
-}
-
-configurations.configureEach {
-    resolutionStrategy.eachDependency {
-        if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
-            useVersion(rustlsPlatformVerifierVersion.get())
-            because("native component version must be identical to version of ${RustlsVersion.CRATE_NAME}")
-        }
-    }
-}
-
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -122,5 +87,4 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // UniFFI calls the core through JNA
     implementation("net.java.dev.jna:jna:5.15.0@aar")
-    implementation("org.rustls:rustls-platform-verifier:latest.release")
 }

@@ -1843,15 +1843,6 @@
 ]
 },
 {
-"name": "org.rustls:rustls-platform-verifier",
-"version": "0.2.0",
-"license": "MIT",
-"url": "https://github.com/rustls/rustls-platform-verifier",
-"texts": [
-105
-]
-},
-{
 "name": "password-hash",
 "version": "0.5.0",
 "license": "MIT",
