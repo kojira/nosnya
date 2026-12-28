@@ -18,6 +18,15 @@ fn load_accounts(data_dir: &str) -> Vec<String> {
     std::fs::read(accounts_path(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+#[uniffi::export]
+impl Engine {
+    /// The saved login could not be read (the device is still locked): whose
+    /// events are ours is unknown, so none are deleted until somebody logs in.
+    pub fn login_unreadable(&self) {
+        self.login_unreadable.store(true, Ordering::Release);
+    }
+}
+
 impl Engine {
     pub(super) fn remember_account(&self, pubkey: &str) {
         let mut all = load_accounts(&self.data_dir);
@@ -33,7 +42,7 @@ impl Engine {
     }
 
     fn own_accounts(&self) -> HashSet<[u8; 32]> {
-        let known = load_accounts(&self.data_dir).into_iter().chain(self.my_pubkey());
+        let known = load_accounts(&self.data_dir).into_iter().chain(self.my_pubkey()).chain(self.follow_undo_owner());
         known.filter_map(|p| hex::decode(p).ok()?.try_into().ok()).collect()
     }
 
@@ -55,6 +64,9 @@ impl Engine {
                     e.forget_answers();
                 }
                 if running.load(Ordering::Acquire) || !crate::prune::is_due(&e.store) {
+                    continue;
+                }
+                if e.login_unreadable.load(Ordering::Acquire) && e.my_pubkey().is_none() {
                     continue;
                 }
                 if e.own_accounts().is_empty() && without_account < WAIT_FOR_LOGIN {
@@ -109,8 +121,11 @@ mod tests {
         let e = Engine::open(data.clone(), LIMIT).unwrap();
         assert!(crate::prune::is_due(&e.store));
         e.history.lock().unwrap().entry("home".into()).or_default();
-        *e.keys.lock().unwrap() = Some(Signer::Local(me));
+        e.login_unreadable();
         e.watch_store_limit();
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(crate::prune::is_due(&e.store), "nothing is deleted before we know who we are");
+        *e.keys.lock().unwrap() = Some(Signer::Local(me));
         for _ in 0..600 {
             if !crate::prune::is_due(&e.store) && e.history.lock().unwrap().is_empty() {
                 break;

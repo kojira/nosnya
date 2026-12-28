@@ -599,6 +599,8 @@ pub struct Engine {
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
     /// app container directory (nostrdb, link cards, small JSON files)
+    /// see `store_limit`
+    login_unreadable: std::sync::atomic::AtomicBool,
     data_dir: String,
 }
 
@@ -775,6 +777,7 @@ impl Engine {
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
             data_dir: data_dir.clone(),
+            login_unreadable: Default::default(),
         });
         // link cards on disk: drop expired and over-limit files, off the startup path
         {
