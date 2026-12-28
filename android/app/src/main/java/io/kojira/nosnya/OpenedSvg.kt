@@ -35,7 +35,7 @@ import uniffi.nosnya_core.OpenedSvg
 /** On requests of [OpenedImage]: an SVG is drawn at most [FIRST_PX] wide or high; [openedSvg] draws the sharp one. */
 val OPENED_FULL_SCREEN = Extras.Key(default = false)
 const val FIRST_PX = 1024
-private const val SHARP_PX = 2048
+const val SHARP_PX = 2048
 
 /**
  * One picture full screen (iOS ZoomPage), fitted into `modifier`. An SVG shows a smaller

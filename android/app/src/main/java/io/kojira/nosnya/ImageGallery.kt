@@ -11,18 +11,12 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -51,7 +44,7 @@ fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) = ImageGal
 /**
  * Full-screen viewer for a post's images and videos (iOS ImageGallery): swipe sideways
  * between them, pinch or double-tap to zoom and pan while zoomed, swipe up or
- * down to close, single tap toggles the counter and ×.
+ * down to close, single tap toggles the counter, save and ×.
  */
 @JvmName("MediaGallery")
 @Composable
@@ -83,17 +76,13 @@ fun ImageGallery(media: List<MediaItem>, start: Int, onClose: () -> Unit) {
                 } else ZoomableImage(media[i].url, shown = pager.settledPage == i, onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
             }
             AnimatedVisibility(chrome && drag == 0f, Modifier.safeDrawingPadding(), enter = fadeIn(), exit = fadeOut()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ViewerBar(media.getOrNull(pager.currentPage), onClose) {
                     if (media.size > 1) {
                         Text(
                             "${pager.currentPage + 1} / ${media.size}", color = Color.White, fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.background(Color.White.copy(alpha = 0.18f), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
                         )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onClose, Modifier.size(40.dp).background(Color.White.copy(alpha = 0.18f), CircleShape)) {
-                        Icon(Ph.X, stringResource(R.string.close), tint = Color.White)
                     }
                 }
             }

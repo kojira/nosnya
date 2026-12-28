@@ -1030,4 +1030,6 @@
     <string name="badge_err_convert">画像を変換できませんでした</string>
     <string name="pick_person">追加</string>
     <string name="badge_change">直す</string>
+    <string name="saving">保存中</string>
+    <string name="save_failed">保存できませんでした</string>
 </resources>

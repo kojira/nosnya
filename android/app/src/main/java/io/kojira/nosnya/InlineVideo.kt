@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +86,7 @@ fun InlineVideo(url: String) {
         Dialog(onDismissRequest = { full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 VideoPlayer(url, muted = false, position, Modifier.fillMaxSize(), controls = true) { position = it }
+                ViewerBar(MediaItem(url, video = true), onClose = { full = false }, Modifier.safeDrawingPadding())
             }
         }
     }
