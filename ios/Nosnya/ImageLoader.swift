@@ -70,13 +70,15 @@ actor ImageLoader {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
-    private let session: URLSession = {
+    private let session = URLSession(configuration: network)
+    /// how pictures are fetched, to show them and to save them (`MediaSaver`)
+    static var network: URLSessionConfiguration {
         let c = URLSessionConfiguration.default
         c.urlCache = nil            // we keep our own, smaller, downsampled cache
         c.timeoutIntervalForRequest = 15
         c.httpMaximumConnectionsPerHost = 4
-        return URLSession(configuration: c)
-    }()
+        return c
+    }
 
     /// `animated`: the key `image(_:px:animated:)` was called with
     nonisolated func cached(_ url: String, px: Int, animated: Bool = false, alpha: Bool = false, square: Bool = false) -> UIImage? {
@@ -264,7 +266,7 @@ actor ImageLoader {
         return head.contains("<svg") || head.contains("<?xml")
     }
 
-    private static func picture(_ r: Rgba) -> UIImage? {
+    static func picture(_ r: Rgba) -> UIImage? {
         let w = Int(r.width), h = Int(r.height)
         guard let provider = CGDataProvider(data: r.pixels as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
