@@ -14,6 +14,8 @@ echo "== picture grid (scripts/media-grid-test-android.sh)"
 scripts/media-grid-test-android.sh
 echo "== saved files (scripts/saved-file-test-android.sh)"
 scripts/saved-file-test-android.sh
+echo "== revocation lists (scripts/revocation-list-test-android.sh)"
+scripts/revocation-list-test-android.sh
 echo "== clippy for Android (no warnings)"
 (cd core && cargo ndk -t arm64-v8a -P 29 clippy --lib --quiet -- -D warnings)
 echo "== core for Android (debug) + Kotlin bindings"
