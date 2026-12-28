@@ -600,6 +600,7 @@ pub struct Engine {
     follow_undo_path: String,
     /// see `store_limit`
     login_unreadable: std::sync::atomic::AtomicBool,
+    shown: Arc<crate::shown::Shown>,
     /// app container directory (nostrdb, link cards, small JSON files)
     data_dir: String,
 }
@@ -678,6 +679,7 @@ impl Engine {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         cache::apply_database_reset(std::path::Path::new(&data_dir));
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), limit)?);
+        let shown = Arc::new(crate::shown::Shown::open(std::path::Path::new(&data_dir), &store));
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -778,6 +780,7 @@ impl Engine {
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
             data_dir: data_dir.clone(),
             login_unreadable: Default::default(),
+            shown,
         });
         // link cards on disk: drop expired and over-limit files, off the startup path
         {
@@ -2618,6 +2621,7 @@ impl Engine {
             ],
         );
         self.ask_profile_write_relays(&pubkey);
+        self.shown.person(&pubkey);
         self.nip05_profile_opened(&pubkey);
     }
 
@@ -3227,7 +3231,7 @@ fn post_parent(n: &crate::store::FeedNote) -> Option<String> {
 
 /// NIP-10: the note this one directly replies to (reply marker, else root marker
 /// when it is the only one, else the last unmarked `e` — deprecated positional form).
-fn parent_of(tags: &[Vec<String>]) -> Option<String> {
+pub(crate) fn parent_of(tags: &[Vec<String>]) -> Option<String> {
     let es: Vec<&Vec<String>> = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e") && t.get(1).is_some_and(|x| x.len() == 64)).collect();
     if let Some(r) = es.iter().find(|t| t.get(3).map(String::as_str) == Some("reply")) {
         return r.get(1).cloned();

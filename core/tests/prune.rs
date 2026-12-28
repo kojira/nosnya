@@ -1,8 +1,9 @@
-//! A full event store: old events go, new ones are stored again.
+//! A full event store: what was not looked at for long goes, new events are stored again.
 use std::collections::HashSet;
 use std::time::Duration;
 
 use nosnya_core::prune;
+use nosnya_core::shown::Shown;
 use nosnya_core::store::Store;
 use nostr::prelude::*;
 
@@ -49,6 +50,11 @@ fn fill_up_to(s: &Store, k: &Keys, most: usize) -> Vec<Event> {
     all
 }
 
+/// The record as the app has it after a start.
+fn shown(dir: &str, s: &Store) -> Shown {
+    Shown::open(std::path::Path::new(dir), s)
+}
+
 fn own(k: &Keys) -> Option<HashSet<[u8; 32]>> {
     Some(HashSet::from([k.public_key().to_bytes()]))
 }
@@ -69,14 +75,14 @@ fn a_full_store_takes_new_posts_again() {
     assert!(prune::is_due(&s));
     // stopped after the first step, as when the app is closed
     let steps = std::cell::Cell::new(0);
-    assert!(prune::run(&s, NOW, || { steps.set(steps.get() + 1); (steps.get() < 4).then(|| own(&me).unwrap()) }) > 0);
+    assert!(prune::run(&s, &shown(&dir, &s), || { steps.set(steps.get() + 1); (steps.get() < 4).then(|| own(&me).unwrap()) }) > 0);
     drop(s);
 
     let s = Store::open(&dir, LIMIT).unwrap();
-    assert!(prune::run(&s, NOW, || own(&me)) > 0);
+    assert!(prune::run(&s, &shown(&dir, &s), || own(&me)) > 0);
     assert!(!prune::is_due(&s));
     assert!(s.has_note(&mine.id.to_hex()));
-    assert!(!s.has_note(&old[0].id.to_hex()), "the oldest goes first");
+    assert!(!s.has_note(&old[0].id.to_hex()), "what came first goes first");
     // no trace of the deleted ones, and the others are found every way
     assert_eq!(s.stray_entries(), 0);
     let new = event(&them, 1, "fresh news", &[], NOW);
@@ -87,11 +93,11 @@ fn a_full_store_takes_new_posts_again() {
         for i in 0..3_000u64 {
             put(&s, &event(&them, 1, &format!("r{round} {i} {}", "more text ".repeat(60)), &[], NOW - 50 * 86_400 + round * 3_000 + i));
             if i % 500 == 0 && prune::is_due(&s) {
-                prune::run(&s, NOW, || own(&me));
+                prune::run(&s, &shown(&dir, &s), || own(&me));
             }
         }
     }
-    prune::run(&s, NOW, || own(&me));
+    prune::run(&s, &shown(&dir, &s), || own(&me));
     let last = event(&them, 1, "last", &[], NOW + 1);
     put(&s, &last);
     assert!(stored(&s, &last));
@@ -109,7 +115,7 @@ fn what_matters_is_kept() {
     let t = NOW - 300 * 86_400;
     let parent = event(&them, 1, "asked", &[], t);
     let quoted = event(&them, 1, "quoted", &[], t);
-    let gone = event(&them, 1, "nobody refers to this", &[], t);
+    let gone = event(&them, 1, "nobody looked at this", &[], t);
     let liked = event(&them, 1, "liked by me", &[], t);
     let taken_back = event(&them, 1, "taken back", &[], NOW - 60);
     let (p, l, g, b) = (parent.id.to_hex(), liked.id.to_hex(), gone.id.to_hex(), taken_back.id.to_hex());
@@ -142,13 +148,161 @@ fn what_matters_is_kept() {
         assert!(stored(&s, e));
     }
     fill(&s, &them);
-    prune::run(&s, NOW, || own(&me));
+    // the answer shows its parent and the quote; the reaction what it is for
+    let record = shown(&dir, &s);
+    record.posts(vec![keep[0].id.to_hex(), keep[1].id.to_hex(), b]);
+    prune::run(&s, &record, || own(&me));
     for e in &keep {
         assert!(s.has_note(&e.id.to_hex()), "kind {} {:?} is gone", e.kind, e.content);
     }
     for e in renamed.iter().chain(&drop_too) {
         assert!(!s.has_note(&e.id.to_hex()), "kind {} {:?} is still there", e.kind, e.content);
     }
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The oldest dates of all, stored before everything else: only being looked at keeps them.
+#[test]
+fn what_was_on_screen_outlives_newer_posts() {
+    let dir = dir("shown");
+    let (me, them, other) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let t = NOW - 3000 * 86_400;
+    let parent = event(&other, 1, "asked", &[], t);
+    let quoted = event(&other, 1, "quoted", &[], t);
+    let row = event(&them, 1, &format!("see nostr:{}", quoted.id.to_bech32().unwrap()), &[&["e", &parent.id.to_hex(), "", "reply"]], t);
+    let repost = event(&them, 6, "", &[&["e", &row.id.to_hex()]], t);
+    let like = event(&other, 7, "+", &[&["e", &quoted.id.to_hex()]], t);
+    let unseen = event(&them, 1, "never on screen", &[], NOW);
+    for e in [&parent, &quoted, &row, &repost, &like, &unseen] {
+        put(&s, e);
+        assert!(stored(&s, e));
+    }
+    let newer = fill(&s, &them);
+    let record = shown(&dir, &s);
+    record.posts(vec![repost.id.to_hex()]);
+    record.settle(&s);
+    record.save();
+    drop((record, s));
+
+    // the app is started again
+    let s = Store::open(&dir, LIMIT).unwrap();
+    assert!(prune::run(&s, &shown(&dir, &s), || own(&me)) > 0);
+    for e in [&repost, &row, &parent, &quoted, &like] {
+        assert!(s.has_note(&e.id.to_hex()), "{:?} is gone", e.content);
+    }
+    assert!(!s.has_note(&unseen.id.to_hex()), "its date does not help");
+    assert!(!s.has_note(&newer[0].id.to_hex()));
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// No record, or a damaged one: the order in which events came, not their dates.
+#[test]
+fn without_a_record_the_order_of_arrival_counts() {
+    let dir = dir("arrival");
+    let (me, them) = (Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let first = event(&them, 1, "came first", &[], NOW);
+    put(&s, &first);
+    assert!(stored(&s, &first));
+    // up to where pruning starts: there is still room
+    let mut i = 0;
+    while !prune::is_due(&s) {
+        for _ in 0..50 {
+            i += 1;
+            let e = event(&them, 1, &format!("word{i} {}", "filler text ".repeat(60)), &[], NOW - 86_400 + i);
+            put(&s, &e);
+            assert!(i % 50 > 0 || stored(&s, &e));
+        }
+    }
+    let read_back = event(&them, 1, "from years ago, read again just now", &[], NOW - 3000 * 86_400);
+    put(&s, &read_back);
+    assert!(stored(&s, &read_back));
+    std::fs::write(format!("{dir}/{}", nosnya_core::shown::FILE), b"damaged").unwrap();
+    assert!(prune::run(&s, &shown(&dir, &s), || own(&me)) > 0);
+    assert!(s.has_note(&read_back.id.to_hex()));
+    assert!(!s.has_note(&first.id.to_hex()));
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Shown while the store is being pruned.
+#[test]
+fn a_post_that_comes_on_screen_meanwhile_stays() {
+    let dir = dir("meanwhile");
+    let (me, them) = (Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let post = event(&them, 1, "next in line", &[], NOW);
+    put(&s, &post);
+    assert!(stored(&s, &post));
+    fill(&s, &them);
+    let record = shown(&dir, &s);
+    let steps = std::cell::Cell::new(0);
+    prune::run(&s, &record, || {
+        steps.set(steps.get() + 1);
+        // the first call is before the plan, the second after it
+        if steps.get() == 2 {
+            record.posts(vec![post.id.to_hex()]);
+        }
+        own(&me)
+    });
+    assert!(!prune::is_due(&s));
+    assert!(s.has_note(&post.id.to_hex()));
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Profiles are often years old. They go only when deleting posts is not enough,
+/// and then those of people not seen for the longest time first.
+#[test]
+fn profiles_outlive_posts_whatever_their_date() {
+    let dir = dir("profiles");
+    let (me, them, seen) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let years_ago = NOW - 3000 * 86_400;
+    let old = event(&them, 0, r#"{"name":"before"}"#, &[], years_ago);
+    let latest = event(&them, 0, r#"{"name":"after"}"#, &[], years_ago + 1);
+    let profile = event(&seen, 0, r#"{"name":"seen"}"#, &[], years_ago);
+    let post = event(&seen, 1, "hello", &[], years_ago);
+    for e in [&old, &latest, &profile, &post] {
+        put(&s, e);
+        assert!(stored(&s, e));
+    }
+    fill(&s, &them);
+    prune::run(&s, &shown(&dir, &s), || own(&me));
+    assert!(s.has_note(&latest.id.to_hex()) && s.has_note(&profile.id.to_hex()));
+    assert!(!s.has_note(&old.id.to_hex()), "only the version that was replaced goes");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // nothing but profiles: the target is reached all the same
+    let s = Store::open(&dir, LIMIT).unwrap();
+    for e in [&profile, &post, &latest] {
+        put(&s, e);
+        assert!(stored(&s, e));
+    }
+    let mut n = 0;
+    while !prune::is_due(&s) {
+        for _ in 0..50 {
+            n += 1;
+            let e = event(&Keys::generate(), 0, &format!(r#"{{"name":"n{n}","about":"{}"}}"#, "about me ".repeat(80)), &[], NOW);
+            put(&s, &e);
+            assert!(n % 50 > 0 || stored(&s, &e));
+        }
+    }
+    let record = shown(&dir, &s);
+    // the post is on screen, with the name of who wrote it
+    record.posts(vec![post.id.to_hex()]);
+    prune::run(&s, &record, || own(&me));
+    assert!(!prune::is_due(&s));
+    assert!(s.has_note(&profile.id.to_hex()));
+    assert!(!s.has_note(&latest.id.to_hex()));
     assert_eq!(s.stray_entries(), 0);
     drop(s);
     let _ = std::fs::remove_dir_all(dir);
@@ -162,7 +316,7 @@ fn prune_until_killed() {
     let me = Keys::parse(&std::env::var("PRUNE_KEY").unwrap()).unwrap();
     let s = Store::open(&dir, LIMIT).unwrap();
     let steps = std::cell::Cell::new(0);
-    prune::run(&s, NOW, || {
+    prune::run(&s, &shown(&dir, &s), || {
         steps.set(steps.get() + 1);
         if steps.get() == 4 {
             std::fs::write(format!("{dir}/pruning"), b"").unwrap();
@@ -197,7 +351,7 @@ fn killed_while_pruning_it_opens_and_goes_on() {
     assert!(begun);
     let s = Store::open(&dir, LIMIT).unwrap();
     assert_eq!(s.stray_entries(), 0);
-    prune::run(&s, NOW, || own(&me));
+    prune::run(&s, &shown(&dir, &s), || own(&me));
     assert!(!prune::is_due(&s));
     assert_eq!(s.stray_entries(), 0);
     let new = event(&them, 1, "fresh news", &[], NOW);
@@ -219,7 +373,7 @@ fn kept_posts_are_found_every_way() {
         put(&s, &mine);
         assert!(stored(&s, &mine));
         let all = fill(&s, &them);
-        prune::run(&s, NOW, || own(&me));
+        prune::run(&s, &shown(&dir, &s), || own(&me));
         assert_eq!(s.stray_entries(), 0);
         all.into_iter().filter(|e| s.has_note(&e.id.to_hex())).collect::<Vec<_>>()
     };
@@ -315,7 +469,7 @@ fn measure_a_full_store_of_the_real_size() {
                 std::thread::sleep(Duration::from_millis(20));
             }
         });
-        let d = prune::run(&s, NOW, || own(&me));
+        let d = prune::run(&s, &shown(&dir, &s), || own(&me));
         done.store(true, SeqCst);
         d
     });

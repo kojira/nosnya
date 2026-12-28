@@ -2,25 +2,25 @@
 //! file is full, so old events are deleted before that, and a store that is full
 //! already is brought back.
 //!
-//! Order: old versions of replaceable events, posts nothing we keep refers to,
-//! posts that are referred to, what arrived lately, and only then other people's
-//! profiles and lists. Oldest first in each. Reactions, zaps, reposts and votes
-//! go with the post they belong to. Events of our own accounts, channels, labels,
-//! reports and deletions of posts that are still stored are never deleted.
+//! Order: old versions of replaceable events, then posts, and only when that is
+//! not enough other people's profiles and lists. In each, what was not used for the
+//! longest time goes first: used means on screen (`crate::shown`), or stored when it
+//! never was. `created_at` says nothing about that: old posts read again count as
+//! new, and profiles are often years old. Reactions, zaps, reposts and votes go with
+//! the post they belong to. Events of our own accounts, channels, labels, reports
+//! and deletions of posts that are still stored are never deleted.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use nostrdb::{NdbStrVariant, Note, Transaction};
 
+use crate::shown::Shown;
 use crate::store::Store;
 
 /// Deleting starts above this share of the limit and stops at `TARGET_PERCENT`.
 const START_PERCENT: usize = 80;
 const TARGET_PERCENT: usize = 60;
-/// Created or stored lately: likely on screen.
-const RECENT_SECS: u64 = 24 * 3600;
-const RECENT_KEYS: u64 = 2000;
 /// Notes read in one transaction: a long one keeps free pages from being reused.
 const SCAN: usize = 2000;
 /// Notes offered to the writer at once at most; it takes what fits one transaction.
@@ -32,9 +32,7 @@ const PAUSE: Duration = Duration::from_millis(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     OldVersion,
-    Unreferenced,
-    Referenced,
-    Recent,
+    Post,
     /// other people's profiles and lists, deletions without a stored target
     Last,
     Never,
@@ -43,11 +41,13 @@ enum Rank {
 struct Entry {
     key: u64,
     id: u64,
-    created_at: u64,
+    /// the newest note key when it was last on screen, else its own
+    used: u64,
     rank: Rank,
     /// index into `Scan::links` of what it belongs to (reactions), or is about (deletions)
     links: std::ops::Range<u32>,
     deletion: bool,
+    addressable: bool,
 }
 
 /// The start of an event id: enough to tell stored events apart here.
@@ -71,30 +71,14 @@ fn named<'a>(n: &Note<'a>, names: &[&str]) -> Vec<u64> {
         .collect()
 }
 
-/// Everything a kept note refers to, also `nostr:` links in its text.
-fn references(n: &Note<'_>, out: &mut HashSet<u64>) {
-    out.extend(named(n, &["e", "q", "E"]));
-    let content = n.content();
-    if content.contains("nostr:n") {
-        for s in crate::content::parse(content, &[]) {
-            if let crate::content::Segment::Quote { id, .. } | crate::content::Segment::Song { id } = s {
-                if let Some(id) = hex::decode(id).ok().and_then(|v| <[u8; 32]>::try_from(v).ok()) {
-                    out.insert(short(&id));
-                }
-            }
-        }
-    }
-}
-
 /// Keys of the notes that may be deleted, in order.
-fn plan(store: &Store, own: &HashSet<[u8; 32]>, now: u64) -> Option<Vec<u64>> {
+fn plan(store: &Store, shown: &Shown, own: &HashSet<[u8; 32]>) -> Option<Vec<u64>> {
+    shown.settle(store);
+    let shown = shown.plan();
     let mut entries: Vec<Entry> = vec![];
     let mut links: Vec<u64> = vec![];
-    let mut referenced: HashSet<u64> = HashSet::new();
     // newest version of each replaceable event: (created_at, index into entries)
     let mut versions: HashMap<u64, (u64, usize)> = HashMap::new();
-    let last_key = store.last_note_key()?;
-    let recent_keys = RECENT_KEYS.min(last_key / 20);
     let mut key = 0;
     loop {
         let txn = Transaction::new(store.ndb()).ok()?;
@@ -104,7 +88,6 @@ fn plan(store: &Store, own: &HashSet<[u8; 32]>, now: u64) -> Option<Vec<u64>> {
             key = n.key()?.as_u64();
             let (kind, created_at) = (n.kind(), n.created_at());
             let from = links.len() as u32;
-            let recent = created_at + RECENT_SECS > now || key + recent_keys > last_key;
             let rank = if own.contains(n.pubkey()) || matches!(kind, 40 | 41 | 1984 | 1985) {
                 Rank::Never
             } else if is_replaceable(kind) {
@@ -131,38 +114,36 @@ fn plan(store: &Store, own: &HashSet<[u8; 32]>, now: u64) -> Option<Vec<u64>> {
                     6 | 16 | 1018 | 9735 => links.extend(named(&n, &["e"])),
                     _ => {}
                 }
-                if recent { Rank::Recent } else { Rank::Unreferenced }
+                Rank::Post
             };
-            if matches!(rank, Rank::Never | Rank::Recent | Rank::Last) && kind != 5 && links.len() as u32 == from {
-                references(&n, &mut referenced);
-            }
-            entries.push(Entry { key, id: short(n.id()), created_at, rank, links: from..links.len() as u32, deletion: kind == 5 });
+            let used = shown.get(&key).copied().unwrap_or(key);
+            entries.push(Entry { key, id: short(n.id()), used, rank, links: from..links.len() as u32, deletion: kind == 5, addressable: kind >= 30_000 });
         }
         if read < SCAN {
             break;
         }
     }
-    for e in entries.iter_mut().filter(|e| e.rank == Rank::Unreferenced && e.links.is_empty()) {
-        if referenced.contains(&e.id) {
-            e.rank = Rank::Referenced;
-        }
+    // an old version of a drawing or song can be on screen itself (its history, a
+    // link to just that one): like a post then
+    for e in entries.iter_mut().filter(|e| e.rank == Rank::OldVersion && e.addressable && shown.contains_key(&e.key)) {
+        e.rank = Rank::Post;
     }
-    drop(referenced);
+    drop(shown);
     // only the posts something belongs to or is about
     let wanted: HashSet<u64> = links.iter().copied().collect();
-    let posts: HashMap<u64, (Rank, u64)> = entries.iter().filter(|e| wanted.contains(&e.id)).map(|e| (e.id, (e.rank, e.created_at))).collect();
+    let posts: HashMap<u64, (Rank, u64)> = entries.iter().filter(|e| wanted.contains(&e.id)).map(|e| (e.id, (e.rank, e.used))).collect();
     drop(wanted);
     for e in entries.iter_mut().filter(|e| !e.links.is_empty() && e.rank != Rank::Never) {
         let to = links[e.links.start as usize..e.links.end as usize].iter().filter_map(|id| posts.get(id)).max();
         match to {
             Some(_) if e.deletion => e.rank = Rank::Never,
-            // on what always stays: like a post that is referred to
-            Some((Rank::Never | Rank::Last, _)) => e.rank = e.rank.max(Rank::Referenced),
-            Some((rank, at)) => (e.rank, e.created_at) = (*rank, *at),
+            // on what (nearly) always stays: a post like others, as new as that
+            Some((Rank::Never | Rank::Last, at)) => e.used = e.used.max(*at),
+            Some((rank, at)) => (e.rank, e.used) = (*rank, *at),
             None => {}
         }
     }
-    let mut order: Vec<(Rank, u64, u64)> = entries.iter().filter(|e| e.rank != Rank::Never).map(|e| (e.rank, e.created_at, e.key)).collect();
+    let mut order: Vec<(Rank, u64, u64)> = entries.iter().filter(|e| e.rank != Rank::Never).map(|e| (e.rank, e.used, e.key)).collect();
     drop(entries);
     order.sort_unstable();
     Some(order.into_iter().map(|o| o.2).collect())
@@ -193,12 +174,12 @@ pub fn is_due(store: &Store) -> bool {
 /// Delete events until the store is well below its limit. `own`: public keys of
 /// our accounts, asked again before each step; None stops. Returns how many
 /// events were deleted. Blocks for long: not for a thread that has other work.
-pub fn run(store: &Store, now: u64, own: impl Fn() -> Option<HashSet<[u8; 32]>>) -> usize {
+pub fn run(store: &Store, shown: &Shown, own: impl Fn() -> Option<HashSet<[u8; 32]>>) -> usize {
     let target = store.limit() / 100 * TARGET_PERCENT;
     let mut total = 0;
     'plan: loop {
         let Some(mine) = own() else { return total };
-        let Some(keys) = plan(store, &mine, now) else { return total };
+        let Some(keys) = plan(store, shown, &mine) else { return total };
         let mut rest = &keys[..];
         let mut one_by_one = false;
         while !rest.is_empty() {
@@ -215,15 +196,27 @@ pub fn run(store: &Store, now: u64, own: impl Fn() -> Option<HashSet<[u8; 32]>>)
                 Some(o) if o != mine => continue 'plan,
                 _ => {}
             }
-            match store.ndb().delete_notes(&rest[..size.min(rest.len())]) {
+            // came on screen since the plan was made: stays
+            shown.settle(store);
+            let offered = &rest[..size.min(rest.len())];
+            let batch = shown.not_shown_since(offered);
+            if batch.is_empty() {
+                rest = &rest[offered.len()..];
+                continue;
+            }
+            match store.ndb().delete_notes(&batch) {
                 Some((done, deleted)) => {
                     total += deleted;
-                    rest = &rest[done.max(1)..];
+                    let done = done.max(1);
+                    shown.forget(&batch[..done]);
+                    // up to the first one that is still to do
+                    let next = batch.get(done).and_then(|k| offered.iter().position(|o| o == k));
+                    rest = &rest[next.unwrap_or(offered.len())..];
                     one_by_one = false;
                 }
                 // too much for the pages there are: one at a time, and
                 // what does not fit even so is left for the next run
-                None if size > 1 => one_by_one = true,
+                None if offered.len() > 1 => one_by_one = true,
                 None => rest = &rest[1..],
             }
             std::thread::sleep(PAUSE);
