@@ -598,9 +598,9 @@ pub struct Engine {
     conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
-    /// app container directory (nostrdb, link cards, small JSON files)
     /// see `store_limit`
     login_unreadable: std::sync::atomic::AtomicBool,
+    /// app container directory (nostrdb, link cards, small JSON files)
     data_dir: String,
 }
 
