@@ -16,6 +16,8 @@ echo "== photo crop (export geometry)"
 scripts/photo-crop-test.sh
 echo "== paste image (text or images)"
 scripts/paste-image-test.sh
+echo "== media grid (columns of pictures)"
+scripts/media-grid-test.sh
 echo "== studio score (editable songs)"
 scripts/studio-score-test.sh
 echo "== xcframework (debug)"
