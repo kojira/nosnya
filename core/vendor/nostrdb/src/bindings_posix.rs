@@ -5959,6 +5959,27 @@ extern "C" {
     pub fn ndb_stat(ndb: *mut ndb, stat: *mut ndb_stat) -> ::std::os::raw::c_int;
 }
 extern "C" {
+    pub fn ndb_delete_notes(
+        ndb: *mut ndb,
+        keys: *const u64,
+        num_keys: ::std::os::raw::c_int,
+        processed: *mut ::std::os::raw::c_int,
+        deleted: *mut ::std::os::raw::c_int,
+    ) -> ::std::os::raw::c_int;
+}
+extern "C" {
+    pub fn ndb_write_failures(ndb: *mut ndb) -> u64;
+}
+extern "C" {
+    pub fn ndb_stray_entries(txn: *mut ndb_txn) -> ::std::os::raw::c_int;
+}
+extern "C" {
+    pub fn ndb_used_bytes(ndb: *mut ndb) -> usize;
+}
+extern "C" {
+    pub fn ndb_next_note(txn: *mut ndb_txn, key: *mut u64, len: *mut usize) -> *mut ndb_note;
+}
+extern "C" {
     pub fn ndb_stat_counts_init(counts: *mut ndb_stat_counts);
 }
 extern "C" {

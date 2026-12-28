@@ -21,6 +21,7 @@
 #include "secp256k1.h"
 #include <stdlib.h>
 #include <limits.h>
+#include <errno.h>
 #include <assert.h>
 
 #include "bindings/c/profile_json_parser.h"
@@ -45,6 +46,9 @@
 #define MAX_INGESTER_KEYS 128
 
 // the maximum size of inbox queues
+// map space kept free for deleting notes from a full database
+static const size_t MIN_RESERVE = 4 * 1024 * 1024;
+
 static const int DEFAULT_QUEUE_SIZE = 32768;
 
 // 2mb scratch size for the writer thread
@@ -176,6 +180,7 @@ enum ndb_writer_msgtype {
 	NDB_WRITER_MIGRATE, // migrate the database
 	NDB_WRITER_NOTE_RELAY, // we already have the note, but we have more relays to write
 	NDB_WRITER_NOTE_META, // write note metadata to the db
+	NDB_WRITER_DELETE_NOTES, // delete notes, in a transaction of their own
 };
 
 // keys used for storing data in the NDB metadata database (NDB_DB_NDB_META)
@@ -197,6 +202,8 @@ struct ndb_json_parser {
 struct ndb_lmdb {
 	MDB_env *env;
 	MDB_dbi dbs[NDB_DBS];
+	size_t limit; // the file does not grow beyond this, except to delete notes
+	size_t reserve; // map space beyond the limit
 };
 
 struct ndb_writer {
@@ -208,6 +215,12 @@ struct ndb_writer {
 	void *queue_buf;
 	int queue_buflen;
 	pthread_t thread_id;
+
+	// guards `failures`, `stopped` and the results of delete requests
+	pthread_mutex_t mutex;
+	pthread_cond_t deleted;
+	uint64_t failures; // transactions whose writes were lost
+	int stopped;
 
 	struct prot_queue inbox;
 };
@@ -2749,6 +2762,16 @@ struct ndb_writer_blocks {
 
 // The different types of messages that the writer thread can write to the
 // database
+// from ndb_delete_notes, which waits until `done`
+struct ndb_delete_request {
+	const uint64_t *keys;
+	int num_keys;
+	int processed;
+	int deleted;
+	int rc;
+	int done;
+};
+
 struct ndb_writer_msg {
 	enum ndb_writer_msgtype type;
 	union {
@@ -2759,6 +2782,7 @@ struct ndb_writer_msg {
 		struct ndb_writer_last_fetch last_fetch;
 		struct ndb_writer_blocks blocks;
 		struct ndb_writer_note_meta note_meta;
+		struct ndb_delete_request *delete_notes;
 	};
 };
 
@@ -6719,6 +6743,510 @@ static int ndb_run_migrations(struct ndb_txn *txn)
 }
 
 
+// mdb_del, where an entry that is not there is fine
+static int ndb_del(struct ndb_txn *txn, enum ndb_dbs db, void *key, size_t key_size,
+		   uint64_t *data)
+{
+	int rc;
+	MDB_val k, v;
+
+	k.mv_data = key;
+	k.mv_size = key_size;
+	v.mv_data = data;
+	v.mv_size = sizeof(*data);
+
+	rc = mdb_del(txn->mdb_txn, txn->lmdb->dbs[db], &k, data ? &v : NULL);
+	return rc == MDB_NOTFOUND ? 0 : rc;
+}
+
+struct ndb_word_deleter_ctx {
+	struct ndb_txn *txn;
+	struct ndb_note *note;
+	uint64_t note_key;
+	int rc;
+};
+
+// the counterpart of ndb_fulltext_word_writer: words it could not write have
+// no number, so they must not be counted here either
+static int ndb_fulltext_word_deleter(void *ctx, const char *word, int word_len, int words)
+{
+	struct ndb_word_deleter_ctx *dctx = ctx;
+	unsigned char buffer[1024];
+	int keysize, rc;
+
+	if (!ndb_make_text_search_key(buffer, sizeof(buffer), words, word_len, word,
+				      dctx->note->created_at, dctx->note_key, &keysize))
+		return 0;
+
+	if (keysize > mdb_env_get_maxkeysize(dctx->txn->lmdb->env))
+		return 0;
+
+	rc = ndb_del(dctx->txn, NDB_DB_NOTE_TEXT, buffer, keysize, NULL);
+	if (rc && !dctx->rc)
+		dctx->rc = rc;
+
+	return 1;
+}
+
+static int ndb_delete_note_tags(struct ndb_txn *txn, struct ndb_note *note, uint64_t note_key)
+{
+	unsigned char key_buffer[255];
+	struct ndb_iterator iter;
+	struct ndb_str tkey, tval;
+	int len, rc;
+
+	ndb_tags_iterate_start(note, &iter);
+
+	while (ndb_tags_iterate_next(&iter)) {
+		if (iter.tag->count < 2)
+			continue;
+
+		tkey = ndb_tag_str(note, iter.tag, 0);
+		if (tkey.str[0] == 0 || tkey.str[1] != 0)
+			continue;
+
+		tval = ndb_tag_str(note, iter.tag, 1);
+		len = ndb_str_len(&tval);
+
+		if (!(len = ndb_encode_tag_key(key_buffer, sizeof(key_buffer),
+					       tkey.str[0], tval.id, (unsigned char)len,
+					       ndb_note_created_at(note))))
+			continue;
+
+		if ((rc = ndb_del(txn, NDB_DB_NOTE_TAGS, key_buffer, len, &note_key)))
+			return rc;
+	}
+
+	return 0;
+}
+
+// Counts are also kept for notes that are not stored: without the notes that
+// were counted they would stay forever.
+static int ndb_delete_stray_counts(struct ndb_txn *txn, struct ndb_note *note)
+{
+	struct ndb_iterator iter;
+	struct ndb_str tkey, tval;
+	int rc;
+
+	if (note->kind != 1 && note->kind != 6 && note->kind != 7 &&
+	    note->kind != 16 && note->kind != 30023)
+		return 0;
+
+	ndb_tags_iterate_start(note, &iter);
+
+	while (ndb_tags_iterate_next(&iter)) {
+		if (iter.tag->count < 2)
+			continue;
+
+		tkey = ndb_tag_str(note, iter.tag, 0);
+		if ((tkey.str[0] != 'e' && tkey.str[0] != 'q') || tkey.str[1] != 0)
+			continue;
+
+		tval = ndb_tag_str(note, iter.tag, 1);
+		if (tval.flag != NDB_PACKED_ID || ndb_get_notekey_by_id(txn, tval.id))
+			continue;
+
+		if ((rc = ndb_del(txn, NDB_DB_META, tval.id, 32, NULL)))
+			return rc;
+	}
+
+	return 0;
+}
+
+static int ndb_delete_note_relays(struct ndb_txn *txn, struct ndb_note *note, uint64_t note_key)
+{
+	uint64_t buf[256 / sizeof(uint64_t)]; // the comparator needs it aligned
+	struct ndb_relay_kind_key key;
+	MDB_cursor *cur;
+	MDB_val k, v;
+	int rc, len;
+
+	if ((rc = mdb_cursor_open(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_NOTE_RELAYS], &cur)))
+		return rc;
+
+	k.mv_data = &note_key;
+	k.mv_size = sizeof(note_key);
+
+	for (rc = mdb_cursor_get(cur, &k, &v, MDB_SET_KEY); rc == 0;
+	     rc = mdb_cursor_get(cur, &k, &v, MDB_NEXT_DUP)) {
+		if (!ndb_relay_kind_key_init(&key, note_key, ndb_note_kind(note),
+					     ndb_note_created_at(note), v.mv_data))
+			continue;
+		if (!(len = ndb_build_relay_kind_key((unsigned char *)buf, sizeof(buf), &key)))
+			continue;
+		if ((rc = ndb_del(txn, NDB_DB_NOTE_RELAY_KIND, buf, len, NULL)))
+			break;
+	}
+
+	mdb_cursor_close(cur);
+
+	if (rc && rc != MDB_NOTFOUND)
+		return rc;
+
+	return ndb_del(txn, NDB_DB_NOTE_RELAYS, &note_key, sizeof(note_key), NULL);
+}
+
+// ndb_search_key_cmp never finds two keys equal (it compares them with different
+// lengths), so the entries cannot be looked up: go through those of this name
+// and person.
+static int ndb_delete_profile_search(struct ndb_txn *txn, struct ndb_note *note,
+				     uint64_t profile_key, const char *name)
+{
+	struct ndb_search_key index, *found;
+	MDB_cursor *cur;
+	MDB_val k, v;
+	int rc;
+
+	if (name == NULL)
+		return 0;
+
+	ndb_make_search_key(&index, note->pubkey, 0, name);
+	k.mv_data = &index;
+	k.mv_size = sizeof(index);
+
+	if ((rc = mdb_cursor_open(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_PROFILE_SEARCH], &cur)))
+		return rc;
+
+	for (rc = mdb_cursor_get(cur, &k, &v, MDB_SET_RANGE); rc == 0;
+	     rc = mdb_cursor_get(cur, &k, &v, MDB_NEXT)) {
+		found = k.mv_data;
+		if (memcmp(found->search, index.search, sizeof(index.search)) ||
+		    memcmp(found->id, index.id, sizeof(index.id)))
+			break;
+		if (*(uint64_t *)v.mv_data == profile_key && (rc = mdb_cursor_del(cur, 0)))
+			break;
+	}
+
+	mdb_cursor_close(cur);
+	return rc == MDB_NOTFOUND ? 0 : rc;
+}
+
+// Delete the profile records made from a note. *keep is set (and nothing is
+// deleted) when one of them has the last key: the next record would get it again.
+static int ndb_delete_note_profiles(struct ndb_txn *txn, struct ndb_note *note,
+				    uint64_t note_key, int *keep)
+{
+	uint64_t keys[16], last;
+	NdbProfileRecord_table_t record;
+	NdbProfile_table_t profile;
+	struct ndb_tsid tsid;
+	MDB_cursor *cur;
+	MDB_val k, v, p;
+	int i, rc, n = 0;
+
+	last = ndb_get_last_key(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_PROFILE]);
+	ndb_tsid_init(&tsid, note->pubkey, note->created_at);
+	k.mv_data = &tsid;
+	k.mv_size = sizeof(tsid);
+
+	if ((rc = mdb_cursor_open(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_PROFILE_PK], &cur)))
+		return rc;
+
+	for (rc = mdb_cursor_get(cur, &k, &v, MDB_SET_KEY); rc == 0 && n < 16;
+	     rc = mdb_cursor_get(cur, &k, &v, MDB_NEXT_DUP))
+		keys[n++] = *(uint64_t *)v.mv_data;
+
+	mdb_cursor_close(cur);
+
+	if (rc && rc != MDB_NOTFOUND)
+		return rc;
+
+	for (i = 0; i < n; i++) {
+		if (keys[i] == last) {
+			*keep = 1;
+			return 0;
+		}
+	}
+
+	for (i = 0; i < n; i++) {
+		k.mv_data = &keys[i];
+		k.mv_size = sizeof(keys[i]);
+		rc = mdb_get(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_PROFILE], &k, &p);
+		if (rc && rc != MDB_NOTFOUND)
+			return rc;
+
+		if (rc == 0) {
+			record = NdbProfileRecord_as_root(p.mv_data);
+			// of another event of the same second
+			// (0: a second record, written when the event came twice at once)
+			if (NdbProfileRecord_note_key(record) != note_key &&
+			    NdbProfileRecord_note_key(record) != 0)
+				continue;
+
+			if ((profile = NdbProfileRecord_profile_get(record))) {
+				if ((rc = ndb_delete_profile_search(txn, note, keys[i], NdbProfile_name_get(profile))) ||
+				    (rc = ndb_delete_profile_search(txn, note, keys[i], NdbProfile_display_name_get(profile))))
+					return rc;
+			}
+		}
+
+		if ((rc = ndb_del(txn, NDB_DB_PROFILE_PK, &tsid, sizeof(tsid), &keys[i])) ||
+		    (rc = ndb_del(txn, NDB_DB_PROFILE, &keys[i], sizeof(keys[i]), NULL)))
+			return rc;
+	}
+
+	return 0;
+}
+
+// Delete a note and everything ndb_write_note_and_profile wrote for it. An
+// error leaves the transaction unusable: it has to be aborted.
+static int ndb_delete_note(struct ndb_txn *txn, uint64_t note_key, int *deleted)
+{
+	struct ndb_word_deleter_ctx ctx;
+	struct ndb_id_u64_ts pubkey_kind;
+	struct ndb_u64_ts kind;
+	struct ndb_tsid tsid;
+	struct ndb_note *note;
+	struct ndb_str str;
+	struct cursor cur;
+	MDB_val k, v;
+	int rc, keep = 0;
+
+	*deleted = 0;
+
+	// the key of a deleted note must never be given out again
+	if (note_key == ndb_get_last_key(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_NOTE]))
+		return 0;
+
+	k.mv_data = &note_key;
+	k.mv_size = sizeof(note_key);
+	if ((rc = mdb_get(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_NOTE], &k, &v)))
+		return rc == MDB_NOTFOUND ? 0 : rc;
+
+	// what is read from the db moves when the db is written to
+	if (!(note = malloc(v.mv_size)))
+		return ENOMEM;
+	memcpy(note, v.mv_data, v.mv_size);
+
+	if (note->kind == 0) {
+		if ((rc = ndb_delete_note_profiles(txn, note, note_key, &keep)) || keep)
+			goto done;
+	}
+
+	ndb_tsid_init(&tsid, note->id, note->created_at);
+	if ((rc = ndb_del(txn, NDB_DB_NOTE_ID, &tsid, sizeof(tsid), &note_key)))
+		goto done;
+
+	ndb_u64_ts_init(&kind, note->kind, note->created_at);
+	if ((rc = ndb_del(txn, NDB_DB_NOTE_KIND, &kind, sizeof(kind), &note_key)))
+		goto done;
+
+	ndb_tsid_init(&tsid, ndb_note_pubkey(note), ndb_note_created_at(note));
+	if ((rc = ndb_del(txn, NDB_DB_NOTE_PUBKEY, &tsid, sizeof(tsid), &note_key)))
+		goto done;
+
+	ndb_id_u64_ts_init(&pubkey_kind, ndb_note_pubkey(note), ndb_note_kind(note),
+			   ndb_note_created_at(note));
+	if ((rc = ndb_del(txn, NDB_DB_NOTE_PUBKEY_KIND, &pubkey_kind, sizeof(pubkey_kind), &note_key)))
+		goto done;
+
+	if ((rc = ndb_delete_note_tags(txn, note, note_key)) ||
+	    (rc = ndb_delete_stray_counts(txn, note)) ||
+	    (rc = ndb_delete_note_relays(txn, note, note_key)))
+		goto done;
+
+	if (note->kind == 1 || note->kind == 30023) {
+		str = ndb_note_str(note, &note->content);
+		if (str.flag != NDB_PACKED_ID) {
+			make_cursor((unsigned char *)str.str,
+				    (unsigned char *)str.str + note->content_length, &cur);
+			ctx.txn = txn;
+			ctx.note = note;
+			ctx.note_key = note_key;
+			ctx.rc = 0;
+			ndb_parse_words(&cur, &ctx, ndb_fulltext_word_deleter);
+			if ((rc = ctx.rc))
+				goto done;
+		}
+	}
+
+	if ((rc = ndb_del(txn, NDB_DB_NOTE_BLOCKS, &note_key, sizeof(note_key), NULL)) ||
+	    (rc = ndb_del(txn, NDB_DB_META, note->id, 32, NULL)) ||
+	    (rc = ndb_del(txn, NDB_DB_NOTE, &note_key, sizeof(note_key), NULL)))
+		goto done;
+
+	*deleted = 1;
+done:
+	free(note);
+	return rc;
+}
+
+// Delete notes from the front of the list until enough pages were changed for
+// one transaction. A full database needs room for that, hence the reserve.
+static void ndb_writer_delete_notes(struct ndb_writer *writer, struct ndb_delete_request *req)
+{
+	struct ndb_txn txn;
+	MDB_txn *mdb_txn = NULL;
+	MDB_stat stat;
+	size_t max_dirty;
+	int rc, ok, i = 0, count = 0;
+
+	mdb_env_stat(writer->lmdb->env, &stat);
+	max_dirty = writer->lmdb->reserve / 4 / stat.ms_psize;
+
+	mdb_env_set_softlimit(writer->lmdb->env, 0);
+	if ((rc = mdb_txn_begin(writer->lmdb->env, NULL, 0, &mdb_txn)) == 0) {
+		ndb_txn_from_mdb(&txn, writer->lmdb, mdb_txn);
+		while (i < req->num_keys && rc == 0) {
+			rc = ndb_delete_note(&txn, req->keys[i++], &ok);
+			count += ok;
+			if (mdb_txn_dirty_pages(mdb_txn) >= max_dirty)
+				break;
+		}
+		if (rc == 0)
+			rc = mdb_txn_commit(mdb_txn);
+		else
+			mdb_txn_abort(mdb_txn);
+	}
+	mdb_env_set_softlimit(writer->lmdb->env, writer->lmdb->limit);
+
+	pthread_mutex_lock(&writer->mutex);
+	req->rc = rc;
+	req->processed = rc ? 0 : i;
+	req->deleted = rc ? 0 : count;
+	req->done = 1;
+	pthread_cond_broadcast(&writer->deleted);
+	pthread_mutex_unlock(&writer->mutex);
+}
+
+int ndb_delete_notes(struct ndb *ndb, const uint64_t *keys, int num_keys,
+		     int *processed, int *deleted)
+{
+	struct ndb_writer *writer = &ndb->writer;
+	struct ndb_delete_request req = { .keys = keys, .num_keys = num_keys, .rc = -1 };
+	struct ndb_writer_msg msg = { .type = NDB_WRITER_DELETE_NOTES };
+
+	msg.delete_notes = &req;
+	if (!ndb_writer_queue_msg(&writer->inbox, &msg))
+		return 0;
+
+	pthread_mutex_lock(&writer->mutex);
+	while (!req.done && !writer->stopped)
+		pthread_cond_wait(&writer->deleted, &writer->mutex);
+	pthread_mutex_unlock(&writer->mutex);
+
+	*processed = req.processed;
+	*deleted = req.deleted;
+	return req.rc == 0;
+}
+
+uint64_t ndb_write_failures(struct ndb *ndb)
+{
+	uint64_t n;
+	pthread_mutex_lock(&ndb->writer.mutex);
+	n = ndb->writer.failures;
+	pthread_mutex_unlock(&ndb->writer.mutex);
+	return n;
+}
+
+static void ndb_writer_failed(struct ndb_writer *writer)
+{
+	pthread_mutex_lock(&writer->mutex);
+	writer->failures++;
+	pthread_mutex_unlock(&writer->mutex);
+}
+
+// Bytes in use: pages of the file that are not on LMDB's list of free ones.
+size_t ndb_used_bytes(struct ndb *ndb)
+{
+	MDB_txn *txn;
+	MDB_cursor *cur;
+	MDB_envinfo info;
+	MDB_stat stat;
+	MDB_val k, v;
+	size_t free_pages = 0, pages;
+
+	if (mdb_txn_begin(ndb->lmdb.env, NULL, MDB_RDONLY, &txn))
+		return 0;
+
+	mdb_env_info(ndb->lmdb.env, &info);
+	mdb_env_stat(ndb->lmdb.env, &stat);
+
+	// db 0 holds the lists of free pages, each starting with its length
+	if (mdb_cursor_open(txn, 0, &cur) == 0) {
+		while (mdb_cursor_get(cur, &k, &v, MDB_NEXT) == 0)
+			free_pages += *(size_t *)v.mv_data;
+		mdb_cursor_close(cur);
+	}
+	mdb_txn_abort(txn);
+
+	pages = info.me_last_pgno + 1;
+	return pages > free_pages ? (pages - free_pages) * stat.ms_psize : 0;
+}
+
+// The first note with a key above *key, which is set to its key.
+struct ndb_note *ndb_next_note(struct ndb_txn *txn, uint64_t *key, size_t *len)
+{
+	MDB_cursor *cur;
+	MDB_val k, v;
+	uint64_t from = *key + 1;
+	struct ndb_note *note = NULL;
+
+	if (mdb_cursor_open(txn->mdb_txn, txn->lmdb->dbs[NDB_DB_NOTE], &cur))
+		return NULL;
+
+	k.mv_data = &from;
+	k.mv_size = sizeof(from);
+	if (mdb_cursor_get(cur, &k, &v, MDB_SET_RANGE) == 0) {
+		*key = *(uint64_t *)k.mv_data;
+		*len = v.mv_size;
+		note = v.mv_data;
+	}
+	mdb_cursor_close(cur);
+	return note;
+}
+
+// Index entries of notes and profiles that are not stored. Reads everything:
+// for tests.
+int ndb_stray_entries(struct ndb_txn *txn)
+{
+	static const enum ndb_dbs dbs[] = {
+		NDB_DB_NOTE_ID, NDB_DB_NOTE_KIND, NDB_DB_NOTE_TAGS, NDB_DB_NOTE_PUBKEY,
+		NDB_DB_NOTE_PUBKEY_KIND, NDB_DB_PROFILE_PK, NDB_DB_PROFILE_SEARCH,
+		NDB_DB_NOTE_TEXT, NDB_DB_NOTE_BLOCKS, NDB_DB_NOTE_RELAYS, NDB_DB_NOTE_RELAY_KIND,
+	};
+	struct cursor text;
+	MDB_cursor *cur;
+	MDB_val k, v, id, found;
+	uint64_t key;
+	int i, stray = 0;
+	enum ndb_dbs target;
+
+	for (i = 0; i < (int)(sizeof(dbs) / sizeof(dbs[0])); i++) {
+		if (mdb_cursor_open(txn->mdb_txn, txn->lmdb->dbs[dbs[i]], &cur))
+			return -1;
+		while (mdb_cursor_get(cur, &k, &v, MDB_NEXT) == 0) {
+			target = NDB_DB_NOTE;
+			switch (dbs[i]) {
+			case NDB_DB_NOTE_TEXT:
+				make_cursor(k.mv_data, (unsigned char *)k.mv_data + k.mv_size, &text);
+				if (!cursor_pull_varint(&text, &key))
+					key = 0;
+				break;
+			case NDB_DB_NOTE_BLOCKS:
+			case NDB_DB_NOTE_RELAYS:
+			case NDB_DB_NOTE_RELAY_KIND:
+				memcpy(&key, k.mv_data, sizeof(key));
+				break;
+			case NDB_DB_PROFILE_PK:
+			case NDB_DB_PROFILE_SEARCH:
+				target = NDB_DB_PROFILE;
+				memcpy(&key, v.mv_data, sizeof(key));
+				break;
+			default:
+				memcpy(&key, v.mv_data, sizeof(key));
+				break;
+			}
+			id.mv_data = &key;
+			id.mv_size = sizeof(key);
+			if (mdb_get(txn->mdb_txn, txn->lmdb->dbs[target], &id, &found))
+				stray++;
+		}
+		mdb_cursor_close(cur);
+	}
+	return stray;
+}
+
 static void *ndb_writer_thread(void *data)
 {
 	ndb_debug("started writer thread\n");
@@ -6760,16 +7288,20 @@ static void *ndb_writer_thread(void *data)
 			case NDB_WRITER_NOTE_RELAY:
 				needs_commit = 1;
 				break;
+			case NDB_WRITER_DELETE_NOTES:
 			case NDB_WRITER_QUIT: break;
 			}
 		}
 
 		if (needs_commit && mdb_txn_begin(txn.lmdb->env, NULL, 0, (MDB_txn **)&txn.mdb_txn))
 		{
-			fprintf(stderr, "writer thread txn_begin failed");
-			// should definitely not happen unless DB is full
-			// or something ?
-			continue;
+			fprintf(stderr, "writer thread txn_begin failed\n");
+			ndb_writer_failed(writer);
+			for (i = 0; i < popped; i++) {
+				if (msgs[i].type == NDB_WRITER_QUIT)
+					done = 1;
+			}
+			goto written;
 		}
 
 		for (i = 0; i < popped; i++) {
@@ -6781,6 +7313,9 @@ static void *ndb_writer_thread(void *data)
 				ndb_debug("writer thread got quit message\n");
 				done = 1;
 				continue;
+			case NDB_WRITER_DELETE_NOTES:
+				// after the commit
+				break;
 			case NDB_WRITER_PROFILE:
 				note_nkey =
 					ndb_write_note_and_profile(
@@ -6823,6 +7358,9 @@ static void *ndb_writer_thread(void *data)
 				}
 				break;
 			case NDB_WRITER_NOTE_RELAY:
+				// deleted since this was queued
+				if (!ndb_get_note_by_key(&txn, msg->note_relay.note_key, NULL))
+					break;
 				if (ndb_relay_kind_key_init(&relay_key,
 							    msg->note_relay.note_key,
 							    msg->note_relay.kind,
@@ -6836,6 +7374,9 @@ static void *ndb_writer_thread(void *data)
 				ndb_write_version(&txn, msg->ndb_meta.version);
 				break;
 			case NDB_WRITER_BLOCKS:
+				// deleted since this was queued
+				if (!ndb_get_note_by_key(&txn, msg->blocks.note_key, NULL))
+					break;
 				ndb_write_blocks(&txn, msg->blocks.note_key,
 						       msg->blocks.blocks);
 				break;
@@ -6858,6 +7399,7 @@ static void *ndb_writer_thread(void *data)
 		if (needs_commit) {
 			if (!ndb_end_query(&txn)) {
 				ndb_debug("writer thread txn commit failed\n");
+				ndb_writer_failed(writer);
 			} else {
 				ndb_debug("commit write thead txn. notifying subscriptions, %d notes\n", num_notes);
 				ndb_notify_subscriptions(writer->monitor,
@@ -6867,9 +7409,12 @@ static void *ndb_writer_thread(void *data)
 			}
 		}
 
+written:
 		// free notes
 		for (i = 0; i < popped; i++) {
 			msg = &msgs[i];
+			if (msg->type == NDB_WRITER_DELETE_NOTES)
+				ndb_writer_delete_notes(writer, msg->delete_notes);
 			if (msg->type == NDB_WRITER_NOTE) {
 				free(msg->note.note);
 				if (msg->note.relay)
@@ -6886,6 +7431,10 @@ static void *ndb_writer_thread(void *data)
 	}
 
 bail:
+	pthread_mutex_lock(&writer->mutex);
+	writer->stopped = 1;
+	pthread_cond_broadcast(&writer->deleted);
+	pthread_mutex_unlock(&writer->mutex);
 	secp256k1_context_destroy(secp);
 	free(scratch);
 	ndb_debug("quitting writer thread\n");
@@ -7103,6 +7652,11 @@ static int ndb_writer_init(struct ndb_writer *writer, struct ndb_lmdb *lmdb,
 	prot_queue_init(&writer->inbox, writer->queue_buf,
 			writer->queue_buflen, sizeof(struct ndb_writer_msg));
 
+	pthread_mutex_init(&writer->mutex, NULL);
+	pthread_cond_init(&writer->deleted, NULL);
+	writer->failures = 0;
+	writer->stopped = 0;
+
 	// spin up the writer thread
 	if (THREAD_CREATE(writer->thread_id, ndb_writer_thread, writer))
 	{
@@ -7164,6 +7718,8 @@ static int ndb_writer_destroy(struct ndb_writer *writer)
 	// cleanup
 	ndb_debug("writer: cleaning up protected queue\n");
 	prot_queue_destroy(&writer->inbox);
+	pthread_cond_destroy(&writer->deleted);
+	pthread_mutex_destroy(&writer->mutex);
 
 	free(writer->queue_buf);
 
@@ -7186,7 +7742,10 @@ static int ndb_init_lmdb(const char *filename, struct ndb_lmdb *lmdb, size_t map
 		return 0;
 	}
 
-	if ((rc = mdb_env_set_mapsize(lmdb->env, mapsize))) {
+	lmdb->limit = mapsize;
+	lmdb->reserve = mapsize / 16 > MIN_RESERVE ? mapsize / 16 : MIN_RESERVE;
+
+	if ((rc = mdb_env_set_mapsize(lmdb->env, lmdb->limit + lmdb->reserve))) {
 		fprintf(stderr, "mdb_env_set_mapsize failed, error %d\n", rc);
 		return 0;
 	}
@@ -7323,6 +7882,8 @@ static int ndb_init_lmdb(const char *filename, struct ndb_lmdb *lmdb, size_t map
 		fprintf(stderr, "mdb_txn_commit failed, error %d\n", rc);
 		return 0;
 	}
+
+	mdb_env_set_softlimit(lmdb->env, lmdb->limit);
 
 	return 1;
 }

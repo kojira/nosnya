@@ -701,6 +701,15 @@ const char *ndb_reaction_to_str(union ndb_reaction_str *str, char buf[128]);
 
 // STATS
 int ndb_stat(struct ndb *ndb, struct ndb_stat *stat);
+
+// DELETING NOTES
+// Deletes notes from the front of `keys`, as many as fit one small transaction,
+// and waits for it. 0: nothing was deleted.
+int ndb_delete_notes(struct ndb *ndb, const uint64_t *keys, int num_keys, int *processed, int *deleted);
+uint64_t ndb_write_failures(struct ndb *ndb);
+size_t ndb_used_bytes(struct ndb *ndb);
+int ndb_stray_entries(struct ndb_txn *txn);
+struct ndb_note *ndb_next_note(struct ndb_txn *txn, uint64_t *key, size_t *len);
 void ndb_stat_counts_init(struct ndb_stat_counts *counts);
 
 // NOTE
