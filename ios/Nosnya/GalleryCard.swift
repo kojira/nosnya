@@ -71,6 +71,7 @@ struct GalleryCard: View {
             // only the chips and ＋ react; the rest of the row still opens the work
             WorkReactions(id: reactionTarget.id, author: reactionTarget.author, compact: true)
         }
+        .showsPosts([row.drawing?.id, row.music?.id].compactMap { $0 })
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
