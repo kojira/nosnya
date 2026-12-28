@@ -223,6 +223,21 @@ impl Store {
         Some(OwnedNote::from(&n).into())
     }
 
+    /// The number an event is stored under.
+    pub(crate) fn note_key(&self, id: &str) -> Option<u64> {
+        let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        Some(self.ndb.get_notekey_by_id(&txn, &id).ok()?.as_u64())
+    }
+
+    /// The same for the newest profile of somebody.
+    pub(crate) fn profile_note_key(&self, pubkey: &str) -> Option<u64> {
+        let pubkey: [u8; 32] = hex::decode(pubkey).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let profile = self.ndb.get_profile_by_pubkey(&txn, &pubkey).ok()?;
+        Some(profile.record().note_key())
+    }
+
     pub fn has_note(&self, id: &str) -> bool {
         let Some(id): Option<[u8; 32]> = hex::decode(id).ok().and_then(|v| v.try_into().ok()) else { return false };
         let Ok(txn) = Transaction::new(&self.ndb) else { return false };
