@@ -1,6 +1,7 @@
 // The Kotlin half of rustls-platform-verifier-android 0.2.0 (MIT OR Apache-2.0), from
-// https://github.com/rustls/rustls-platform-verifier at tag v/0.7.1. One more lint warning is
-// silenced. It must match the crate version in core/Cargo.lock.
+// https://github.com/rustls/rustls-platform-verifier at tag v/0.7.1. Changes: the revocation check
+// gets RevocationListStore (marked "Nosnya"), and one more lint warning is silenced. It must match
+// the crate version in core/Cargo.lock (checked by scripts/revocation-list-test-android.sh).
 package org.rustls.platformverifier
 
 import android.annotation.SuppressLint
@@ -8,6 +9,7 @@ import android.content.Context
 import android.net.http.X509TrustManagerExtensions
 import android.os.Build
 import android.util.Log
+import io.kojira.nosnya.RevocationListStore
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.KeyStore
@@ -327,6 +329,8 @@ internal object CertificateVerifier {
             }
 
             val parameters = PKIXBuilderParameters(keystore, null)
+            // Nosnya: hands over the revocation list, so that the OS does not keep whole lists in memory
+            parameters.addCertStore(RevocationListStore())
 
             val validator = CertPathValidator.getInstance("PKIX")
             val revocationChecker = validator.revocationChecker as PKIXRevocationChecker
