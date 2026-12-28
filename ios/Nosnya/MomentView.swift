@@ -13,11 +13,15 @@ struct MomentView: View {
     let moment: MomentRoute
     @EnvironmentObject var model: AppModel
     /// chosen here only: the timeline tab keeps its own choice
-    @State private var feed: String?
+    @State private var chosen: String?
+    /// the timeline the author of the post is in, for the account in use
+    @State private var first: String?
+    /// logged in, but the follow list is not here yet: look again when it comes
+    @State private var waiting = false
 
     var body: some View {
         Group {
-            if let feed {
+            if let feed = chosen ?? first {
                 let shown = model.npub == nil ? "global" : feed
                 FeedView(feed: shown, composer: false, moment: moment).id(shown)
             } else {
@@ -28,14 +32,20 @@ struct MomentView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                FeedPicker(feed: Binding(get: { feed ?? "global" }, set: { feed = $0 }))
+                FeedPicker(feed: Binding(get: { chosen ?? first ?? "global" }, set: { chosen = $0 }))
             }
         }
-        .onAppear {
-            guard feed == nil else { return }
-            let mine = model.engine.myPubkey() == moment.pubkey
-            feed = model.npub != nil && (mine || model.engine.profile(pubkey: moment.pubkey).followedByMe) ? "home" : "global"
-        }
+        .onAppear { if first == nil { findFirst() } }
+        // logged in, out or as someone else while this was open
+        .onChange(of: model.npub) { _, _ in findFirst() }
+        .onCoreChange { if waiting, chosen == nil { findFirst() } }
+    }
+
+    private func findFirst() {
+        guard model.npub != nil, let me = model.engine.myPubkey() else { first = "global"; waiting = false; return }
+        let home = me == moment.pubkey || model.engine.profile(pubkey: moment.pubkey).followedByMe
+        first = home ? "home" : "global"
+        waiting = !home && model.engine.profile(pubkey: me).following == nil
     }
 }
 
