@@ -47,6 +47,9 @@ impl Engine {
         if keys.as_ref().map(Signer::pubkey) != signer.as_ref().map(Signer::pubkey) {
             self.install_watches(Default::default(), &[]);
         }
+        if let Some(s) = &signer {
+            self.remember_account(&s.pubkey().to_hex());
+        }
         *keys = signer;
         self.private_mutes.session.fetch_add(1, Ordering::AcqRel);
         *self.private_mutes.decoded.lock().unwrap() = None;

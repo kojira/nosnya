@@ -26,6 +26,7 @@ pub enum StoreError {
 
 pub struct Store {
     ndb: Ndb,
+    limit: usize,
     /// the follow list last asked for with `follow_set`
     follow_set: Mutex<Option<FollowSet>>,
 }
@@ -94,7 +95,44 @@ impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)?, follow_set: Mutex::new(None) })
+        Ok(Self { ndb: Ndb::new(dir, &cfg)?, limit: mapsize, follow_set: Mutex::new(None) })
+    }
+
+    pub(crate) fn ndb(&self) -> &Ndb {
+        &self.ndb
+    }
+
+    /// Bytes the store may take.
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Bytes in use. The file does not shrink when events are deleted.
+    pub fn used_bytes(&self) -> usize {
+        self.ndb.used_bytes()
+    }
+
+    /// Times that events were lost because they could not be written.
+    pub fn write_failures(&self) -> u64 {
+        self.ndb.write_failures()
+    }
+
+    /// Index entries left without their event (none, unless deleting is broken). For tests.
+    pub fn stray_entries(&self) -> i32 {
+        Transaction::new(&self.ndb).map_or(-1, |t| self.ndb.stray_entries(&t))
+    }
+
+    pub(crate) fn last_note_key(&self) -> Option<u64> {
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let (mut lo, mut hi) = (0u64, 1u64 << 62);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.ndb.next_note(&txn, mid) {
+                Some(n) => lo = n.key()?.as_u64(),
+                None => hi = mid,
+            }
+        }
+        Some(lo)
     }
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.

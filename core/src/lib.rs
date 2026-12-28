@@ -13,6 +13,7 @@ pub mod keyderive;
 pub mod nip05;
 pub mod nip46;
 pub mod ogp;
+pub mod prune;
 pub mod discovery;
 pub mod engine;
 pub mod relay;
