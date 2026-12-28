@@ -108,11 +108,11 @@ fun serve() = thread(isDaemon = true) {
     while (true) {
         val s = server.accept()
         thread(isDaemon = true) {
-            runCatching {
+            try {
                 s.use {
                     val r = it.getInputStream().bufferedReader()
                     val path = r.readLine().split(" ")[1]
-                    while (!r.readLine().isNullOrEmpty()) Unit
+                    while (!r.readLine().isNullOrEmpty()) { }
                     requests.add(path)
                     val body = lists[path]
                     val out = it.getOutputStream()
@@ -120,6 +120,8 @@ fun serve() = thread(isDaemon = true) {
                     body?.let(out::write)
                     out.flush()
                 }
+            } catch (_: Exception) {
+                // the client hung up
             }
         }
     }
