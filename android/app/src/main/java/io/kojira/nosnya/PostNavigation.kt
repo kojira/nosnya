@@ -31,9 +31,13 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
         ) }
     val saved = rememberSaveableStateHolder()
     val top = stack.top
+    val uncovered = LocalUncovered.current
+    val rootUncovered = remember(uncovered, stack) { { uncovered() && stack.top == null } }
     CompositionLocalProvider(LocalRichTextActions provides actions) {
         Box(Modifier.fillMaxSize()) {
-            Box(if (top == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) { root() }
+            Box(if (top == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                CompositionLocalProvider(LocalUncovered provides rootUncovered) { root() }
+            }
             if (top != null) {
                 BackHandler { stack.pop() }
                 // an opaque Surface: touches do not reach the root underneath

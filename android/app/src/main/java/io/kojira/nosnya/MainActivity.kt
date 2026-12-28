@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,7 +16,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     /** the app language this activity was made with; a change recreates it */
@@ -32,6 +38,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val model = (application as NosnyaApplication).model
         model.start(TestHooks.from(intent), savedInstanceState?.getBundle(ONBOARDING))
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(ShownPosts.EVERY)
+                    model.shownPosts.look(SystemClock.elapsedRealtime())
+                }
+            }
+        }
         setContent {
             val settings = model.settings
             LaunchedEffect(settings.language) { if (settings.language != madeWith) recreate() }
@@ -66,6 +80,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // back in the foreground: retry relays that gave up while we were away
         (application as NosnyaApplication).model.engine.retryRelays()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // the app may be ended any time from here on
+        (application as NosnyaApplication).model.engine.saveShownPosts()
     }
 
     companion object {

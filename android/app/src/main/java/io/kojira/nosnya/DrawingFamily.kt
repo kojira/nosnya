@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -76,6 +77,7 @@ fun CollabRow(model: AppModel, r: DrawingRow, identifier: String, done: (error: 
 fun Lineage(address: String, path: List<DrawingRow>, family: List<DrawNode>, open: (DrawingRow) -> Unit, showList: (Pair<String, List<DrawNode>>) -> Unit) {
     val me = family.firstOrNull { it.row.address == address }
     val children = if (me == null) emptyList() else family.filter { it.row.parent == address && it.depth == me.depth + 1u && !it.hidden }
+    ShowsPosts { children.map { it.row.id } }
     val actions = LocalRichTextActions.current
     val treeTitle = stringResource(R.string.family_tree)
     val branchTitle = stringResource(R.string.contributions_from_here)
@@ -122,7 +124,9 @@ fun BranchList(model: AppModel, title: String, nodes: List<DrawNode>, tree: Bool
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(close) { Text(stringResource(R.string.close)) }
         }
-        LazyColumn(Modifier.fillMaxWidth()) {
+        val list = rememberLazyListState()
+        ShowsPosts { list.layoutInfo.visibleItemsInfo.mapNotNull { shown -> nodes.find { it.row.address == shown.key && !it.hidden }?.row?.id } }
+        LazyColumn(Modifier.fillMaxWidth(), list) {
             items(nodes, key = { it.row.address }, contentType = { if (it.hidden) "hidden" else "node" }) { n ->
                 val indent = if (tree) ((n.depth - minDepth).toInt() * 18).dp else 0.dp
                 if (n.hidden) {

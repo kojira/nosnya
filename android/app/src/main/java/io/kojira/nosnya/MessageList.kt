@@ -71,6 +71,7 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
     ListPosition(state, list, messages, followsLatest = { list.atLatest }) { key -> rows.indexOfFirst { it.id == key } }
     val shownRows = rememberUpdatedState(rows)
     val foldPlace = rememberFoldPlace(state) { id -> shownRows.value.indexOfFirst { it.id == id } }
+    ShowsPosts { state.layoutInfo.visibleItemsInfo.mapNotNull { shown -> shownRows.value.getOrNull(shown.index)?.id?.takeIf { it == shown.key } } }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = true) {

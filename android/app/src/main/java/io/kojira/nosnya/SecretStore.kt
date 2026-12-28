@@ -36,6 +36,9 @@ class SecretStore(context: Context) {
         }.getOrNull()
     }
 
+    /** Something is saved, whether or not `load` can read it now. */
+    fun has(account: String = NSEC): Boolean = prefs.contains(account)
+
     fun delete(account: String = NSEC) {
         prefs.edit().remove(account).apply()
     }

@@ -80,7 +80,8 @@ fun RootScreen(model: AppModel) {
         settings.tabReselect = if (nowTraveling) 1 else 0
         announcement = (if (nowTraveling) travelLabel else timelineLabel) to announcement.second + 1
     }
-    CompositionLocalProvider(LocalAppModel provides model) {
+    val uncovered = remember(model) { { model.studio == null && model.onboarding == null } }
+    CompositionLocalProvider(LocalAppModel provides model, LocalUncovered provides uncovered) {
         // spoken by TalkBack when it changes (a polite live region; announceForAccessibility is deprecated)
         if (announcement.second > 0) {
             key(announcement.second) {

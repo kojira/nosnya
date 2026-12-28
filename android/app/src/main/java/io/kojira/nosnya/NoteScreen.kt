@@ -95,7 +95,7 @@ fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
             talk?.let {
-                ThreadList(it, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
+                ThreadList(it, id, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
                     when {
                         note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
                         note != null -> MainNote(note, opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {

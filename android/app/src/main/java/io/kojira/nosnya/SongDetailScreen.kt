@@ -91,6 +91,7 @@ fun SongDetailScreen(model: AppModel, id: String, stack: NavStack<PostRoute>, on
     }
     val song = history.lastOrNull()
     val shown = history.firstOrNull { it.id == chosen } ?: song
+    ShowsPosts { listOfNotNull(history.firstOrNull()?.id, shown?.id, song?.id) }
     val title = song?.title ?: stringResource(R.string.compose)
     Scaffold(topBar = { BackTopBar(title, onBack) }) { inner ->
         if (song == null || shown == null) {

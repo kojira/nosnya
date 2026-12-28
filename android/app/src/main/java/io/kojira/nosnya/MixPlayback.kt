@@ -118,6 +118,7 @@ fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String, openProf
         barFrames = 4 * 60 / bpm * 44100
         runCatching { SongPlayer.play(audio, token) }.onFailure { Toast.makeText(context, String.format(cannotPlay, it.message ?: ""), Toast.LENGTH_SHORT).show() }
     }
+    ShowsPosts { listOf(song) + scenes.map { it.art } }
     val m = music
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (loaded.isNotEmpty() && m != null) {

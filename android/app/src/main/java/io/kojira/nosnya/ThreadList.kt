@@ -50,12 +50,12 @@ import uniffi.nosnya_core.FeedRow
 
 /**
  * The conversation around an opened post (iOS ThreadList): the posts above it, the post
- * itself (`main`), a heading and the replies. The opened post is at the top when the
+ * itself (`main`, the event `id`), a heading and the replies. The opened post is at the top when the
  * screen opens, and what is on screen stays put when posts arrive above it.
  * `opening`: the place is kept for this one (see [PostRoute.Note]).
  */
 @Composable
-fun ThreadList(talk: Conversation, opening: Int, settings: Settings, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
+fun ThreadList(talk: Conversation, id: String, opening: Int, settings: Settings, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
     // named: the key made from the composition is another one after a rotation when posts were opened from posts
     val place = rememberSaveable(saver = ThreadPlace.Saver, key = "thread:$opening") { ThreadPlace() }
     val peek = with(LocalDensity.current) { PEEK.roundToPx() }
@@ -64,6 +64,7 @@ fun ThreadList(talk: Conversation, opening: Int, settings: Settings, modifier: M
     // before the new rows are laid out: the state still tells where the list was
     SideEffect { place.show(talk, keys, peek) }
     LaunchedEffect(place) { place.keep() }
+    ShowsPosts { place.list.layoutInfo.visibleItemsInfo.mapNotNull { if (it.key == MAIN) id else (it.key as String).takeIf { key -> key !in NO_POSTS } } }
     CompositionLocalProvider(LocalFoldPlace provides foldPlace) {
         LazyColumn(modifier, state = place.list) {
             if (talk.moreAbove) item(key = MORE_ABOVE, contentType = "note") { Omitted(Modifier.padding(start = TEXT_START)) }
@@ -98,6 +99,7 @@ private const val MAIN = "main"
 private const val REPLIES = "replies"
 private const val MORE_REPLIES = "more_replies"
 private const val ROOM = "room"
+private val NO_POSTS = setOf(MORE_ABOVE, REPLIES, MORE_REPLIES, ROOM)
 
 /** how much of the post above shows over the opened one */
 private val PEEK = 44.dp

@@ -119,6 +119,8 @@ fun DrawingScreen(model: AppModel, pubkey: String, identifier: String, stack: Na
     val rowId = row?.id
     LaunchedEffect(rowId) { if (rowId != null) model.read { it.requestMixSources(listOf(rowId)) } }
     LaunchedEffect(rowId, mixVersion) { music = rowId?.let { id -> model.read { it.mixSource(id) } } }
+    // what it adds onto is part of the picture
+    ShowsPosts { listOfNotNull(row?.id) + path.map { it.id } }
     val drawingsTitle = stringResource(R.string.drawings)
     Scaffold(topBar = {
         BackTopBar(drawingsTitle, onBack) {

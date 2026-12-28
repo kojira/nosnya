@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -168,7 +169,12 @@ private fun DrawingGallery(model: AppModel, stack: NavStack<PostRoute>) {
                             }
                         }
                 PullToRefreshBox(refreshing, { refreshing = true; refresh() }, Modifier.fillMaxSize()) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 90.dp),
+                    val list = rememberLazyListState()
+                    ShowsPosts {
+                        list.layoutInfo.visibleItemsInfo.mapNotNull { shown -> visible.find { "work:" + it.id == shown.key } }
+                            .flatMap { listOfNotNull(it.drawing?.id, it.music?.id) }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 90.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(mineDrafts, key = { it.key }, contentType = { it::class.simpleName }) { item ->
                             when (item) {

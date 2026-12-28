@@ -27,6 +27,8 @@ class AppModel(private val context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private var started = false
 
+    val shownPosts = ShownPosts { engine.postsShown(it) }
+
     /** bumped on every change notification; screens reload when it moves, through [OnCoreChange] */
     var tick by mutableIntStateOf(0)
         private set
@@ -157,6 +159,8 @@ class AppModel(private val context: Context) {
             readonly != null -> runCatching { engine.loginReadonly(readonly) }.getOrNull()
             else -> null
         }
+        // whose posts are ours is unknown: the core must not delete any
+        if (npub == null && (secrets.has() || secrets.has(SecretStore.NIP46))) engine.loginUnreadable()
         engine.start()
         onboarding = savedOnboarding?.let { OnboardingFlow.restore(this, context, it) } ?: when {
             settings.termsAccepted >= TERMS_VERSION -> null

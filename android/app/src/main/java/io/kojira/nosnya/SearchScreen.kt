@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +65,7 @@ fun SearchScreen(model: AppModel, stack: NavStack<PostRoute>, author: String?, a
     var people by remember { mutableStateOf(emptyList<Profile>()) }
     var done by rememberSaveable { mutableStateOf(true) }
     var exhausted by rememberSaveable { mutableStateOf(false) }
+    val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     val showNotes = mode == "notes" || author != null
@@ -93,9 +95,11 @@ fun SearchScreen(model: AppModel, stack: NavStack<PostRoute>, author: String?, a
         if (initial != null && token == null) run() else if (token == null) focusRequester.requestFocus()
     }
 
+    ShowsPosts { if (showNotes) list.layoutInfo.visibleItemsInfo.mapNotNull { shown -> notes.find { it.id == shown.key }?.id } else emptyList() }
+
     val title = stringResource(if (author == null) R.string.search else R.string.search_posts_title)
     Scaffold(topBar = { BackTopBar(title, onBack) }) { inner ->
-        LazyColumn(Modifier.fillMaxSize().padding(inner)) {
+        LazyColumn(Modifier.fillMaxSize().padding(inner), list) {
             item {
                 OutlinedTextField(
                     query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(focusRequester)

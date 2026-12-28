@@ -113,6 +113,14 @@ fun FeedList(
         val i = shownPins.value.indexOfFirst { it.id == id }
         if (i >= 0) i + 2 else i
     }
+    ShowsPosts {
+        state.layoutInfo.visibleItemsInfo.flatMap { shown ->
+            val key = shown.key as? String ?: return@flatMap emptyList()
+            // a row of notifications stands for several
+            shownRows.value.getOrNull(shown.index - postsStart())?.takeIf { it.key == key }?.members?.map { it.id }
+                ?: listOfNotNull(shownPins.value.find { PINS + it.id == key }?.id)
+        }
+    }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(if (around == null) modifier else modifier.onFirstTouch { window.touch() }) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst, contentPadding = PaddingValues(vertical = room)) {
