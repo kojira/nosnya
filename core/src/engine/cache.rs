@@ -42,9 +42,10 @@ impl Engine {
         self.ogp.clear_disk()
     }
 
-    /// Bytes used by the post / profile database (nostrdb).
+    /// Bytes in use in the post / profile database (nostrdb). Its file does not
+    /// shrink when old posts are deleted.
     pub fn database_bytes(&self) -> u64 {
-        crate::disk_cache::dir_bytes(&Path::new(&self.data_dir).join("ndb"))
+        self.store.used_bytes() as u64
     }
 
     /// Ask for the database to be emptied at the next start (the app has it

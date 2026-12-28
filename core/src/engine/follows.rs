@@ -249,6 +249,12 @@ impl Engine {
         self.dirty.store(true, Ordering::Release);
     }
 
+    /// Whose list the saved undo is for.
+    pub(super) fn follow_undo_owner(&self) -> Option<String> {
+        let saved = std::fs::read(self.undo_path()).ok()?;
+        Some(serde_json::from_slice::<UndoRecord>(&saved).ok()?.owner)
+    }
+
     fn undo_path(&self) -> String {
         self.follow_undo_path.clone()
     }
