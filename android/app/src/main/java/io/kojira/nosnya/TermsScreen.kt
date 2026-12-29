@@ -20,7 +20,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 
 /** The terms version; agreeing is asked again when it goes up (iOS Terms.version). */
-const val TERMS_VERSION = 2
+const val TERMS_VERSION = 3
 
 /** the terms with their URLs tappable (iOS Terms.linked) */
 @Composable
