@@ -7,6 +7,10 @@ use std::sync::atomic::Ordering;
 /// Accounts used on this device: their events are never deleted.
 const ACCOUNTS_FILE: &str = "accounts.json";
 const CHECK: Duration = Duration::from_secs(10);
+/// How long events are deleted at a time, once per check: short enough not to be
+/// noticed. Longer while there is hardly any room for new ones.
+const TURN: Duration = Duration::from_millis(1500);
+const CROWDED_TURN: Duration = Duration::from_secs(8);
 /// Checks without any account before events are deleted all the same: nobody
 /// logged in, or the login could not be read yet.
 const WAIT_FOR_LOGIN: u32 = 6;
@@ -72,7 +76,8 @@ impl Engine {
             let mut tick = tokio::time::interval(CHECK);
             let mut failures = 0;
             let mut without_account = 0;
-            let running = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let mut deleting = false;
+            let mut pruner = crate::prune::Pruner::default();
             let mut checks = 0;
             loop {
                 tick.tick().await;
@@ -93,7 +98,10 @@ impl Engine {
                     // what relays sent was not stored: ask again when going back
                     e.forget_answers();
                 }
-                if running.load(Ordering::Acquire) || !crate::prune::is_due(&e.store) {
+                // what was read since the last check
+                e.store.release_pages();
+                deleting = if deleting { !crate::prune::is_done(&e.store) } else { crate::prune::is_due(&e.store) };
+                if !deleting {
                     continue;
                 }
                 if e.login_unreadable.load(Ordering::Acquire) && e.my_pubkey().is_none() {
@@ -103,17 +111,24 @@ impl Engine {
                     without_account += 1;
                     continue;
                 }
-                running.store(true, Ordering::Release);
-                let (store, shown, weak, running) = (e.store.clone(), e.shown.clone(), weak.clone(), running.clone());
-                std::thread::spawn(move || {
-                    let deleted = crate::prune::run(&store, &shown, || weak.upgrade().map(|e| e.own_accounts()));
-                    if let Some(e) = weak.upgrade().filter(|_| deleted > 0) {
-                        // the deleted stretches can be read from relays again
-                        e.forget_answers();
-                        e.dirty.store(true, Ordering::Release);
-                    }
-                    running.store(false, Ordering::Release);
+                let (store, shown, own) = (e.store.clone(), e.shown.clone(), weak.clone());
+                drop(e);
+                let turn = tokio::task::spawn_blocking(move || {
+                    let end = std::time::Instant::now() + if crate::prune::is_crowded(&store) { CROWDED_TURN } else { TURN };
+                    let deleted = pruner.run(&store, &shown, || own.upgrade().map(|e| e.own_accounts()), Some(end));
+                    (pruner, deleted, crate::prune::is_done(&store))
                 });
+                let Ok((back, deleted, done)) = turn.await else { return };
+                pruner = back;
+                let Some(e) = weak.upgrade().filter(|_| deleted > 0) else { continue };
+                // the deleted stretches can be read from relays again; open lists
+                // are told once, at the end
+                if done {
+                    e.forget_answers();
+                } else {
+                    e.forget_history();
+                }
+                e.dirty.store(true, Ordering::Release);
             }
         });
     }
@@ -186,18 +201,18 @@ mod tests {
             // reading is not showing
             e.quoted_note(post.id.to_hex(), vec![]);
             e.shown.settle(&e.store);
-            assert!(e.shown.plan().is_empty());
+            assert!(e.shown.is_empty());
             e.posts_shown(vec![post.id.to_hex()]);
             e.save_shown_posts();
             assert!((0..500).any(|_| file.exists() || { std::thread::sleep(Duration::from_millis(10)); false }));
         }
         {
             let e = Engine::open(data.clone(), 8 << 20).unwrap();
-            assert!(e.shown.plan().contains_key(&e.store.note_key(&post.id.to_hex()).unwrap()));
+            assert!(e.shown.used(e.store.note_key(&post.id.to_hex()).unwrap()).is_some());
             e.reset_database_on_restart().unwrap();
         }
         let e = Engine::open(data, 8 << 20).unwrap();
-        assert!(e.shown.plan().is_empty() && !file.exists());
+        assert!(e.shown.is_empty() && !file.exists());
         drop(e);
         let _ = std::fs::remove_dir_all(dir);
     }

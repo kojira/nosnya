@@ -399,6 +399,44 @@ fn kept_posts_are_found_every_way() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Little by little, the way the app does it: each turn goes on where the last one stopped.
+#[test]
+fn short_turns_delete_in_the_order_of_use() {
+    let dir = dir("turns");
+    let (me, them) = (Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let first = event(&them, 1, "came first, seen later", &[], NOW);
+    let liked = event(&them, 1, "came second", &[], NOW);
+    let like = event(&them, 7, "+", &[&["e", &liked.id.to_hex()]], NOW);
+    for e in [&first, &liked, &like] {
+        put(&s, e);
+        assert!(stored(&s, e));
+    }
+    let all = fill(&s, &them);
+    let there: Vec<&Event> = all.iter().filter(|e| s.has_note(&e.id.to_hex())).collect();
+    let record = shown(&dir, &s);
+    record.posts(vec![first.id.to_hex()]);
+    let mut pruner = prune::Pruner::default();
+    let mut turns = 0;
+    while !prune::is_done(&s) {
+        turns += 1;
+        assert!(turns < 10_000, "it does not get on");
+        pruner.run(&s, &record, || own(&me), Some(std::time::Instant::now() + Duration::from_millis(20)));
+        // a reaction never stays behind without its post
+        assert!(s.has_note(&liked.id.to_hex()) || !s.has_note(&like.id.to_hex()));
+    }
+    assert!(turns > 1);
+    assert!(s.has_note(&first.id.to_hex()));
+    assert!(!s.has_note(&liked.id.to_hex()) && !s.has_note(&like.id.to_hex()));
+    // two threads take events in, so neighbours may have changed places: not more
+    let gone: Vec<bool> = there.iter().map(|e| !s.has_note(&e.id.to_hex())).collect();
+    let count = gone.iter().filter(|g| **g).count();
+    assert!(count > 0 && gone[..count.saturating_sub(300)].iter().all(|g| *g) && !gone[(count + 300).min(gone.len())..].iter().any(|g| *g));
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Read page by page: each message once, also with many of one second.
 #[test]
 fn the_channel_index_reads_every_message_once() {

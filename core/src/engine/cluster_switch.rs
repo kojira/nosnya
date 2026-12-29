@@ -264,6 +264,14 @@ impl Engine {
         self.asked_profiles.lock().unwrap().clear();
         self.meta_gen.fetch_add(1, Ordering::AcqRel);
     }
+
+    /// Some stored events were deleted, more will be: going back asks relays again.
+    /// Open lists are left alone.
+    pub(super) fn forget_history(&self) {
+        let mut history = self.history.lock().unwrap();
+        self.history_gen.fetch_add(1, Ordering::AcqRel);
+        history.clear();
+    }
 }
 
 #[cfg(test)]
