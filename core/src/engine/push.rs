@@ -39,7 +39,8 @@ fn muted_prefixes(synced: Vec<String>, local: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     newest_first(synced, local)
         .into_iter()
-        .filter(|pk| pk.len() == 64 && pk.bytes().all(|c| c.is_ascii_hexdigit()))
+        // whole keys, or prefixes kept from the last registration
+        .filter(|pk| matches!(pk.len(), 64 | MUTED_PREFIX_LEN) && pk.bytes().all(|c| c.is_ascii_hexdigit()))
         .map(|pk| pk[..MUTED_PREFIX_LEN].to_ascii_lowercase())
         .filter(|prefix| seen.insert(prefix.clone()))
         .take(MUTED_MAX)
@@ -101,36 +102,181 @@ fn with_mutes(body: String, mut mutes: PushMutes, budget: usize) -> Result<Strin
     }
 }
 
-impl Engine {
-    /// Public, private (when readable) and device-only mutes, and the link setting, for the push server.
-    fn push_mutes(&self) -> PushMutes {
-        let local = self.local_mutes.lock().unwrap().clone();
-        let tags = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();
-        let synced = |name: &str| tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).filter_map(|t| t.get(1).cloned()).collect();
-        PushMutes {
-            prefixes: muted_prefixes(synced("p"), local.pubkeys),
-            words: muted_words(synced("word"), local.words),
-            hide_stranger_links: self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire),
-        }
-    }
+/// The synced mutes of the last accepted registration, for when the list cannot be read.
+/// Stored encrypted to the installation key, which is in the Keychain.
+#[derive(Clone, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+struct SyncedMutes {
+    account: String,
+    /// Prefixes and words, oldest first like the list itself.
+    prefixes: Vec<String>,
+    words: Vec<String>,
+}
 
-    /// Changes whenever the mutes or the link setting sent with push settings change.
-    pub(super) fn muted_revision_for_push(&self) -> String {
-        use std::sync::atomic::Ordering::Acquire;
-        let state = (self.mute_gen.load(Acquire), self.hide_stranger_links.load(Acquire));
-        let mut cache = self.push_muted_cache.lock().unwrap();
-        if let Some((_, revision)) = cache.as_ref().filter(|(s, _)| *s == state) {
-            return revision.clone();
-        }
-        let mutes = self.push_mutes();
-        let sent = serde_json::json!([mutes.prefixes, mutes.words, state.1]).to_string();
-        let revision = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(sent));
-        *cache = Some((state, revision.clone()));
-        revision
-    }
+/// One registration, unchanged across its retries: the server refuses another digest for the same `seq`.
+#[derive(Clone)]
+pub(super) struct Prepared {
+    request: String,
+    account: Option<String>,
+    body: String,
+    /// Only when the list was readable.
+    synced: Option<SyncedMutes>,
+    proof: Option<Event>,
+}
+
+/// The server takes a proof for 60 seconds; leave time to deliver it.
+const PROOF_SECS: u64 = 50;
+
+struct Sealed {
+    event: Event,
+    revision: String,
+    device: Keys,
+    service: PublicKey,
 }
 
 impl Engine {
+    fn synced_mutes_path(&self) -> std::path::PathBuf {
+        std::path::Path::new(&self.local_mutes_path).with_file_name("push_synced_mutes")
+    }
+
+    fn load_synced_mutes(&self, device: &Keys, account: &str) -> Option<SyncedMutes> {
+        let data = std::fs::read_to_string(self.synced_mutes_path()).ok()?;
+        let plain = device.nip44_decrypt(&device.public_key(), &data).ok()?;
+        serde_json::from_str(&plain).ok().filter(|m: &SyncedMutes| m.account == account)
+    }
+
+    fn save_synced_mutes(&self, device: &Keys, mutes: &SyncedMutes) {
+        let path = self.synced_mutes_path();
+        let data = serde_json::to_string(mutes).ok().and_then(|s| device.nip44_encrypt(&device.public_key(), &s).ok());
+        let next = path.with_extension("new");
+        if data.is_none_or(|d| std::fs::write(&next, d).and_then(|_| std::fs::rename(&next, &path)).is_err()) {
+            // An older copy would bring back mutes that were removed.
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Public, private and device-only mutes, and the link setting, for the push server.
+    /// While the private ones cannot be read, those of the last registration stand in for the synced list.
+    /// Also the synced part when it was read, and whether it is still being read with nothing to stand in.
+    fn push_mutes(&self, device: &Keys) -> (PushMutes, Option<SyncedMutes>, bool) {
+        use super::private_mutes::MuteRead;
+        let local = self.local_mutes.lock().unwrap().clone();
+        let me = self.my_pubkey();
+        let (tags, read) = me.as_ref().map_or((vec![], MuteRead::Missing), |me| self.read_mute_list(me));
+        let kept = me.as_ref().filter(|_| read != MuteRead::Complete).and_then(|me| self.load_synced_mutes(device, me));
+        let waiting = read == MuteRead::Reading && kept.is_none();
+        let readable = kept.is_none() && matches!(read, MuteRead::Complete | MuteRead::Missing);
+        let synced = kept.unwrap_or_else(|| {
+            let own = |name: &str| tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).filter_map(|t| t.get(1).cloned()).collect();
+            let oldest_first = |mut v: Vec<String>| {
+                v.reverse();
+                v
+            };
+            SyncedMutes {
+                account: me.unwrap_or_default(),
+                prefixes: oldest_first(muted_prefixes(own("p"), vec![])),
+                words: oldest_first(muted_words(own("word"), vec![])),
+            }
+        });
+        let mutes = PushMutes {
+            prefixes: muted_prefixes(synced.prefixes.clone(), local.pubkeys),
+            words: muted_words(synced.words.clone(), local.words),
+            hide_stranger_links: self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire),
+        };
+        (mutes, readable.then_some(synced), waiting)
+    }
+
+    pub(super) fn mute_state_for_push(&self, secret: &str) -> PushMuteState {
+        use std::sync::atomic::Ordering::Acquire;
+        let state = (self.mute_gen.load(Acquire), self.hide_stranger_links.load(Acquire));
+        let mut cache = self.push_muted_cache.lock().unwrap();
+        if let Some((_, known)) = cache.as_ref().filter(|(s, _)| *s == state) {
+            return known.clone();
+        }
+        let Ok(device) = Keys::parse(secret) else { return PushMuteState { revision: String::new(), reading: false } };
+        let (mutes, _, reading) = self.push_mutes(&device);
+        let sent = serde_json::json!([mutes.prefixes, mutes.words, mutes.hide_stranger_links]).to_string();
+        let now = PushMuteState { revision: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(sent)), reading };
+        *cache = Some((state, now.clone()));
+        now
+    }
+
+    /// The account's signature over `revision`. `None`: the signer refused or did not answer.
+    fn push_proof(&self, revision: &str, account: &Option<String>) -> Result<Option<Event>, NosnyaError> {
+        let signer = self.keys.lock().unwrap().clone().ok_or_else(invalid)?;
+        if Some(signer.pubkey().to_hex()) != *account {
+            return Err(invalid());
+        }
+        let builder = EventBuilder::new(Kind::Custom(REQUEST), revision);
+        Ok(match signer {
+            Signer::ReadOnly(_) => return Err(invalid()),
+            Signer::Local(k) => Some(builder.finalize(&k)?),
+            Signer::Remote(r) => {
+                let unsigned = builder.finalize_unsigned(r.user_pubkey());
+                let expected = unsigned.compute_id();
+                self.rt.block_on(r.sign(unsigned)).ok().filter(|ev| ev.id == expected && ev.verify().is_ok())
+            }
+        })
+    }
+
+    /// `None`: the account did not sign.
+    fn seal_installation(
+        &self,
+        service: &str,
+        secret: &str,
+        request: String,
+        challenge: Option<String>,
+        account: Option<String>,
+    ) -> Result<Option<Sealed>, NosnyaError> {
+        let service = PublicKey::from_hex(service).map_err(|_| invalid())?;
+        let device = Keys::parse(secret).map_err(|_| invalid())?;
+        let change: Change = serde_json::from_str(&request).map_err(|_| invalid())?;
+        let (body, proof) = if change.settings.is_some() {
+            let login = self.mute_session();
+            let retry = self.push_prepared.lock().unwrap().clone().filter(|p| p.request == request && p.account == account);
+            let mut now = match retry {
+                Some(p) => p,
+                None => {
+                    let (mutes, synced, _) = self.push_mutes(&device);
+                    let body = with_mutes(request.clone(), mutes, BODY_BUDGET)?;
+                    Prepared { request, account: account.clone(), body, synced, proof: None }
+                }
+            };
+            let age = |ev: &Event| ev.created_at.as_secs().abs_diff(Timestamp::now().as_secs());
+            if now.proof.as_ref().is_none_or(|ev| age(ev) > PROOF_SECS) {
+                now.proof = self.push_proof(&digest(service, device.public_key(), &now.body), &account)?;
+            }
+            // The mutes above must belong to the account that signed.
+            if self.my_pubkey() != account || self.mute_session() != login {
+                return Err(invalid());
+            }
+            let Some(proof) = now.proof.as_ref().map(|ev| ev.as_json()) else { return Ok(None) };
+            let body = now.body.clone();
+            *self.push_prepared.lock().unwrap() = Some(now);
+            (body, Some(proof))
+        } else {
+            if change.read.is_none() && change.inbox.is_none() {
+                // Revoked: nothing of the account stays behind.
+                *self.push_prepared.lock().unwrap() = None;
+                let _ = std::fs::remove_file(self.synced_mutes_path());
+                *self.push_muted_cache.lock().unwrap() = None;
+            }
+            (request, None)
+        };
+        let revision = digest(service, device.public_key(), &body);
+        let event = seal(&device, service, REQUEST, &Request { body, proof, challenge }).ok_or_else(invalid)?;
+        Ok(Some(Sealed { event, revision, device, service }))
+    }
+
+    /// The server accepted the prepared registration.
+    fn installation_accepted(&self, device: &Keys, request: &str) {
+        let mut prepared = self.push_prepared.lock().unwrap();
+        if let Some(done) = prepared.take_if(|p| p.request == request) {
+            if let Some(synced) = done.synced {
+                self.save_synced_mutes(device, &synced);
+            }
+        }
+    }
+
     pub(super) fn sync_installation(
         &self,
         service: &str,
@@ -139,51 +285,10 @@ impl Engine {
         challenge: Option<String>,
         account: Option<String>,
     ) -> Result<String, NosnyaError> {
-        let service = PublicKey::from_hex(service).map_err(|_| invalid())?;
-        let device = Keys::parse(secret).map_err(|_| invalid())?;
-        let login = self.mute_session();
-        let body = with_mutes(body, self.push_mutes(), BODY_BUDGET)?;
-        let change: Change = serde_json::from_str(&body).map_err(|_| invalid())?;
-        let revision = digest(service, device.public_key(), &body);
-        let proof = if change.settings.is_some() {
-            let signer = self.keys.lock().unwrap().clone().ok_or_else(invalid)?;
-            if Some(signer.pubkey().to_hex()) != account {
-                return Err(invalid());
-            }
-            let builder = EventBuilder::new(Kind::Custom(REQUEST), revision.clone());
-            let ev = match signer {
-                Signer::ReadOnly(_) => return Err(invalid()),
-                Signer::Local(k) => builder.finalize(&k)?,
-                Signer::Remote(r) => {
-                    let unsigned = builder.finalize_unsigned(r.user_pubkey());
-                    let expected = unsigned.compute_id();
-                    let ev = self.rt.block_on(r.sign(unsigned)).map_err(|_| invalid())?;
-                    if ev.id != expected || ev.verify().is_err() {
-                        return Err(invalid());
-                    }
-                    ev
-                }
-            };
-            // The mutes above must belong to the account that signed.
-            if self.my_pubkey() != account || self.mute_session() != login {
-                return Err(invalid());
-            }
-            Some(ev.as_json())
-        } else {
-            None
+        let Some(Sealed { event, revision, device, service }) = self.seal_installation(service, secret, body.clone(), challenge, account)? else {
+            return Ok("unsigned".into());
         };
-        let event = seal(
-            &device,
-            service,
-            REQUEST,
-            &Request {
-                body,
-                proof,
-                challenge,
-            },
-        )
-        .ok_or_else(invalid)?;
-        self.rt.block_on(async {
+        let status = self.rt.block_on(async {
             let mut jobs = RELAYS
                 .into_iter()
                 .map(|url| {
@@ -196,11 +301,15 @@ impl Engine {
                 .collect::<FuturesUnordered<_>>();
             while let Some(result) = jobs.next().await {
                 if let Ok(Some(status)) = result {
-                    return Ok(format!("{status}:{revision}"));
+                    return Ok(status);
                 }
             }
             Err(invalid())
-        })
+        })?;
+        if status == "ok" {
+            self.installation_accepted(&device, &body);
+        }
+        Ok(format!("{status}:{revision}"))
     }
 }
 
@@ -287,43 +396,142 @@ mod tests {
 
     #[test]
     fn push_muted_revision_follows_local_and_synced_mutes() {
-        let me = Keys::generate();
+        let (me, device) = (Keys::generate(), Keys::generate());
+        let phone = device.secret_key().to_secret_hex();
         let other = Keys::generate().public_key().to_hex();
         let dir = std::env::temp_dir().join(format!("nosnya-push-mute-{}", me.public_key()));
         let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
         e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
         *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
-        let empty = e.push_muted_revision();
+        let empty = e.push_mute_state(phone.clone()).revision;
         e.set_muted_local(other.clone(), true).unwrap();
-        let local = e.push_muted_revision();
+        let local = e.push_mute_state(phone.clone()).revision;
         assert_ne!(empty, local);
-        assert_eq!(e.push_mutes().prefixes, [other[..16].to_owned()]);
+        assert_eq!(e.push_mutes(&device).0.prefixes, [other[..16].to_owned()]);
         e.set_muted_local(other.clone(), false).unwrap();
-        assert_eq!(e.push_muted_revision(), empty);
+        assert_eq!(e.push_mute_state(phone.clone()).revision, empty);
         let data = serde_json::json!([["p", other]]).to_string();
         let list = EventBuilder::new(Kind::MuteList, me.nip44_encrypt(&me.public_key(), &data).unwrap()).finalize(&me).unwrap();
         e.store.ingest_own_event(&list.as_json()).unwrap();
         e.mutes_changed();
-        assert_eq!(e.push_muted_revision(), local);
+        assert_eq!(e.push_mute_state(phone.clone()).revision, local);
         // words, synced and device-only, and the link setting
         let data = serde_json::json!([["p", other], ["word", "Synced"]]).to_string();
         let newer = Timestamp::from(list.created_at.as_secs() + 1);
         let list = EventBuilder::new(Kind::MuteList, me.nip44_encrypt(&me.public_key(), &data).unwrap()).custom_created_at(newer).finalize(&me).unwrap();
         e.store.ingest_own_event(&list.as_json()).unwrap();
         e.mutes_changed();
-        assert_ne!(e.push_muted_revision(), local);
+        assert_ne!(e.push_mute_state(phone.clone()).revision, local);
         e.set_muted_word_local("Device".into(), true).unwrap();
-        assert_eq!(e.push_mutes().words, ["synced", "device"]);
-        let on = e.push_muted_revision();
+        assert_eq!(e.push_mutes(&device).0.words, ["synced", "device"]);
+        let on = e.push_mute_state(phone.clone()).revision;
         e.set_hide_stranger_links(false);
-        assert!(!e.push_mutes().hide_stranger_links);
-        assert_ne!(e.push_muted_revision(), on);
+        assert!(!e.push_mutes(&device).0.hide_stranger_links);
+        assert_ne!(e.push_mute_state(phone.clone()).revision, on);
         e.set_hide_stranger_links(true);
-        assert_eq!(e.push_muted_revision(), on);
+        assert_eq!(e.push_mute_state(phone.clone()).revision, on);
         // the next account does not get the synced words of this one
         e.set_mute_session(Some(Signer::Local(Keys::generate())));
-        assert_eq!(e.push_mutes().words, ["device"]);
-        assert_ne!(e.push_muted_revision(), on);
+        assert_eq!(e.push_mutes(&device).0.words, ["device"]);
+        assert_ne!(e.push_mute_state(phone.clone()).revision, on);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn engine(name: &str) -> (Arc<Engine>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("nosnya-push-{name}-{}", Keys::generate().public_key()));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
+        (e, dir)
+    }
+
+    fn mute_list(me: &Keys, at: u64, word: &str) -> String {
+        let data = serde_json::json!([["word", word]]).to_string();
+        let sealed = me.nip44_encrypt(&me.public_key(), &data).unwrap();
+        EventBuilder::new(Kind::MuteList, sealed).custom_created_at(Timestamp::from(at)).finalize(me).unwrap().as_json()
+    }
+
+    /// A signer that never answers: its relay is a closed port.
+    fn silent_signer(e: &Engine, user: &Keys) -> Signer {
+        let session = crate::nip46::Session {
+            client_secret: Keys::generate().secret_key().to_secret_hex(),
+            signer_pubkey: user.public_key().to_hex(),
+            user_pubkey: user.public_key().to_hex(),
+            relays: vec!["ws://127.0.0.1:1/".into()],
+        };
+        Signer::Remote(Arc::new(crate::nip46::restore(e.rt.handle(), &session).unwrap()))
+    }
+
+    fn registration(seq: u64) -> String {
+        serde_json::json!({"seq": seq, "nonce": "n", "settings": {"token": "t", "channels": [], "language": "ja"}}).to_string()
+    }
+
+    fn sealed(e: &Engine, phone: &Keys, service: &Keys, me: &Keys, body: &str, challenge: Option<&str>) -> Request {
+        let account = Some(me.public_key().to_hex());
+        let out = e.seal_installation(&service.public_key().to_hex(), &phone.secret_key().to_secret_hex(), body.into(), challenge.map(Into::into), account);
+        crate::push_wire::open(service, &out.unwrap().unwrap().event, REQUEST).unwrap()
+    }
+
+    fn words(r: &Request) -> Vec<String> {
+        serde_json::from_str::<Change>(&r.body).unwrap().settings.unwrap().muted_words
+    }
+
+    #[test]
+    fn a_retry_keeps_the_body_and_the_signature() {
+        let (me, phone, service) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let (e, dir) = engine("retry");
+        e.set_mute_session(Some(Signer::Local(me.clone())));
+        let first = sealed(&e, &phone, &service, &me, &registration(1), None);
+        // the mutes change between the request and the answer to the challenge
+        e.set_muted_word_local("late".into(), true).unwrap();
+        let answer = sealed(&e, &phone, &service, &me, &registration(1), Some("code"));
+        assert_eq!((&first.body, &first.proof), (&answer.body, &answer.proof));
+        assert_eq!(answer.challenge.as_deref(), Some("code"));
+        // too old for the server: signed again, the body stays
+        let old = EventBuilder::new(Kind::Custom(REQUEST), "x").custom_created_at(Timestamp::from(Timestamp::now().as_secs() - PROOF_SECS - 5)).finalize(&me).unwrap();
+        e.push_prepared.lock().unwrap().as_mut().unwrap().proof = Some(old.clone());
+        let again = sealed(&e, &phone, &service, &me, &registration(1), None);
+        assert_eq!(again.body, first.body);
+        assert_ne!(again.proof, Some(old.as_json()));
+        assert_eq!(words(&sealed(&e, &phone, &service, &me, &registration(2), None)), ["late"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unread_mutes_do_not_replace_the_registered_ones() {
+        let (me, phone, service) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let secret = phone.secret_key().to_secret_hex();
+        let (e, dir) = engine("unread");
+        e.store.ingest_own_event(&mute_list(&me, 1_700_000_000, "secretword")).unwrap();
+        // nothing registered yet: wait for the signer
+        e.set_mute_session(Some(silent_signer(&e, &me)));
+        assert!(e.push_mute_state(secret.clone()).reading);
+        // registered while readable
+        e.set_mute_session(Some(Signer::Local(me.clone())));
+        let known = e.push_mute_state(secret.clone());
+        assert!(!known.reading);
+        assert_eq!(words(&sealed(&e, &phone, &service, &me, &registration(1), None)), ["secretword"]);
+        assert!(e.load_synced_mutes(&phone, &me.public_key().to_hex()).is_none(), "not before the server accepts it");
+        e.installation_accepted(&phone, &registration(1));
+        let file = std::fs::read_to_string(e.synced_mutes_path()).unwrap();
+        assert!(!file.contains("secretword"));
+        // the next launch, the signer silent: no change is seen and the words stay
+        e.set_mute_session(Some(silent_signer(&e, &me)));
+        assert_eq!(e.push_mute_state(secret.clone()), known);
+        assert_eq!(e.push_mutes(&phone).0.words, ["secretword"]);
+        // a newer list counts once it is read
+        e.store.ingest_own_event(&mute_list(&me, 1_700_000_001, "newword")).unwrap();
+        e.mutes_changed();
+        assert_eq!(e.push_mute_state(secret.clone()), known);
+        e.set_mute_session(Some(Signer::Local(me.clone())));
+        assert_ne!(e.push_mute_state(secret.clone()), known);
+        assert_eq!(e.push_mutes(&phone).0.words, ["newword"]);
+        // another account does not get them, and revoking removes them
+        let other = Keys::generate();
+        e.set_mute_session(Some(Signer::Local(other)));
+        assert!(e.push_mutes(&phone).0.words.is_empty());
+        let revoke = serde_json::json!({"seq": 9, "nonce": "n"}).to_string();
+        e.seal_installation(&service.public_key().to_hex(), &secret, revoke, None, None).unwrap().unwrap();
+        assert!(!e.synced_mutes_path().exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

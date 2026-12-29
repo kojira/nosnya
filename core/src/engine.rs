@@ -64,6 +64,15 @@ fn client_of(tags: &[Vec<String>]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct PushMuteState {
+    /// Changes with the mutes and the link setting.
+    pub revision: String,
+    /// The signer is still decrypting the synced list and no earlier registration stands in for it.
+    /// Ends when the signer answers or its request times out.
+    pub reading: bool,
+}
+
 /// Who signs our events.
 #[derive(Clone)]
 pub enum Signer {
@@ -582,7 +591,8 @@ pub struct Engine {
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
-    push_muted_cache: Mutex<Option<((u64, bool), String)>>,
+    push_muted_cache: Mutex<Option<((u64, bool), PushMuteState)>>,
+    push_prepared: Mutex<Option<push::Prepared>>,
     zap_receipts: zaps::ReceiptCache,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
@@ -748,6 +758,7 @@ impl Engine {
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
             push_muted_cache: Mutex::new(None),
+            push_prepared: Mutex::new(None),
             zap_receipts: Mutex::default(),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
@@ -1117,14 +1128,16 @@ impl Engine {
         self.keys.lock().unwrap().as_ref().map(|k| k.pubkey().to_hex())
     }
 
-    /// Synchronize one installation using only the three push relays.
+    /// Synchronize one installation using only the three push relays. The same registration `body`
+    /// again is a retry: it keeps the mutes and, while it is valid, the account's signature.
+    /// Returns "unsigned" when the account did not sign; asking again is up to the user.
     pub fn push_sync(&self, service: String, secret: String, body: String, challenge: Option<String>, account: Option<String>) -> Result<String, NosnyaError> {
         self.sync_installation(&service, &secret, body, challenge, account)
     }
 
-    /// Changes when the mutes or the link setting added to push settings change; include it in the resend check.
-    pub fn push_muted_revision(&self) -> String {
-        self.muted_revision_for_push()
+    /// The mutes and the link setting that would be added to push settings now, for the resend check.
+    pub fn push_mute_state(&self, secret: String) -> PushMuteState {
+        self.mute_state_for_push(&secret)
     }
 
     // ---- chat ----
