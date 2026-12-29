@@ -1052,6 +1052,12 @@ fn muted_table_is_added_to_an_existing_database() {
         0
     );
     assert_eq!(
+        db.query_row("SELECT count(*) FROM muted_word", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
         db.query_row("SELECT count(*) FROM clock_alert", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
