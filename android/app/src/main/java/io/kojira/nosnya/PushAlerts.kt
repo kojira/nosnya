@@ -28,6 +28,7 @@ object PushAlerts {
     private const val SHOWN_MAX = 40
 
     private const val EVENT = "pushEvent"
+    private const val ROOM = "pushRoom"
     private const val TAP = "pushTap"
     private const val PROOF = "pushProof"
 
@@ -66,7 +67,7 @@ object PushAlerts {
         val intent = Intent(context, MainActivity::class.java)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setIdentifier("$tag:$id")
-            .putExtra(EVENT, event).putExtra(PROOF, data.text("revision")).putExtra(TAP, UUID.randomUUID().toString())
+            .putExtra(EVENT, event).putExtra(ROOM, data.text("channel")).putExtra(PROOF, data.text("revision")).putExtra(TAP, UUID.randomUUID().toString())
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(context.getColor(R.color.notification))
@@ -115,6 +116,6 @@ object PushAlerts {
     /** A tap on a notification; any app can start the activity, so [PushNotifications.open] checks it. */
     fun opened(intent: Intent, push: PushNotifications) {
         val event = intent.getStringExtra(EVENT) ?: return
-        push.open(event, intent.getStringExtra(PROOF), intent.getStringExtra(TAP))
+        push.open(event, intent.getStringExtra(ROOM), intent.getStringExtra(PROOF), intent.getStringExtra(TAP))
     }
 }

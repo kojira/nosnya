@@ -69,7 +69,7 @@ class PushNotifications(private val model: AppModel, private val context: Contex
     var askPermission by mutableStateOf(false)
         private set
     /** the post of a tapped notification, until [PushHost] opened it */
-    var pending by mutableStateOf<String?>(null)
+    var pending by mutableStateOf<PostRoute.Note?>(null)
 
     private var matched = emptyList<String>()
     private var inboxAttempt = 0
@@ -533,14 +533,14 @@ class PushNotifications(private val model: AppModel, private val context: Contex
         )
     }
 
-    /** A tapped notification; the account may have changed since it was shown. */
-    fun open(event: String, proof: String?, tap: String?) {
+    /** A tapped notification, of a message in `channel` if any; the account may have changed since it was shown. */
+    fun open(event: String, channel: String?, proof: String?, tap: String?) {
         if (!enabled || account == null || account != engine.myPubkey() || proof == null || !PushRules.isId(event)) return
         if (proof != state.session && proof != state.revision) return
         // the system starts a stopped app with the tap that once opened it, also from the launcher
         if (tap == null || tap in state.tapped) return
         state.tapped = (state.tapped + tap).takeLast(TAPS_KEPT)
-        pending = event
+        pending = PostRoute.Note(event, channel?.takeIf(PushRules::isId))
     }
 
     private fun random(): String = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }

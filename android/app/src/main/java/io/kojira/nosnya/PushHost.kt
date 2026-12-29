@@ -25,9 +25,9 @@ fun PushHost(model: AppModel, push: PushNotifications, listVisible: Boolean, sho
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { push.permissionAnswered() }
     LaunchedEffect(push.askPermission) { if (push.askPermission) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
     LaunchedEffect(push.pending) {
-        val event = push.pending ?: return@LaunchedEffect
+        val note = push.pending ?: return@LaunchedEffect
         model.notificationStack.routes.clear()
-        model.notificationStack.push(PostRoute.Note(event))
+        model.notificationStack.push(note)
         showTab()
         push.pending = null
     }
