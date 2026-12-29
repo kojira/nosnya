@@ -23,6 +23,8 @@ echo "== media grid (columns of pictures)"
 scripts/media-grid-test.sh
 echo "== media file (kind and name of saved files)"
 scripts/media-file-test.sh
+echo "== push registration (when it is sent again)"
+scripts/push-registration-test.sh
 echo "== studio score (editable songs)"
 scripts/studio-score-test.sh
 echo "== xcframework (debug)"

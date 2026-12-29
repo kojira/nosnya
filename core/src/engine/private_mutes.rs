@@ -23,6 +23,19 @@ struct Decoded {
     session: u64,
     id: String,
     tags: Option<Tags>,
+    /// the remote signer has not answered yet
+    reading: bool,
+}
+/// How much of the synced list the tags of `read_mute_list` hold.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum MuteRead {
+    /// No list is stored (it may not have arrived yet).
+    Missing,
+    /// The private part is with the signer; `mutes_changed` follows.
+    Reading,
+    /// The private part cannot be read in this login.
+    Unreadable,
+    Complete,
 }
 
 fn decode_json(data: &str) -> Result<Tags, NosnyaError> {
@@ -89,11 +102,16 @@ impl Engine {
     // Never wait for a bunker from a view or on a runtime worker. The first read
     // starts one decryption per signed event, completion invalidates #86's views.
     pub(super) fn current_mute_list(&self, me: &str) -> (Tags, bool) {
-        let Ok(Some(n)) = self.latest_mutes(me) else { return (vec![], true) };
+        let (tags, read) = self.read_mute_list(me);
+        (tags, matches!(read, MuteRead::Missing | MuteRead::Complete))
+    }
+
+    pub(super) fn read_mute_list(&self, me: &str) -> (Tags, MuteRead) {
+        let Ok(Some(n)) = self.latest_mutes(me) else { return (vec![], MuteRead::Missing) };
         let mut tags = n.tags;
-        if n.content.is_empty() { return (tags, true); }
+        if n.content.is_empty() { return (tags, MuteRead::Complete); }
         let signer = self.keys.lock().unwrap();
-        let Some(signer) = signer.as_ref().filter(|s| s.pubkey().to_hex() == me) else { return (vec![], false) };
+        let Some(signer) = signer.as_ref().filter(|s| s.pubkey().to_hex() == me) else { return (vec![], MuteRead::Unreadable) };
         let session = self.private_mutes.session.load(Ordering::Acquire);
         let mut cached = self.private_mutes.decoded.lock().unwrap();
         if cached.as_ref().is_none_or(|d| d.session != session || d.id != n.id) {
@@ -110,6 +128,7 @@ impl Engine {
                             let mut cache = e.private_mutes.decoded.lock().unwrap();
                             if let Some(d) = cache.as_mut().filter(|d| d.session == session && d.id == id) {
                                 d.tags = result;
+                                d.reading = false;
                                 e.mutes_changed();
                             }
                         }
@@ -117,12 +136,16 @@ impl Engine {
                     None
                 }
             };
-            *cached = Some(Decoded { session, id: n.id, tags: plain });
+            *cached = Some(Decoded { session, id: n.id, tags: plain, reading: matches!(signer, Signer::Remote(_)) });
         }
-        if let Some(private) = cached.as_ref().and_then(|d| d.tags.as_ref()) {
-            tags.extend(private.iter().cloned());
-            (tags, true)
-        } else { (tags, false) }
+        match cached.as_ref() {
+            Some(Decoded { tags: Some(private), .. }) => {
+                tags.extend(private.iter().cloned());
+                (tags, MuteRead::Complete)
+            }
+            Some(Decoded { reading: true, .. }) => (tags, MuteRead::Reading),
+            _ => (tags, MuteRead::Unreadable),
+        }
     }
 
     pub(super) fn edit_mute_list(&self, session: u64, migration: Option<String>, edit: impl FnOnce(&mut Tags)) -> Result<Vec<String>, NosnyaError> {
@@ -184,7 +207,7 @@ impl Engine {
         self.store.ingest_own_event(&json).map_err(|_| err(SYNC))?;
         let id = event.id.to_hex();
         if self.latest_mutes(&me)?.is_none_or(|n| n.id != id) { return Err(err(CHANGED)); }
-        *self.private_mutes.decoded.lock().unwrap() = Some(Decoded { session, id, tags: Some(tags) });
+        *self.private_mutes.decoded.lock().unwrap() = Some(Decoded { session, id, tags: Some(tags), reading: false });
         let sent = self.pool.publish(&json);
         self.mutes_changed();
         Ok(sent)
