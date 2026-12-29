@@ -36,7 +36,8 @@ fn openssl(args: &[&str], input: &[u8]) -> Vec<u8> {
     out.stdout
 }
 fn ec_key() -> String {
-    let args = "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256";
+    let args =
+        "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve";
     let args: Vec<_> = args.split(' ').collect();
     String::from_utf8(openssl(&args, b"")).unwrap()
 }

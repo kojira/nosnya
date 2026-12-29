@@ -88,7 +88,7 @@ Android phones receive through a distributor app that the user chooses, such as 
 Set `VAPID_KEY_FILE` to the path of a P-256 private key in PKCS#8 PEM, outside the repository and readable only by the service:
 
 ```sh
-umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out vapid.pem
+umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out vapid.pem
 # The public key that the Android build needs:
 openssl pkey -in vapid.pem -pubout -outform DER | tail -c 65 | base64 | tr '+/' '-_' | tr -d '=\n'
 ```
