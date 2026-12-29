@@ -633,14 +633,7 @@ pub struct Mutes {
 
 impl Mutes {
     pub fn hides(&self, pubkey: &str, content: &str) -> bool {
-        if self.pubkeys.contains(pubkey) {
-            return true;
-        }
-        if self.words.is_empty() {
-            return false;
-        }
-        let c = content.to_lowercase();
-        self.words.iter().any(|w| c.contains(w.as_str()))
+        self.pubkeys.contains(pubkey) || crate::mute_rules::has_muted_word(&self.words, content)
     }
 }
 
@@ -2958,24 +2951,6 @@ async fn search_relay(url: &str, filter: &str, store: &Store, mut found: impl Fn
     Ok(())
 }
 
-/// http(s) URL in text, also written without a scheme like "example.com/path".
-fn has_web_link(content: &str) -> bool {
-    let c = content.to_lowercase();
-    if c.contains("http://") || c.contains("https://") {
-        return true;
-    }
-    // bare domains: word.tld/ or word.tld followed by end / space
-    c.split(|ch: char| ch.is_whitespace() || "()[]<>「」".contains(ch)).any(|w| {
-        let w = w.trim_matches(|ch: char| ".,!?。、".contains(ch));
-        let host = w.split('/').next().unwrap_or("");
-        !host.starts_with("nostr:")
-            && host.contains('.')
-            && !host.contains('@')
-            && host.rsplit('.').next().is_some_and(|tld| (2..=10).contains(&tld.len()) && tld.chars().all(|ch| ch.is_ascii_alphabetic()))
-            && host.split('.').all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
-    })
-}
-
 /// `#tag` alone (no spaces) searches posts by their `t` tag, lowercased as
 /// clients write it (NIP-24).
 fn hashtag_query(q: &str) -> Option<String> {
@@ -3356,15 +3331,8 @@ impl Engine {
         let me = self.my_pubkey();
         let follows: std::collections::HashSet<String> = me.as_ref().map(|m| self.store.follows(m).into_iter().collect()).unwrap_or_default();
         move |pubkey: &str, kind: u32, content: &str, tags: &[Vec<String>]| -> bool {
-            if !on || kind != 1 || me.as_deref() == Some(pubkey) || follows.contains(pubkey) {
-                return false;
-            }
-            let reply_or_mention = tags.iter().any(|t| match t.first().map(String::as_str) {
-                Some("e") => true,
-                Some("p") => me.as_deref() == t.get(1).map(String::as_str),
-                _ => false,
-            });
-            reply_or_mention && has_web_link(content)
+            on && me.as_deref() != Some(pubkey) && !follows.contains(pubkey)
+                && crate::mute_rules::is_linked_reply(kind, content, tags.iter().map(Vec::as_slice), me.as_deref())
         }
     }
 
@@ -4228,22 +4196,6 @@ mod birthday_tests {
         assert!(format_birthday(&json!({"day": 3})).is_none());
         assert!(format_birthday(&json!({"month": 13, "day": 40})).is_none());
         assert!(format_birthday(&json!("1990-08-25")).is_none());
-    }
-}
-
-#[cfg(test)]
-mod link_tests {
-    use super::has_web_link;
-
-    #[test]
-    fn links() {
-        assert!(has_web_link("claim now https://airdrop.example/x"));
-        assert!(has_web_link("go to free-airdrop.xyz/claim"));
-        assert!(has_web_link("visit nostr-gift.com"));
-        assert!(!has_web_link("おはよう"));
-        assert!(!has_web_link("nostr:npub1abc を見て"));
-        assert!(!has_web_link("ver 1.2.3 です"));
-        assert!(!has_web_link("kojira@example.com"));
     }
 }
 
