@@ -1,5 +1,5 @@
 use super::*;
-use crate::push_wire::{digest, seal, Change, Request, MUTED_MAX, MUTED_PREFIX_LEN, RELAYS, REQUEST};
+use crate::push_wire::{digest, seal, Change, Request, MUTED_MAX, MUTED_PREFIX_LEN, MUTED_WORDS_MAX, MUTED_WORD_LEN, RELAYS, REQUEST};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 #[path = "../push_exchange.rs"]
 mod transport;
@@ -11,72 +11,121 @@ fn invalid() -> NosnyaError {
 /// Escaped body bytes that keep the sealed request under `push_wire::fresh`'s limit.
 const BODY_BUDGET: usize = 30_000;
 
-/// Newest first; both sources keep their newest entries when the list is cut.
-fn muted_prefixes(synced: Vec<String>, local: Vec<String>) -> Vec<String> {
+/// Escaped bytes for muted words, so they leave room for a full list of people.
+const WORDS_BUDGET: usize = 8_000;
+
+/// The mutes the server needs to stay quiet about what the app hides.
+#[derive(Clone, Default)]
+struct PushMutes {
+    prefixes: Vec<String>,
+    words: Vec<String>,
+    hide_stranger_links: bool,
+}
+
+/// Newest first, taking turns, so both sources keep their newest entries when the list is cut.
+fn newest_first(synced: Vec<String>, local: Vec<String>) -> Vec<String> {
     let (mut a, mut b) = (synced.into_iter().rev(), local.into_iter().rev());
-    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     loop {
         let (x, y) = (a.next(), b.next());
         if x.is_none() && y.is_none() {
             return out;
         }
-        for pk in [x, y].into_iter().flatten() {
-            if pk.len() == 64 && pk.bytes().all(|c| c.is_ascii_hexdigit()) {
-                let prefix = pk[..MUTED_PREFIX_LEN].to_ascii_lowercase();
-                if out.len() < MUTED_MAX && seen.insert(prefix.clone()) {
-                    out.push(prefix);
-                }
-            }
-        }
+        out.extend([x, y].into_iter().flatten());
     }
 }
 
-/// Adds `settings.muted_prefixes`, dropping the oldest entries to fit `budget`.
-fn with_muted(body: String, mut prefixes: Vec<String>, budget: usize) -> Result<String, NosnyaError> {
+fn muted_prefixes(synced: Vec<String>, local: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    newest_first(synced, local)
+        .into_iter()
+        .filter(|pk| pk.len() == 64 && pk.bytes().all(|c| c.is_ascii_hexdigit()))
+        .map(|pk| pk[..MUTED_PREFIX_LEN].to_ascii_lowercase())
+        .filter(|prefix| seen.insert(prefix.clone()))
+        .take(MUTED_MAX)
+        .collect()
+}
+
+/// Length inside the request, where the body is a string: escaped twice.
+fn escaped_len(json: &serde_json::Value) -> usize {
+    serde_json::Value::String(json.to_string()).to_string().len()
+}
+
+fn muted_words(synced: Vec<String>, local: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut left = WORDS_BUDGET;
+    newest_first(synced, local)
+        .into_iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty() && w.len() <= MUTED_WORD_LEN && seen.insert(w.clone()))
+        .filter(|w| match left.checked_sub(escaped_len(&w.as_str().into())) {
+            Some(rest) => {
+                left = rest;
+                true
+            }
+            None => false,
+        })
+        .take(MUTED_WORDS_MAX)
+        .collect()
+}
+
+/// Adds the mutes to `settings`. Over `budget` the oldest people go first, then the oldest words.
+fn with_mutes(body: String, mut mutes: PushMutes, budget: usize) -> Result<String, NosnyaError> {
     let mut value: serde_json::Value = serde_json::from_str(&body).map_err(|_| invalid())?;
     if !value.get("settings").is_some_and(serde_json::Value::is_object) {
         return Ok(body);
     }
     loop {
         let settings = value["settings"].as_object_mut().ok_or_else(invalid)?;
-        if prefixes.is_empty() {
-            settings.remove("muted_prefixes");
-        } else {
-            settings.insert("muted_prefixes".into(), prefixes.clone().into());
+        for (name, list) in [("muted_prefixes", &mutes.prefixes), ("muted_words", &mutes.words)] {
+            if list.is_empty() {
+                settings.remove(name);
+            } else {
+                settings.insert(name.into(), list.clone().into());
+            }
         }
-        let out = value.to_string();
-        let escaped = serde_json::to_string(&out).map_err(|_| invalid())?.len();
+        if mutes.hide_stranger_links {
+            settings.insert("hide_stranger_links".into(), true.into());
+        }
+        let escaped = escaped_len(&value);
         if escaped <= budget {
-            return Ok(out);
+            return Ok(value.to_string());
         }
-        if prefixes.is_empty() {
+        if !mutes.prefixes.is_empty() {
+            // Each escaped entry is `\"<16 hex>\",`.
+            let over = (escaped - budget).div_ceil(MUTED_PREFIX_LEN + 5).min(mutes.prefixes.len());
+            mutes.prefixes.truncate(mutes.prefixes.len() - over);
+        } else if mutes.words.pop().is_none() {
             return Err(invalid());
         }
-        // Each escaped entry is `\"<16 hex>\",`.
-        let over = (escaped - budget).div_ceil(MUTED_PREFIX_LEN + 5).min(prefixes.len());
-        prefixes.truncate(prefixes.len() - over);
     }
 }
 
 impl Engine {
-    /// Public, private (when readable) and device-only muted people for the push server.
-    pub(super) fn push_muted_prefixes(&self) -> Vec<String> {
-        let local = self.local_mutes.lock().unwrap().pubkeys.clone();
-        let synced = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();
-        let synced = synced.into_iter().filter(|t| t.first().map(String::as_str) == Some("p")).filter_map(|t| t.get(1).cloned()).collect();
-        muted_prefixes(synced, local)
+    /// Public, private (when readable) and device-only mutes, and the link setting, for the push server.
+    fn push_mutes(&self) -> PushMutes {
+        let local = self.local_mutes.lock().unwrap().clone();
+        let tags = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();
+        let synced = |name: &str| tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).filter_map(|t| t.get(1).cloned()).collect();
+        PushMutes {
+            prefixes: muted_prefixes(synced("p"), local.pubkeys),
+            words: muted_words(synced("word"), local.words),
+            hide_stranger_links: self.hide_stranger_links.load(std::sync::atomic::Ordering::Acquire),
+        }
     }
 
-    /// Changes whenever the muted list sent with push settings changes.
+    /// Changes whenever the mutes or the link setting sent with push settings change.
     pub(super) fn muted_revision_for_push(&self) -> String {
-        let generation = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
+        use std::sync::atomic::Ordering::Acquire;
+        let state = (self.mute_gen.load(Acquire), self.hide_stranger_links.load(Acquire));
         let mut cache = self.push_muted_cache.lock().unwrap();
-        if let Some((_, revision)) = cache.as_ref().filter(|(g, _)| *g == generation) {
+        if let Some((_, revision)) = cache.as_ref().filter(|(s, _)| *s == state) {
             return revision.clone();
         }
-        let revision = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(self.push_muted_prefixes().join(",")));
-        *cache = Some((generation, revision.clone()));
+        let mutes = self.push_mutes();
+        let sent = serde_json::json!([mutes.prefixes, mutes.words, state.1]).to_string();
+        let revision = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(sent));
+        *cache = Some((state, revision.clone()));
         revision
     }
 }
@@ -92,7 +141,8 @@ impl Engine {
     ) -> Result<String, NosnyaError> {
         let service = PublicKey::from_hex(service).map_err(|_| invalid())?;
         let device = Keys::parse(secret).map_err(|_| invalid())?;
-        let body = with_muted(body, self.push_muted_prefixes(), BODY_BUDGET)?;
+        let login = self.mute_session();
+        let body = with_mutes(body, self.push_mutes(), BODY_BUDGET)?;
         let change: Change = serde_json::from_str(&body).map_err(|_| invalid())?;
         let revision = digest(service, device.public_key(), &body);
         let proof = if change.settings.is_some() {
@@ -114,7 +164,8 @@ impl Engine {
                     ev
                 }
             };
-            if self.my_pubkey() != account {
+            // The mutes above must belong to the account that signed.
+            if self.my_pubkey() != account || self.mute_session() != login {
                 return Err(invalid());
             }
             Some(ev.as_json())
@@ -161,6 +212,10 @@ mod tests {
         format!("{n:016x}{}", "a".repeat(48))
     }
 
+    fn people(prefixes: &[String]) -> PushMutes {
+        PushMutes { prefixes: prefixes.to_vec(), ..Default::default() }
+    }
+
     #[test]
     fn muted_prefixes_merge_sources_newest_first_and_cap() {
         let synced = vec![key(1), key(2), "bad".into()];
@@ -176,18 +231,58 @@ mod tests {
     fn muted_prefixes_drop_oldest_over_budget() {
         let body = serde_json::json!({"seq": 1, "nonce": "n", "settings": {"token": "t", "channels": [], "language": "ja"}}).to_string();
         let prefixes: Vec<String> = (0..1000).map(|n| key(n)[..16].to_owned()).collect();
-        let out = with_muted(body.clone(), prefixes.clone(), 5_000).unwrap();
+        let out = with_mutes(body.clone(), people(&prefixes), 5_000).unwrap();
         assert!(serde_json::to_string(&out).unwrap().len() <= 5_000);
         let change: Change = serde_json::from_str(&out).unwrap();
         let sent = change.settings.unwrap().muted_prefixes;
         assert!(sent.len() > 100 && sent.len() < 1000);
         assert_eq!(sent, prefixes[..sent.len()]);
-        let all = with_muted(body.clone(), prefixes.clone(), BODY_BUDGET).unwrap();
+        let all = with_mutes(body.clone(), people(&prefixes), BODY_BUDGET).unwrap();
         let change: Change = serde_json::from_str(&all).unwrap();
         assert_eq!(change.settings.unwrap().muted_prefixes.len(), 1000);
         let revoke = serde_json::json!({"seq": 2, "nonce": "n"}).to_string();
-        assert_eq!(with_muted(revoke.clone(), prefixes, 10).unwrap(), revoke);
-        assert!(!with_muted(body, vec![], BODY_BUDGET).unwrap().contains("muted_prefixes"));
+        assert_eq!(with_mutes(revoke.clone(), people(&prefixes), 10).unwrap(), revoke);
+        let plain = with_mutes(body, PushMutes::default(), BODY_BUDGET).unwrap();
+        assert!(["muted_prefixes", "muted_words", "hide_stranger_links"].iter().all(|k| !plain.contains(k)));
+    }
+
+    #[test]
+    fn muted_words_merge_sources_and_leave_out_what_does_not_fit() {
+        let own = |v: &[&str]| v.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let long = "あ".repeat(MUTED_WORD_LEN / 3 + 1);
+        assert_eq!(muted_words(own(&["old", " 懸賞 ", ""]), own(&["AirDrop", "OLD", &long])), ["懸賞", "old", "airdrop"]);
+        let many = muted_words((0..1000).map(|n| format!("w{n}")).collect(), vec![]);
+        assert_eq!(many.len(), MUTED_WORDS_MAX);
+        assert_eq!(many[0], "w999");
+        // quotes and backslashes grow when escaped, and still fit
+        let heavy = muted_words((0..200).map(|n| format!("{n}{}", "\"\\".repeat(100))).collect(), vec![]);
+        assert!(!heavy.is_empty() && heavy.len() < 200);
+        assert!(heavy.iter().map(|w| escaped_len(&w.as_str().into())).sum::<usize>() <= WORDS_BUDGET);
+    }
+
+    #[test]
+    fn a_full_registration_still_fits_one_control_event() {
+        let id = |n: usize| format!("{n:064x}");
+        let authors: std::collections::BTreeMap<_, _> = (0..128).map(|n| (id(n), 3)).collect();
+        let channels: Vec<_> = (0..256).map(id).collect();
+        let full = serde_json::json!({"seq": u64::MAX, "nonce": id(1), "settings": {"token": id(2), "session": id(3), "channels": channels, "authors": authors, "keywords": {}, "images": true, "language": "ja"}});
+        let small = serde_json::json!({"seq": 1, "nonce": id(1), "settings": {"token": id(2), "session": id(3), "channels": [], "language": "ja"}});
+        let mutes = PushMutes {
+            prefixes: (0..MUTED_MAX).map(|n| key(n)[..16].to_owned()).collect(),
+            words: muted_words((0..MUTED_WORDS_MAX).map(|n| format!("懸賞{n}")).collect(), vec![]),
+            hide_stranger_links: true,
+        };
+        let (device, service, user) = (Keys::generate(), Keys::generate(), Keys::generate());
+        for (body, everyone) in [(full, false), (small, true)] {
+            let body = with_mutes(body.to_string(), mutes.clone(), BODY_BUDGET).unwrap();
+            let sent = serde_json::from_str::<Change>(&body).unwrap().settings.unwrap();
+            assert_eq!(sent.muted_prefixes.len() == MUTED_MAX, everyone);
+            assert!(!sent.muted_words.is_empty() && sent.hide_stranger_links);
+            let proof = EventBuilder::new(Kind::Custom(REQUEST), id(4)).finalize(&user).unwrap().as_json();
+            let request = Request { body, proof: Some(proof), challenge: Some(id(5)) };
+            let event = seal(&device, service.public_key(), REQUEST, &request).unwrap();
+            assert!(crate::push_wire::open::<Request>(&service, &event, REQUEST).is_some());
+        }
     }
 
     #[test]
@@ -202,7 +297,7 @@ mod tests {
         e.set_muted_local(other.clone(), true).unwrap();
         let local = e.push_muted_revision();
         assert_ne!(empty, local);
-        assert_eq!(e.push_muted_prefixes(), [other[..16].to_owned()]);
+        assert_eq!(e.push_mutes().prefixes, [other[..16].to_owned()]);
         e.set_muted_local(other.clone(), false).unwrap();
         assert_eq!(e.push_muted_revision(), empty);
         let data = serde_json::json!([["p", other]]).to_string();
@@ -210,6 +305,25 @@ mod tests {
         e.store.ingest_own_event(&list.as_json()).unwrap();
         e.mutes_changed();
         assert_eq!(e.push_muted_revision(), local);
+        // words, synced and device-only, and the link setting
+        let data = serde_json::json!([["p", other], ["word", "Synced"]]).to_string();
+        let newer = Timestamp::from(list.created_at.as_secs() + 1);
+        let list = EventBuilder::new(Kind::MuteList, me.nip44_encrypt(&me.public_key(), &data).unwrap()).custom_created_at(newer).finalize(&me).unwrap();
+        e.store.ingest_own_event(&list.as_json()).unwrap();
+        e.mutes_changed();
+        assert_ne!(e.push_muted_revision(), local);
+        e.set_muted_word_local("Device".into(), true).unwrap();
+        assert_eq!(e.push_mutes().words, ["synced", "device"]);
+        let on = e.push_muted_revision();
+        e.set_hide_stranger_links(false);
+        assert!(!e.push_mutes().hide_stranger_links);
+        assert_ne!(e.push_muted_revision(), on);
+        e.set_hide_stranger_links(true);
+        assert_eq!(e.push_muted_revision(), on);
+        // the next account does not get the synced words of this one
+        e.set_mute_session(Some(Signer::Local(Keys::generate())));
+        assert_eq!(e.push_mutes().words, ["device"]);
+        assert_ne!(e.push_muted_revision(), on);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
