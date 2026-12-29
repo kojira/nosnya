@@ -10,6 +10,7 @@ Copy of the `nostrdb` 0.9.0 crate (https://github.com/damus-io/nostrdb-rs), with
 - `nostrdb/src/base64.c`: the "not a base64 character" mark is compared as -1, which also holds where `char` is unsigned (Android).
 - Deleting notes (nostrdb has no way to): `ndb_delete_notes` in `nostrdb/src/nostrdb.c` has the writer thread delete notes with all their index entries, counts, blocks, relays and profile records, in small transactions. The newest note and profile record stay, since the next key is the last one plus one. Whoever adds an index must delete from it there too; `ndb_stray_entries` finds what was forgotten.
 - `nostrdb/deps/lmdb/mdb.c`, `lmdb.h`: `mdb_env_set_softlimit` and `mdb_txn_dirty_pages`. The map is a sixteenth (at least 4 MiB) larger than the configured size, but only deleting may use that part: a full database needs free pages to delete anything.
+- `nostrdb/deps/lmdb/mdb.c`, `lmdb.h`: `mdb_env_release_pages` (`ndb_release_pages`) takes the mapped pages of the file out of the memory of the process on Linux and Android, where they count. Deleting does so every few notes.
 - `nostrdb/src/nostrdb.c`: lost write transactions are counted (`ndb_write_failures`); a transaction that cannot begin no longer leaks its notes. `ndb_used_bytes` tells the size without free pages, `ndb_next_note` walks the notes. `nostrdb/src/thread.h`: `pthread_cond_broadcast` for Windows.
 - `src/ndb.rs` and both `src/bindings_*.rs`: the above for Rust.
 - `build.rs`: rebuilt when any of the C sources change, not only `nostrdb.c`.

@@ -4137,6 +4137,17 @@ mdb_env_set_softlimit(MDB_env *env, size_t size)
 	env->me_softpg = size / env->me_psize;
 }
 
+void
+mdb_env_release_pages(MDB_env *env)
+{
+#ifdef __linux__
+	if (env->me_map && !(env->me_flags & MDB_WRITEMAP))
+		madvise(env->me_map, env->me_mapsize, MADV_DONTNEED);
+#else
+	(void)env;
+#endif
+}
+
 unsigned int
 mdb_txn_dirty_pages(MDB_txn *txn)
 {

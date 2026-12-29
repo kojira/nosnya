@@ -996,6 +996,16 @@ size_t mdb_txn_id(MDB_txn *txn);
 	 */
 void mdb_env_set_softlimit(MDB_env *env, size_t size);
 
+	/** @brief Take the pages of the data file that were read out of this process's memory.
+	 *
+	 * Linux and Android count them as memory of the process. The map is shared and
+	 * read-only, so nothing is lost: pointers into it stay valid, also those of open
+	 * transactions in other threads, and the next access maps the page again, mostly
+	 * from the page cache. Does nothing with #MDB_WRITEMAP and on other systems
+	 * (Apple does not count such pages).
+	 */
+void mdb_env_release_pages(MDB_env *env);
+
 	/** @brief Pages a write transaction holds in memory until it is committed. */
 unsigned int mdb_txn_dirty_pages(MDB_txn *txn);
 
