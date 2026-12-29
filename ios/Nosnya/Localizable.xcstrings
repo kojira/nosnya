@@ -16134,19 +16134,19 @@
         }
       }
     },
-    "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。": {
+    "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。": {
       "extractionState": "manual",
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。"
+            "value": "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The notification service receives your public key, device token, selected channels and authors. Public post previews and reactions are delivered via Apple. The service does not store post text or receive mute lists. You may receive alerts about muted accounts."
+            "value": "The notification service receives your public key, device token, selected channels and authors, and mutes. Public post previews and reactions are delivered via Apple. The service does not store post text."
           }
         }
       }
