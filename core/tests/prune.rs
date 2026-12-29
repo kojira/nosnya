@@ -399,6 +399,32 @@ fn kept_posts_are_found_every_way() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Read page by page: each message once, also with many of one second.
+#[test]
+fn the_channel_index_reads_every_message_once() {
+    let dir = dir("channels");
+    let them = Keys::generate();
+    let s = Store::open(&dir, 64 << 20).unwrap();
+    let room = event(&them, 40, r#"{"name":"room"}"#, &[], NOW);
+    let all: Vec<Event> = (0..4_500u64)
+        // 2500 of the same second in the middle
+        .map(|i| event(&them, 42, &format!("m{i}"), &[&["e", &room.id.to_hex(), "", "root"]], NOW + if (1_000..3_500).contains(&i) { 1_000 } else { i }))
+        .collect();
+    all.iter().for_each(|e| put(&s, e));
+    assert!(all.iter().all(|e| stored(&s, e)));
+    let read = |max: i32| {
+        let mut v = vec![];
+        s.scan_channel_notes(42, max, |n| v.push(n.content)).unwrap();
+        v
+    };
+    let found = read(200_000);
+    assert_eq!((found.len(), found.iter().collect::<HashSet<_>>().len()), (4_500, 4_500));
+    assert_eq!(found[0], "m4499", "newest first");
+    assert_eq!(read(1_700)[..], found[..1_700]);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Leaves a full store of the real size in PRUNE_DIR, to try the app with. PRUNE_KEY: our account.
 #[test]
 #[ignore]

@@ -4206,6 +4206,8 @@ impl Engine {
                     authors.insert(m.pubkey);
                 }
             }
+            // the messages of each channel lie all over the file
+            self.store.release_pages();
         }
         self.names.lock().unwrap().clear();
         self.pictures.lock().unwrap().clear();
