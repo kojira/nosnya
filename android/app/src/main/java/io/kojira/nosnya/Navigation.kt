@@ -41,6 +41,8 @@ sealed interface PostRoute {
     class PickPeople(val badge: String, val giving: BadgeGiving, val picking: PeoplePicking) : PostRoute
     class EditBadge(val making: BadgeMaking) : PostRoute
     data object Yo : PostRoute
+    /** the push settings, from the bell on a profile */
+    data object Push : PostRoute
     /** the timeline around the time of a post; the route holds its rows and place, so they are there on the way back */
     class Moment(val timeline: MomentTimeline) : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
@@ -82,6 +84,7 @@ sealed interface MeRoute {
     data object Relays : MeRoute
     data object Cache : MeRoute
     data object Mute : MeRoute
+    data object Push : MeRoute
     data object Cluster : MeRoute
     data object Wallet : MeRoute
 }

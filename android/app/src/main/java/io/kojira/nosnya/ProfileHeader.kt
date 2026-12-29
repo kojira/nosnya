@@ -62,7 +62,7 @@ import uniffi.nosnya_core.ProfileBadge
 @Composable
 fun ProfileHeader(
     model: AppModel, p: Profile, badges: List<ProfileBadge>, busy: Boolean, error: String?, relayCount: Int?, onBadge: (ProfileBadge) -> Unit, onChooseBadges: () -> Unit,
-    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit,
+    onFollow: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit, onPushSettings: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -95,7 +95,7 @@ fun ProfileHeader(
             if (p.username.isNotEmpty() && p.username != p.name) Small("@" + p.username)
             if (p.nip05.isNotEmpty()) Nip05Label(p.nip05, p.nip05State, prominent = true)
             NpubChip(p.npub)
-            Buttons(model, p, busy, onFollow, onEdit)
+            Buttons(model, p, busy, onFollow, onEdit, onPushSettings)
             BadgeRow(badges, onBadge, choose = onChooseBadges.takeIf { p.isMe && model.canPost })
             if (p.aboutSegments.isNotEmpty()) About(model, p)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -136,7 +136,7 @@ private fun NpubChip(npub: String) {
 
 /** Yo!, ⚡ and Follow / 承認待ち / フォロー中, or ✏️ on our own profile. */
 @Composable
-private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> Unit, onEdit: () -> Unit) {
+private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> Unit, onEdit: () -> Unit, onPushSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
         if (!p.isMe && model.canPost) YoButton(p.pubkey, "Yo!")
         // zap the person (not a note); only when they have a lightning address
@@ -149,6 +149,7 @@ private fun Buttons(model: AppModel, p: Profile, busy: Boolean, onFollow: () -> 
             FilledTonalButton(onClick = onEdit) { Icon(Ph.PencilSimple, stringResource(R.string.edit_profile), Modifier.size(18.dp)) }
         }
         if (!p.isMe && model.npub != null) {
+            model.push?.let { AuthorPushBell(it, p.pubkey, onPushSettings) }
             val label = stringResource(if (busy && model.engine.signerKind() == "remote") R.string.awaiting_approval else if (p.followedByMe) R.string.following else R.string.follow)
             if (p.followedByMe) {
                 FilledTonalButton(onClick = onFollow, enabled = !busy && model.canPost) { Text(label, fontWeight = FontWeight.Bold) }

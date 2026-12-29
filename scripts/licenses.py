@@ -80,12 +80,16 @@ MAVEN_EXTRA = {
     "com.squareup.okhttp3:okhttp": ["MPL-2.0.txt"],
     # libffi is linked into libjnidispatch.so
     "net.java.dev.jna:jna": ["libffi.txt"],
+    # protocolbuffers/protobuf
+    "com.google.protobuf:protobuf-java": ["protobuf.txt"],
 }
 MAVEN_LICENSE = {
     "The Apache License, Version 2.0": "Apache-2.0",
     "The Apache Software License, Version 2.0": "Apache-2.0",
     "Apache License, Version 2.0": "Apache-2.0",
+    "Apache 2.0": "Apache-2.0",
     "Apache-2.0": "Apache-2.0",
+    "BSD-3-Clause": "BSD-3-Clause",
 }
 
 LICENSE_FILE = re.compile(r"(licen[sc]e|copying|unlicense|notice|copyright|patents)([-._].*)?$", re.I)
@@ -374,7 +378,10 @@ def maven(book):
         # JNA: LGPL or Apache, at our choice
         if not ids or (len(names.split("|")) > 1 and name != "net.java.dev.jna:jna"):
             fail(f"{name} {version}: license \"{names}\" needs a look")
-        book.add(name, version, ids[0], url, packed_texts(file) + [own(t) for t in MAVEN_EXTRA.get(name, [])] + [own("Apache-2.0.txt")])
+        # the text has the copyright line, which the package may lack
+        if ids[0] != "Apache-2.0" and name not in MAVEN_EXTRA:
+            fail(f"{name} {version}: license text missing")
+        book.add(name, version, ids[0], url, packed_texts(file) + [own(t) for t in MAVEN_EXTRA.get(name, [])] + ([own("Apache-2.0.txt")] if ids[0] == "Apache-2.0" else []))
 
 
 def packed_texts(file):

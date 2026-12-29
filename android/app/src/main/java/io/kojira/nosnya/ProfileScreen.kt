@@ -120,6 +120,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                         onFollowers = { stack.push(PostRoute.Followers(pubkey)) },
                         onRelays = { stack.push(PostRoute.Relays(pubkey, profile.isMe)) },
                         onBirthday = { celebration += 1 },
+                        onPushSettings = { stack.push(PostRoute.Push) },
                     )
                 }
             })

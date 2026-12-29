@@ -68,6 +68,9 @@ fun RootScreen(model: AppModel) {
         else -> true
     }
     val unread = rememberUnreadNotifications(model, listVisible = tab == Tab.Notifications.tag && model.notificationStack.top == null)
+    model.push?.let { push ->
+        PushHost(model, push, listVisible = tab == Tab.Notifications.tag && model.notificationStack.top == null) { tab = Tab.Notifications.tag }
+    }
     val settings = model.settings
     val traveling = settings.tabReselect == 1
     val haptic = LocalHapticFeedback.current

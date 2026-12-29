@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 echo "== license list (scripts/licenses.py android)"
 [ -f android/local.properties ] || echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 scripts/licenses.py android --check
+echo "== push rules (scripts/push-rules-test-android.sh)"
+scripts/push-rules-test-android.sh
 echo "== paste rules (scripts/paste-image-test-android.sh)"
 scripts/paste-image-test-android.sh
 echo "== picture grid (scripts/media-grid-test-android.sh)"

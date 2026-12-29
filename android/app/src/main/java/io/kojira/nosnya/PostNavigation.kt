@@ -58,6 +58,7 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Relays -> ProfileRelaysScreen(model, r.pubkey, r.isMe, stack) { stack.pop() }
+        PostRoute.Push -> model.push?.let { PushSettingsScreen(model, it) { stack.pop() } }
         PostRoute.EditRelays -> RelayListScreen(model) { stack.pop() }
         PostRoute.EditProfile -> ProfileEditScreen(model) { stack.pop() }
         PostRoute.OwnBadges -> OwnBadgesScreen(model, stack) { stack.pop() }

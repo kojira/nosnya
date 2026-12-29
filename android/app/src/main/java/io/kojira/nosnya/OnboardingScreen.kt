@@ -108,6 +108,7 @@ private fun OnboardingScreens(model: AppModel, flow: OnboardingFlow) {
             OnboardingStep.AccountLogin -> OnboardingAccountForm(flow, creating = false)
             OnboardingStep.Signer -> RemoteLoginScreen(model, flow::back, onDone = flow::afterSignIn)
             OnboardingStep.Channels -> Channels(flow)
+            OnboardingStep.Notify -> Notify(flow)
             OnboardingStep.Rules -> Rules(flow, updated = false)
             OnboardingStep.Terms -> TermsScreen(flow::back)
         }
@@ -270,6 +271,16 @@ private fun FeaturedChannel(flow: OnboardingFlow, ch: ChannelRow, fixed: Boolean
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun Notify(flow: OnboardingFlow) {
+    OnboardingPage(flow, stringResource(R.string.ob_notify_title), stringResource(R.string.ob_notify_text), footer = {
+        ActionButton(stringResource(R.string.ob_notify_on), Ph.BellFill) { flow.notifyDone(on = true) }
+        TextButton(onClick = { flow.notifyDone(on = false) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.ob_notify_later)) }
+    }) {
+        Icon(Ph.BellFill, null, Modifier.fillMaxWidth().padding(vertical = 30.dp).size(72.dp), tint = MaterialTheme.colorScheme.primary)
     }
 }
 

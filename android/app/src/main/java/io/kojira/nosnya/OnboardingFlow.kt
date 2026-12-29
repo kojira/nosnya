@@ -32,7 +32,7 @@ enum class OnboardingMode {
     StartWriting,
 }
 
-enum class OnboardingStep { Nostr, Start, Profile, NewAccount, Login, AccountLogin, Signer, Channels, Rules, Terms }
+enum class OnboardingStep { Nostr, Start, Profile, NewAccount, Login, AccountLogin, Signer, Channels, Notify, Rules, Terms }
 
 /** How the person started (decides what the channel screen offers). */
 enum class OnboardingPath { New, Login, Look }
@@ -205,7 +205,7 @@ class OnboardingFlow(private val model: AppModel, private val app: Context, val 
     }
 
     fun afterSignIn() {
-        if (model.npub == null || OnboardingStep.Channels in stack || OnboardingStep.Rules in stack) return
+        if (model.npub == null || stack.any { it in listOf(OnboardingStep.Channels, OnboardingStep.Notify, OnboardingStep.Rules) }) return
         withFeatured { any -> if (any) push(OnboardingStep.Channels) else afterChannels() }
     }
 
@@ -220,13 +220,23 @@ class OnboardingFlow(private val model: AppModel, private val app: Context, val 
     }
 
     private fun afterChannels() {
+        if (model.push != null) push(OnboardingStep.Notify) else afterNotify()
+    }
+
+    /** The answer on the notifications screen; the system's own question comes after the promises. */
+    fun notifyDone(on: Boolean) {
+        model.push?.choose(on)
+        afterNotify()
+    }
+
+    private fun afterNotify() {
         // started writing after looking around: the promises were agreed already
         if (mode == OnboardingMode.StartWriting) finish(agreed = false) else push(OnboardingStep.Rules)
     }
 
     fun finish(agreed: Boolean) {
         // no screen left to say it on
-        if (mode == OnboardingMode.StartWriting && OnboardingStep.Channels !in stack) {
+        if (mode == OnboardingMode.StartWriting && OnboardingStep.Channels !in stack && OnboardingStep.Notify !in stack) {
             notice?.let { Toast.makeText(app, MainActivity.localized(app, model.settings.language).getString(it), Toast.LENGTH_LONG).show() }
         }
         if (agreed) model.settings.termsAccepted = TERMS_VERSION

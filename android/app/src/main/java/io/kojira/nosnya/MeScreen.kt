@@ -88,6 +88,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.Relays -> RelayListScreen(model, back)
         MeRoute.Cache -> CacheSettingsScreen(model, back)
         MeRoute.Mute -> MuteSettingsScreen(model, back)
+        MeRoute.Push -> model.push?.let { PushSettingsScreen(model, it, back) }
         MeRoute.Cluster -> ClusterScreen(model, back)
         MeRoute.Wallet -> WalletSettingsScreen(model, back)
         MeRoute.Settings -> {}
@@ -127,6 +128,7 @@ private fun MeScreen(
                 NavRow(stringResource(R.string.media_settings), Ph.Image) { model.meStack.push(MeRoute.Media) }
                 NavRow(stringResource(R.string.wallet), Ph.Lightning) { model.meStack.push(MeRoute.Wallet) }
                 NavRow(stringResource(R.string.mute), Ph.SpeakerSlash) { model.meStack.push(MeRoute.Mute) }
+                if (model.push != null) NavRow(stringResource(R.string.push), Ph.Bell) { model.meStack.push(MeRoute.Push) }
                 NavRow(stringResource(R.string.relays), Ph.Broadcast) { model.meStack.push(MeRoute.Relays) }
                 NavRow(stringResource(R.string.cache), Ph.HardDrives) { model.meStack.push(MeRoute.Cache) }
                 NavRow(stringResource(R.string.cluster), Ph.Graph) { model.meStack.push(MeRoute.Cluster) }

@@ -20,10 +20,17 @@ class SecretStore(context: Context) {
     private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
     fun save(value: String, account: String = NSEC) {
+        prefs.edit().putString(account, sealed(value)).apply()
+    }
+
+    /** Waits until it is on the disk; false when it cannot be kept or read back. */
+    fun saveNow(value: String, account: String): Boolean =
+        runCatching { prefs.edit().putString(account, sealed(value)).commit() && load(account) == value }.getOrDefault(false)
+
+    private fun sealed(value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(account, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
     fun load(account: String = NSEC): String? {

@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
@@ -38,6 +39,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val model = (application as NosnyaApplication).model
         model.start(TestHooks.from(intent), savedInstanceState?.getBundle(ONBOARDING))
+        // not again when the activity is made anew or comes back from the list of recent apps
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) model.push?.let { PushAlerts.opened(intent, it) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
@@ -64,6 +67,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        (application as NosnyaApplication).model.push?.let { PushAlerts.opened(intent, it) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -27,6 +27,14 @@ class AppModel(private val context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private var started = false
 
+    /** null in builds without a notification service, and before [start] */
+    var push: PushNotifications? = null
+        private set
+
+    /** an account is stored, but its key could not be read when the app started */
+    var loginUnreadable = false
+        private set
+
     val shownPosts = ShownPosts { engine.postsShown(it) }
 
     /** bumped on every change notification; screens reload when it moves, through [OnCoreChange] */
@@ -160,8 +168,12 @@ class AppModel(private val context: Context) {
             else -> null
         }
         // whose posts are ours is unknown: the core must not delete any
-        if (npub == null && (secrets.has() || secrets.has(SecretStore.NIP46))) engine.loginUnreadable()
+        if (npub == null && (secrets.has() || secrets.has(SecretStore.NIP46))) {
+            loginUnreadable = true
+            engine.loginUnreadable()
+        }
         engine.start()
+        if (PushNotifications.configured) push = PushNotifications(this, context)
         onboarding = savedOnboarding?.let { OnboardingFlow.restore(this, context, it) } ?: when {
             settings.termsAccepted >= TERMS_VERSION -> null
             // agreed to an older version, or already has an account on this device
