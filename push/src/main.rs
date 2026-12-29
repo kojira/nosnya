@@ -5,6 +5,11 @@ mod delivery;
 mod envelope;
 mod keywords;
 mod media;
+#[path = "../../core/src/mute_rules.rs"]
+mod mute_rules;
+#[cfg(test)]
+mod mute_tests;
+mod mutes;
 // The app also uses the device-clock versions of open and seal.
 #[cfg(test)]
 mod clock_tests;
@@ -85,6 +90,7 @@ impl App {
  CREATE TABLE IF NOT EXISTS keyword(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,limited INTEGER,started INTEGER,PRIMARY KEY(key,word));
  CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
  CREATE TABLE IF NOT EXISTS muted(key TEXT REFERENCES device ON DELETE CASCADE,prefix TEXT,PRIMARY KEY(key,prefix));
+ CREATE TABLE IF NOT EXISTS muted_word(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,PRIMARY KEY(key,word));
  CREATE TABLE IF NOT EXISTS clock_alert(one INTEGER PRIMARY KEY CHECK(one=1),behind INTEGER NOT NULL,at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         let clock = clock::Clock::default();
@@ -156,6 +162,11 @@ impl App {
                             .bytes()
                             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
                 })
+                || settings.muted_words.len() > MUTED_WORDS_MAX
+                || settings
+                    .muted_words
+                    .iter()
+                    .any(|w| w.is_empty() || w.len() > MUTED_WORD_LEN)
                 || settings.channels.len() > 256
                 || !settings.channels.iter().all(|s| id(s))
                 || !matches!(settings.language.as_str(), "ja" | "en")
@@ -313,6 +324,16 @@ impl App {
                     "INSERT OR IGNORE INTO muted VALUES(?,?)",
                     params![key, prefix],
                 )?;
+            }
+            tx.execute("DELETE FROM muted_word WHERE key=?", [key])?;
+            for word in &settings.muted_words {
+                tx.execute(
+                    "INSERT OR IGNORE INTO muted_word VALUES(?,?)",
+                    params![key, word],
+                )?;
+            }
+            if settings.hide_stranger_links {
+                tx.execute("INSERT INTO topic VALUES(?,?)", params![mutes::LINKS, key])?;
             }
             tx.execute(
                 "DELETE FROM badge WHERE key=? AND session IS NOT ?",

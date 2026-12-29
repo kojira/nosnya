@@ -1,5 +1,5 @@
 //! Terms never enter relay filters. Only the matching installation can fetch
-//! its recent event IDs; no post bodies or local mute information are stored.
+//! its recent event IDs; no post bodies are stored.
 use super::*;
 use rusqlite::{Result, Transaction};
 use serde_json::json;
@@ -12,9 +12,13 @@ pub(super) fn cutoff(now: u64) -> u64 {
 pub(super) struct List {
     at: u64,
     id: String,
-    people: HashSet<String>,
+    pub(super) people: HashSet<String>,
 }
 pub(super) type Contacts = Arc<Mutex<HashMap<String, List>>>;
+
+/// Owners whose follow list matters: following-only keywords, or links from strangers hidden.
+const LISTED: &str = "SELECT owner FROM keyword JOIN device USING(key) WHERE limited
+ UNION SELECT owner FROM topic JOIN device USING(key) WHERE target='links'";
 
 pub(super) fn replace(
     tx: &Transaction<'_>,
@@ -79,7 +83,7 @@ impl App {
         requests: &mut Vec<String>,
         since: u64,
     ) -> Result<()> {
-        let mut query=db.prepare("SELECT DISTINCT owner FROM keyword JOIN device USING(key) WHERE limited ORDER BY owner")?;
+        let mut query = db.prepare(&format!("{LISTED} ORDER BY owner"))?;
         let owners = query
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>>>()?;
@@ -106,7 +110,7 @@ impl App {
         }
         let db = self.db.lock().unwrap();
         if !db
-            .prepare("SELECT 1 FROM keyword JOIN device USING(key) WHERE limited AND owner=?")?
+            .prepare(&format!("SELECT 1 FROM ({LISTED}) WHERE owner=?"))?
             .exists([&pk])?
         {
             return Ok(());
@@ -141,6 +145,8 @@ impl App {
         &self,
         tx: &Transaction<'_>,
         event: &Event,
+        post: &mutes::Post<'_>,
+        lists: &HashMap<String, List>,
         targets: &mut HashSet<String>,
     ) -> Result<()> {
         let mut q=tx.prepare_cached("SELECT key,owner,word,limited FROM keyword JOIN device USING(key) WHERE started<=?1 AND owner<>?2 AND NOT EXISTS(SELECT 1 FROM muted WHERE muted.key=keyword.key AND prefix=?3)")?;
@@ -148,7 +154,6 @@ impl App {
         let at = event.created_at.as_secs();
         let mut rows = q.query(params![at, author, muted_prefix(&author)])?;
         let mut text = None;
-        let lists = self.follows.lock().unwrap();
         while let Some(row) = rows.next()? {
             let word: String = row.get(2)?;
             if !text
@@ -157,14 +162,18 @@ impl App {
             {
                 continue;
             }
+            let owner: String = row.get(1)?;
             if row.get::<_, bool>(3)?
                 && !lists
-                    .get(&row.get::<_, String>(1)?)
+                    .get(&owner)
                     .is_some_and(|l| l.people.contains(&author))
             {
                 continue;
             }
             let key: String = row.get(0)?;
+            if post.hidden(tx, lists, &key, &owner)? {
+                continue;
+            }
             if targets.insert(format!("k{key}")) {
                 tx.execute(
                     "INSERT OR IGNORE INTO inbox VALUES(?,?,?)",

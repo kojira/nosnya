@@ -8,6 +8,10 @@ use tokio_tungstenite::{
     tungstenite::{protocol::WebSocketConfig, Message},
 };
 
+/// A larger message ends the connection for everyone. The relays take events of
+/// up to 1 MiB, and a follow list of a few thousand people passes 192 KiB.
+const MESSAGE_MAX: usize = 2 * 1024 * 1024;
+
 impl App {
     pub(super) fn subscriptions(&self) -> rusqlite::Result<Vec<String>> {
         let db = self.db.lock().unwrap();
@@ -120,8 +124,10 @@ impl App {
         {
             return Ok(0);
         }
+        let post = mutes::Post::new(&event, original.as_deref());
+        let follows = self.follows.lock().unwrap();
         if !linked {
-            self.keyword_hits(&tx, &event, &mut targets)?;
+            self.keyword_hits(&tx, &event, &post, &follows, &mut targets)?;
         }
         let destination = original.unwrap_or(event_id);
         let media = media::Media::new(&event);
@@ -130,7 +136,7 @@ impl App {
         let received = self.clock.millis();
         let mut delivered = HashSet::new();
         let mut query = tx.prepare_cached(
-            "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key) FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
+            "SELECT d.key,d.revision,b.session,EXISTS(SELECT 1 FROM topic WHERE target='images' AND key=d.key),d.owner FROM topic AS r JOIN device AS d ON d.key=r.key LEFT JOIN badge b ON b.key=d.key
              WHERE r.target=?1 AND d.owner<>?2 AND d.since<=?3 AND NOT EXISTS(SELECT 1 FROM muted WHERE key=d.key AND prefix=?4)",
         )?;
         let author = event.pubkey.to_hex();
@@ -157,6 +163,9 @@ impl App {
                 }
                 let rich = row.get::<_, Option<String>>(2)?.is_some();
                 if linked && !rich {
+                    continue;
+                }
+                if post.hidden(&tx, &follows, &key, &row.get::<_, String>(4)?)? {
                     continue;
                 }
                 let Ok(slot) = self.queue.try_reserve() else {
@@ -226,8 +235,8 @@ pub(super) async fn run(app: App, url: String) {
             continue;
         };
         let cfg = WebSocketConfig::default()
-            .max_message_size(Some(192 * 1024))
-            .max_frame_size(Some(192 * 1024));
+            .max_message_size(Some(MESSAGE_MAX))
+            .max_frame_size(Some(MESSAGE_MAX));
         let session = async {
             let (mut ws, _) = timeout(
                 Duration::from_secs(10),

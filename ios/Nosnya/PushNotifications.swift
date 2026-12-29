@@ -293,7 +293,7 @@ final class PushNotifications: ObservableObject {
         refresh()
     }
 
-    /// Core adds muted people to the settings; resend when they change.
+    /// Core adds the mutes and the link setting to the settings; resend when they change.
     func mutesMaybeChanged() {
         guard confirmed, !syncing, let engine = AppModel.shared?.engine,
               engine.pushMutedRevision() != sentMutedRevision else { return }
@@ -501,7 +501,7 @@ struct PushSettings: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("返信・メンション・リアクション・リポストの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
                     Text("通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。")
-                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
+                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。")
                 }
             }
             if push.enabled && push.account != nil && !push.denied {

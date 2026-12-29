@@ -9,7 +9,10 @@ scripts/licenses.py ios --check
 echo "== clippy (no warnings)"
 (cd core && cargo clippy --all-targets --quiet -- -D warnings)
 echo "== cargo test"
-(cd core && cargo test --quiet 2>&1 | tail -3)
+log=$(mktemp)
+(cd core && cargo test --quiet >"$log" 2>&1) || { grep -E "panicked|FAILED|^    [a-z_:]+$|^error" -A2 "$log" | tail -60; exit 1; }
+tail -3 "$log"
+rm -f "$log"
 echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
 echo "== photo crop (export geometry)"
