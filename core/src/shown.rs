@@ -37,7 +37,7 @@ struct Waiting {
 struct Records {
     /// note key -> the newest note key when it was last shown
     at: HashMap<u64, u64>,
-    /// shown since pruning last made its plan
+    /// shown since pruning last chose what to delete
     fresh: HashSet<u64>,
     changed: bool,
 }
@@ -112,14 +112,22 @@ impl Shown {
         }
     }
 
-    /// Everything on record, for a new plan of what to delete.
-    pub(crate) fn plan(&self) -> HashMap<u64, u64> {
-        let mut r = self.records.lock().unwrap();
-        r.fresh.clear();
-        r.at.clone()
+    /// The newest note key when this note was last shown.
+    pub(crate) fn used(&self, key: u64) -> Option<u64> {
+        self.records.lock().unwrap().at.get(&key).copied()
     }
 
-    /// Those of `keys` that were not shown since the plan was made.
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.records.lock().unwrap().at.is_empty()
+    }
+
+    /// Notes to delete are chosen now, by what is on record.
+    pub(crate) fn start_step(&self) {
+        self.records.lock().unwrap().fresh.clear();
+    }
+
+    /// Those of `keys` that were not shown since they were chosen.
     pub(crate) fn not_shown_since(&self, keys: &[u64]) -> Vec<u64> {
         let r = self.records.lock().unwrap();
         keys.iter().copied().filter(|k| !r.fresh.contains(k)).collect()
@@ -257,7 +265,7 @@ mod tests {
         assert_eq!(shown.waiting.lock().unwrap().posts.len(), MOST_WAITING);
         shown.records.lock().unwrap().at = (0..=MOST as u64).map(|k| (k, k)).collect();
         shown.settle(&store);
-        let at = shown.plan();
+        let at = &shown.records.lock().unwrap().at;
         assert!(at.len() < MOST && at.contains_key(&(MOST as u64)) && !at.contains_key(&0), "the oldest go");
         let _ = std::fs::remove_dir_all(dir);
     }

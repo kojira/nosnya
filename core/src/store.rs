@@ -131,11 +131,15 @@ impl Store {
     }
 
     pub(crate) fn last_note_key(&self) -> Option<u64> {
-        let txn = Transaction::new(&self.ndb).ok()?;
+        self.last_note_key_in(&Transaction::new(&self.ndb).ok()?)
+    }
+
+    /// The same for a thread that has a transaction open: it cannot have two.
+    pub(crate) fn last_note_key_in(&self, txn: &Transaction) -> Option<u64> {
         let (mut lo, mut hi) = (0u64, 1u64 << 62);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            match self.ndb.next_note(&txn, mid) {
+            match self.ndb.next_note(txn, mid) {
                 Some(n) => lo = n.key()?.as_u64(),
                 None => hi = mid,
             }

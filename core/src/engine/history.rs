@@ -86,6 +86,7 @@ impl Engine {
         }
         let asked_at = Timestamp::now().as_secs();
         let relays = self.relays_version();
+        let emptied = self.history_gen.load(std::sync::atomic::Ordering::Acquire);
         let key = self.history_key(&name);
         let Some(filters) = self.history_filters(&name, before) else { return false };
         let outside = name.strip_prefix("user:").map(|p| self.outside_relays_of(p)).unwrap_or_default();
@@ -112,8 +113,9 @@ impl Engine {
         self.wait_stored(answers);
         {
             let mut history = self.history.lock().unwrap();
-            // other relays are in use by now: they have to be asked too
-            if self.relays_version() == relays {
+            // other relays are in use by now: they have to be asked too; or some of
+            // it was deleted meanwhile
+            if self.relays_version() == relays && self.history_gen.load(std::sync::atomic::Ordering::Acquire) == emptied {
                 history.entry(key).or_default().add(from, before);
             }
         }
