@@ -7071,6 +7071,10 @@ done:
 	return rc;
 }
 
+// A note has index entries all over the file, and the system maps the pages
+// around each one too (64 KB).
+#define DELETES_PER_RELEASE 8
+
 // Delete notes from the front of the list until enough pages were changed for
 // one transaction. A full database needs room for that, hence the reserve.
 static void ndb_writer_delete_notes(struct ndb_writer *writer, struct ndb_delete_request *req)
@@ -7090,6 +7094,8 @@ static void ndb_writer_delete_notes(struct ndb_writer *writer, struct ndb_delete
 		while (i < req->num_keys && rc == 0) {
 			rc = ndb_delete_note(&txn, req->keys[i++], &ok);
 			count += ok;
+			if (i % DELETES_PER_RELEASE == 0)
+				mdb_env_release_pages(writer->lmdb->env);
 			if (mdb_txn_dirty_pages(mdb_txn) >= max_dirty)
 				break;
 		}
@@ -7098,6 +7104,7 @@ static void ndb_writer_delete_notes(struct ndb_writer *writer, struct ndb_delete
 		else
 			mdb_txn_abort(mdb_txn);
 	}
+	mdb_env_release_pages(writer->lmdb->env);
 	mdb_env_set_softlimit(writer->lmdb->env, writer->lmdb->limit);
 
 	pthread_mutex_lock(&writer->mutex);
@@ -7144,6 +7151,11 @@ static void ndb_writer_failed(struct ndb_writer *writer)
 	pthread_mutex_lock(&writer->mutex);
 	writer->failures++;
 	pthread_mutex_unlock(&writer->mutex);
+}
+
+void ndb_release_pages(struct ndb *ndb)
+{
+	mdb_env_release_pages(ndb->lmdb.env);
 }
 
 // Bytes in use: pages of the file that are not on LMDB's list of free ones.

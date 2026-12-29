@@ -6153,6 +6153,9 @@ extern "C" {
     pub fn ndb_stray_entries(txn: *mut ndb_txn) -> ::std::os::raw::c_int;
 }
 extern "C" {
+    pub fn ndb_release_pages(ndb: *mut ndb);
+}
+extern "C" {
     pub fn ndb_used_bytes(ndb: *mut ndb) -> usize;
 }
 extern "C" {

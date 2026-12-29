@@ -399,6 +399,70 @@ fn kept_posts_are_found_every_way() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Little by little, the way the app does it: each turn goes on where the last one stopped.
+#[test]
+fn short_turns_delete_in_the_order_of_use() {
+    let dir = dir("turns");
+    let (me, them) = (Keys::generate(), Keys::generate());
+    let s = Store::open(&dir, LIMIT).unwrap();
+    let first = event(&them, 1, "came first, seen later", &[], NOW);
+    let liked = event(&them, 1, "came second", &[], NOW);
+    let like = event(&them, 7, "+", &[&["e", &liked.id.to_hex()]], NOW);
+    for e in [&first, &liked, &like] {
+        put(&s, e);
+        assert!(stored(&s, e));
+    }
+    let all = fill(&s, &them);
+    let there: Vec<&Event> = all.iter().filter(|e| s.has_note(&e.id.to_hex())).collect();
+    let record = shown(&dir, &s);
+    record.posts(vec![first.id.to_hex()]);
+    let mut pruner = prune::Pruner::default();
+    let mut turns = 0;
+    while !prune::is_done(&s) {
+        turns += 1;
+        assert!(turns < 10_000, "it does not get on");
+        pruner.run(&s, &record, || own(&me), Some(std::time::Instant::now() + Duration::from_millis(20)));
+        // a reaction never stays behind without its post
+        assert!(s.has_note(&liked.id.to_hex()) || !s.has_note(&like.id.to_hex()));
+    }
+    assert!(turns > 1);
+    assert!(s.has_note(&first.id.to_hex()));
+    assert!(!s.has_note(&liked.id.to_hex()) && !s.has_note(&like.id.to_hex()));
+    // two threads take events in, so neighbours may have changed places: not more
+    let gone: Vec<bool> = there.iter().map(|e| !s.has_note(&e.id.to_hex())).collect();
+    let count = gone.iter().filter(|g| **g).count();
+    assert!(count > 0 && gone[..count.saturating_sub(300)].iter().all(|g| *g) && !gone[(count + 300).min(gone.len())..].iter().any(|g| *g));
+    assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Read page by page: each message once, also with many of one second.
+#[test]
+fn the_channel_index_reads_every_message_once() {
+    let dir = dir("channels");
+    let them = Keys::generate();
+    let s = Store::open(&dir, 64 << 20).unwrap();
+    let room = event(&them, 40, r#"{"name":"room"}"#, &[], NOW);
+    let all: Vec<Event> = (0..4_500u64)
+        // 2500 of the same second in the middle
+        .map(|i| event(&them, 42, &format!("m{i}"), &[&["e", &room.id.to_hex(), "", "root"]], NOW + if (1_000..3_500).contains(&i) { 1_000 } else { i }))
+        .collect();
+    all.iter().for_each(|e| put(&s, e));
+    assert!(all.iter().all(|e| stored(&s, e)));
+    let read = |max: i32| {
+        let mut v = vec![];
+        s.scan_channel_notes(42, max, |n| v.push(n.content)).unwrap();
+        v
+    };
+    let found = read(200_000);
+    assert_eq!((found.len(), found.iter().collect::<HashSet<_>>().len()), (4_500, 4_500));
+    assert_eq!(found[0], "m4499", "newest first");
+    assert_eq!(read(1_700)[..], found[..1_700]);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Leaves a full store of the real size in PRUNE_DIR, to try the app with. PRUNE_KEY: our account.
 #[test]
 #[ignore]

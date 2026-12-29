@@ -518,6 +518,8 @@ pub struct Engine {
     cluster: Arc<Mutex<ClusterState>>,
     /// bumped when the cluster was turned on or off and other relays are in use
     relays_gen: std::sync::atomic::AtomicU64,
+    /// moves when `history` is emptied: answers to older questions are not noted there
+    history_gen: std::sync::atomic::AtomicU64,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
     pictures: Mutex<HashMap<String, Option<String>>>,
@@ -724,6 +726,7 @@ impl Engine {
                 switching: false,
             })),
             relays_gen: Default::default(),
+            history_gen: Default::default(),
             observer,
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
@@ -4206,6 +4209,8 @@ impl Engine {
                     authors.insert(m.pubkey);
                 }
             }
+            // the messages of each channel lie all over the file
+            self.store.release_pages();
         }
         self.names.lock().unwrap().clear();
         self.pictures.lock().unwrap().clear();
