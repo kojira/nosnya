@@ -39,7 +39,9 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.math.abs
 
 @Composable
-fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) = ImageGallery(urls.map { MediaItem(it, video = false) }, start, onClose)
+fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
+    ImageGallery(urls.map { MediaItem(it, video = false) }, start, onClose)
+}
 
 /**
  * Full-screen viewer for a post's images and videos (iOS ImageGallery): swipe sideways

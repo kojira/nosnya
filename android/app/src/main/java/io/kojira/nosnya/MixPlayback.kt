@@ -55,8 +55,9 @@ private class LoadedScene(val bar: Int, val author: String, val pubkey: String, 
  * the pictures follow the audio clock (each scene draws in stroke order over its bars).
  */
 @Composable
-fun MixPlayback(model: AppModel, art: String?, song: String) =
+fun MixPlayback(model: AppModel, art: String?, song: String) {
     MixPlayback(model, art?.let { listOf(SongScene(it, 0u, true)) } ?: emptyList(), song)
+}
 
 @Composable
 fun MixPlayback(model: AppModel, scenes: List<SongScene>, song: String, openProfile: (String) -> Unit = LocalRichTextActions.current.openProfile) {
