@@ -382,6 +382,12 @@ impl Ndb {
         unsafe { bindings::ndb_used_bytes(self.as_ptr()) }
     }
 
+    /// Take what was read of the file out of this process's memory (Linux and
+    /// Android). Always safe: it is mapped again when it is needed.
+    pub fn release_pages(&self) {
+        unsafe { bindings::ndb_release_pages(self.as_ptr()) }
+    }
+
     /// Index entries whose note or profile is not stored (there should be none).
     /// Reads the whole database: for tests.
     pub fn stray_entries(&self, txn: &Transaction) -> i32 {

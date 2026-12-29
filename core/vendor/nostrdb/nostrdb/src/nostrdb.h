@@ -708,6 +708,7 @@ int ndb_stat(struct ndb *ndb, struct ndb_stat *stat);
 int ndb_delete_notes(struct ndb *ndb, const uint64_t *keys, int num_keys, int *processed, int *deleted);
 uint64_t ndb_write_failures(struct ndb *ndb);
 size_t ndb_used_bytes(struct ndb *ndb);
+void ndb_release_pages(struct ndb *ndb);
 int ndb_stray_entries(struct ndb_txn *txn);
 struct ndb_note *ndb_next_note(struct ndb_txn *txn, uint64_t *key, size_t *len);
 void ndb_stat_counts_init(struct ndb_stat_counts *counts);
