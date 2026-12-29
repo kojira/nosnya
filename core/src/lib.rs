@@ -14,6 +14,7 @@ pub mod ogp;
 pub mod discovery;
 pub mod engine;
 pub mod relay;
+mod mute_rules;
 mod push_wire;
 pub mod store;
 pub mod song;

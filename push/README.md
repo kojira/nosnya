@@ -25,7 +25,7 @@ The integration test uses the same WebSocket exchange and envelope code as the a
 
 ### Preview and badge support
 
-Deploy the service before updating clients. An optional random `settings.session` (32 bytes hex) enables richer alerts, acts as the stable navigation handle across settings refreshes and changes on logout. Legacy registrations still receive only generic kind 1/42 alerts. Additive tables track totals and timestamps per installation, cleared on removal/session change. An encrypted installation-signed change with `read: {session, through_ms}` and no settings acknowledges notifications through that Unix millisecond, without re-registering. Retries keep the same cutoff. The icon counts eligible push events, not the locally filtered feed. Clock skew, late APNs delivery, disconnected clients and undelivered pushes can affect the count. Opening notifications resets the badge locally; pending reads retry at registration refresh.
+Deploy the service before updating clients. An optional random `settings.session` (32 bytes hex) enables richer alerts, acts as the stable navigation handle across settings refreshes and changes on logout. Legacy registrations still receive only generic kind 1/42 alerts. Additive tables track totals and timestamps per installation, cleared on removal/session change. An encrypted installation-signed change with `read: {session, through_ms}` and no settings acknowledges notifications through that Unix millisecond, without re-registering. Retries keep the same cutoff. The icon counts the events that notified, so what the mutes below stop is not counted. Clock skew, late APNs delivery, disconnected clients and undelivered pushes can affect the count. Opening notifications resets the badge locally; pending reads retry at registration refresh.
 
 ### Author alerts
 
@@ -33,7 +33,7 @@ The optional `settings.authors` map links at most 128 public keys (hex) to optio
 
 ## Real device prerequisites (not enabled here)
 
-1. Keep `registrations.sqlite` private (`umask 077`). It links account keys, device tokens and channels. Never log APNs paths, authorization data, payloads or keys. Mute lists never leave the device. A muted account can still trigger a preview. APNs receives the public text excerpt or reaction over TLS, not the full repost or any group content. Do not persist bodies.
+1. Keep `registrations.sqlite` private (`umask 077`). It links account keys, device tokens, channels, keywords and mutes. Never log APNs paths, authorization data, payloads, keys or words. APNs receives the public text excerpt or reaction over TLS, not the full repost or any group content. Do not persist bodies.
 2. Use distinct service keys and databases per APNs environment. Supply `PUSH_KEY_FILE`, `APNS_KEY_FILE` (Apple `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_MODE=sandbox` or `production`. Keep keys outside the repo. Set `NOSNYA_PUSH_PUBKEY` to the service's 64-character hex public key; without it the settings link is absent and the app requests no token. Enable Push Notifications for the App ID and refresh profiles. XcodeGen sets `aps-environment` to `development` for automatic signing. The development profile uses sandbox; Xcode re-signs for `production` on Ad Hoc and TestFlight export. Check the exported product, not just the archive.
 3. Before rollout verify control-kind acceptance on the three relays, real APNs challenge delivery, account switching, failed revocation, token rotation and notification taps. Plan abuse limits and database retention: per-token verification cooldown is 15 seconds, not general admission control. Subscriptions batch 200 targets, fan-out uses indexed lookups, a 4096-job queue and up to 16 APNs workers. Delivery is best effort: 120-second event window, short subscription rebuild gaps, relay limits, queue saturation and failed sends can cause missed alerts. APNs HTTP 410 removes the matching revision. There is no durable delivery queue.
 
@@ -58,6 +58,14 @@ The signed check requires a local export with an embedded profile. Use `unsigned
 Encrypted settings may include `keywords`, a map of up to three distinct terms per account across installations to `true` (following only) or `false` (everyone). Filters never contain search terms. With active rules the service subscribes to public 1/42 events on the same three relays. The subscriber's latest observed signed public kind 3 controls restricted rules (no fallback when absent); changes may take time to arrive. Matching uses ASCII case-insensitive substrings. Account settings are per installation; the fourth distinct term is rejected.
 
 The service stores no post bodies. `inbox` retains only the most recent 100 matching event IDs and creation times per installation up to seven days, cleared on keyword edits, account change and removal. Installation-signed encrypted inbox requests include owner, session and current registration revision. The client requests the matching IDs and deletions in batches on the three relays. Missing or deleted events may not be shown; relays see IDs but not keywords.
+
+### Mutes
+
+The app adds what it hides to the encrypted settings, from both the synced list and the device-only one: `muted_prefixes` (first 16 hex digits of up to 1000 public keys), `muted_words` (up to 500 trimmed, lowercase words of at most 256 bytes each) and `hide_stranger_links`. Longer words are left out, and words get at most 8,000 escaped bytes. A body over 30,000 bytes drops the oldest people first, then the oldest words, so the registration itself still succeeds. `muted_word` holds words in plain text like `keyword`; both go with the registration.
+
+A post that the app hides or folds sends no alert, whatever the reason for it, and enters neither the unread total nor the inbox. `core/src/mute_rules.rs` is compiled into both sides. A repost also stops when the post embedded in it is muted; a repost without the embedded post cannot be checked. With `hide_stranger_links`, a kind 1 reply or mention with a web link needs its author in the account's latest kind 3. The service reads that list on the same three relays and keeps it in memory only. Until it arrives, for example just after a restart, these posts do notify.
+
+Older apps omit these fields and keep working. Older services reject unknown fields and send no ACK: the previous registration stays active, but the app reports that it cannot sync. Deploy the service first.
 
 ### Notification images
 
