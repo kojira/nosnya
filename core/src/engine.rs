@@ -582,7 +582,7 @@ pub struct Engine {
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
-    push_muted_cache: Mutex<Option<(u64, String)>>,
+    push_muted_cache: Mutex<Option<((u64, bool), String)>>,
     zap_receipts: zaps::ReceiptCache,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
@@ -904,6 +904,8 @@ impl Engine {
     pub fn set_hide_stranger_links(&self, on: bool) {
         self.hide_stranger_links.store(on, std::sync::atomic::Ordering::Release);
         self.meta_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        // the app compares push_muted_revision when it hears of a change
+        self.dirty.store(true, std::sync::atomic::Ordering::Release);
     }
 
     pub fn set_send_client_tag(&self, on: bool) {
@@ -1120,7 +1122,7 @@ impl Engine {
         self.sync_installation(&service, &secret, body, challenge, account)
     }
 
-    /// Changes when the muted people added to push settings change; include it in the resend check.
+    /// Changes when the mutes or the link setting added to push settings change; include it in the resend check.
     pub fn push_muted_revision(&self) -> String {
         self.muted_revision_for_push()
     }

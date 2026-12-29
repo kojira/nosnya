@@ -9,6 +9,9 @@ pub const RESPONSE: u16 = 24782;
 /// First hex digits of a muted key compared by the server.
 pub const MUTED_PREFIX_LEN: usize = 16;
 pub const MUTED_MAX: usize = 1000;
+pub const MUTED_WORDS_MAX: usize = 500;
+/// UTF-8 bytes. A longer word is left out: cut short it would hide more.
+pub const MUTED_WORD_LEN: usize = 256;
 pub const RELAYS: [&str; 3] = [
     "wss://x.kojira.io/",
     "wss://n.kojira.io/",
@@ -32,6 +35,12 @@ pub struct Settings {
     /// First 16 hex digits of muted authors' keys, newest first; absent on legacy apps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_prefixes: Vec<String>,
+    /// Muted words, trimmed and lowercase, newest first; absent on legacy apps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_words: Vec<String>,
+    /// Hide replies and mentions with a link from people the account does not follow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_stranger_links: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
