@@ -130,11 +130,13 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
             // adult channels: images stay blurred until tapped
             CompositionLocalProvider(LocalBlurImages provides nsfw) {
-                MessageList(
-                    list, model.settings, Modifier.weight(1f),
-                    onReply = { replyTo = NoteRef(it.id, it.pubkey, it.author, it.content) },
-                    onQuote = { quoting = QuoteTarget(id, it.id, it.author, it.content) },
-                )
+                QuotingTo(id) {
+                    MessageList(
+                        list, model.settings, Modifier.weight(1f),
+                        onReply = { replyTo = NoteRef(it.id, it.pubkey, it.author, it.content) },
+                        onQuote = { quoting = QuoteTarget(id, it.id, it.author, it.content) },
+                    )
+                }
             }
             Composer(
                 model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,

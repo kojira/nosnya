@@ -24,7 +24,7 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
     val actions = remember(model, stack) { RichTextActions(
             openProfile = { stack.push(PostRoute.Profile(it)) },
             openHashtag = { stack.push(PostRoute.Search(initial = "#$it")) },
-            openNote = { stack.pushNote(it) },
+            pushNote = { id, channel -> stack.pushNote(id, channel) },
             openMoment = { stack.push(PostRoute.Moment(MomentTimeline(model, it))) },
             openSong = { stack.push(PostRoute.Song(it)) },
             startDrawing = { pixel, grid -> stack.push(PostRoute.DrawEdit(DrawStart.New(pixel, grid))) },
@@ -53,7 +53,7 @@ fun PostStackHost(model: AppModel, stack: NavStack<PostRoute>, root: @Composable
 @Composable
 private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostRoute>) {
     when (r) {
-        is PostRoute.Note -> NoteScreen(model, r.id, r.opening) { stack.pop() }
+        is PostRoute.Note -> QuotingTo(r.channel) { NoteScreen(model, r.id, r.channel, r.opening) { stack.pop() } }
         is PostRoute.Profile -> ProfileScreen(model, r.pubkey, stack, onBack = { stack.pop() })
         is PostRoute.Follows -> FollowListScreen(model, r.pubkey, stack) { stack.pop() }
         is PostRoute.Followers -> FollowersScreen(model, r.pubkey, stack) { stack.pop() }

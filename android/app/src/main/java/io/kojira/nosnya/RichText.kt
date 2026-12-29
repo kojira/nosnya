@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -33,16 +34,30 @@ import uniffi.nosnya_core.Segment
 class RichTextActions(
     val openProfile: (String) -> Unit = {},
     val openHashtag: (String) -> Unit = {},
-    val openNote: (String) -> Unit = {},
+    /** a post by id, with the channel its quotes go to ([quoteChannel]) */
+    private val pushNote: (String, String?) -> Unit = { _, _ -> },
     /** the timeline around the time of a post */
     val openMoment: (FeedRow) -> Unit = {},
     /** a song's screen, by song event id */
     val openSong: (String) -> Unit = {},
     /** a new drawing (after "use this palette" on a palette card) */
     val startDrawing: (pixel: Boolean, grid: Int) -> Unit = { _, _ -> },
-)
+    /** the channel that quotes of the posts opened from here go to; null: the timeline (iOS QuoteDestination) */
+    private val quoteChannel: String? = null,
+) {
+    val openNote: (String) -> Unit = { pushNote(it, quoteChannel) }
+
+    fun quotingTo(channel: String?) = RichTextActions(openProfile, openHashtag, pushNote, openMoment, openSong, startDrawing, channel)
+}
 
 val LocalRichTextActions = compositionLocalOf { RichTextActions() }
+
+/** Posts opened from `content` are quoted into `channel`; null: to the timeline (iOS OpenNoteAction.quoting). */
+@Composable
+fun QuotingTo(channel: String?, content: @Composable () -> Unit) {
+    val actions = LocalRichTextActions.current
+    CompositionLocalProvider(LocalRichTextActions provides remember(actions, channel) { actions.quotingTo(channel) }, content = content)
+}
 
 /**
  * The body of a post from the core's segments (iOS RichContent): text with links,

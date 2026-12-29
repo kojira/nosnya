@@ -21,7 +21,8 @@ private val openings = AtomicInteger()
 
 /** Screens any tab can push from a post (iOS profileNavigation): notes, profiles and follow lists. */
 sealed interface PostRoute {
-    data class Note(val id: String) : PostRoute {
+    /** `channel`: where quoting the post goes; null: the timeline (iOS NoteRoute.destination) */
+    data class Note(val id: String, val channel: String? = null) : PostRoute {
         /** another one each time a post is opened: only going back to it finds the place it was left at */
         val opening = openings.incrementAndGet()
     }
@@ -65,12 +66,12 @@ sealed interface DrawStart {
 }
 
 /** push a note, or a drawing when the id is "draw:<pubkey>:<d>" (iOS appendNote) */
-fun NavStack<PostRoute>.pushNote(id: String) {
+fun NavStack<PostRoute>.pushNote(id: String, channel: String? = null) {
     if (id.startsWith("draw:")) {
         val parts = id.split(":", limit = 3)
         if (parts.size == 3) { push(PostRoute.Drawing(parts[1], parts[2])); return }
     }
-    push(PostRoute.Note(id))
+    push(PostRoute.Note(id, channel))
 }
 
 /** Screens pushed in the "自分" tab. */

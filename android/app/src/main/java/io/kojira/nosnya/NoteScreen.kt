@@ -53,10 +53,10 @@ private val conversations = CoroutineScope(SupervisorJob() + Dispatchers.IO.limi
 /**
  * One note (iOS NoteView): the posts it answers above, the note itself large, all
  * replies below and a reply box. Reactions / Yo / profile events show as an event card
- * and get no reply box. `opening`: see [PostRoute.Note].
+ * and get no reply box. `channel`, `opening`: see [PostRoute.Note].
  */
 @Composable
-fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
+fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBack: () -> Unit) {
     val engine = model.engine
     val settings = model.settings
     var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList())) }
@@ -99,7 +99,7 @@ fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
                     when {
                         note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
                         note != null -> MainNote(note, opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
-                            quoting = QuoteTarget(null, note.id, note.author, note.content)
+                            quoting = QuoteTarget(channel, note.id, note.author, note.content)
                         })
                         waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
                         else -> LoadingNote(stringResource(R.string.loading), Modifier.padding(40.dp))
@@ -117,8 +117,8 @@ fun NoteScreen(model: AppModel, id: String, opening: Int, onBack: () -> Unit) {
                     mentionContext = { listOfNotNull(note?.pubkey) },
                 ) { text, warning, protected ->
                     runCatching {
-                        val channel = if (note?.kind == 42u) engine.channelOf(id) else null
-                        if (channel != null) engine.postMessage(channel, text, id, warning, protected) else engine.postNote(text, id, warning, protected)
+                        val room = if (note?.kind == 42u) engine.channelOf(id) else null
+                        if (room != null) engine.postMessage(room, text, id, warning, protected) else engine.postNote(text, id, warning, protected)
                     }.onSuccess { error = null }.onFailure { error = coreMessage(it) }.isSuccess
                 }
             }
