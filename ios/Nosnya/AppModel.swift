@@ -95,6 +95,7 @@ final class AppModel: ObservableObject {
             engine.configureCluster(enabled: false)
         }
         MemLog.shared.start()
+        ShownPosts.shared.start(engine)
         engine.setObserver(observer: ChangeRelay { [weak self] in
             Task { @MainActor in self?.coreChanged() }
         })
@@ -120,6 +121,9 @@ final class AppModel: ObservableObject {
             npub = try? engine.restoreRemote(sessionJson: session)
         } else if let ro = UserDefaults.standard.string(forKey: "readonlyNpub") {
             npub = try? engine.loginReadonly(npub: ro)
+        } else if Keychain.unreadable {
+            // whose posts are ours is unknown: the core must not delete any
+            engine.loginUnreadable()
         }
         engine.start()
         if UserDefaults.standard.bool(forKey: "testOpenRelays") { showRelaySheet = true }
@@ -276,6 +280,21 @@ enum Keychain {
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
         return String(data: d, encoding: .utf8)
+    }
+
+    /// A saved login may exist but cannot be read now (before the first unlock).
+    static var unreadable: Bool {
+        ["nsec", nip46Account].contains { account in
+            let q: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+                kSecReturnData as String: true,
+            ]
+            var out: CFTypeRef?
+            let status = SecItemCopyMatching(q as CFDictionary, &out)
+            return status != errSecSuccess && status != errSecItemNotFound
+        }
     }
 
     static func delete(account: String = "nsec") {

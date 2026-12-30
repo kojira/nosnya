@@ -1308,6 +1308,7 @@ struct MDB_env {
 	size_t		me_mapsize;		/**< size of the data memory map */
 	off_t		me_size;		/**< current file size */
 	pgno_t		me_maxpg;		/**< me_mapsize / me_psize */
+	pgno_t		me_softpg;		/**< new pages only below this one, 0: up to me_maxpg */
 	MDB_dbx		*me_dbxs;		/**< array of static DB info */
 	uint16_t	*me_dbflags;	/**< array of flags from MDB_db.md_flags */
 	unsigned int	*me_dbiseqs;	/**< array of dbi sequence numbers */
@@ -2322,7 +2323,7 @@ mdb_page_alloc(MDB_cursor *mc, int num, MDB_page **mp)
 	/* Use new pages from the map when nothing suitable in the freeDB */
 	i = 0;
 	pgno = txn->mt_next_pgno;
-	if (pgno + num >= env->me_maxpg) {
+	if (pgno + num >= (env->me_softpg && env->me_softpg < env->me_maxpg ? env->me_softpg : env->me_maxpg)) {
 			DPUTS("DB size maxed out");
 			rc = MDB_MAP_FULL;
 			goto fail;
@@ -4128,6 +4129,29 @@ mdb_env_set_mapsize(MDB_env *env, size_t size)
 	if (env->me_psize)
 		env->me_maxpg = env->me_mapsize / env->me_psize;
 	return MDB_SUCCESS;
+}
+
+void
+mdb_env_set_softlimit(MDB_env *env, size_t size)
+{
+	env->me_softpg = size / env->me_psize;
+}
+
+void
+mdb_env_release_pages(MDB_env *env)
+{
+#ifdef __linux__
+	if (env->me_map && !(env->me_flags & MDB_WRITEMAP))
+		madvise(env->me_map, env->me_mapsize, MADV_DONTNEED);
+#else
+	(void)env;
+#endif
+}
+
+unsigned int
+mdb_txn_dirty_pages(MDB_txn *txn)
+{
+	return MDB_IDL_UM_MAX - txn->mt_dirty_room;
 }
 
 int ESECT

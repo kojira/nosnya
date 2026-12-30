@@ -17,7 +17,8 @@ const RESET_MARKER: &str = "ndb-reset";
 const DATABASE_FILES: [&str; 2] = ["data.mdb", "lock.mdb"];
 
 /// Called before nostrdb is opened: when a reset was asked for, delete the
-/// database files (only those) and the marker.
+/// database files (only those), the record of shown posts, which is about them,
+/// and the marker.
 pub(super) fn apply_database_reset(data_dir: &Path) {
     let marker = data_dir.join(RESET_MARKER);
     if !marker.exists() {
@@ -27,6 +28,7 @@ pub(super) fn apply_database_reset(data_dir: &Path) {
     for f in DATABASE_FILES {
         let _ = std::fs::remove_file(ndb.join(f));
     }
+    crate::shown::delete_file(data_dir);
     let _ = std::fs::remove_file(marker);
 }
 
@@ -42,9 +44,10 @@ impl Engine {
         self.ogp.clear_disk()
     }
 
-    /// Bytes used by the post / profile database (nostrdb).
+    /// Bytes in use in the post / profile database (nostrdb). Its file does not
+    /// shrink when old posts are deleted.
     pub fn database_bytes(&self) -> u64 {
-        crate::disk_cache::dir_bytes(&Path::new(&self.data_dir).join("ndb"))
+        self.store.used_bytes() as u64
     }
 
     /// Ask for the database to be emptied at the next start (the app has it
@@ -79,15 +82,17 @@ mod tests {
         put(&ndb, "lock.mdb", 10, 0);
         put(&d, "local-mutes.json", 5, 0);
         put(&d, "follow-undo.json", 5, 0);
+        put(&d, crate::shown::FILE, 24, 0);
         std::fs::create_dir_all(d.join("ogp")).unwrap();
         put(&d.join("ogp"), "card.json", 7, 0);
         // no marker: nothing happens
         apply_database_reset(&d);
-        assert!(ndb.join("data.mdb").exists());
+        assert!(ndb.join("data.mdb").exists() && d.join(crate::shown::FILE).exists());
         std::fs::write(d.join(RESET_MARKER), b"").unwrap();
         apply_database_reset(&d);
         assert!(!ndb.join("data.mdb").exists() && !ndb.join("lock.mdb").exists());
         assert!(!d.join(RESET_MARKER).exists());
+        assert!(!d.join(crate::shown::FILE).exists(), "note keys start again");
         assert!(d.join("local-mutes.json").exists() && d.join("follow-undo.json").exists());
         assert!(d.join("ogp/card.json").exists());
         let _ = std::fs::remove_dir_all(&d);

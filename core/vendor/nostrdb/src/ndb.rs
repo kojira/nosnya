@@ -354,6 +354,53 @@ impl Ndb {
         Ok(NoteMetadata::new(res))
     }
 
+    /// Delete notes from the front of `keys` with everything stored about them, as
+    /// many as fit one small transaction, and wait for it. Returns how many keys
+    /// were dealt with and how many notes that deleted; `None` when it failed.
+    pub fn delete_notes(&self, keys: &[u64]) -> Option<(usize, usize)> {
+        let (mut processed, mut deleted) = (0, 0);
+        let ok = unsafe {
+            bindings::ndb_delete_notes(
+                self.as_ptr(),
+                keys.as_ptr(),
+                keys.len().min(i32::MAX as usize) as _,
+                &mut processed,
+                &mut deleted,
+            )
+        };
+        (ok != 0).then_some((processed as usize, deleted as usize))
+    }
+
+    /// How many write transactions were lost so far (the database was full).
+    pub fn write_failures(&self) -> u64 {
+        unsafe { bindings::ndb_write_failures(self.as_ptr()) }
+    }
+
+    /// Bytes in use, without the free pages of the file. 0 when it cannot be
+    /// told, also while this thread has a [Transaction] open.
+    pub fn used_bytes(&self) -> usize {
+        unsafe { bindings::ndb_used_bytes(self.as_ptr()) }
+    }
+
+    /// Take what was read of the file out of this process's memory (Linux and
+    /// Android). Always safe: it is mapped again when it is needed.
+    pub fn release_pages(&self) {
+        unsafe { bindings::ndb_release_pages(self.as_ptr()) }
+    }
+
+    /// Index entries whose note or profile is not stored (there should be none).
+    /// Reads the whole database: for tests.
+    pub fn stray_entries(&self, txn: &Transaction) -> i32 {
+        unsafe { bindings::ndb_stray_entries(txn.as_mut_ptr()) }
+    }
+
+    /// The first note stored after the one with the key `after`.
+    pub fn next_note<'a>(&self, txn: &'a Transaction, after: u64) -> Option<Note<'a>> {
+        let (mut key, mut len) = (after, 0);
+        let ptr = unsafe { bindings::ndb_next_note(txn.as_mut_ptr(), &mut key, &mut len) };
+        (!ptr.is_null()).then(|| Note::new_transactional(ptr, len, NoteKey::new(key), txn))
+    }
+
     pub fn get_notekey_by_id(&self, txn: &Transaction, id: &[u8; 32]) -> Result<NoteKey> {
         let res = unsafe {
             bindings::ndb_get_notekey_by_id(

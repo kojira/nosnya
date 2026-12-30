@@ -989,6 +989,26 @@ MDB_env *mdb_txn_env(MDB_txn *txn);
 	 */
 size_t mdb_txn_id(MDB_txn *txn);
 
+	/** @brief Stop the data file from growing beyond \b size bytes although the map is larger.
+	 *
+	 * Free pages are still used. 0 lifts the limit. Only for the thread that writes,
+	 * between write transactions, after #mdb_env_open().
+	 */
+void mdb_env_set_softlimit(MDB_env *env, size_t size);
+
+	/** @brief Take the pages of the data file that were read out of this process's memory.
+	 *
+	 * Linux and Android count them as memory of the process. The map is shared and
+	 * read-only, so nothing is lost: pointers into it stay valid, also those of open
+	 * transactions in other threads, and the next access maps the page again, mostly
+	 * from the page cache. Does nothing with #MDB_WRITEMAP and on other systems
+	 * (Apple does not count such pages).
+	 */
+void mdb_env_release_pages(MDB_env *env);
+
+	/** @brief Pages a write transaction holds in memory until it is committed. */
+unsigned int mdb_txn_dirty_pages(MDB_txn *txn);
+
 	/** @brief Commit all the operations of a transaction into the database.
 	 *
 	 * The transaction handle is freed. It and its cursors must not be used

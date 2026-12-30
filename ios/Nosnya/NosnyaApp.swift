@@ -17,7 +17,10 @@ struct NosnyaApp: App {
                 .modifier(ReactionPickerHost(model: model, settings: settings))
                 .modifier(OnboardingGate(model: model))
                 // back in the foreground: retry relays that gave up while we were away
-                .onChange(of: phase) { _, p in if p == .active { model.engine.retryRelays() } }
+                .onChange(of: phase) { _, p in
+                    if p == .active { model.engine.retryRelays() }
+                    if p == .background { ShownPosts.shared.save() }
+                }
                 .sheet(isPresented: $model.showRelaySheet) { NavigationStack { RelayStatusSheet() }.environmentObject(model).environmentObject(settings) }
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }

@@ -4,6 +4,7 @@
 //! validates signatures on its ingester threads and drops duplicates.
 //! Reads return small owned structs for the UI, never whole events.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use nostrdb::{Config, Filter, Ndb, Note, Transaction};
@@ -24,6 +25,7 @@ pub enum StoreError {
 
 pub struct Store {
     ndb: Ndb,
+    limit: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,11 +82,60 @@ pub fn normalize_escapes(json: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Notes read at once by `Store::scan_channel_notes`.
+const SCAN_PAGE: i32 = 1000;
+
 impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)? })
+        Ok(Self { ndb: Ndb::new(dir, &cfg)?, limit: mapsize })
+    }
+
+    pub(crate) fn ndb(&self) -> &Ndb {
+        &self.ndb
+    }
+
+    /// Bytes the store may take.
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Bytes in use. The file does not shrink when events are deleted.
+    pub fn used_bytes(&self) -> usize {
+        self.ndb.used_bytes()
+    }
+
+    /// Take what was read of the file out of the memory of the app, see `Ndb::release_pages`.
+    pub fn release_pages(&self) {
+        self.ndb.release_pages();
+    }
+
+    /// Times that events were lost because they could not be written.
+    pub fn write_failures(&self) -> u64 {
+        self.ndb.write_failures()
+    }
+
+    /// Index entries left without their event (none, unless deleting is broken). For tests.
+    pub fn stray_entries(&self) -> i32 {
+        Transaction::new(&self.ndb).map_or(-1, |t| self.ndb.stray_entries(&t))
+    }
+
+    pub(crate) fn last_note_key(&self) -> Option<u64> {
+        self.last_note_key_in(&Transaction::new(&self.ndb).ok()?)
+    }
+
+    /// The same for a thread that has a transaction open: it cannot have two.
+    pub(crate) fn last_note_key_in(&self, txn: &Transaction) -> Option<u64> {
+        let (mut lo, mut hi) = (0u64, 1u64 << 62);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.ndb.next_note(txn, mid) {
+                Some(n) => lo = n.key()?.as_u64(),
+                None => hi = mid,
+            }
+        }
+        Some(lo)
     }
 
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
@@ -183,6 +234,21 @@ impl Store {
         let txn = Transaction::new(&self.ndb).ok()?;
         let n = self.ndb.get_note_by_id(&txn, &id).ok()?;
         Some(OwnedNote::from(&n).into())
+    }
+
+    /// The number an event is stored under.
+    pub(crate) fn note_key(&self, id: &str) -> Option<u64> {
+        let id: [u8; 32] = hex::decode(id).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        Some(self.ndb.get_notekey_by_id(&txn, &id).ok()?.as_u64())
+    }
+
+    /// The same for the newest profile of somebody.
+    pub(crate) fn profile_note_key(&self, pubkey: &str) -> Option<u64> {
+        let pubkey: [u8; 32] = hex::decode(pubkey).ok()?.try_into().ok()?;
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let profile = self.ndb.get_profile_by_pubkey(&txn, &pubkey).ok()?;
+        Some(profile.record().note_key())
     }
 
     pub fn has_note(&self, id: &str) -> bool {
@@ -564,11 +630,42 @@ impl Store {
 
     /// Newest `max` notes of kinds 40/42 for building the channel index.
     pub fn scan_channel_notes(&self, kind: u64, max: i32, mut f: impl FnMut(ChannelNote)) -> Result<(), StoreError> {
-        let filter = Filter::from_json(&format!("{{\"kinds\":[{kind}],\"limit\":{max}}}"))?;
-        let txn = Transaction::new(&self.ndb)?;
-        for r in self.ndb.query(&txn, &[filter], max)? {
-            if let Some(c) = ChannelNote::from_note(&r.note) {
-                f(c);
+        let mut left = max;
+        let mut page = SCAN_PAGE;
+        // what comes next is older than this (exclusive), or one of the same second
+        let mut until = None;
+        let mut same_second = HashSet::new();
+        while left > 0 {
+            let end = until.map(|u: u64| format!(",\"until\":{u}")).unwrap_or_default();
+            let filter = Filter::from_json(&format!("{{\"kinds\":[{kind}],\"limit\":{page}{end}}}"))?;
+            let txn = Transaction::new(&self.ndb)?;
+            let found = self.ndb.query(&txn, &[filter], page)?;
+            let count = found.len();
+            let mut new = 0;
+            for r in found.iter().filter(|r| !same_second.contains(r.note.id())).take(left as usize) {
+                new += 1;
+                if let Some(c) = ChannelNote::from_note(&r.note) {
+                    f(c);
+                }
+            }
+            left -= new;
+            if let Some(oldest) = found.iter().map(|r| r.note.created_at()).min() {
+                if until != Some(oldest + 1) {
+                    same_second.clear();
+                }
+                same_second.extend(found.iter().filter(|r| r.note.created_at() == oldest).map(|r| *r.note.id()));
+                until = Some(oldest + 1);
+            }
+            drop(found);
+            drop(txn);
+            // it goes through a good part of the file
+            self.ndb.release_pages();
+            if count < page as usize {
+                break;
+            }
+            if new == 0 {
+                // more of one second than a page holds
+                page *= 2;
             }
         }
         Ok(())

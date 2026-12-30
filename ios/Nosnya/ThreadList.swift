@@ -10,6 +10,8 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
     /// there are more posts above / replies than are shown
     let moreAbove: Bool
     let moreReplies: Bool
+    /// id of the opened post
+    let mainId: String
     /// `main` is drawn again when this changes
     let mainKey: Key
     let main: Main
@@ -48,6 +50,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
                 .environmentObject(Settings.shared))
         }
         co.main = AnyView(main)
+        co.mainPost = mainId
         let style = "\(fontStep) \(locale.identifier)"
         let mainChanged = (co.mainKey as? Key) != mainKey
         co.mainKey = mainKey
@@ -80,6 +83,7 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
     var wrap: (AnyView) -> AnyView = { $0 }
     var main = AnyView(EmptyView())
     var mainKey: Any?
+    var mainPost = ""
     private weak var cv: ThreadCollectionView?
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>?
     private var ids: [String] = []
@@ -92,6 +96,10 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
 
     func attach(_ cv: ThreadCollectionView) {
         self.cv = cv
+        cv.postsOfRow = { [weak self] i in
+            guard let self, i < ids.count else { return [] }
+            return ids[i] == Self.mainId ? [mainPost] : rows[ids[i]] == nil ? [] : [ids[i]]
+        }
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self else { return }
             let view: AnyView

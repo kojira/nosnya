@@ -14,6 +14,7 @@ mod push;
 mod polls;
 mod watched;
 mod history;
+mod store_limit;
 mod live_reactions;
 mod mentions;
 mod nip05;
@@ -62,6 +63,15 @@ fn client_of(tags: &[Vec<String>]) -> Option<String> {
         .and_then(|t| t.get(1))
         .map(|s| s.trim().chars().take(40).collect::<String>())
         .filter(|s| !s.is_empty())
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct PushMuteState {
+    /// Changes with the mutes and the link setting.
+    pub revision: String,
+    /// The signer is still decrypting the synced list and no earlier registration stands in for it.
+    /// Ends when the signer answers or its request times out.
+    pub reading: bool,
 }
 
 /// Who signs our events.
@@ -517,6 +527,8 @@ pub struct Engine {
     cluster: Arc<Mutex<ClusterState>>,
     /// bumped when the cluster was turned on or off and other relays are in use
     relays_gen: std::sync::atomic::AtomicU64,
+    /// moves when `history` is emptied: answers to older questions are not noted there
+    history_gen: std::sync::atomic::AtomicU64,
     observer: Arc<Mutex<Option<Arc<dyn Observer>>>>,
     names: Mutex<HashMap<String, String>>,
     pictures: Mutex<HashMap<String, Option<String>>>,
@@ -582,7 +594,8 @@ pub struct Engine {
     illegal_cache: Mutex<Option<(u64, std::collections::HashSet<String>)>>,
     mute_gen: std::sync::atomic::AtomicU64,
     mute_cache: Mutex<Option<(u64, std::sync::Arc<Mutes>)>>,
-    push_muted_cache: Mutex<Option<((u64, bool), String)>>,
+    push_muted_cache: Mutex<Option<((u64, bool), PushMuteState)>>,
+    push_prepared: Mutex<Option<push::Prepared>>,
     zap_receipts: zaps::ReceiptCache,
     /// a weak handle to ourselves, for tasks started from `&self` methods
     me: Mutex<std::sync::Weak<Engine>>,
@@ -597,6 +610,9 @@ pub struct Engine {
     conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
+    /// see `store_limit`
+    login_unreadable: std::sync::atomic::AtomicBool,
+    shown: Arc<crate::shown::Shown>,
     /// app container directory (nostrdb, link cards, small JSON files)
     data_dir: String,
 }
@@ -657,10 +673,18 @@ impl Engine {
     /// `data_dir`: app container directory for nostrdb.
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, NosnyaError> {
+        Self::open(data_dir, DEFAULT_MAPSIZE)
+    }
+}
+
+impl Engine {
+    /// `limit`: bytes the event store may take.
+    fn open(data_dir: String, limit: usize) -> Result<Arc<Self>, NosnyaError> {
         install_crypto();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         cache::apply_database_reset(std::path::Path::new(&data_dir));
-        let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), DEFAULT_MAPSIZE)?);
+        let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), limit)?);
+        let shown = Arc::new(crate::shown::Shown::open(std::path::Path::new(&data_dir), &store));
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -705,6 +729,7 @@ impl Engine {
                 switching: false,
             })),
             relays_gen: Default::default(),
+            history_gen: Default::default(),
             observer,
             names: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
@@ -748,6 +773,7 @@ impl Engine {
             mute_gen: std::sync::atomic::AtomicU64::new(0),
             mute_cache: Mutex::new(None),
             push_muted_cache: Mutex::new(None),
+            push_prepared: Mutex::new(None),
             zap_receipts: Mutex::default(),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
@@ -760,6 +786,8 @@ impl Engine {
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
             local_mutes_path: format!("{data_dir}/local-mutes.json"),
             data_dir: data_dir.clone(),
+            login_unreadable: Default::default(),
+            shown,
         });
         // link cards on disk: drop expired and over-limit files, off the startup path
         {
@@ -887,7 +915,10 @@ impl Engine {
         }
         Ok(engine)
     }
+}
 
+#[uniffi::export]
+impl Engine {
     /// Relays used when no cluster member is usable. Call before `start`.
     pub fn set_fallback_relays(&self, urls: Vec<String>) {
         *self.fallback.lock().unwrap() = urls;
@@ -920,6 +951,7 @@ impl Engine {
     /// every 5 minutes. Subscribes to public chat.
     pub fn start(self: Arc<Self>) {
         let fallback = self.fallback_relays();
+        self.watch_store_limit();
         self.pool.set_relays(&fallback);
         self.pool.subscribe(
             "chat",
@@ -1117,14 +1149,16 @@ impl Engine {
         self.keys.lock().unwrap().as_ref().map(|k| k.pubkey().to_hex())
     }
 
-    /// Synchronize one installation using only the three push relays.
+    /// Synchronize one installation using only the three push relays. The same registration `body`
+    /// again is a retry: it keeps the mutes and, while it is valid, the account's signature.
+    /// Returns "unsigned" when the account did not sign; asking again is up to the user.
     pub fn push_sync(&self, service: String, secret: String, body: String, challenge: Option<String>, account: Option<String>) -> Result<String, NosnyaError> {
         self.sync_installation(&service, &secret, body, challenge, account)
     }
 
-    /// Changes when the mutes or the link setting added to push settings change; include it in the resend check.
-    pub fn push_muted_revision(&self) -> String {
-        self.muted_revision_for_push()
+    /// The mutes and the link setting that would be added to push settings now, for the resend check.
+    pub fn push_mute_state(&self, secret: String) -> PushMuteState {
+        self.mute_state_for_push(&secret)
     }
 
     // ---- chat ----
@@ -2598,6 +2632,7 @@ impl Engine {
             ],
         );
         self.ask_profile_write_relays(&pubkey);
+        self.shown.person(&pubkey);
         self.nip05_profile_opened(&pubkey);
     }
 
@@ -3189,7 +3224,7 @@ fn post_parent(n: &crate::store::FeedNote) -> Option<String> {
 
 /// NIP-10: the note this one directly replies to (reply marker, else root marker
 /// when it is the only one, else the last unmarked `e` — deprecated positional form).
-fn parent_of(tags: &[Vec<String>]) -> Option<String> {
+pub(crate) fn parent_of(tags: &[Vec<String>]) -> Option<String> {
     let es: Vec<&Vec<String>> = tags.iter().filter(|t| t.first().map(String::as_str) == Some("e") && t.get(1).is_some_and(|x| x.len() == 64)).collect();
     if let Some(r) = es.iter().find(|t| t.get(3).map(String::as_str) == Some("reply")) {
         return r.get(1).cloned();
@@ -4157,6 +4192,8 @@ impl Engine {
                     authors.insert(m.pubkey);
                 }
             }
+            // the messages of each channel lie all over the file
+            self.store.release_pages();
         }
         self.names.lock().unwrap().clear();
         self.pictures.lock().unwrap().clear();
