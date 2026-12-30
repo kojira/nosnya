@@ -13,6 +13,8 @@ struct StatsView: View {
     @State private var stats: OwnStats?
     @State private var allPeople = false
     @State private var visible = false
+    /// back on a finished screen: news are fetched without a line that moves the cards
+    @State private var quiet = false
     /// asks again after a failure
     @State private var attempt = 0
 
@@ -53,6 +55,7 @@ struct StatsView: View {
     /// Collects until the screen goes away; looks for news once a second.
     private func follow(_ period: StatsPeriod) async {
         let engine = model.engine
+        quiet = stats.map { !$0.loading && !$0.noRelay && $0.failedRelays == 0 } ?? false
         engine.startOwnStats(period: period)
         var shown = ""
         while !Task.isCancelled {
@@ -93,14 +96,14 @@ struct StatsView: View {
     // MARK: state
 
     @ViewBuilder private func status(_ s: OwnStats) -> some View {
-        if s.loading {
+        if s.loading && (!quiet || s.isEmpty) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(L("集めています… %@ 件", s.received)).monospacedDigit()
             }
             .font(.footnote).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)
-        } else if s.noRelay || s.failedRelays > 0 {
+        } else if !s.loading && (s.noRelay || s.failedRelays > 0) {
             HStack(spacing: 10) {
                 Label(s.noRelay ? L("リレーにつながっていません") : L("%@ 台のリレーから取れませんでした", s.failedRelays), systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.secondary)
