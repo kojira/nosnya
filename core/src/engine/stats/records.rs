@@ -17,7 +17,7 @@ const DIR: &str = "stats";
 const MAGIC: &[u8; 8] = b"nsstats2";
 /// The oldest records go when the file would become larger. In memory they take
 /// about twice as much, and the app has little.
-pub(super) const MAX_BYTES: usize = 4 << 20;
+pub(super) const MAX_BYTES: usize = 3 << 20;
 const RECORD_BYTES: usize = 29;
 /// Reactions are an emoji or a shortcode; longer ones are cut.
 const REACTION_CHARS: usize = 64;
