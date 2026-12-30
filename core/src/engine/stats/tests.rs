@@ -1,5 +1,6 @@
+use super::book::Item;
 use super::collect::Pace;
-use super::count::{count, date, day_number, Counts};
+use super::count::{count, date, day_number, gaps, unknown_authors, Counts};
 use super::records::{key, reduce, Key, Stream};
 use super::*;
 use futures_util::{SinkExt, StreamExt};
@@ -40,7 +41,8 @@ impl Sheet {
         Self { dir, me, book }
     }
     fn add(&mut self, e: &Event) {
-        self.book.add(reduce(e, &hex(&self.me), &|_| None).into_iter().collect());
+        let e: Vec<_> = reduce(e, &hex(&self.me), &|_| None).into_iter().collect();
+        assert!(self.book.add(&e, None));
     }
     /// An event of ours; returns its id.
     fn mine(&mut self, kind: u16, text: &str, tags: &[&[&str]], at: u64) -> String {
@@ -49,7 +51,7 @@ impl Sheet {
         e.id.to_hex()
     }
     fn count(&self, period: StatsPeriod) -> Counts {
-        count(&self.book, period, NOW, &utc, &|_| false)
+        count(&self.book, period, NOW, &utc, &|_| false, &[]).unwrap()
     }
     fn people(&self) -> Vec<(String, u32, u32)> {
         self.count(StatsPeriod::Month).people.into_iter().map(|p| (hex::encode(p.0), p.1, p.2)).collect()
@@ -73,9 +75,9 @@ fn a_reply_counts_only_for_the_author_answered() {
     let unknown = "3".repeat(64);
     s.mine(1, "", &[&["e", &unknown, "", "reply"], &["p", &b], &["p", &a]], NOW - 12);
     assert_eq!(s.people(), [(a.clone(), 2, 0)]);
-    assert_eq!(s.book.unknown_authors(), [key(&unknown).unwrap()]);
-    s.book.set_author(key(&unknown).unwrap(), key(&a));
-    assert!(s.book.unknown_authors().is_empty());
+    assert_eq!(unknown_authors(&s.book, 9), [key(&unknown).unwrap()]);
+    assert!(s.book.set_authors(&[(key(&unknown).unwrap(), key(&a))]));
+    assert!(unknown_authors(&s.book, 9).is_empty());
     assert_eq!(s.people(), [(a.clone(), 3, 0)]);
     // to ourselves: nobody
     let own = s.mine(1, "", &[], NOW - 20);
@@ -170,14 +172,16 @@ fn records_of_an_older_version_are_collected_again() {
     assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 30);
     let close = || {
         e.stop_own_stats();
-        until("saved", || e.stats.book.lock().unwrap().is_none());
+        until("closed", || e.stats.book.lock().unwrap().is_none());
     };
     close();
-    // whole, but of the first version
-    let path = records::dir(Path::new(&e.data_dir)).join(hex(&me));
-    let mut old = std::fs::read(&path).unwrap();
-    old.truncate(old.len() - 32);
-    old[..8].copy_from_slice(b"nsstats1");
+    // as the second version wrote it: magic, cut, keys, no texts, records, authors or spans
+    let path = book::dir(Path::new(&e.data_dir)).join(hex(&me));
+    let mut old = b"nsstats2".to_vec();
+    old.extend(0u64.to_le_bytes());
+    old.extend(1u32.to_le_bytes());
+    old.extend(me.public_key().to_bytes());
+    old.extend([0; 16]);
     let sum = Sha256::digest(&old);
     old.extend_from_slice(&sum);
     std::fs::write(&path, old).unwrap();
@@ -186,7 +190,7 @@ fn records_of_an_older_version_are_collected_again() {
     let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
     assert!(reqs.iter().any(|f| f.get("authors").is_some() && f["since"].as_u64().unwrap() < NOW - 29 * DAY), "from the start: {reqs:?}");
     close();
-    assert_eq!(&std::fs::read(&path).unwrap()[..8], b"nsstats2");
+    assert_eq!(&std::fs::read(&path).unwrap()[..8], b"nsstats3");
 }
 
 #[test]
@@ -221,7 +225,7 @@ fn all_kinds_of_contact_add_up_both_ways() {
     assert_eq!(c.popular.len(), 1);
     assert_eq!((c.popular[0].id, c.popular[0].response.clone()), (key(&post).unwrap(), super::count::Response { reactions: 1, replies: 0, reposts: 1, zaps: 0 }));
     // muted: gone from people, reactions and responses
-    let muted = count(&s.book, StatsPeriod::Month, NOW, &utc, &|k| hex::encode(k) == a);
+    let muted = count(&s.book, StatsPeriod::Month, NOW, &utc, &|k| hex::encode(k) == a, &[]).unwrap();
     assert!(muted.people.is_empty() && muted.popular.is_empty() && muted.received.is_empty());
     assert_eq!(muted.used.len(), 1);
 }
@@ -360,7 +364,7 @@ fn hours_follow_the_time_zone_through_summer_time() {
     // the evening before in New York, already Sunday in UTC
     s.mine(1, "c", &[], change - 3 * 3600);
     let at = |local: super::count::LocalTime| {
-        let c = count(&s.book, StatsPeriod::Month, change + DAY, local, &|_| false);
+        let c = count(&s.book, StatsPeriod::Month, change + DAY, local, &|_| false, &[]).unwrap();
         c.hours.iter().enumerate().filter(|h| *h.1 > 0).map(|h| (h.0 / 24, h.0 % 24)).collect::<Vec<_>>()
     };
     assert_eq!(at(&new_york), [(0, 1), (0, 3), (6, 23)]);
@@ -380,54 +384,278 @@ fn dates_go_both_ways() {
     assert!((day * 24 + i64::from(hour) - NOW as i64 / 3600).abs() <= 14);
 }
 
+/// Every item in the file, readable.
+fn items(b: &Book) -> Vec<String> {
+    let mut all = vec![];
+    b.each(|i| all.push(match i {
+        Item::Record(r) => format!("{r:?}"),
+        Item::Author { event, author } => format!("author {event} {:?}", author.map(|a| a.0)),
+        Item::Cover { relay, stream, from, to } => format!("cover {relay} {stream:?} {from} {to}"),
+        Item::Cut(at) => format!("cut {at}"),
+    })).unwrap();
+    all
+}
+
 #[test]
-fn the_file_comes_back_whole_or_not_at_all() {
+fn the_file_comes_back_up_to_what_is_damaged() {
     let mut s = Sheet::new();
     let a = Keys::generate();
     let me = hex(&s.me);
     let post = s.mine(1, "secret words", &[], NOW - 100);
     s.add(&event(&a, 7, "🐈", &[&["e", &post], &["p", &me]], NOW - 50));
     s.mine(1, "", &[&["e", &"7".repeat(64), "", "reply"]], NOW - 40);
-    s.book.set_author(key(&"7".repeat(64)).unwrap(), None);
-    s.book.cover("wss://r/", Stream::Own, 5, 10);
-    s.book.save();
-    let path = records::dir(&s.dir).join(&me);
+    assert!(s.book.set_authors(&[(key(&"7".repeat(64)).unwrap(), None)]));
+    let before = s.book.bytes() as usize;
+    let last = reduce(&event(&a, 7, "+", &[&["e", &post], &["p", &me]], NOW - 30), &me, &|_| None).unwrap();
+    assert!(s.book.add(&[last], Some(("wss://r/", Stream::Own, 5, 10))));
+    let path = book::dir(&s.dir).join(&me);
     let good = std::fs::read(&path).unwrap();
     assert!(!good.windows(6).any(|w| w == b"secret"));
+    let span = |b: &Book| b.spans.get(&("wss://r/".to_string(), Stream::Own)).map(|s| s.0.clone());
     let again = Book::open(&s.dir, &me);
-    assert_eq!((&again.records, &again.keys, &again.texts, &again.authors), (&s.book.records, &s.book.keys, &s.book.texts, &s.book.authors));
-    assert_eq!(again.spans[&("wss://r/".to_string(), Stream::Own)].0, [(5, 10)]);
+    assert_eq!((items(&again), again.events(), again.posts), (items(&s.book), 4, 2));
+    assert_eq!(span(&again), Some(vec![(5, 10)]));
     // another account has its own
     let other = hex(&a);
-    assert!(Book::open(&s.dir, &other).records.is_empty());
-    std::fs::copy(&path, records::dir(&s.dir).join(&other)).unwrap();
-    assert!(Book::open(&s.dir, &other).records.is_empty(), "somebody else's records");
-    // cut short, or changed anywhere
+    assert_eq!(Book::open(&s.dir, &other).events(), 0);
+    std::fs::copy(&path, book::dir(&s.dir).join(&other)).unwrap();
+    assert_eq!(Book::open(&s.dir, &other).events(), 0, "somebody else's records");
+    // cut short or changed in the last frame: its events and what they cover go
+    // together, the rest stays, and it can be added to
+    let mut flipped = good.clone();
+    flipped[before + 20] ^= 1;
+    for bad in [&good[..good.len() - 1], &good[..before + 5], &flipped] {
+        std::fs::write(&path, bad).unwrap();
+        let mut b = Book::open(&s.dir, &me);
+        assert_eq!((b.events(), span(&b), b.bytes() as usize), (3, None, before));
+        let e = reduce(&event(&a, 7, "-", &[&["e", &post], &["p", &me]], NOW - 20), &me, &|_| None).unwrap();
+        assert!(b.add(&[e], None));
+        assert_eq!(Book::open(&s.dir, &me).events(), 4);
+    }
+    // changed at the start, empty, or not a file of ours
     let mut flipped = good.clone();
     flipped[60] ^= 1;
-    for bad in [&good[..good.len() - 1], &good[..20], b"", &flipped] {
+    for bad in [&flipped[..], &good[..20], b"", &[9; 5000]] {
         std::fs::write(&path, bad).unwrap();
-        let b = Book::open(&s.dir, &me);
-        assert!(b.records.is_empty() && b.spans.is_empty() && b.keys.len() == 1 && !path.exists());
+        let mut b = Book::open(&s.dir, &me);
+        assert!(b.events() == 0 && b.spans.is_empty());
+        assert!(b.add(&[], Some(("wss://r/", Stream::Own, 5, 10))));
+        assert_eq!(span(&Book::open(&s.dir, &me)), Some(vec![(5, 10)]));
     }
     let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 #[test]
 fn the_oldest_records_go_when_there_are_too_many() {
-    let mut s = Sheet::new();
-    let a = hex(&Keys::generate());
-    s.book.limit_bytes(20_000);
-    for i in 0..400 {
-        s.mine(7, "+", &[&["e", &format!("{:016x}{:048x}", i + 1, 0)], &["p", &a]], NOW - i);
+    for (bytes, events) in [(20_000, 1000), (1 << 20, 250)] {
+        let mut s = Sheet::new();
+        let a = hex(&Keys::generate());
+        s.book.limit(bytes, events);
+        assert!(s.book.add(&[], Some(("wss://r/", Stream::Own, 5, NOW))));
+        let lost = key(&"7".repeat(64)).unwrap();
+        assert!(s.book.set_authors(&[(lost, key(&a))]));
+        for i in 0..400 {
+            s.mine(7, "+", &[&["e", &format!("{:016x}{:048x}", i + 1, 0)], &["p", &a]], NOW - i);
+        }
+        let cut = s.book.cut;
+        s.book.each_record(|r| assert!(u64::from(r.at) >= cut)).unwrap();
+        let n = s.book.events();
+        assert!(cut > NOW - 400 && n > 100 && s.book.bytes() <= bytes && n <= events, "{n}");
+        assert_eq!(s.people(), [(a, n as u32, 0)]);
+        // what is older is not taken again
+        s.mine(1, "", &[], cut - 1);
+        assert_eq!(s.book.events(), n);
+        // all of it is in the file
+        let again = Book::open(&s.dir, &hex(&s.me));
+        assert_eq!((items(&again), again.cut), (items(&s.book), cut));
+        assert_eq!(items(&again).iter().filter(|i| i.starts_with("author")).count(), 1);
+        assert_eq!(again.spans[&("wss://r/".to_string(), Stream::Own)].0, [(5, NOW)]);
+        // the bars before it are marked, the others are not
+        let c = count(&s.book, StatsPeriod::Month, NOW, &utc, &|_| false, &gaps(&s.book, &Default::default(), NOW - 31 * DAY, NOW)).unwrap();
+        assert!(c.bars.is_empty());
+        let _ = std::fs::remove_dir_all(&s.dir);
     }
-    let cut = s.book.cut;
-    assert!(cut > 0 && s.book.records.iter().all(|r| u64::from(r.at) >= cut));
-    let n = s.book.records.len() as u32;
-    assert!(n > 100 && s.people() == [(a, n, 0)]);
-    // what is older is not taken again
-    s.mine(1, "", &[], cut - 1);
-    assert_eq!(s.book.records.len() as u32, n);
+}
+
+#[test]
+fn time_without_an_answer_is_not_shown_as_zero_posts() {
+    let mut s = Sheet::new();
+    s.mine(1, "", &[], NOW - 5);
+    let from = NOW - 31 * DAY;
+    let (a, b) = ("wss://a/", "wss://b/");
+    let asking = |urls: &[&str]| urls.iter().map(|u| u.to_string()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(gaps(&s.book, &asking(&[]), from, NOW), [(from, NOW)]);
+    assert!(s.book.add(&[], Some((a, Stream::Own, NOW - 10 * DAY, NOW))));
+    // what others say to us does not tell of our posts
+    assert!(s.book.add(&[], Some((a, Stream::ToMe, from, NOW))));
+    assert_eq!(gaps(&s.book, &asking(&[a]), from, NOW), [(from, NOW - 10 * DAY)]);
+    assert!(s.book.add(&[], Some((b, Stream::Own, NOW - 5 * DAY, NOW))));
+    // one that is still being asked may have more; one that failed is not waited for
+    assert_eq!(gaps(&s.book, &asking(&[a, b]), from, NOW), [(from, NOW - 5 * DAY)]);
+    let g = gaps(&s.book, &asking(&[]), from, NOW);
+    assert_eq!(g, [(from, NOW - 10 * DAY)]);
+    let missing = |g: &[(u64, u64)], p| count(&s.book, p, NOW, &utc, &|_| false, g).unwrap().bars.iter().map(|b| b.missing).collect::<Vec<_>>();
+    // the day the gap ends in counts as missing: 19 whole days and that one
+    assert_eq!(missing(&g, StatsPeriod::Month), (0..30).map(|i| i < 20).collect::<Vec<_>>());
+    assert_eq!(missing(&g, StatsPeriod::Year), (0..52).map(|i| i > 46 && i < 51).collect::<Vec<_>>());
+    assert_eq!(missing(&[], StatsPeriod::Year), [false; 52]);
+    // before the first bar
+    assert_eq!(missing(&[(NOW - 400 * DAY, NOW - 40 * DAY)], StatsPeriod::Month), [false; 30]);
+    // this month in part; nothing before the first post is shown
+    assert_eq!(missing(&g, StatsPeriod::All), [true]);
+    assert_eq!(missing(&[(from, NOW - 20 * DAY)], StatsPeriod::All), [false]);
+}
+
+/// (person, from us, from them), own posts, (post, people by kind of response)
+type Plain = (Vec<(String, u32, u32)>, u32, Vec<(String, [usize; 4])>);
+
+/// Everything held in memory and looked up by whole ids: slow and plain.
+fn plainly(events: &[Event], me: &str, authors: &HashMap<String, String>, from: u64) -> Plain {
+    use std::collections::BTreeMap;
+    let unique: BTreeMap<String, &Event> = events.iter().map(|e| (e.id.to_hex(), e)).collect();
+    let tag = |e: &Event, n: &str| e.tags.iter().rev().find(|t| t.as_slice()[0] == n).map(|t| t.as_slice()[1].clone());
+    let gone = |e: &Event| unique.values().any(|d| d.kind.as_u16() == 5 && d.pubkey == e.pubkey && d.tags.iter().any(|t| t.as_slice()[1] == e.id.to_hex()));
+    let live: Vec<&Event> = unique.values().copied().filter(|e| e.kind.as_u16() != 5 && !gone(e)).collect();
+    let mut people: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    let mut on: BTreeMap<String, [std::collections::BTreeSet<String>; 4]> = BTreeMap::new();
+    let mut posts = 0;
+    for e in &live {
+        if e.created_at.as_secs() < from { continue; }
+        let mine = e.pubkey.to_hex() == me;
+        posts += u32::from(mine && e.kind.as_u16() == 1);
+        let Some(target) = tag(e, "e") else { continue };
+        let own = unique.get(&target).filter(|t| t.pubkey.to_hex() == me);
+        let owner = if own.is_some() { Some(me.to_string()) } else if e.kind.as_u16() == 1 { authors.get(&target).cloned() } else { tag(e, "p") };
+        if mine {
+            if let Some(o) = owner.filter(|o| o != me) { people.entry(o).or_default().0 += 1; }
+        } else if owner.as_deref() == Some(me) {
+            people.entry(e.pubkey.to_hex()).or_default().1 += 1;
+            if own.is_some_and(|p| p.kind.as_u16() == 1 && live.iter().any(|l| l.id == p.id) && p.created_at.as_secs() >= from) {
+                on.entry(target).or_default()[match e.kind.as_u16() { 7 => 0, 1 => 1, _ => 2 }].insert(e.pubkey.to_hex());
+            }
+        }
+    }
+    let mut people: Vec<_> = people.into_iter().map(|(k, v)| (k, v.0, v.1)).collect();
+    people.sort_by_key(|p| (std::cmp::Reverse(p.1 + p.2), p.0.clone()));
+    let mut popular: Vec<(String, [usize; 4])> = on.into_iter().map(|(k, v)| (k, v.map(|s| s.len()))).collect();
+    popular.sort_by_key(|p| std::cmp::Reverse((p.1.iter().sum::<usize>(), unique[&p.0].created_at, p.0.clone())));
+    popular.truncate(5);
+    (people, posts, popular)
+}
+
+#[test]
+fn counted_from_the_file_as_from_memory_in_any_order() {
+    let mut s = Sheet::new();
+    let me = hex(&s.me);
+    let others: Vec<Keys> = (0..12).map(|_| Keys::generate()).collect();
+    let mut x = 1u64;
+    let mut roll = |n: usize| {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) as usize % n
+    };
+    let (mut events, mut authors): (Vec<Event>, HashMap<String, String>) = Default::default();
+    for _ in 0..1500 {
+        // up to 60 days: targets are older or newer, inside the period or not
+        let at = NOW - 10 - roll(60 * DAY as usize) as u64;
+        let mine = roll(2) == 0;
+        let by = if mine { s.me.clone() } else { others[roll(others.len())].clone() };
+        // some are answered often
+        let among = if roll(2) == 0 { events.len().min(30) } else { events.len() };
+        let target = (among > 0).then(|| events[roll(among)].clone());
+        let foreign = &others[roll(others.len())];
+        let (id, owner) = match &target {
+            Some(t) if roll(3) > 0 => (t.id.to_hex(), t.pubkey.to_hex()),
+            _ => (format!("{:016x}{:048x}", roll(1 << 30) + 1, 7), hex(foreign)),
+        };
+        authors.insert(id.clone(), owner.clone());
+        let on: &[&[&str]] = &[&["p", &me], &["e", &id], &["p", &owner]];
+        let e = match roll(10) {
+            0..=3 => event(&by, 1, &at.to_string(), &[&["p", &me]], at),
+            4 | 5 => event(&by, 1, "", on, at),
+            6 | 7 => event(&by, 7, "+", on, at),
+            8 => event(&by, 6, "", on, at),
+            _ => {
+                let own: Vec<&Event> = events.iter().filter(|e| e.pubkey == by.public_key()).collect();
+                if own.is_empty() { continue; }
+                event(&by, 5, "", &[&["e", &own[roll(own.len())].id.to_hex()], &["p", &me]], at)
+            }
+        };
+        events.push(e);
+    }
+    let author_of = |id: &str| authors.get(id).cloned();
+    // pages of two relays, newest first on one, any order on the other
+    let mut pages: Vec<Event> = events.clone();
+    pages.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+    for i in 0..events.len() { pages.push(events[(i * 7) % events.len()].clone()); }
+    for p in pages.chunks(50) {
+        let new: Vec<_> = p.iter().filter_map(|e| reduce(e, &me, &author_of)).collect();
+        assert!(s.book.add(&new, None));
+    }
+    for (period, from) in [(StatsPeriod::Month, (NOW / DAY - 29) * DAY), (StatsPeriod::All, 0)] {
+        for b in [&s.book, &Book::open(&s.dir, &me)] {
+            let c = count(b, period, NOW, &utc, &|_| false, &[]).unwrap();
+            let popular = c.popular.iter().map(|p| (hex::encode(p.id), [p.response.reactions, p.response.replies, p.response.reposts, 0].map(|n| n as usize))).collect::<Vec<_>>();
+            let people = c.people.iter().map(|p| (hex::encode(p.0), p.1, p.2)).collect::<Vec<_>>();
+            let posts = c.bars.iter().map(|b| b.count).sum::<u32>();
+            let want = plainly(&events, &me, &authors, from);
+            assert_eq!(posts, want.1);
+            assert_eq!(people, want.0);
+            assert_eq!(popular, want.2);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+#[test]
+fn an_answer_without_events_still_fills_the_gap() {
+    let me = Keys::generate();
+    let e = engine(&me);
+    let r = Mock::new(&e, vec![event(&me, 1, "x", &[], NOW - 2 * DAY)], Rules { cap: 500, ..Default::default() });
+    connect(&e, &[&r]);
+    let s = collect(&e, StatsPeriod::Month, NOW);
+    assert!(s.counted_from.is_none() && s.bars.iter().all(|b| !b.missing));
+    // three days later: counted once before the relay is asked
+    let later = NOW + 3 * DAY;
+    e.end_stats_run();
+    *e.stats.progress.lock().unwrap() = Progress { loading: true, until: later - RECENT, ..Default::default() };
+    let s = e.count_stats(StatsPeriod::Month, later).unwrap();
+    assert_eq!(s.bars.iter().filter(|b| b.missing).count(), 4, "since the last time");
+    assert!(s.counted_from.is_none(), "older posts are known");
+    let s = collect(&e, StatsPeriod::Month, later);
+    assert!(total(&s) == 1 && s.bars.iter().all(|b| !b.missing));
+    // back a little later: nothing turns grey for the last minutes
+    e.end_stats_run();
+    e.stats.progress.lock().unwrap().until = later + 900 - RECENT;
+    assert!(e.count_stats(StatsPeriod::Month, later + 900).unwrap().bars.iter().all(|b| !b.missing));
+}
+
+#[test]
+fn a_file_is_read_again_only_now_and_then_while_collecting() {
+    let me = Keys::generate();
+    let e = engine(&me);
+    let events: Vec<Event> = (0..100).map(|i| event(&me, 1, &i.to_string(), &[], NOW - 5000 - i)).collect();
+    let r = Mock::new(&e, events, Rules { cap: 500, ..Default::default() });
+    connect(&e, &[&r]);
+    assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 100);
+    let count = || total(&e.count_stats(StatsPeriod::Month, NOW).unwrap());
+    let add = |from: u64, n: u64| {
+        let new: Vec<_> = (from..from + n).map(|i| reduce(&event(&me, 1, &i.to_string(), &[], NOW - 9000 - i), &hex(&me), &|_| None).unwrap()).collect();
+        assert!(e.stats.book.lock().unwrap().as_mut().unwrap().add(&new, None));
+    };
+    let loading = |on| e.stats.progress.lock().unwrap().loading = on;
+    loading(true);
+    let version = e.own_stats_version();
+    add(0, 10);
+    assert_eq!(count(), 100, "a few more can wait");
+    assert_eq!(e.own_stats_version(), version);
+    e.stats.recount_at.lock().unwrap().replace(Instant::now());
+    assert_ne!(e.own_stats_version(), version, "the screen looks again when it is time");
+    add(10, 15);
+    assert_eq!(count(), 125, "a quarter more");
+    add(25, 1);
+    assert_eq!(count(), 125);
+    loading(false);
+    assert_eq!(count(), 126, "at the end always");
 }
 
 // ---- collecting ----
@@ -594,7 +822,7 @@ fn a_second_time_asks_only_for_what_is_missing() {
     assert!(r.asked() > 3);
     // later, from the file, with one more post
     e.stop_own_stats();
-    until("saved", || e.stats.book.lock().unwrap().is_none());
+    until("closed", || e.stats.book.lock().unwrap().is_none());
     assert!(e.count_stats(StatsPeriod::Month, NOW).is_none());
     r.events.lock().unwrap().push(event(&me, 1, "new", &[], NOW + 50));
     assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW + 100)), first + 1);
@@ -618,7 +846,7 @@ fn stopped_halfway_it_goes_on_from_there() {
     let s = e.count_stats(StatsPeriod::Month, NOW).unwrap();
     assert!(s.loading && total(&s) >= 58, "shown while collecting");
     e.stop_own_stats();
-    until("saved", || e.stats.book.lock().unwrap().is_none());
+    until("closed", || e.stats.book.lock().unwrap().is_none());
     r.asked();
     r.rules.lock().unwrap().silent_after = None;
     assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 100);

@@ -1,24 +1,13 @@
-//! What is kept of the events behind the own statistics: who, when, what kind and
-//! about which post, never the text. One small file per account.
-use std::collections::{HashMap, HashSet};
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+//! What is taken from the events behind the own statistics: who, when, what kind
+//! and about which post, never the text.
+use std::collections::HashSet;
 
 use nostr::prelude::*;
 use sha2::{Digest, Sha256};
 
-use super::super::history::Spans;
 use super::super::{parent_of, post_parent, song_identifier, tag_value, zaps};
 use crate::store::FeedNote;
 
-/// In the data directory: a file per account, named by its public key.
-const DIR: &str = "stats";
-/// Another number when the meaning changes: older files are collected again.
-const MAGIC: &[u8; 8] = b"nsstats2";
-/// The oldest records go when the file would become larger. In memory they take
-/// about twice as much, and the app has little.
-pub(super) const MAX_BYTES: usize = 3 << 20;
-const RECORD_BYTES: usize = 29;
 /// Reactions are an emoji or a shortcode; longer ones are cut.
 const REACTION_CHARS: usize = 64;
 const URL_MAX: usize = 2048;
@@ -26,10 +15,6 @@ const URL_MAX: usize = 2048;
 const TAGS_MAX: usize = 500;
 
 pub(super) type Key = [u8; 32];
-/// No entry in a table.
-pub(super) const NONE: u32 = u32::MAX;
-/// Entry of the account itself in `Book::keys`.
-pub(super) const ME: u32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -53,7 +38,7 @@ pub(super) enum Sort {
 }
 
 impl Sort {
-    const ALL: [Sort; 12] = [
+    pub const ALL: [Sort; 12] = [
         Sort::Note, Sort::Poll, Sort::Message, Sort::Article, Sort::Song, Sort::Drawing,
         Sort::Reply, Sort::Quote, Sort::Repost, Sort::Reaction, Sort::Zap, Sort::Deletion,
     ];
@@ -88,23 +73,13 @@ pub(super) struct Reduced {
     pub entries: Vec<Entry>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Record {
-    /// `short` of the event id
-    pub id: u64,
-    pub at: u32,
-    pub sort: Sort,
-    pub withdrawn: bool,
-    /// these are places in `Book::keys`, and `text` in `Book::texts`
-    pub actor: u32,
-    /// author of the target; for a post (`Sort::is_post`) the post's own id
-    pub owner: u32,
-    pub target: u32,
-    pub text: u32,
-}
-
 pub(super) fn key(hex_id: &str) -> Option<Key> {
     hex::decode(hex_id).ok()?.try_into().ok()
+}
+
+/// Enough to tell ids apart; in the order of the ids.
+pub(super) fn short(id: &Key) -> u64 {
+    u64::from_be_bytes(id[..8].try_into().unwrap())
 }
 
 /// Addresses are kept as a hash: the same size as an event id.
@@ -299,361 +274,5 @@ impl Stream {
             Stream::ZapsSent => "#P",
         }] = serde_json::json!([me]);
         f.to_string()
-    }
-}
-
-/// The records of one account.
-pub(super) struct Book {
-    pub account: String,
-    path: PathBuf,
-    /// people, events and addresses the records name; the account itself first
-    pub keys: Vec<Key>,
-    /// by the start of the key
-    places: HashMap<u64, u32>,
-    pub texts: Vec<String>,
-    text_places: HashMap<String, u32>,
-    text_bytes: usize,
-    pub records: Vec<Record>,
-    /// events counted already, by the start of their id
-    seen: HashSet<u64>,
-    /// author of an answered or quoted event, looked up (NONE: not found)
-    pub authors: HashMap<u32, u32>,
-    /// what each relay has answered for
-    pub spans: HashMap<(String, Stream), Spans>,
-    /// older records were dropped to keep the file small (0: none)
-    pub cut: u64,
-    pub changed: bool,
-    max_bytes: usize,
-}
-
-/// Enough to tell ids apart.
-pub(super) fn short(id: &Key) -> u64 {
-    u64::from_le_bytes(id[..8].try_into().unwrap())
-}
-
-pub(super) fn dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(DIR)
-}
-
-impl Book {
-    fn empty(data_dir: &Path, account: &str) -> Self {
-        let mut b = Self {
-            account: account.to_string(),
-            path: dir(data_dir).join(account),
-            keys: vec![],
-            places: HashMap::new(),
-            texts: vec![],
-            text_places: HashMap::new(),
-            text_bytes: 0,
-            records: vec![],
-            seen: HashSet::new(),
-            authors: HashMap::new(),
-            spans: HashMap::new(),
-            cut: 0,
-            changed: false,
-            max_bytes: MAX_BYTES,
-        };
-        b.place(key(account).unwrap_or_default());
-        b
-    }
-
-    /// Without a usable file, start again.
-    pub fn open(data_dir: &Path, account: &str) -> Self {
-        let mut b = Self::empty(data_dir, account);
-        let Ok(file) = std::fs::File::open(&b.path) else { return b };
-        if b.decode(file).is_none() {
-            let _ = std::fs::remove_file(&b.path);
-            b = Self::empty(data_dir, account);
-        }
-        b
-    }
-
-    #[cfg(test)]
-    pub fn limit_bytes(&mut self, max: usize) {
-        self.max_bytes = max;
-    }
-
-    fn place(&mut self, k: Key) -> u32 {
-        let keys = &mut self.keys;
-        *self.places.entry(short(&k)).or_insert_with(|| {
-            keys.push(k);
-            keys.len() as u32 - 1
-        })
-    }
-
-    pub fn place_of(&self, k: &Key) -> Option<u32> {
-        self.places.get(&short(k)).copied()
-    }
-
-    fn text_place(&mut self, t: String) -> u32 {
-        if let Some(i) = self.text_places.get(&t) {
-            return *i;
-        }
-        self.text_bytes += t.len() + 2;
-        self.texts.push(t.clone());
-        self.text_places.insert(t, self.texts.len() as u32 - 1);
-        self.texts.len() as u32 - 1
-    }
-
-    pub fn add(&mut self, events: Vec<Reduced>) {
-        // an eighth at a time: doubling would hold twice the memory
-        if self.records.capacity() - self.records.len() < events.len() * 2 {
-            self.records.reserve_exact(events.len() * 2 + self.records.len() / 8);
-        }
-        for e in events {
-            if u64::from(e.at) < self.cut || !self.seen.insert(short(&e.id)) {
-                continue;
-            }
-            for x in e.entries {
-                let mut place = |k: Option<Key>| k.map_or(NONE, |k| self.place(k));
-                let owner = if x.sort.is_post() { Some(e.id) } else { x.owner };
-                let (actor, owner, target) = (place(x.actor), place(owner), place(x.target));
-                let text = x.text.map_or(NONE, |t| self.text_place(t));
-                self.records.push(Record { id: short(&e.id), at: e.at, sort: x.sort, withdrawn: x.withdrawn, actor, owner, target, text });
-            }
-            self.changed = true;
-        }
-        if self.bytes() > self.max_bytes {
-            self.drop_oldest();
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        self.records.len() * RECORD_BYTES + self.keys.len() * 32 + self.text_bytes + self.authors.len() * 8
-    }
-
-    /// A tenth at least, so that this is rare.
-    fn drop_oldest(&mut self) {
-        let mut ats: Vec<u32> = self.records.iter().map(|r| r.at).collect();
-        ats.sort_unstable();
-        self.cut = u64::from(ats[ats.len() / 10]) + 1;
-        drop(ats);
-        let (keys, texts) = (std::mem::take(&mut self.keys), std::mem::take(&mut self.texts));
-        // changed in place: a second list would show in the app's memory
-        let (mut records, authors) = (std::mem::take(&mut self.records), std::mem::take(&mut self.authors));
-        self.places.clear();
-        self.text_places.clear();
-        self.text_bytes = 0;
-        self.seen.clear();
-        self.place(keys[ME as usize]);
-        let cut = self.cut;
-        records.retain(|r| u64::from(r.at) >= cut);
-        for r in &mut records {
-            self.seen.insert(r.id);
-            let mut again = |i: u32| if i == NONE { NONE } else { self.place(keys[i as usize]) };
-            let (actor, owner, target) = (again(r.actor), again(r.owner), again(r.target));
-            let text = if r.text == NONE { NONE } else { self.text_place(texts[r.text as usize].clone()) };
-            *r = Record { actor, owner, target, text, ..*r };
-        }
-        self.records = records;
-        for (event, author) in authors {
-            if let Some(e) = self.place_of(&keys[event as usize]) {
-                let a = if author == NONE { NONE } else { self.place(keys[author as usize]) };
-                self.authors.insert(e, a);
-            }
-        }
-    }
-
-    /// Events we answered, quoted, reposted or reacted to without saying whose they are.
-    pub fn unknown_authors(&self) -> Vec<Key> {
-        let own: HashSet<u32> = self.records.iter().filter(|r| r.sort.is_post()).map(|r| r.owner).collect();
-        let mut places: Vec<u32> = self
-            .records
-            .iter()
-            .filter(|r| r.actor == ME && r.owner == NONE && r.target != NONE && matches!(r.sort, Sort::Reply | Sort::Quote | Sort::Repost | Sort::Reaction))
-            .map(|r| r.target)
-            .filter(|t| !self.authors.contains_key(t) && !own.contains(t))
-            .collect();
-        places.sort_unstable();
-        places.dedup();
-        places.into_iter().map(|t| self.keys[t as usize]).collect()
-    }
-
-    pub fn set_author(&mut self, event: Key, author: Option<Key>) {
-        let Some(e) = self.place_of(&event) else { return };
-        let a = author.map_or(NONE, |a| self.place(a));
-        self.authors.insert(e, a);
-        self.changed = true;
-    }
-
-    pub fn cover(&mut self, relay: &str, stream: Stream, from: u64, to: u64) {
-        self.spans.entry((relay.to_string(), stream)).or_default().add(from, to);
-        self.changed = true;
-    }
-
-    /// Written beside the old one, then put in place: never half a file.
-    pub fn save(&mut self) {
-        if !self.changed {
-            return;
-        }
-        let Some(folder) = self.path.parent() else { return };
-        let tmp = self.path.with_extension("tmp");
-        let write = || {
-            std::fs::create_dir_all(folder)?;
-            self.encode(std::fs::File::create(&tmp)?)?;
-            std::fs::rename(&tmp, &self.path)
-        };
-        if write().is_ok() {
-            self.changed = false;
-        }
-    }
-
-    /// Piece by piece, with a checksum at the end: a copy of it all would show in
-    /// the app's memory.
-    fn encode(&self, file: std::fs::File) -> io::Result<()> {
-        let mut o = Summed { inner: BufWriter::new(file), sum: Sha256::new() };
-        o.write_all(MAGIC)?;
-        o.write_all(&self.cut.to_le_bytes())?;
-        o.num(self.keys.len())?;
-        for k in &self.keys {
-            o.write_all(k)?;
-        }
-        o.num(self.texts.len())?;
-        for t in &self.texts {
-            o.text(t)?;
-        }
-        o.num(self.records.len())?;
-        for r in &self.records {
-            o.write_all(&r.id.to_le_bytes())?;
-            o.write_all(&[r.sort as u8 | if r.withdrawn { 0x80 } else { 0 }])?;
-            for v in [r.at, r.actor, r.owner, r.target, r.text] {
-                o.write_all(&v.to_le_bytes())?;
-            }
-        }
-        o.num(self.authors.len())?;
-        for (e, a) in &self.authors {
-            o.write_all(&e.to_le_bytes())?;
-            o.write_all(&a.to_le_bytes())?;
-        }
-        o.num(self.spans.len())?;
-        for ((relay, stream), spans) in &self.spans {
-            o.text(relay)?;
-            o.write_all(&[*stream as u8])?;
-            o.num(spans.0.len())?;
-            for (from, to) in &spans.0 {
-                o.write_all(&from.to_le_bytes())?;
-                o.write_all(&to.to_le_bytes())?;
-            }
-        }
-        let Summed { mut inner, sum } = o;
-        inner.write_all(&sum.finalize())?;
-        inner.flush()
-    }
-
-    fn decode(&mut self, file: std::fs::File) -> Option<()> {
-        // no list can be longer than the file
-        let most = file.metadata().ok()?.len();
-        let mut r = Summed { inner: BufReader::new(file), sum: Sha256::new() };
-        if &r.array::<8>()? != MAGIC {
-            return None;
-        }
-        self.cut = r.u64()?;
-        let account = self.keys.pop()?;
-        self.places.clear();
-        for _ in 0..r.u32()? {
-            self.place(r.array()?);
-        }
-        if self.keys.first() != Some(&account) {
-            return None;
-        }
-        for _ in 0..r.u32()? {
-            let t = r.text()?;
-            self.text_place(t);
-        }
-        let (keys, texts) = (self.keys.len() as u32, self.texts.len() as u32);
-        let within = |i: u32, n: u32| i == NONE || i < n;
-        let n = r.u32()?;
-        if u64::from(n) * RECORD_BYTES as u64 > most {
-            return None;
-        }
-        self.records.reserve_exact(n as usize);
-        for _ in 0..n {
-            let id = r.u64()?;
-            let [sort] = r.array()?;
-            let x = Record {
-                id,
-                sort: *Sort::ALL.get(usize::from(sort & 0x7f))?,
-                withdrawn: sort & 0x80 != 0,
-                at: r.u32()?,
-                actor: r.u32()?,
-                owner: r.u32()?,
-                target: r.u32()?,
-                text: r.u32()?,
-            };
-            if ![x.actor, x.owner, x.target].iter().all(|i| within(*i, keys)) || !within(x.text, texts) {
-                return None;
-            }
-            // counting relies on these
-            if x.sort.is_post() && x.owner == NONE {
-                return None;
-            }
-            if x.sort.is_work() && (x.target == NONE || x.text == NONE) {
-                return None;
-            }
-            self.seen.insert(id);
-            self.records.push(x);
-        }
-        for _ in 0..r.u32()? {
-            let (e, a) = (r.u32()?, r.u32()?);
-            if e >= keys || !within(a, keys) {
-                return None;
-            }
-            self.authors.insert(e, a);
-        }
-        for _ in 0..r.u32()? {
-            let relay = r.text()?;
-            let [stream] = r.array()?;
-            let stream = *Stream::ALL.get(usize::from(stream))?;
-            let mut spans = Spans::default();
-            for _ in 0..r.u32()? {
-                spans.add(r.u64()?, r.u64()?);
-            }
-            self.spans.insert((relay, stream), spans);
-        }
-        let Summed { mut inner, sum } = r;
-        let mut rest = vec![];
-        inner.by_ref().take(33).read_to_end(&mut rest).ok()?;
-        (rest == sum.finalize().as_slice()).then_some(())
-    }
-}
-
-/// Keeps the checksum of what goes through it.
-struct Summed<T> {
-    inner: T,
-    sum: Sha256,
-}
-
-impl Summed<BufWriter<std::fs::File>> {
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.sum.update(bytes);
-        self.inner.write_all(bytes)
-    }
-    fn num(&mut self, n: usize) -> io::Result<()> {
-        self.write_all(&(n as u32).to_le_bytes())
-    }
-    fn text(&mut self, t: &str) -> io::Result<()> {
-        self.write_all(&(t.len() as u16).to_le_bytes())?;
-        self.write_all(t.as_bytes())
-    }
-}
-
-impl Summed<BufReader<std::fs::File>> {
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let mut a = [0; N];
-        self.inner.read_exact(&mut a).ok()?;
-        self.sum.update(a);
-        Some(a)
-    }
-    fn u32(&mut self) -> Option<u32> {
-        self.array().map(u32::from_le_bytes)
-    }
-    fn u64(&mut self) -> Option<u64> {
-        self.array().map(u64::from_le_bytes)
-    }
-    fn text(&mut self) -> Option<String> {
-        let mut t = vec![0; usize::from(u16::from_le_bytes(self.array()?))];
-        self.inner.read_exact(&mut t).ok()?;
-        self.sum.update(&t);
-        String::from_utf8(t).ok()
     }
 }

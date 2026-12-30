@@ -19755,6 +19755,40 @@
         }
       }
     },
+    "%@ からの分": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ からの分"
+          }
+        }
+      }
+    },
+    "取れていない分あり": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "some may be missing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取れていない分あり"
+          }
+        }
+      }
+    },
     "記録が多いため %@ からの分": {
       "extractionState": "manual",
       "localizations": {
