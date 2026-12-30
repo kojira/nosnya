@@ -15216,23 +15216,6 @@
         }
       }
     },
-    "返信しました": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply sent"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返信しました"
-          }
-        }
-      }
-    },
     "返信するには「自分」で鍵を設定": {
       "extractionState": "manual",
       "localizations": {
