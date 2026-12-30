@@ -12,7 +12,6 @@ struct StatsView: View {
     @State private var period = StatsPeriod.month
     @State private var stats: OwnStats?
     @State private var allPeople = false
-    @State private var channel: StatsChannel?
     @State private var visible = false
     /// asks again after a failure
     @State private var attempt = 0
@@ -42,10 +41,6 @@ struct StatsView: View {
         .navigationTitle(L("自分の統計"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .navigationDestination(item: $channel) { c in
-            ChannelView(channelId: c.id, name: c.name, picture: c.picture)
-                .environment(\.openProfile, openProfile).environment(\.openNote, openNote)
-        }
         .onAppear { visible = true; MemLog.shared.mark("stats") }
         .onDisappear { visible = false; model.engine.stopOwnStats() }
         .onChange(of: phase) { if phase == .background { model.engine.stopOwnStats() } }
@@ -252,7 +247,7 @@ struct StatsView: View {
     private func channels(_ all: [StatsChannel]) -> some View {
         VStack(spacing: 10) {
             ForEach(all, id: \.id) { c in
-                Button { channel = c } label: {
+                NavigationLink(value: StatsChannelRoute(id: c.id, name: c.name, picture: c.picture)) {
                     HStack(spacing: 10) {
                         RemoteImage(url: c.picture, size: 32) {
                             Theme.color(for: c.id).overlay(Image(systemName: "number").font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
