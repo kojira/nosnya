@@ -9,7 +9,9 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 
 use super::super::history::Spans;
 use super::super::Signer;
-use super::records::{event_of, key, reduce, Book, Key, Stream};
+use super::book::Book;
+use super::count::unknown_authors;
+use super::records::{event_of, key, reduce, Key, Stream};
 use super::{Progress, StatsPeriod, StatsState};
 use crate::relay::{created_at_of, ConnState, RelayPool};
 use crate::store::Store;
@@ -23,7 +25,6 @@ const LEAST_CAP: usize = 10;
 /// is asked for again the next time.
 const SETTLE: u64 = 600;
 const PATIENCE: Duration = Duration::from_secs(15);
-const SAVE_EVERY: u32 = 20;
 const IDS: usize = 100;
 /// Looked up at most each time.
 const MOST_IDS: usize = 3000;
@@ -176,6 +177,7 @@ impl Collector {
                     p.loading = true;
                     p.no_relay = false;
                     p.failed.remove(&url);
+                    if streams.contains(&Stream::Own) { p.asking.insert(url.clone()); }
                 });
                 asking.insert(url.clone());
                 settled = false;
@@ -190,7 +192,6 @@ impl Collector {
             }
             if work.is_empty() && !settled {
                 if self.authors(&self.relays(&urls, true)).await.is_err() { return; }
-                self.save().await;
                 self.progress(|p| {
                     p.loading = false;
                     p.no_relay = urls.is_empty();
@@ -201,6 +202,7 @@ impl Collector {
                 Some(answer) = work.next() => {
                     let Ok((url, connection, streams, all)) = answer else { return };
                     asking.remove(&url);
+                    self.progress(|p| { p.asking.remove(&url); });
                     finished.extend(streams.into_iter().map(|s| (url.clone(), s)));
                     if all {
                         tried.remove(&url);
@@ -213,11 +215,6 @@ impl Collector {
                 _ = tokio::time::sleep(self.pace.look) => {}
             }
         }
-    }
-
-    async fn save(&self) {
-        let me = self.clone();
-        let _ = tokio::task::spawn_blocking(move || me.book(Book::save)).await;
     }
 
     /// One request, tried again after a while when the relay refuses.
@@ -240,7 +237,6 @@ impl Collector {
     async fn stream(&self, url: &str, stream: Stream, since: u64, now: u64) -> Result<bool, Over> {
         let mut done: Spans = self.book(|b| b.spans.get(&(url.to_string(), stream)).cloned().unwrap_or_default())?;
         let mut largest = LEAST_CAP;
-        let mut pages = 0;
         loop {
             let from = since.max(self.book(|b| b.cut)?);
             let Some((from, to)) = done.newest_gap(from, now + 1) else { return Ok(true) };
@@ -269,38 +265,35 @@ impl Collector {
                     until
                 }
             };
-            self.take(url, stream, page, covered, to.min(now.saturating_sub(SETTLE))).await?;
+            if !self.take(url, stream, page, covered, to.min(now.saturating_sub(SETTLE))).await? { return Ok(false) }
             done.add(covered, to);
-            pages += 1;
-            if pages % SAVE_EVERY == 0 {
-                self.save().await;
-            }
         }
     }
 
-    /// Checks and reduces a page, then notes that [from, to) is known.
-    async fn take(&self, url: &str, stream: Stream, page: Vec<String>, from: u64, to: u64) -> Result<(), Over> {
+    /// Checks and reduces a page, then notes that [from, to) is known. False: it
+    /// could not be written.
+    async fn take(&self, url: &str, stream: Stream, page: Vec<String>, from: u64, to: u64) -> Result<bool, Over> {
         let (me, url) = (self.clone(), url.to_string());
         let work = move || {
             let author_of = |id: &str| me.store.note(id).map(|n| n.pubkey);
             let events: Vec<_> = page.iter().filter_map(|m| reduce(&event_of(m)?, &me.me, &author_of)).collect();
             me.store.release_pages();
             let read = events.len() as u32;
-            me.book(|b| {
-                b.add(events);
-                b.cover(&url, stream, from, to);
-            })?;
+            if !me.book(|b| b.add(&events, Some((&url, stream, from, to))))? {
+                return Ok(false);
+            }
             me.state.progress.lock().unwrap().read += read;
             me.state.version.fetch_add(1, Ordering::AcqRel);
-            Ok(())
+            Ok(true)
         };
         tokio::task::spawn_blocking(work).await.unwrap_or(Err(Over))
     }
 
     /// Whose posts we answered, where our own event does not say.
     async fn authors(&self, relays: &[String]) -> Result<(), Over> {
-        let mut missing: Vec<Key> = self.book(|b| b.unknown_authors())?;
-        missing.truncate(MOST_IDS);
+        let me = self.clone();
+        let look = move || me.book(|b| unknown_authors(b, MOST_IDS));
+        let mut missing: Vec<Key> = tokio::task::spawn_blocking(look).await.unwrap_or(Err(Over))?;
         let mut answered = !relays.is_empty();
         for url in relays {
             let mut found: HashSet<Key> = HashSet::new();
@@ -312,19 +305,15 @@ impl Collector {
                     break;
                 };
                 let events = tokio::task::spawn_blocking(move || page.iter().filter_map(|m| event_of(m)).collect::<Vec<_>>()).await.unwrap_or_default();
-                self.book(|b| {
-                    for e in events {
-                        if let Some(id) = key(&e.id.to_hex()).filter(|id| ids.contains(id)) {
-                            b.set_author(id, key(&e.pubkey.to_hex()));
-                            found.insert(id);
-                        }
-                    }
-                })?;
+                let new: Vec<(Key, Option<Key>)> = events.iter().filter_map(|e| Some((key(&e.id.to_hex())?, key(&e.pubkey.to_hex())))).filter(|e| ids.contains(&e.0)).collect();
+                self.book(|b| b.set_authors(&new))?;
+                found.extend(new.iter().map(|e| e.0));
                 tokio::time::sleep(self.pace.between).await;
             }
             missing.retain(|id| !found.contains(id));
         }
         // nobody has them: do not ask every time
-        self.book(|b| if answered { missing.into_iter().for_each(|id| b.set_author(id, None)) })
+        let lost: Vec<(Key, Option<Key>)> = missing.into_iter().filter(|_| answered).map(|id| (id, None)).collect();
+        self.book(|b| b.set_authors(&lost)).map(|_| ())
     }
 }

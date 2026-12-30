@@ -1,11 +1,13 @@
 //! Statistics about the user's own account, counted on this device. The events
 //! behind them never go into nostrdb, where they would push out posts people
-//! read; only short records are kept (`records`), and nothing is sent anywhere.
+//! read; only short records are kept (`records`, `book`), and nothing is sent anywhere.
 use super::*;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
+mod book;
 mod collect;
 mod count;
 mod records;
@@ -13,7 +15,8 @@ mod records;
 mod tests;
 
 use collect::{Collector, Pace};
-use records::{Book, Sort};
+use book::Book;
+use records::Sort;
 
 extern "C" {
     /// POSIX; the libc crate has it only for some systems.
@@ -23,6 +26,13 @@ extern "C" {
 /// Channels shown.
 const CHANNELS: usize = 5;
 const POST_TEXT: usize = 140;
+/// Counting reads the whole file: while more keeps coming in, only this often, or
+/// when there is a quarter more to count.
+const RECOUNT: Duration = Duration::from_secs(10);
+/// The last hour is not shown as missing: it is asked for each time the screen opens.
+const RECENT: u64 = 3600;
+/// On a slow device less often: this many times as long as counting took.
+const RECOUNT_COST: u32 = 100;
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatsPeriod {
@@ -52,6 +62,8 @@ pub struct StatsBar {
     pub month: u32,
     pub day: u32,
     pub count: u32,
+    /// some posts may not be counted: not collected yet, or dropped for space
+    pub missing: bool,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -99,8 +111,10 @@ pub struct OwnStats {
     pub failed_relays: u32,
     /// no relay was connected
     pub no_relay: bool,
-    /// older records were dropped for space: counted from here
-    pub cut_at: Option<u64>,
+    /// posts before this are not counted
+    pub counted_from: Option<u64>,
+    /// that is because their records were dropped for space
+    pub cut: bool,
 }
 
 #[derive(Default)]
@@ -109,12 +123,36 @@ struct Progress {
     read: u32,
     failed: HashSet<String>,
     no_relay: bool,
+    /// relays being asked for own posts
+    asking: HashSet<String>,
+    /// posts up to here should be known in the end
+    until: u64,
+}
+
+/// The last count, and what it was made from.
+struct Counted {
+    me: String,
+    period: StatsPeriod,
+    /// today, and how far the device's clock is from UTC
+    clock: (i64, i64),
+    mutes: Arc<Mutes>,
+    version: u64,
+    gaps: Vec<(u64, u64)>,
+    events: usize,
+    at: Instant,
+    took: Duration,
+    counts: count::Counts,
+    from: Option<u64>,
+    cut: bool,
 }
 
 #[derive(Default)]
 pub(super) struct StatsState {
     book: Mutex<Option<Book>>,
     progress: Mutex<Progress>,
+    counted: Mutex<Option<Counted>>,
+    /// something was left out of the last count: time for another one
+    recount_at: Mutex<Option<Instant>>,
     /// moves when collecting starts or stops; what an older run brings is dropped
     run: AtomicU64,
     version: AtomicU64,
@@ -123,11 +161,11 @@ pub(super) struct StatsState {
 
 /// With the database: these are records about posts.
 pub(super) fn delete_files(data_dir: &Path) {
-    let _ = std::fs::remove_dir_all(records::dir(data_dir));
+    let _ = std::fs::remove_dir_all(book::dir(data_dir));
 }
 
 pub(super) fn file_bytes(data_dir: &Path) -> u64 {
-    crate::disk_cache::dir_bytes(&records::dir(data_dir))
+    crate::disk_cache::dir_bytes(&book::dir(data_dir))
 }
 
 #[uniffi::export]
@@ -146,9 +184,8 @@ impl Engine {
             let mut book = state.book.lock().unwrap();
             // opened again in the meantime: still in use
             if state.run.load(Ordering::Acquire) == run {
-                if let Some(mut b) = book.take() {
-                    b.save();
-                }
+                *book = None;
+                *state.counted.lock().unwrap() = None;
             }
         });
     }
@@ -156,7 +193,8 @@ impl Engine {
     /// Changes when `own_stats` would. Look once a second at most: `changed` of
     /// the observer is not called for it.
     pub fn own_stats_version(&self) -> String {
-        format!("{}:{}", self.stats.version.load(Ordering::Acquire), self.names_version())
+        let due = self.stats.recount_at.lock().unwrap().is_some_and(|at| at <= Instant::now());
+        format!("{}:{}:{due}", self.stats.version.load(Ordering::Acquire), self.names_version())
     }
 
     /// Counts what is here so far. Not on the main thread. None before the
@@ -177,7 +215,7 @@ impl Engine {
     fn collect_stats(&self, period: StatsPeriod, now: u64, pace: Pace) {
         let run = self.end_stats_run();
         let Some(me) = self.my_pubkey() else { return };
-        *self.stats.progress.lock().unwrap() = Progress { loading: true, ..Default::default() };
+        *self.stats.progress.lock().unwrap() = Progress { loading: true, until: now.saturating_sub(RECENT), ..Default::default() };
         self.stats.version.fetch_add(1, Ordering::AcqRel);
         let c = Collector { pool: self.pool.clone(), store: self.store.clone(), keys: self.keys.clone(), state: self.stats.clone(), run, me, pace };
         let data_dir = self.data_dir.clone();
@@ -188,9 +226,7 @@ impl Engine {
                 if state.run.load(Ordering::Acquire) != run || book.as_ref().is_some_and(|b| b.account == me) {
                     return;
                 }
-                if let Some(mut other) = book.take() {
-                    other.save();
-                }
+                *book = None;
                 *book = Some(Book::open(Path::new(&data_dir), &me));
                 state.version.fetch_add(1, Ordering::AcqRel);
             };
@@ -203,15 +239,9 @@ impl Engine {
 
     fn count_stats(&self, period: StatsPeriod, now: u64) -> Option<OwnStats> {
         let me = self.my_pubkey()?;
-        let mutes = self.mutes();
-        let muted = |k: &records::Key| mutes.pubkeys.contains(&hex::encode(k));
         // the device may have moved to another time zone
         unsafe { tzset() };
-        let (c, cut) = {
-            let book = self.stats.book.lock().unwrap();
-            let b = book.as_ref().filter(|b| b.account == me)?;
-            (count::count(b, period, now, &count::device_time, &muted), b.cut)
-        };
+        let (c, counted_from, cut) = self.counted(&me, period, now)?;
         let people: Vec<(String, u32, u32)> = c.people.into_iter().map(|(k, a, b)| (hex::encode(k), a, b)).collect();
         self.fetch_profiles(people.iter().map(|p| p.0.as_str()));
         let reactions = |v: Vec<(String, Option<String>, u32)>| v.into_iter().map(|(content, url, count)| ReactionCount { content, url, count, mine: false }).collect();
@@ -233,8 +263,47 @@ impl Engine {
             received,
             failed_relays,
             no_relay,
-            cut_at: (cut > period.since(now)).then_some(cut),
+            counted_from,
+            cut,
         })
+    }
+
+    /// The last count as long as it will do, or a new one. With the time from
+    /// which posts are counted, and whether older ones were dropped.
+    fn counted(&self, me: &str, period: StatsPeriod, now: u64) -> Option<(count::Counts, Option<u64>, bool)> {
+        let (loading, asking, until) = {
+            let p = self.stats.progress.lock().unwrap();
+            (p.loading, p.asking.clone(), p.until)
+        };
+        let mutes = self.mutes();
+        let local = count::device_time;
+        let (today, hour) = local(now);
+        let clock = (today, today * 24 + i64::from(hour) - now as i64 / 3600);
+        let book = self.stats.book.lock().unwrap();
+        let b = book.as_ref().filter(|b| b.account == me)?;
+        let since = period.since(now);
+        let gaps = count::gaps(b, &asking, since, until);
+        let mut counted = self.stats.counted.lock().unwrap();
+        if let Some(c) = counted.as_ref().filter(|c| c.me == me && c.period == period && c.clock == clock && c.mutes.pubkeys == mutes.pubkeys) {
+            let new = c.version != b.version || c.gaps != gaps;
+            let next = c.at + RECOUNT.max(c.took * RECOUNT_COST);
+            let wait = loading && next > Instant::now() && b.events() * 4 < c.events * 5;
+            if !new || wait {
+                *self.stats.recount_at.lock().unwrap() = new.then_some(next);
+                return Some((c.counts.clone(), c.from, c.cut));
+            }
+        }
+        let started = Instant::now();
+        let counts = count::count(b, period, now, &local, &|k| mutes.pubkeys.contains(&hex::encode(k)), &gaps)?;
+        // the oldest gap, when it reaches into the period
+        let from = gaps.last().filter(|g| g.0 <= since && count::in_period(period, g.1 - 1, now, &local)).map(|g| g.1);
+        let cut = from.is_some_and(|f| f == b.cut);
+        *self.stats.recount_at.lock().unwrap() = None;
+        *counted = Some(Counted {
+            me: me.to_string(), period, clock, mutes, version: b.version, gaps, events: b.events(),
+            at: Instant::now(), took: started.elapsed(), counts: counts.clone(), from, cut,
+        });
+        Some((counts, from, cut))
     }
 
     fn stats_post(&self, p: count::PopularPost, me: &str) -> StatsPost {

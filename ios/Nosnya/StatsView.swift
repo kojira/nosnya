@@ -85,7 +85,7 @@ struct StatsView: View {
             try? await Task.sleep(for: .milliseconds(50))
         }
         await step { $0.people = new.people }
-        await step { $0.bars = new.bars }
+        await step { $0.bars = new.bars; $0.countedFrom = new.countedFrom }
         await step { $0.hours = new.hours }
         await step { $0.posts = new.posts }
         await step { $0.reactionsUsed = new.reactionsUsed; $0.reactionsReceived = new.reactionsReceived }
@@ -126,9 +126,7 @@ struct StatsView: View {
     private func source(_ s: OwnStats) -> some View {
         VStack(spacing: 4) {
             Text(L("リレーに残っていた分の集計"))
-            if let at = s.cutAt {
-                Text(L("記録が多いため %@ からの分", Date(timeIntervalSince1970: TimeInterval(at)).formatted(.dateTime.year().month().day().locale(AppLanguage.current.locale))))
-            }
+            if s.cut, let from = s.from { Text(L("記録が多いため %@ からの分", from)) }
         }
         .font(.caption).foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
@@ -138,7 +136,7 @@ struct StatsView: View {
 
     @ViewBuilder private func cards(_ s: OwnStats) -> some View {
         if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill", shows: [s.people, allPeople, typeSize]) { people(s.people) } }
-        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", shows: [s.bars, period]) { StatsBars(bars: s.bars, period: period) } }
+        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", note: s.from.map { L("%@ からの分", $0) }, shows: [s.bars, period]) { StatsBars(bars: s.bars, period: period) } }
         if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill", shows: [s.hours]) { StatsHours(hours: s.hours) } }
         if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill", shows: [s.posts]) { posts(s.posts) } }
         if !s.reactionsUsed.isEmpty || !s.reactionsReceived.isEmpty {
@@ -272,12 +270,14 @@ struct StatsView: View {
 private struct StatsCard<Content: View>: View {
     let title: String
     let icon: String
+    /// beside the title, where it does not move what is below
+    var note: String?
     /// everything `content` depends on: drawn again only when it changes
     let shows: [AnyHashable]
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        StatsCardBody(title: title, icon: icon, shows: Shown(values: shows), content: content).equatable()
+        StatsCardBody(title: title, icon: icon, note: note, shows: Shown(values: shows), content: content).equatable()
     }
 }
 
@@ -287,20 +287,32 @@ private struct Shown: Equatable, @unchecked Sendable { let values: [AnyHashable]
 private struct StatsCardBody<Content: View>: View, Equatable {
     let title: String
     let icon: String
+    let note: String?
     let shows: Shown
     let content: () -> Content
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.title == b.title && a.icon == b.icon && a.shows == b.shows }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.title == b.title && a.icon == b.icon && a.note == b.note && a.shows == b.shows }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: icon).font(.headline).accessibilityAddTraits(.isHeader)
+            if let note {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) { heading.fixedSize(); Spacer(minLength: 8); small(note).fixedSize() }
+                    VStack(alignment: .leading, spacing: 4) { heading; small(note) }
+                }
+            } else {
+                heading
+            }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))
     }
+
+    private var heading: some View { Label(title, systemImage: icon).font(.headline).accessibilityAddTraits(.isHeader) }
+
+    private func small(_ t: String) -> some View { Text(t).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
 }
 
 /// Posts per day, week or month.
@@ -310,8 +322,16 @@ private struct StatsBars: View {
 
     var body: some View {
         // by place, not by time: the core has already cut the days in this time zone
-        Chart(Array(bars.enumerated()), id: \.offset) { i, b in
-            mark(i, b)
+        Chart {
+            // grey where posts may be missing: not the same as none
+            ForEach(missing, id: \.lowerBound) { r in
+                RectangleMark(xStart: .value("", Double(r.lowerBound)), xEnd: .value("", Double(r.upperBound)))
+                    .foregroundStyle(Color(.systemFill))
+                    .accessibilityHidden(true)
+            }
+            ForEach(Array(bars.enumerated()), id: \.offset) { i, b in
+                mark(i, b)
+            }
         }
         .chartXScale(domain: 0...Double(bars.count))
         .chartXAxis {
@@ -334,7 +354,14 @@ private struct StatsBars: View {
             .foregroundStyle(Theme.accent)
             .cornerRadius(2)
             .accessibilityLabel(name(b, full: true))
-            .accessibilityValue(String(count))
+            .accessibilityValue(b.missing ? "\(count), " + L("取れていない分あり") : String(count))
+    }
+
+    /// Bars next to each other in one piece.
+    private var missing: [Range<Int>] {
+        bars.indices.filter { bars[$0].missing }.reduce(into: []) { all, i in
+            if let last = all.last, last.upperBound == i { all[all.count - 1] = last.lowerBound..<(i + 1) } else { all.append(i..<(i + 1)) }
+        }
     }
 
     private var ticks: [Int] {
@@ -423,6 +450,11 @@ private struct StatsHours: View {
 private extension OwnStats {
     var isEmpty: Bool {
         people.isEmpty && bars.isEmpty && posts.isEmpty && reactionsUsed.isEmpty && reactionsReceived.isEmpty && channels.isEmpty
+    }
+
+    /// the date from which posts are counted, when that is not the whole period
+    var from: String? {
+        countedFrom.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.dateTime.year().month().day().locale(AppLanguage.current.locale)) }
     }
 }
 
