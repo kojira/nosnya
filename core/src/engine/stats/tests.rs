@@ -343,6 +343,8 @@ struct Rules {
     after_since: bool,
     /// answers before it goes silent
     silent_after: Option<usize>,
+    /// answers before it drops the connection, once
+    drop_after: Option<usize>,
 }
 
 struct Mock {
@@ -372,6 +374,11 @@ impl Mock {
                         reqs.lock().unwrap().push(v[2].clone());
                         let out: Vec<String> = {
                             let mut r = rules.lock().unwrap();
+                            if r.drop_after == Some(0) {
+                                r.drop_after = None;
+                                return;
+                            }
+                            if let Some(n) = &mut r.drop_after { *n -= 1; }
                             if r.refuse > 0 {
                                 r.refuse -= 1;
                                 vec![format!("[\"CLOSED\",\"{id}\",\"rate-limited: slow down\"]")]
@@ -408,7 +415,7 @@ fn engine(me: &Keys) -> Arc<Engine> {
 }
 
 fn quick() -> Pace {
-    Pace { between: Duration::ZERO, after_failure: vec![Duration::ZERO; 2], connecting: Duration::from_secs(8) }
+    Pace { between: Duration::ZERO, after_failure: vec![Duration::ZERO; 2], connecting: Duration::from_secs(8), look: Duration::from_millis(5), again: Duration::ZERO }
 }
 
 fn until(what: &str, f: impl Fn() -> bool) {
@@ -586,4 +593,60 @@ fn illegal_channels_are_left_out() {
     *e.illegal_cache.lock().unwrap() = Some((e.cat_gen.load(Ordering::Acquire), ["a".repeat(64)].into()));
     let shown = e.stats_channels(vec![(k("a"), 9), (k("b"), 8), (k("c"), 7), (k("d"), 6), (k("e"), 5), (k("f"), 4), (k("0"), 3)]);
     assert_eq!(shown.iter().map(|c| c.count).collect::<Vec<_>>(), [8, 7, 6, 5, 4]);
+}
+
+#[test]
+fn a_relay_that_connects_later_is_asked_then() {
+    let me = Keys::generate();
+    let e = engine(&me);
+    let post = |i: u64| event(&me, 1, &i.to_string(), &[], NOW - 5000 - i);
+    let rules = || Rules { cap: 500, ..Default::default() };
+    let (a, b) = (Mock::new(&e, (0..10).map(post).collect(), rules()), Mock::new(&e, (5..30).map(post).collect(), rules()));
+    e.pool.set_relays(&[]);
+    let s = collect(&e, StatsPeriod::Month, NOW);
+    assert!(s.no_relay && total(&s) == 0);
+    let count = || e.count_stats(StatsPeriod::Month, NOW).unwrap();
+    connect(&e, &[&a]);
+    until("the first relay", || { let s = count(); total(&s) == 10 && !s.loading && !s.no_relay });
+    let asked = a.asked();
+    connect(&e, &[&a, &b]);
+    until("the second relay", || { let s = count(); total(&s) == 30 && !s.loading });
+    assert!(asked > 0 && a.asked() == 0, "what the first gave is not asked for again");
+}
+
+#[test]
+fn a_lost_connection_is_taken_up_again() {
+    let me = Keys::generate();
+    let e = engine(&me);
+    let events: Vec<Event> = (0..100).map(|i| event(&me, 1, &i.to_string(), &[], NOW - 5000 - i * 10)).collect();
+    let r = Mock::new(&e, events, Rules { cap: 20, drop_after: Some(3), ..Default::default() });
+    connect(&e, &[&r]);
+    // one try only: what follows comes from the new connection
+    e.collect_stats(StatsPeriod::Month, NOW, Pace { after_failure: vec![], ..quick() });
+    until("all of it", || {
+        let s = e.count_stats(StatsPeriod::Month, NOW);
+        s.is_some_and(|s| total(&s) == 100 && s.failed_relays == 0 && !s.loading)
+    });
+    assert!(e.pool.statuses()[0].connection >= 2);
+    let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
+    let newest = |f: &&serde_json::Value| f.get("authors").is_some() && f["until"].as_u64() == Some(NOW);
+    assert!(reqs.iter().filter(newest).count() <= 2, "it goes on from where it was: {reqs:?}");
+}
+
+#[test]
+fn a_relay_is_not_asked_again_without_a_new_connection_and_a_pause() {
+    let at = tokio::time::Instant::now();
+    let s = Duration::from_secs;
+    let mut t = collect::Tried { connection: Some(1), at, wait: collect::Tried::next_wait(None, s(15)) };
+    assert!(!t.due(1, at + s(9000)), "refused on this connection");
+    assert!(!t.due(2, at + s(14)) && t.due(2, at + s(15)));
+    // the same number after the relay was taken off the list and put back
+    t.connection = None;
+    assert!(t.due(1, at + s(15)));
+    let mut waits = vec![];
+    for _ in 0..7 {
+        t.wait = collect::Tried::next_wait(Some(&t), s(15));
+        waits.push(t.wait.as_secs());
+    }
+    assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
 }

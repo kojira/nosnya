@@ -89,7 +89,7 @@ struct StatsView: View {
             HStack(spacing: 10) {
                 Label(s.noRelay ? L("リレーにつながっていません") : L("%@ 台のリレーから取れませんでした", s.failedRelays), systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button { attempt += 1 } label: { Image(systemName: "arrow.clockwise").font(.footnote.bold()) }
+                Button { model.engine.retryRelays(); attempt += 1 } label: { Image(systemName: "arrow.clockwise").font(.footnote.bold()) }
                     .buttonStyle(.bordered)
                     .accessibilityLabel(L("取得し直す"))
             }

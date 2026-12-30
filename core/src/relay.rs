@@ -39,7 +39,8 @@ pub fn is_dns_error(e: &str) -> bool {
 
 #[derive(Debug, Clone)]
 pub struct RelayStatus {
-    connection: u64,
+    /// how many times it connected
+    pub(crate) connection: u64,
     pub url: String,
     pub state: ConnState,
     /// time to open the WebSocket, last successful connect
