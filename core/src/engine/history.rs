@@ -13,11 +13,11 @@ const FEW: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Stretches [from, to) of time already asked about, newest first, not touching.
-#[derive(Default)]
-pub(crate) struct Spans(Vec<(u64, u64)>);
+#[derive(Clone, Default)]
+pub(crate) struct Spans(pub(super) Vec<(u64, u64)>);
 
 impl Spans {
-    fn add(&mut self, from: u64, to: u64) {
+    pub(super) fn add(&mut self, from: u64, to: u64) {
         if from >= to {
             return;
         }
@@ -42,6 +42,21 @@ impl Spans {
     /// Up to where (exclusive) everything after `after` is known (`after + 1`: nothing is).
     fn up_from(&self, after: u64) -> u64 {
         self.0.iter().find(|s| s.0 <= after + 1 && after + 1 < s.1).map_or(after + 1, |s| s.1)
+    }
+
+    /// The newest stretch inside [from, to) not asked about yet.
+    pub(super) fn newest_gap(&self, from: u64, to: u64) -> Option<(u64, u64)> {
+        let mut to = to;
+        for s in &self.0 {
+            if s.0 >= to {
+                continue;
+            }
+            if s.1 < to {
+                return (from < to).then_some((from.max(s.1), to));
+            }
+            to = s.0;
+        }
+        (from < to).then_some((from, to))
     }
 
     /// Where the next known stretch above `after` starts.
