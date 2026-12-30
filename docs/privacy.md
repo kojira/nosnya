@@ -10,10 +10,12 @@
 - 投稿、プロフィール、画像などのキャッシュ、設定は端末に保存します。設定の「キャッシュ」から消せます。アプリを削除すると、すべて消えます。
 - 写真や動画の保存ボタンを押すと、その 1 枚を端末の写真アプリに追加します。このとき写真アプリの中は読みません。追加したものは、アプリを削除しても残ります。
 - キャッシュがいっぱいになったとき、最近見た投稿を残すために、画面に出した投稿の順番を端末に記録します（見た時刻は記録しません）。外には送りません。投稿のキャッシュを消すと、この記録も消えます。
+- 「自分の統計」を開くと、集計のための記録（いつ、だれと、どの投稿か。本文は含みません）を端末に保存します。集計は端末の中だけで行い、結果は外に送りません。投稿のキャッシュを消すと、この記録も消えます。
 
 ## 外に送るもの
 - 投稿、リアクション、フォロー、投票、リレーのリストなどは、あなたの鍵で署名して、あなたが選んだリレー（Nostr のサーバー）に送ります。これらは公開され、リレーの運営者やほかのアプリが見られます。同期するミュートは自分宛てに暗号化します。
 - 使っているリレーが、投稿の受け付けや読み出しにログイン（NIP-42）を求めたときは、あなたの鍵で署名して応じます。そのリレーに公開鍵が伝わります。「転載を防ぐ」をつけた投稿（NIP-70）も公開され、だれでも読めます。
+- 「自分の統計」を開いている間、つながっているリレーに、あなたの過去の投稿とあなたあての反応を問い合わせます。
 - 画像は、あなたが選んだ Blossom サーバーにアップロードします。
 - リレー、画像の配信元、リンク先のサイト（リンクのプレビュー）につなぐとき、相手に端末の IP アドレスが伝わります。
 - プロフィールを開くと、そこに書かれた NIP-05 アドレス（name@example.com）のドメインに、その名前の公開鍵を問い合わせます。相手に名前と端末の IP アドレスが伝わります。プロフィールの編集で入力したアドレスも同じです。
@@ -48,10 +50,12 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - Caches of posts, profiles and pictures, and your settings, are stored on the device. You can clear them in Settings → Cache. Deleting the app removes everything.
 - When you tap the save button on a photo or video, that one file is added to your device's photo library. The button does not read the library. What you added stays after the app is deleted.
 - To keep the posts you looked at lately when the cache gets full, the order in which posts were on your screen is recorded on the device (not the time you viewed them). It is never sent anywhere. Clearing the post cache removes this record too.
+- When you open “My stats”, records for counting (when, with whom and which post, never the text) are kept on the device. Counting happens on the device only and the results are never sent anywhere. Clearing the post cache removes these records too.
 
 ## Sent off the device
 - Posts, reactions, follows, poll votes, relay lists and the like are signed with your key and sent to the relays (Nostr servers) you choose. They are public; relay operators and other apps can see them. A synced mute list is encrypted to yourself.
 - When a relay you use asks for a login (NIP-42) before it accepts your posts or lets you read, the app answers with a signature from your key, so that relay learns your public key. Posts sent with “Limit re-sharing” (NIP-70) are still public and anyone can read them.
+- While “My stats” is open, the app asks the relays it is connected to for your past posts and the responses addressed to you.
 - Pictures are uploaded to the Blossom server you choose.
 - Relays, picture hosts and linked sites (for link previews) see your device's IP address when the app connects to them.
 - When you open a profile, the app asks the domain of its NIP-05 address (name@example.com) which public key that name has. The domain sees the name and your device's IP address. The same goes for an address you type when editing your profile.

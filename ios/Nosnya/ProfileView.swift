@@ -184,6 +184,7 @@ struct ProfileView: View {
     @State private var showingFollows = false
     @State private var showingFollowers = false
     @State private var showingRelays = false
+    @State private var showingStats = false
     /// relays in their NIP-65 list (nil when it is not known)
     @State private var relayCount: Int?
     @State private var muteState = ""
@@ -194,6 +195,7 @@ struct ProfileView: View {
     @State private var givingBadge = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
 
     var body: some View {
         // the profile scrolls away with the posts (newest first)
@@ -267,6 +269,9 @@ struct ProfileView: View {
         }
         .navigationDestination(isPresented: $showingRelays) {
             ProfileRelaysView(pubkey: pubkey, isMe: p?.isMe ?? false)
+        }
+        .navigationDestination(isPresented: $showingStats) {
+            StatsView().environment(\.openProfile, openProfile).environment(\.openNote, openNote)
         }
         .navigationDestination(isPresented: $choosingBadges) {
             OwnBadgesView().environment(\.openProfile, openProfile)
@@ -398,6 +403,15 @@ struct ProfileView: View {
                             .background(Capsule().fill(Color(.tertiarySystemFill)))
                     }
                     .accessibilityLabel("Zap")
+                }
+                if p.isMe && model.npub != nil {
+                    Button { showingStats = true } label: {
+                        Image(systemName: "chart.bar.xaxis").font(.subheadline.bold())
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(Color(.tertiarySystemFill)))
+                            .foregroundStyle(Color.primary)
+                    }
+                    .accessibilityLabel(L("自分の統計"))
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {
                     Button { editing = true } label: {

@@ -1,0 +1,404 @@
+import Charts
+import SwiftUI
+
+/// Statistics about the user's own account. The core collects from the relays in
+/// use while this screen is on top, and counts on the device.
+struct StatsView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var period = StatsPeriod.month
+    @State private var stats: OwnStats?
+    @State private var allPeople = false
+    @State private var channel: StatsChannel?
+    @State private var visible = false
+    /// asks again after a failure
+    @State private var attempt = 0
+
+    private struct Run: Equatable { let on: Bool; let period: StatsPeriod; let attempt: Int }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                Picker(L("期間"), selection: $period) {
+                    Text(L("30日")).tag(StatsPeriod.month)
+                    Text(L("1年")).tag(StatsPeriod.year)
+                    Text(L("全部")).tag(StatsPeriod.all)
+                }
+                .pickerStyle(.segmented)
+                if let stats {
+                    status(stats)
+                    cards(stats)
+                    if !stats.isEmpty { source(stats) }
+                } else {
+                    ProgressView().padding(.top, 60)
+                }
+            }
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(L("自分の統計"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .navigationDestination(item: $channel) { c in
+            ChannelView(channelId: c.id, name: c.name, picture: c.picture)
+                .environment(\.openProfile, openProfile).environment(\.openNote, openNote)
+        }
+        .onAppear { visible = true; MemLog.shared.mark("stats") }
+        .onDisappear { visible = false; model.engine.stopOwnStats() }
+        .onChange(of: phase) { if phase == .background { model.engine.stopOwnStats() } }
+        .onChange(of: period) { stats = nil; allPeople = false }
+        .task(id: Run(on: visible && phase != .background, period: period, attempt: attempt)) {
+            if visible && phase != .background { await follow(period) }
+        }
+    }
+
+    /// Collects until the screen goes away; looks for news once a second.
+    private func follow(_ period: StatsPeriod) async {
+        let engine = model.engine
+        engine.startOwnStats(period: period)
+        var shown = ""
+        while !Task.isCancelled {
+            let version = engine.ownStatsVersion()
+            // the text of a popular post may still be on its way
+            if version != shown || stats?.posts.contains(where: \.text.isEmpty) == true {
+                let new = await Task.detached(priority: .userInitiated) { engine.ownStats(period: period) }.value
+                if Task.isCancelled { return }
+                if let new {
+                    shown = version
+                    if new != stats { stats = new }
+                }
+            }
+            try? await Task.sleep(for: stats == nil ? .milliseconds(100) : .seconds(1))
+        }
+    }
+
+    // MARK: state
+
+    @ViewBuilder private func status(_ s: OwnStats) -> some View {
+        if s.loading {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L("集めています… %@ 件", s.received)).monospacedDigit()
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else if s.noRelay || s.failedRelays > 0 {
+            HStack(spacing: 10) {
+                Label(s.noRelay ? L("リレーにつながっていません") : L("%@ 台のリレーから取れませんでした", s.failedRelays), systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button { attempt += 1 } label: { Image(systemName: "arrow.clockwise").font(.footnote.bold()) }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(L("取得し直す"))
+            }
+        }
+        if s.isEmpty && !s.loading && !s.noRelay {
+            VStack(spacing: 10) {
+                Image(systemName: "chart.bar.xaxis").font(.largeTitle)
+                Text(L("この期間の記録はありません")).font(.subheadline)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.top, 60)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func source(_ s: OwnStats) -> some View {
+        VStack(spacing: 4) {
+            Text(L("リレーに残っていた分の集計"))
+            if let at = s.cutAt {
+                Text(L("記録が多いため %@ からの分", Date(timeIntervalSince1970: TimeInterval(at)).formatted(.dateTime.year().month().day().locale(AppLanguage.current.locale))))
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+    }
+
+    // MARK: cards
+
+    @ViewBuilder private func cards(_ s: OwnStats) -> some View {
+        if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill") { people(s.people) } }
+        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill") { StatsBars(bars: s.bars, period: period) } }
+        if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill") { StatsHours(hours: s.hours) } }
+        if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill") { posts(s.posts) } }
+        if !s.reactionsUsed.isEmpty || !s.reactionsReceived.isEmpty {
+            StatsCard(title: L("リアクション"), icon: "heart.fill") {
+                VStack(alignment: .leading, spacing: 12) {
+                    reactions(s.reactionsUsed, L("使った"), "arrow.up.right")
+                    reactions(s.reactionsReceived, L("もらった"), "arrow.down.left")
+                }
+            }
+        }
+        if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number") { channels(s.channels) } }
+    }
+
+    private func people(_ all: [StatsPerson]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            FlowLayout(spacing: 12) {
+                Label(L("自分から"), systemImage: "arrow.up.right").foregroundStyle(Theme.accent)
+                Label(L("相手から"), systemImage: "arrow.down.left").foregroundStyle(Theme.ok)
+            }
+            .font(.caption)
+            .accessibilityHidden(true)
+            ForEach(Array(all.prefix(allPeople ? all.count : 10)), id: \.pubkey) { p in
+                Button { openProfile(p.pubkey) } label: { person(p) }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(L("%@、自分から %@、相手から %@", p.name, p.fromMe, p.fromThem))
+            }
+            if all.count > 10 {
+                Button { allPeople.toggle() } label: {
+                    Image(systemName: allPeople ? "chevron.up" : "chevron.down").font(.footnote.bold())
+                        .frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
+                }
+                .accessibilityLabel(allPeople ? L("閉じる") : L("ほかの人も表示"))
+            }
+        }
+    }
+
+    private func person(_ p: StatsPerson) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(spacing: 10) {
+            RemoteImage(url: p.picture, size: 36) {
+                Theme.color(for: p.pubkey).overlay(Text(String(p.name.prefix(1))).font(.system(size: 15, weight: .bold)).foregroundStyle(.white))
+            }
+            .clipShape(Circle())
+            layout {
+                Text(p.name).font(.subheadline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 10) {
+                    HStack(spacing: 2) { Image(systemName: "arrow.up.right").imageScale(.small); Text(String(p.fromMe)) }.foregroundStyle(Theme.accent)
+                    HStack(spacing: 2) { Image(systemName: "arrow.down.left").imageScale(.small); Text(String(p.fromThem)) }.foregroundStyle(Theme.ok)
+                }
+                .font(.footnote.monospacedDigit().weight(.semibold))
+                .fixedSize()
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func posts(_ all: [StatsPost]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(all, id: \.id) { p in
+                if p.id != all.first?.id { Divider() }
+                Button { openNote(p.id) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if p.text.isEmpty {
+                            Image(systemName: p.icon).foregroundStyle(.secondary)
+                        } else {
+                            Text(p.text).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        FlowLayout(spacing: 12) {
+                            ForEach(p.numbers, id: \.icon) { n in
+                                HStack(spacing: 3) { Image(systemName: n.icon).foregroundStyle(n.color); Text(String(n.count)).monospacedDigit() }
+                            }
+                            Text(p.date.formatted(.dateTime.year().month().day().locale(AppLanguage.current.locale)))
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(([p.text.isEmpty ? L("投稿") : p.text] + p.numbers.map { "\($0.name) \($0.count)" }).joined(separator: ", "))
+            }
+        }
+    }
+
+    @ViewBuilder private func reactions(_ all: [ReactionCount], _ title: String, _ icon: String) -> some View {
+        if !all.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+                FlowLayout(spacing: 6) {
+                    ForEach(all, id: \.key) { r in
+                        HStack(spacing: 5) {
+                            ReactionContent(content: r.content, url: r.url, size: 22)
+                            Text(String(r.count)).font(.footnote.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(Capsule().fill(Color(.tertiarySystemFill)))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel((r.content == "+" ? L("いいね") : r.content) + " " + String(r.count))
+                    }
+                }
+            }
+        }
+    }
+
+    private func channels(_ all: [StatsChannel]) -> some View {
+        VStack(spacing: 10) {
+            ForEach(all, id: \.id) { c in
+                Button { channel = c } label: {
+                    HStack(spacing: 10) {
+                        RemoteImage(url: c.picture, size: 32) {
+                            Theme.color(for: c.id).overlay(Image(systemName: "number").font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        Text(c.name.isEmpty ? String(c.id.prefix(8)) : c.name).font(.subheadline).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(String(c.count)).font(.footnote.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+private struct StatsCard<Content: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(title, systemImage: icon).font(.headline).accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))
+    }
+}
+
+/// Posts per day, week or month.
+private struct StatsBars: View {
+    let bars: [StatsBar]
+    let period: StatsPeriod
+
+    var body: some View {
+        // by place, not by time: the core has already cut the days in this time zone
+        Chart(Array(bars.enumerated()), id: \.offset) { i, b in
+            BarMark(xStart: .value("", Double(i) + 0.1), xEnd: .value("", Double(i) + 0.9), y: .value(L("投稿"), Int(b.count)))
+                .foregroundStyle(Theme.accent)
+                .cornerRadius(2)
+                .accessibilityLabel(name(b, full: true))
+                .accessibilityValue(String(b.count))
+        }
+        .chartXScale(domain: 0...Double(bars.count))
+        .chartXAxis {
+            AxisMarks(values: ticks.map { Double($0) + 0.5 }) { v in
+                AxisValueLabel {
+                    if let x = v.as(Double.self), bars.indices.contains(Int(x)) { Text(name(bars[Int(x)], full: false)) }
+                }
+            }
+        }
+        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
+        .frame(height: 150)
+        // the axis has no room to grow; every bar is read aloud with its date
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private var ticks: [Int] {
+        let n = min(4, bars.count)
+        return (0..<n).map { (2 * $0 + 1) * bars.count / (2 * n) }
+    }
+
+    private func name(_ b: StatsBar, full: Bool) -> String {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .gmt
+        guard let d = c.date(from: DateComponents(year: Int(b.year), month: Int(b.month), day: Int(b.day))) else { return "" }
+        var f = Date.FormatStyle(locale: AppLanguage.current.locale, calendar: c, timeZone: .gmt)
+        switch period {
+        case .month: f = full ? f.month(.wide).day() : f.month(.defaultDigits).day()
+        case .year: f = full ? f.year().month(.wide).day() : f.month(.defaultDigits).day()
+        case .all: f = full ? f.year().month(.wide) : f.year().month(.defaultDigits)
+        }
+        return d.formatted(f)
+    }
+}
+
+/// Weekday × hour. The size of a square tells the number as well as its colour.
+private struct StatsHours: View {
+    let hours: [UInt32]
+
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.locale = AppLanguage.current.locale
+        return c
+    }
+
+    var body: some View {
+        let most = max(1, hours.max() ?? 1)
+        let c = calendar
+        // the week begins as it does in the region of the device
+        let first = Calendar.current.firstWeekday - 1
+        VStack(alignment: .leading, spacing: 8) {
+            Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+                ForEach(0..<7, id: \.self) { row in
+                    let day = (row + first) % 7
+                    GridRow {
+                        Text(c.veryShortStandaloneWeekdaySymbols[day]).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
+                        ForEach(0..<24, id: \.self) { h in cell(Double(hours[day * 24 + h]) / Double(most)) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken(day, c))
+                }
+                GridRow {
+                    Color.clear.frame(width: 16, height: 1)
+                    ForEach(0..<4, id: \.self) { q in
+                        Text(String(q * 6)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .gridCellColumns(6)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            if let top = hours.indices.max(by: { hours[$0] < hours[$1] }) {
+                Label(L("%@ %@時台がいちばん多い", c.standaloneWeekdaySymbols[top / 24], top % 24), systemImage: "crown.fill")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func cell(_ share: Double) -> some View {
+        RoundedRectangle(cornerRadius: 2).fill(Color(.tertiarySystemFill))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if share > 0 {
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.35 + 0.65 * share))
+                        .scaleEffect(0.45 + 0.55 * share.squareRoot())
+                }
+            }
+    }
+
+    private func spoken(_ day: Int, _ c: Calendar) -> String {
+        let row = Array(hours[(day * 24)..<(day * 24 + 24)])
+        let total = row.reduce(0, +)
+        let name = c.standaloneWeekdaySymbols[day]
+        guard total > 0, let top = row.indices.max(by: { row[$0] < row[$1] }) else { return "\(name) 0" }
+        return L("%@ %@ 件、%@時台がいちばん多い", name, total, top)
+    }
+}
+
+private extension OwnStats {
+    var isEmpty: Bool {
+        people.isEmpty && bars.isEmpty && posts.isEmpty && reactionsUsed.isEmpty && reactionsReceived.isEmpty && channels.isEmpty
+    }
+}
+
+private extension StatsPost {
+    var date: Date { Date(timeIntervalSince1970: TimeInterval(createdAt)) }
+
+    /// in place of a text
+    var icon: String {
+        switch kind {
+        case 30078: "music.note"
+        case 31892: "paintbrush.pointed.fill"
+        case 30023: "doc.text"
+        case 1068: "chart.bar.doc.horizontal"
+        default: "photo"
+        }
+    }
+
+    var numbers: [(icon: String, color: Color, name: String, count: UInt32)] {
+        [("heart.fill", .pink, L("リアクション"), reactions), ("bubble.left.fill", Theme.accent, L("返信"), replies),
+         ("arrow.2.squarepath", Theme.ok, L("リポスト"), reposts), ("bolt.fill", Theme.zap, "Zap", zaps)].filter { $0.3 > 0 }
+    }
+}
