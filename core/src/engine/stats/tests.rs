@@ -92,6 +92,104 @@ fn a_reply_counts_only_for_the_author_answered() {
 }
 
 #[test]
+fn an_unmarked_event_beside_the_root_is_the_one_answered() {
+    let mut s = Sheet::new();
+    let (bot, me) = (Keys::generate(), hex(&s.me));
+    let root = s.mine(1, "", &[], NOW - 100);
+    let later = s.mine(1, "", &[], NOW - 90);
+    let p: &[&str] = &["p", &me];
+    let replies = |s: &Sheet| {
+        let mut all: Vec<_> = s.count(StatsPeriod::Month).popular.iter().map(|p| (hex::encode(p.id), p.response.replies)).collect();
+        all.sort();
+        all
+    };
+    s.add(&event(&bot, 1, "", &[&["e", &root, "", "root"], &["e", &later], p], NOW - 80));
+    assert_eq!(replies(&s), [(later.clone(), 1)]);
+    // the last one; the root given twice is still the root
+    s.add(&event(&Keys::generate(), 1, "", &[&["e", &root, "", "root"], &["e", &"7".repeat(64)], &["e", &later, ""], &["e", &root], p], NOW - 79));
+    assert_eq!(replies(&s), [(later.clone(), 2)]);
+    s.add(&event(&bot, 1, "", &[&["e", &root, "", "root"], &["e", &root], p], NOW - 78));
+    let mut want = [(later.clone(), 2), (root.clone(), 1)];
+    want.sort();
+    assert_eq!(replies(&s), want);
+    // a mark for the answer decides
+    s.add(&event(&Keys::generate(), 1, "", &[&["e", &root, "", "root"], &["e", &later, "", "reply"], &["e", &"7".repeat(64)], p], NOW - 77));
+    // in a channel the root is the channel
+    let message = s.mine(42, "", &[&["e", &"c".repeat(64), "", "root"]], NOW - 70);
+    s.add(&event(&bot, 42, "", &[&["e", &"c".repeat(64), "", "root"], &["e", &message], p], NOW - 60));
+    let mut want = [(later, 3), (root, 1), (message, 1)];
+    want.sort();
+    assert_eq!(replies(&s), want);
+}
+
+#[test]
+fn popular_posts_count_people_not_events() {
+    let mut s = Sheet::new();
+    let (bot, wallet, me) = (Keys::generate(), Keys::generate(), hex(&s.me));
+    let called = s.mine(1, "", &[], NOW - 1000);
+    let liked = s.mine(1, "", &[], NOW - 999);
+    for i in 0..224 {
+        s.add(&event(&bot, 1, &i.to_string(), &[&["e", &called, "", "root"], &["p", &me]], NOW - 900 + i));
+    }
+    s.add(&event(&bot, 7, "+", &[&["e", &called], &["p", &me]], NOW - 50));
+    s.add(&event(&bot, 7, "🎉", &[&["e", &called], &["p", &me]], NOW - 49));
+    // a repost and a quote are shown as one number
+    s.add(&event(&bot, 6, "", &[&["e", &called], &["p", &me]], NOW - 48));
+    s.add(&event(&bot, 1, "", &[&["q", &called, "", &me], &["p", &me]], NOW - 47));
+    for i in 0..4 {
+        s.add(&event(&Keys::generate(), 7, "+", &[&["e", &liked], &["p", &me]], NOW - 40 + i));
+    }
+    let of = |s: &Sheet| s.count(StatsPeriod::Month).popular.into_iter().map(|p| (hex::encode(p.id), p.response)).collect::<Vec<_>>();
+    use super::count::Response;
+    let want = [
+        (liked, Response { reactions: 4, replies: 0, reposts: 0, zaps: 0 }),
+        (called.clone(), Response { reactions: 1, replies: 1, reposts: 1, zaps: 0 }),
+    ];
+    assert_eq!(of(&s), want);
+    // contact is still counted by event
+    assert_eq!(s.people()[0], (hex(&bot), 0, 228));
+    // Zaps of one person are one, anonymous ones each count
+    for n in 1..4 {
+        s.add(&zap(&bot, &wallet, &me, &called, n, NOW - 30));
+    }
+    for n in 4..6 {
+        let anonymous = event(&Keys::generate(), 9734, "", &[&["p", &me], &["e", &called], &["anon"]], NOW).as_json();
+        s.add(&receipt(&wallet, &anonymous, &me, &called, n, NOW - 29));
+    }
+    assert_eq!(of(&s)[0], (called, Response { reactions: 1, replies: 1, reposts: 1, zaps: 3 }));
+}
+
+#[test]
+fn records_of_an_older_version_are_collected_again() {
+    use sha2::{Digest, Sha256};
+    let me = Keys::generate();
+    let e = engine(&me);
+    let events: Vec<Event> = (0..30).map(|i| event(&me, 1, &i.to_string(), &[], NOW - 5000 - i)).collect();
+    let r = Mock::new(&e, events, Rules { cap: 500, ..Default::default() });
+    connect(&e, &[&r]);
+    assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 30);
+    let close = || {
+        e.stop_own_stats();
+        until("saved", || e.stats.book.lock().unwrap().is_none());
+    };
+    close();
+    // whole, but of the first version
+    let path = records::dir(Path::new(&e.data_dir)).join(hex(&me));
+    let mut old = std::fs::read(&path).unwrap();
+    old.truncate(old.len() - 32);
+    old[..8].copy_from_slice(b"nsstats1");
+    let sum = Sha256::digest(&old);
+    old.extend_from_slice(&sum);
+    std::fs::write(&path, old).unwrap();
+    r.asked();
+    assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 30);
+    let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
+    assert!(reqs.iter().any(|f| f.get("authors").is_some() && f["since"].as_u64().unwrap() < NOW - 29 * DAY), "from the start: {reqs:?}");
+    close();
+    assert_eq!(&std::fs::read(&path).unwrap()[..8], b"nsstats2");
+}
+
+#[test]
 fn channel_messages_are_not_replies_to_the_channel() {
     let mut s = Sheet::new();
     let (a, channel, other) = (hex(&Keys::generate()), "c".repeat(64), "d".repeat(64));
@@ -121,7 +219,7 @@ fn all_kinds_of_contact_add_up_both_ways() {
     let c = s.count(StatsPeriod::Month);
     assert_eq!(s.people(), [(a.clone(), 3, 3)]);
     assert_eq!(c.popular.len(), 1);
-    assert_eq!((c.popular[0].id, c.popular[0].response.clone()), (key(&post).unwrap(), super::count::Response { reactions: 1, replies: 0, reposts: 2, zaps: 0 }));
+    assert_eq!((c.popular[0].id, c.popular[0].response.clone()), (key(&post).unwrap(), super::count::Response { reactions: 1, replies: 0, reposts: 1, zaps: 0 }));
     // muted: gone from people, reactions and responses
     let muted = count(&s.book, StatsPeriod::Month, NOW, &utc, &|k| hex::encode(k) == a);
     assert!(muted.people.is_empty() && muted.popular.is_empty() && muted.received.is_empty());
@@ -205,7 +303,7 @@ fn only_zaps_that_check_out_count_and_each_invoice_once() {
     let mut want = vec![(hex(&a), 0, 2), (b, 1, 0)];
     want.sort_by_key(|p| std::cmp::Reverse(p.1 + p.2));
     assert_eq!(s.people(), want);
-    assert_eq!(s.count(StatsPeriod::Month).popular[0].response.zaps, 3);
+    assert_eq!(s.count(StatsPeriod::Month).popular[0].response.zaps, 2, "one person and one unknown");
 }
 
 #[test]
@@ -321,7 +419,7 @@ fn the_oldest_records_go_when_there_are_too_many() {
     let a = hex(&Keys::generate());
     s.book.limit_bytes(20_000);
     for i in 0..400 {
-        s.mine(7, "+", &[&["e", &format!("{i:064x}")], &["p", &a]], NOW - i);
+        s.mine(7, "+", &[&["e", &format!("{:016x}{:048x}", i + 1, 0)], &["p", &a]], NOW - i);
     }
     let cut = s.book.cut;
     assert!(cut > 0 && s.book.records.iter().all(|r| u64::from(r.at) >= cut));

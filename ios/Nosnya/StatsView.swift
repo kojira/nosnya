@@ -12,8 +12,9 @@ struct StatsView: View {
     @State private var period = StatsPeriod.month
     @State private var stats: OwnStats?
     @State private var allPeople = false
-    @State private var channel: StatsChannel?
     @State private var visible = false
+    /// back on a finished screen: news are fetched without a line that moves the cards
+    @State private var quiet = false
     /// asks again after a failure
     @State private var attempt = 0
 
@@ -42,10 +43,6 @@ struct StatsView: View {
         .navigationTitle(L("自分の統計"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .navigationDestination(item: $channel) { c in
-            ChannelView(channelId: c.id, name: c.name, picture: c.picture)
-                .environment(\.openProfile, openProfile).environment(\.openNote, openNote)
-        }
         .onAppear { visible = true; MemLog.shared.mark("stats") }
         .onDisappear { visible = false; model.engine.stopOwnStats() }
         .onChange(of: phase) { if phase == .background { model.engine.stopOwnStats() } }
@@ -58,6 +55,7 @@ struct StatsView: View {
     /// Collects until the screen goes away; looks for news once a second.
     private func follow(_ period: StatsPeriod) async {
         let engine = model.engine
+        quiet = stats.map { !$0.loading && !$0.noRelay && $0.failedRelays == 0 } ?? false
         engine.startOwnStats(period: period)
         var shown = ""
         while !Task.isCancelled {
@@ -68,24 +66,44 @@ struct StatsView: View {
                 if Task.isCancelled { return }
                 if let new {
                     shown = version
-                    if new != stats { stats = new }
+                    await show(new)
+                    if Task.isCancelled { return }
                 }
             }
             try? await Task.sleep(for: stats == nil ? .milliseconds(100) : .seconds(1))
         }
     }
 
+    /// One card after the other: all of them in one frame would make scrolling stutter.
+    private func show(_ new: OwnStats) async {
+        guard var s = stats else { stats = new; return }
+        func step(_ change: (inout OwnStats) -> Void) async {
+            let before = s
+            change(&s)
+            if Task.isCancelled || s == before { return }
+            stats = s
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await step { $0.people = new.people }
+        await step { $0.bars = new.bars }
+        await step { $0.hours = new.hours }
+        await step { $0.posts = new.posts }
+        await step { $0.reactionsUsed = new.reactionsUsed; $0.reactionsReceived = new.reactionsReceived }
+        await step { $0.channels = new.channels }
+        await step { $0 = new }
+    }
+
     // MARK: state
 
     @ViewBuilder private func status(_ s: OwnStats) -> some View {
-        if s.loading {
+        if s.loading && (!quiet || s.isEmpty) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(L("集めています… %@ 件", s.received)).monospacedDigit()
             }
             .font(.footnote).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)
-        } else if s.noRelay || s.failedRelays > 0 {
+        } else if !s.loading && (s.noRelay || s.failedRelays > 0) {
             HStack(spacing: 10) {
                 Label(s.noRelay ? L("リレーにつながっていません") : L("%@ 台のリレーから取れませんでした", s.failedRelays), systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -119,19 +137,19 @@ struct StatsView: View {
     // MARK: cards
 
     @ViewBuilder private func cards(_ s: OwnStats) -> some View {
-        if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill") { people(s.people) } }
-        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill") { StatsBars(bars: s.bars, period: period) } }
-        if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill") { StatsHours(hours: s.hours) } }
-        if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill") { posts(s.posts) } }
+        if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill", shows: [s.people, allPeople, typeSize]) { people(s.people) } }
+        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", shows: [s.bars, period]) { StatsBars(bars: s.bars, period: period) } }
+        if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill", shows: [s.hours]) { StatsHours(hours: s.hours) } }
+        if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill", shows: [s.posts]) { posts(s.posts) } }
         if !s.reactionsUsed.isEmpty || !s.reactionsReceived.isEmpty {
-            StatsCard(title: L("リアクション"), icon: "heart.fill") {
+            StatsCard(title: L("リアクション"), icon: "heart.fill", shows: [s.reactionsUsed, s.reactionsReceived]) {
                 VStack(alignment: .leading, spacing: 12) {
                     reactions(s.reactionsUsed, L("使った"), "arrow.up.right")
                     reactions(s.reactionsReceived, L("もらった"), "arrow.down.left")
                 }
             }
         }
-        if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number") { channels(s.channels) } }
+        if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number", shows: [s.channels]) { channels(s.channels) } }
     }
 
     private func people(_ all: [StatsPerson]) -> some View {
@@ -204,7 +222,7 @@ struct StatsView: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(([p.text.isEmpty ? L("投稿") : p.text] + p.numbers.map { "\($0.name) \($0.count)" }).joined(separator: ", "))
+                .accessibilityLabel(([p.text.isEmpty ? L("投稿") : p.text] + p.numbers.map { "\($0.name) " + L("%@ 人", $0.count) }).joined(separator: ", "))
             }
         }
     }
@@ -232,7 +250,7 @@ struct StatsView: View {
     private func channels(_ all: [StatsChannel]) -> some View {
         VStack(spacing: 10) {
             ForEach(all, id: \.id) { c in
-                Button { channel = c } label: {
+                NavigationLink(value: StatsChannelRoute(id: c.id, name: c.name, picture: c.picture)) {
                     HStack(spacing: 10) {
                         RemoteImage(url: c.picture, size: 32) {
                             Theme.color(for: c.id).overlay(Image(systemName: "number").font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
@@ -254,12 +272,30 @@ struct StatsView: View {
 private struct StatsCard<Content: View>: View {
     let title: String
     let icon: String
-    @ViewBuilder let content: Content
+    /// everything `content` depends on: drawn again only when it changes
+    let shows: [AnyHashable]
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        StatsCardBody(title: title, icon: icon, shows: Shown(values: shows), content: content).equatable()
+    }
+}
+
+/// Values only, compared wherever SwiftUI likes.
+private struct Shown: Equatable, @unchecked Sendable { let values: [AnyHashable] }
+
+private struct StatsCardBody<Content: View>: View, Equatable {
+    let title: String
+    let icon: String
+    let shows: Shown
+    let content: () -> Content
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.title == b.title && a.icon == b.icon && a.shows == b.shows }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(title, systemImage: icon).font(.headline).accessibilityAddTraits(.isHeader)
-            content
+            content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
