@@ -63,7 +63,6 @@ fun FeedScreen(
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(feed) { mutableStateOf<String?>(null) }
     val noRelays = stringResource(R.string.no_relays_will_send)
-    val replySent = stringResource(R.string.reply_sent)
 
     // new posts are of no use at an earlier time: subscribed once the list is at the latest
     val live = around == null || window.atLatest
@@ -88,7 +87,8 @@ fun FeedScreen(
             .onSuccess { sentTo ->
                 replyTo = null
                 if (target != null && !composer) {
-                    status = replySent
+                    // notifications: the list stays where it was
+                    status = null
                 } else {
                     status = if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) noRelays else null
                     window.jumpToLatest(awaitMine = true)

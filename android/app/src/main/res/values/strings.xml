@@ -166,7 +166,6 @@
     <string name="feed_global">Global</string>
     <string name="timeline_travel">Timeline (go back in time)</string>
     <string name="reactions">Reactions</string>
-    <string name="reply_sent">Reply sent</string>
     <string name="no_relays_will_send">No relays connected. Will send when connected.</string>
     <string name="delete_post">Delete post</string>
     <string name="mute_on_device">Mute %1$s on this device</string>
