@@ -1,4 +1,4 @@
-//! Outbound relay subscriptions and APNs only. No inbound server.
+//! Outbound relay subscriptions, APNs and Web Push only. No inbound server.
 mod alarm;
 mod clock;
 mod delivery;
@@ -22,6 +22,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../../core/src/push_exchange.rs"]
 mod transport;
+mod web_push;
+#[cfg(test)]
+mod web_push_tests;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use nostr::prelude::Event;
 use nostr::prelude::Keys;
@@ -55,6 +58,9 @@ fn hash(data: impl AsRef<[u8]>) -> String {
 fn muted_prefix(pubkey: &str) -> &str {
     &pubkey[..MUTED_PREFIX_LEN]
 }
+fn apns_token(s: &str) -> bool {
+    (32..=512).contains(&s.len()) && s.len().is_multiple_of(2) && hex::decode(s).is_ok()
+}
 fn id(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -71,6 +77,8 @@ struct App {
     follows: keywords::Contacts,
     changed: watch::Sender<u64>,
     queue: mpsc::Sender<delivery::Job>,
+    /// Without a VAPID key Android registrations are refused, not kept unserved.
+    web_push: Option<web_push::Policy>,
 }
 impl App {
     fn new(
@@ -91,6 +99,7 @@ impl App {
  CREATE TABLE IF NOT EXISTS inbox(key TEXT REFERENCES device ON DELETE CASCADE,id TEXT,created INTEGER,PRIMARY KEY(key,id));
  CREATE TABLE IF NOT EXISTS muted(key TEXT REFERENCES device ON DELETE CASCADE,prefix TEXT,PRIMARY KEY(key,prefix));
  CREATE TABLE IF NOT EXISTS muted_word(key TEXT REFERENCES device ON DELETE CASCADE,word TEXT,PRIMARY KEY(key,word));
+ CREATE TABLE IF NOT EXISTS web_push(key TEXT PRIMARY KEY REFERENCES device ON DELETE CASCADE,endpoint TEXT NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS clock_alert(one INTEGER PRIMARY KEY CHECK(one=1),behind INTEGER NOT NULL,at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS seen_expiry ON seen(expires);")?;
         let clock = clock::Clock::default();
@@ -103,6 +112,7 @@ impl App {
             lookups: tokio::sync::broadcast::channel(512).0,
             changed: watch::channel(0).0,
             queue,
+            web_push: None,
         })
     }
     fn notify(&self) {
@@ -138,9 +148,12 @@ impl App {
         }
         let owner = if let Some(ref settings) = change.settings {
             if settings.session.as_ref().is_some_and(|s| !id(s))
-                || !(32..=512).contains(&settings.token.len())
-                || !settings.token.len().is_multiple_of(2)
-                || hex::decode(&settings.token).is_err()
+                || !match &settings.web_push {
+                    Some(to) => {
+                        settings.token.is_empty() && self.web_push.is_some_and(|p| p.accepts(to))
+                    }
+                    None => apns_token(&settings.token),
+                }
                 || settings.keywords.len() > 3
                 || (!settings.keywords.is_empty() && settings.session.is_none())
                 || settings.keywords.keys().any(|s| {
@@ -267,7 +280,16 @@ impl App {
         }
         let seq = change.seq;
         if let (Some(settings), Some(owner)) = (change.settings, owner) {
-            let token = settings.token.to_ascii_lowercase();
+            let (token, route) = match settings.web_push {
+                Some(to) => (
+                    format!("{}{}", web_push::PLACEHOLDER, hash(&to.endpoint)),
+                    delivery::Route::WebPush(to),
+                ),
+                None => {
+                    let token = settings.token.to_ascii_lowercase();
+                    (token.clone(), delivery::Route::Apns(token))
+                }
+            };
             if !verified
                 && !tx
                     .prepare("SELECT 1 FROM device WHERE key=? AND token=? AND owner=?")?
@@ -304,7 +326,7 @@ impl App {
                     media: None,
                     preview: delivery::Preview::Generic,
                     received: 0,
-                    verification: Some((token, code)),
+                    verification: Some((route, code)),
                 });
                 return Ok(Some("pending"));
             }
@@ -317,6 +339,13 @@ impl App {
                 "INSERT INTO device VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET token=excluded.token,lang=excluded.lang,revision=excluded.revision",
                 params![key, token, owner, settings.language, t, revision],
             )?;
+            tx.execute("DELETE FROM web_push WHERE key=?", [key])?;
+            if let delivery::Route::WebPush(to) = &route {
+                tx.execute(
+                    "INSERT INTO web_push VALUES(?,?,?,?)",
+                    params![key, to.endpoint, to.p256dh, to.auth],
+                )?;
+            }
             tx.execute("DELETE FROM topic WHERE key=?", [key])?;
             tx.execute("DELETE FROM muted WHERE key=?", [key])?;
             for prefix in &settings.muted_prefixes {
@@ -391,12 +420,13 @@ async fn main() {
     let keys = Keys::parse(secret.trim()).unwrap_or_else(|_| panic!("invalid service key"));
     let delivery = delivery::Destination::configured().expect("invalid APNs configuration");
     let (queue, rx) = mpsc::channel(4096);
-    let app = App::new(
+    let mut app = App::new(
         Connection::open("registrations.sqlite").expect("cannot open database"),
         keys,
         queue,
     )
     .expect("cannot initialize database");
+    app.web_push = delivery.web_push.as_ref().map(|w| w.policy);
     let relays = if delivery.is_mock() {
         TEST_RELAYS
     } else {

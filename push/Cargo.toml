@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+# Accepts push endpoints on the local network, to test with a distributor there. Debug builds only.
+local-distributor = []
+
 [dependencies]
 base64 = "0.22"
 futures-util = "0.3"
@@ -20,3 +24,4 @@ tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 axum = "0.8"
+tokio = { version = "1", features = ["test-util"] }

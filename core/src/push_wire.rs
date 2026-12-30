@@ -41,6 +41,18 @@ pub struct Settings {
     /// Hide replies and mentions with a link from people the account does not follow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_stranger_links: bool,
+    /// Where an Android installation receives; `token` is empty then. Absent for APNs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_push: Option<WebPush>,
+}
+/// A Web Push subscription (RFC 8030 and 8291), as UnifiedPush gives it to the app.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebPush {
+    pub endpoint: String,
+    /// Uncompressed P-256 point and 16 random bytes, both base64url without padding.
+    pub p256dh: String,
+    pub auth: String,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
