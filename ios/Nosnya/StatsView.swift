@@ -68,11 +68,31 @@ struct StatsView: View {
                 if Task.isCancelled { return }
                 if let new {
                     shown = version
-                    if new != stats { stats = new }
+                    await show(new)
+                    if Task.isCancelled { return }
                 }
             }
             try? await Task.sleep(for: stats == nil ? .milliseconds(100) : .seconds(1))
         }
+    }
+
+    /// One card after the other: all of them in one frame would make scrolling stutter.
+    private func show(_ new: OwnStats) async {
+        guard var s = stats else { stats = new; return }
+        func step(_ change: (inout OwnStats) -> Void) async {
+            let before = s
+            change(&s)
+            if Task.isCancelled || s == before { return }
+            stats = s
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await step { $0.people = new.people }
+        await step { $0.bars = new.bars }
+        await step { $0.hours = new.hours }
+        await step { $0.posts = new.posts }
+        await step { $0.reactionsUsed = new.reactionsUsed; $0.reactionsReceived = new.reactionsReceived }
+        await step { $0.channels = new.channels }
+        await step { $0 = new }
     }
 
     // MARK: state
@@ -119,19 +139,19 @@ struct StatsView: View {
     // MARK: cards
 
     @ViewBuilder private func cards(_ s: OwnStats) -> some View {
-        if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill") { people(s.people) } }
-        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill") { StatsBars(bars: s.bars, period: period) } }
-        if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill") { StatsHours(hours: s.hours) } }
-        if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill") { posts(s.posts) } }
+        if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill", shows: [s.people, allPeople, typeSize]) { people(s.people) } }
+        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", shows: [s.bars, period]) { StatsBars(bars: s.bars, period: period) } }
+        if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill", shows: [s.hours]) { StatsHours(hours: s.hours) } }
+        if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill", shows: [s.posts]) { posts(s.posts) } }
         if !s.reactionsUsed.isEmpty || !s.reactionsReceived.isEmpty {
-            StatsCard(title: L("リアクション"), icon: "heart.fill") {
+            StatsCard(title: L("リアクション"), icon: "heart.fill", shows: [s.reactionsUsed, s.reactionsReceived]) {
                 VStack(alignment: .leading, spacing: 12) {
                     reactions(s.reactionsUsed, L("使った"), "arrow.up.right")
                     reactions(s.reactionsReceived, L("もらった"), "arrow.down.left")
                 }
             }
         }
-        if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number") { channels(s.channels) } }
+        if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number", shows: [s.channels]) { channels(s.channels) } }
     }
 
     private func people(_ all: [StatsPerson]) -> some View {
@@ -254,12 +274,30 @@ struct StatsView: View {
 private struct StatsCard<Content: View>: View {
     let title: String
     let icon: String
-    @ViewBuilder let content: Content
+    /// everything `content` depends on: drawn again only when it changes
+    let shows: [AnyHashable]
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        StatsCardBody(title: title, icon: icon, shows: Shown(values: shows), content: content).equatable()
+    }
+}
+
+/// Values only, compared wherever SwiftUI likes.
+private struct Shown: Equatable, @unchecked Sendable { let values: [AnyHashable] }
+
+private struct StatsCardBody<Content: View>: View, Equatable {
+    let title: String
+    let icon: String
+    let shows: Shown
+    let content: () -> Content
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.title == b.title && a.icon == b.icon && a.shows == b.shows }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(title, systemImage: icon).font(.headline).accessibilityAddTraits(.isHeader)
-            content
+            content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
