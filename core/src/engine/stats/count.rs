@@ -2,7 +2,7 @@
 //! both are handed in.
 use std::collections::{HashMap, HashSet};
 
-use super::records::{Book, Record, Sort, Key, ME, NONE};
+use super::records::{short, Book, Key, Record, Sort, ME, NONE};
 use super::{StatsBar, StatsPeriod};
 
 /// People listed at most.
@@ -102,8 +102,9 @@ pub(super) struct Counts {
 }
 
 /// One own post: a work with all its versions is one.
-struct Post<'a> {
-    newest: &'a Record,
+struct Post {
+    /// place of the newest version in the records; NONE: deleted
+    newest: u32,
     first: u32,
 }
 
@@ -115,43 +116,50 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
         at >= NOSTR_START && at <= now && first_day.is_none_or(|d| local(at).0 >= d)
     };
 
+    // This runs every second while collecting: the tables hold the start of an
+    // id or a place in a list, not whole ids.
     // what was deleted, by whom, and the latest time (a work can be published again)
-    let mut deletions: HashMap<(Key, u32), u32> = HashMap::new();
+    let mut deletions: HashMap<(u64, u32), u32> = HashMap::new();
     for r in b.records.iter().filter(|r| r.sort == Sort::Deletion && r.target != NONE) {
-        let at = deletions.entry((b.keys[r.target as usize], r.actor)).or_default();
+        let at = deletions.entry((short(&b.keys[r.target as usize]), r.actor)).or_default();
         *at = r.at.max(*at);
     }
-    let deleted = |r: &Record| r.sort != Sort::Zap && deletions.contains_key(&(r.id, r.actor));
+    let deleted = |r: &Record| r.sort != Sort::Zap && deletions.contains_key(&(short(&r.id), r.actor));
 
-    // own posts by event id; works by address, which their versions lead to
-    let mut posts: HashMap<Key, Post> = HashMap::new();
-    let mut versions: HashMap<Key, Key> = HashMap::new();
-    for r in b.records.iter().filter(|r| r.sort.is_post()) {
-        let name = if r.sort.is_work() { b.keys[r.target as usize] } else { r.id };
-        versions.insert(r.id, name);
+    // own posts, found by event id and, for works, by address
+    let mut posts: Vec<Post> = vec![];
+    let mut places: HashMap<u64, u32> = HashMap::new();
+    for (i, r) in b.records.iter().enumerate().filter(|(_, r)| r.sort.is_post()) {
+        let name = short(if r.sort.is_work() { &b.keys[r.target as usize] } else { &r.id });
+        let place = *places.entry(name).or_insert_with(|| {
+            posts.push(Post { newest: NONE, first: u32::MAX });
+            posts.len() as u32 - 1
+        });
+        places.insert(short(&r.id), place);
         if deleted(r) || (r.sort.is_work() && deletions.get(&(name, r.actor)).is_some_and(|at| r.at <= *at)) {
             continue;
         }
-        let p = posts.entry(name).or_insert(Post { newest: r, first: r.at });
+        let p = &mut posts[place as usize];
         p.first = p.first.min(r.at);
-        if (r.at, r.id) > (p.newest.at, p.newest.id) {
-            p.newest = r;
+        if p.newest == NONE || (r.at, r.id) > (b.records[p.newest as usize].at, b.records[p.newest as usize].id) {
+            p.newest = i as u32;
         }
     }
-    posts.retain(|_, p| !p.newest.withdrawn);
+    let newest = |p: &Post| b.records.get(p.newest as usize).filter(|r| !r.withdrawn);
 
     let mut days: Vec<(i64, u8)> = vec![];
     let mut channels: HashMap<u32, u32> = HashMap::new();
-    for p in posts.values().filter(|p| counted(p.first)) {
+    for p in posts.iter().filter(|p| counted(p.first)) {
+        let Some(r) = newest(p) else { continue };
         days.push(local(u64::from(p.first)));
-        if p.newest.sort == Sort::Message && p.newest.target != NONE {
-            *channels.entry(p.newest.target).or_default() += 1;
+        if r.sort == Sort::Message && r.target != NONE {
+            *channels.entry(r.target).or_default() += 1;
         }
     }
 
     let mut people: HashMap<u32, (u32, u32)> = HashMap::new();
     let (mut used, mut received): (HashMap<u32, u32>, HashMap<u32, u32>) = Default::default();
-    let mut responses: HashMap<Key, Response> = HashMap::new();
+    let mut responses: HashMap<u32, Response> = HashMap::new();
     let mut invoices: HashSet<u32> = HashSet::new();
     let mut is_muted: HashMap<u32, bool> = HashMap::new();
     for r in &b.records {
@@ -161,8 +169,7 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
         if r.sort == Sort::Zap && !invoices.insert(r.text) {
             continue;
         }
-        let target = (r.target != NONE).then(|| b.keys[r.target as usize]);
-        let own = target.and_then(|t| versions.get(&t).copied().or_else(|| posts.contains_key(&t).then_some(t)));
+        let own = b.keys.get(r.target as usize).and_then(|t| places.get(&short(t)).copied());
         let owner = if own.is_some() {
             ME
         } else if r.owner != NONE {
@@ -188,8 +195,8 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
         if r.sort == Sort::Reaction {
             *received.entry(r.text).or_default() += 1;
         }
-        if let Some(name) = own {
-            let x = responses.entry(name).or_default();
+        if let Some(place) = own {
+            let x = responses.entry(place).or_default();
             match r.sort {
                 Sort::Reaction => x.reactions += 1,
                 Sort::Reply => x.replies += 1,
@@ -205,10 +212,11 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
 
     let mut popular: Vec<PopularPost> = responses
         .into_iter()
-        .filter_map(|(name, response)| {
-            let p = posts.get(&name).filter(|p| counted(p.first))?;
-            let identifier = p.newest.sort.is_work().then(|| b.texts[p.newest.text as usize].clone());
-            Some(PopularPost { id: p.newest.id, sort: p.newest.sort, at: p.first.into(), identifier, response })
+        .filter_map(|(place, response)| {
+            let p = posts.get(place as usize).filter(|p| counted(p.first))?;
+            let r = newest(p)?;
+            let identifier = r.sort.is_work().then(|| b.texts[r.text as usize].clone());
+            Some(PopularPost { id: r.id, sort: r.sort, at: p.first.into(), identifier, response })
         })
         .collect();
     popular.sort_by_key(|p| std::cmp::Reverse((p.response.total(), p.at, p.id)));

@@ -158,8 +158,8 @@ impl Collector {
             let Answer::Page(mut page) = self.ask(url, &filter, LIMIT).await else { return Ok(false) };
             let times: Vec<u64> = page.iter().filter_map(|m| created_at_of(m)).filter(|t| (from..=until).contains(t)).collect();
             let covered = match times.iter().min() {
-                // an answer without anything is the only sure sign of the end
-                None if page.is_empty() => from,
+                // an answer without anything new is the only sure sign of the end
+                None if page.iter().all(|m| created_at_of(m).is_some_and(|t| t + 1 == from)) => from,
                 None => return Ok(false),
                 Some(oldest) if *oldest < until => {
                     // the oldest second may be cut in the middle: it is asked for again

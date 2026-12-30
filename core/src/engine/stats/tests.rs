@@ -339,6 +339,8 @@ struct Rules {
     cap: usize,
     /// refuse this many requests first
     refuse: usize,
+    /// `since` leaves out its own second, as some relays do
+    after_since: bool,
     /// answers before it goes silent
     silent_after: Option<usize>,
 }
@@ -379,7 +381,7 @@ impl Mock {
                                 if let Some(n) = &mut r.silent_after { *n -= 1; }
                                 let f = Filter::from_json(v[2].to_string()).unwrap();
                                 let all = events.lock().unwrap();
-                                let mut hits: Vec<&Event> = all.iter().filter(|e| f.match_event(e, MatchEventOptions::new())).collect();
+                                let mut hits: Vec<&Event> = all.iter().filter(|e| f.match_event(e, MatchEventOptions::new()) && !(r.after_since && f.since == Some(e.created_at))).collect();
                                 hits.sort_by_key(|e| std::cmp::Reverse((e.created_at, e.id)));
                                 hits.truncate(f.limit.unwrap_or(usize::MAX).min(r.cap));
                                 hits.iter().map(|e| format!("[\"EVENT\",\"{id}\",{}]", e.as_json())).chain([format!("[\"EOSE\",\"{id}\"]")]).collect()
@@ -441,7 +443,6 @@ fn total(s: &OwnStats) -> u32 {
 #[test]
 fn pages_go_past_the_relays_cap_and_full_seconds() {
     let me = Keys::generate();
-    let e = engine(&me);
     let mut events: Vec<Event> = (0..95).map(|i| event(&me, 1, &i.to_string(), &[], NOW - 5000 - i * 7)).collect();
     // 60 in one second, of three kinds, on a relay that sends at most 25
     for i in 0..20 {
@@ -449,12 +450,15 @@ fn pages_go_past_the_relays_cap_and_full_seconds() {
         events.push(event(&me, 1068, &format!("p{i}"), &[], NOW - 5100));
         events.push(event(&me, 42, &format!("c{i}"), &[&["e", &"c".repeat(64), "", "root"]], NOW - 5100));
     }
-    let r = Mock::new(&e, events, Rules { cap: 25, ..Default::default() });
-    connect(&e, &[&r]);
-    let s = collect(&e, StatsPeriod::Month, NOW);
-    assert_eq!(total(&s), 95 + 60);
-    assert_eq!((s.failed_relays, s.no_relay, s.loading), (0, false, false));
-    assert!(r.asked() < 40, "no endless asking");
+    for after_since in [false, true] {
+        let e = engine(&me);
+        let r = Mock::new(&e, events.clone(), Rules { cap: 25, after_since, ..Default::default() });
+        connect(&e, &[&r]);
+        let s = collect(&e, StatsPeriod::Month, NOW);
+        assert_eq!(total(&s), 95 + 60);
+        assert_eq!((s.failed_relays, s.no_relay, s.loading), (0, false, false));
+        assert!(r.asked() < 40, "no endless asking");
+    }
 }
 
 #[test]
@@ -490,11 +494,11 @@ fn a_second_time_asks_only_for_what_is_missing() {
     r.events.lock().unwrap().push(event(&me, 1, "new", &[], NOW + 50));
     assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW + 100)), first + 1);
     let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
-    assert!(reqs.len() <= 6 && reqs.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 600), "{reqs:?}");
+    assert!(reqs.len() <= 6 && reqs.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 601), "{reqs:?}");
     // a longer period: only the older part and the last minutes
     assert_eq!(total(&collect(&e, StatsPeriod::Year, NOW + 100)), 101);
     let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
-    assert!(reqs.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 600 || f["until"].as_u64().unwrap() <= NOW - 30 * DAY), "{reqs:?}");
+    assert!(reqs.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 601 || f["until"].as_u64().unwrap() <= NOW - 30 * DAY), "{reqs:?}");
 }
 
 #[test]
@@ -516,7 +520,7 @@ fn stopped_halfway_it_goes_on_from_there() {
     let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
     // the newest pages are not asked for again, except the last minutes
     let own: Vec<_> = reqs.iter().filter(|f| f.get("authors").is_some()).collect();
-    assert!(own.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 600 || f["until"].as_u64().unwrap() < NOW - 5500), "{own:?}");
+    assert!(own.iter().all(|f| f["since"].as_u64().unwrap() >= NOW - 601 || f["until"].as_u64().unwrap() < NOW - 5500), "{own:?}");
 }
 
 #[test]

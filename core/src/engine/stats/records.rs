@@ -1,6 +1,7 @@
 //! What is kept of the events behind the own statistics: who, when, what kind and
 //! about which post, never the text. One small file per account.
 use std::collections::{HashMap, HashSet};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use nostr::prelude::*;
@@ -15,7 +16,7 @@ const DIR: &str = "stats";
 const MAGIC: &[u8; 8] = b"nsstats1";
 /// The oldest records go when the file would become larger. In memory they take
 /// about twice as much, and the app has little.
-pub(super) const MAX_BYTES: usize = 12 << 20;
+pub(super) const MAX_BYTES: usize = 8 << 20;
 const RECORD_BYTES: usize = 53;
 /// Reactions are an emoji or a shortcode; longer ones are cut.
 const REACTION_CHARS: usize = 64;
@@ -231,7 +232,7 @@ pub(super) fn reduce(event: &Event, me: &str, author_of: &dyn Fn(&str) -> Option
 
 fn own_post(n: &FeedNote, base: Entry) -> Option<Entry> {
     let work = |sort, withdrawn| {
-        let d = tag_value(&n.tags, "d")?;
+        let d = tag_value(&n.tags, "d").filter(|d| d.len() <= URL_MAX)?;
         let address = address_key(&format!("{}:{}:{d}", n.kind, n.pubkey));
         Some(Entry { sort, withdrawn, target: Some(address), text: Some(d), ..base.clone() })
     };
@@ -271,8 +272,9 @@ impl Stream {
         }
     }
 
+    /// From one second earlier: some relays leave out the second of `since` itself.
     pub fn filter(self, me: &str, kinds: &[u32], since: u64, until: u64, limit: usize) -> String {
-        let mut f = serde_json::json!({"kinds": kinds, "since": since, "until": until, "limit": limit});
+        let mut f = serde_json::json!({"kinds": kinds, "since": since.saturating_sub(1), "until": until, "limit": limit});
         f[match self {
             Stream::Own => "authors",
             Stream::ToMe => "#p",
@@ -306,7 +308,8 @@ pub(super) struct Book {
     max_bytes: usize,
 }
 
-fn short(id: &Key) -> u64 {
+/// Enough to tell ids apart.
+pub(super) fn short(id: &Key) -> u64 {
     u64::from_le_bytes(id[..8].try_into().unwrap())
 }
 
@@ -339,8 +342,8 @@ impl Book {
     /// Without a usable file, start again.
     pub fn open(data_dir: &Path, account: &str) -> Self {
         let mut b = Self::empty(data_dir, account);
-        let Ok(bytes) = std::fs::read(&b.path) else { return b };
-        if b.decode(&bytes).is_none() {
+        let Ok(file) = std::fs::File::open(&b.path) else { return b };
+        if b.decode(file).is_none() {
             let _ = std::fs::remove_file(&b.path);
             b = Self::empty(data_dir, account);
         }
@@ -375,6 +378,10 @@ impl Book {
     }
 
     pub fn add(&mut self, events: Vec<Reduced>) {
+        // an eighth at a time: doubling would hold twice the memory
+        if self.records.capacity() - self.records.len() < events.len() * 2 {
+            self.records.reserve_exact(events.len() * 2 + self.records.len() / 8);
+        }
         for e in events {
             if u64::from(e.at) < self.cut || !self.seen.insert(short(&e.id)) {
                 continue;
@@ -451,70 +458,77 @@ impl Book {
         self.changed = true;
     }
 
-    /// Written whole, then put in place: never half a file.
+    /// Written beside the old one, then put in place: never half a file.
     pub fn save(&mut self) {
         if !self.changed {
             return;
         }
         let Some(folder) = self.path.parent() else { return };
         let tmp = self.path.with_extension("tmp");
-        if std::fs::create_dir_all(folder).is_ok() && std::fs::write(&tmp, self.encode()).is_ok() && std::fs::rename(&tmp, &self.path).is_ok() {
+        let write = || {
+            std::fs::create_dir_all(folder)?;
+            self.encode(std::fs::File::create(&tmp)?)?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        if write().is_ok() {
             self.changed = false;
         }
     }
 
-    fn encode(&self) -> Vec<u8> {
-        let mut o = Vec::with_capacity(self.bytes() + 4096);
-        o.extend(MAGIC);
-        o.extend([0; 32]);
-        let num = |o: &mut Vec<u8>, n: usize| o.extend((n as u32).to_le_bytes());
-        let text = |o: &mut Vec<u8>, t: &str| {
-            o.extend((t.len() as u16).to_le_bytes());
-            o.extend(t.as_bytes());
-        };
-        o.extend(self.cut.to_le_bytes());
-        num(&mut o, self.keys.len());
-        o.extend(self.keys.iter().flatten());
-        num(&mut o, self.texts.len());
-        self.texts.iter().for_each(|t| text(&mut o, t));
-        num(&mut o, self.records.len());
+    /// Piece by piece, with a checksum at the end: a copy of it all would show in
+    /// the app's memory.
+    fn encode(&self, file: std::fs::File) -> io::Result<()> {
+        let mut o = Summed { inner: BufWriter::new(file), sum: Sha256::new() };
+        o.write_all(MAGIC)?;
+        o.write_all(&self.cut.to_le_bytes())?;
+        o.num(self.keys.len())?;
+        for k in &self.keys {
+            o.write_all(k)?;
+        }
+        o.num(self.texts.len())?;
+        for t in &self.texts {
+            o.text(t)?;
+        }
+        o.num(self.records.len())?;
         for r in &self.records {
-            o.extend(r.id);
-            o.push(r.sort as u8 | if r.withdrawn { 0x80 } else { 0 });
-            [r.at, r.actor, r.owner, r.target, r.text].iter().for_each(|v| o.extend(v.to_le_bytes()));
-        }
-        num(&mut o, self.authors.len());
-        for (e, a) in &self.authors {
-            o.extend(e.to_le_bytes());
-            o.extend(a.to_le_bytes());
-        }
-        num(&mut o, self.spans.len());
-        for ((relay, stream), spans) in &self.spans {
-            text(&mut o, relay);
-            o.push(*stream as u8);
-            num(&mut o, spans.0.len());
-            for (from, to) in &spans.0 {
-                o.extend(from.to_le_bytes());
-                o.extend(to.to_le_bytes());
+            o.write_all(&r.id)?;
+            o.write_all(&[r.sort as u8 | if r.withdrawn { 0x80 } else { 0 }])?;
+            for v in [r.at, r.actor, r.owner, r.target, r.text] {
+                o.write_all(&v.to_le_bytes())?;
             }
         }
-        let sum = Sha256::digest(&o[40..]);
-        o[8..40].copy_from_slice(&sum);
-        o
+        o.num(self.authors.len())?;
+        for (e, a) in &self.authors {
+            o.write_all(&e.to_le_bytes())?;
+            o.write_all(&a.to_le_bytes())?;
+        }
+        o.num(self.spans.len())?;
+        for ((relay, stream), spans) in &self.spans {
+            o.text(relay)?;
+            o.write_all(&[*stream as u8])?;
+            o.num(spans.0.len())?;
+            for (from, to) in &spans.0 {
+                o.write_all(&from.to_le_bytes())?;
+                o.write_all(&to.to_le_bytes())?;
+            }
+        }
+        let Summed { mut inner, sum } = o;
+        inner.write_all(&sum.finalize())?;
+        inner.flush()
     }
 
-    fn decode(&mut self, bytes: &[u8]) -> Option<()> {
-        let body = bytes.strip_prefix(MAGIC)?;
-        let (sum, body) = (body.get(..32)?, body.get(32..)?);
-        if Sha256::digest(body).as_slice() != sum {
+    fn decode(&mut self, file: std::fs::File) -> Option<()> {
+        // no list can be longer than the file
+        let most = file.metadata().ok()?.len();
+        let mut r = Summed { inner: BufReader::new(file), sum: Sha256::new() };
+        if &r.array::<8>()? != MAGIC {
             return None;
         }
-        let mut r = Reader(body);
         self.cut = r.u64()?;
         let account = self.keys.pop()?;
         self.places.clear();
         for _ in 0..r.u32()? {
-            self.place(r.take(32)?.try_into().ok()?);
+            self.place(r.array()?);
         }
         if self.keys.first() != Some(&account) {
             return None;
@@ -525,9 +539,14 @@ impl Book {
         }
         let (keys, texts) = (self.keys.len() as u32, self.texts.len() as u32);
         let within = |i: u32, n: u32| i == NONE || i < n;
-        for _ in 0..r.u32()? {
-            let id: Key = r.take(32)?.try_into().ok()?;
-            let sort = r.take(1)?[0];
+        let n = r.u32()?;
+        if u64::from(n) * RECORD_BYTES as u64 > most {
+            return None;
+        }
+        self.records.reserve_exact(n as usize);
+        for _ in 0..n {
+            let id: Key = r.array()?;
+            let [sort] = r.array()?;
             let x = Record {
                 id,
                 sort: *Sort::ALL.get(usize::from(sort & 0x7f))?,
@@ -539,6 +558,10 @@ impl Book {
                 text: r.u32()?,
             };
             if ![x.actor, x.owner, x.target].iter().all(|i| within(*i, keys)) || !within(x.text, texts) {
+                return None;
+            }
+            // counting relies on these
+            if x.sort.is_work() && (x.target == NONE || x.text == NONE) {
                 return None;
             }
             self.seen.insert(short(&id));
@@ -553,33 +576,58 @@ impl Book {
         }
         for _ in 0..r.u32()? {
             let relay = r.text()?;
-            let stream = *Stream::ALL.get(usize::from(r.take(1)?[0]))?;
+            let [stream] = r.array()?;
+            let stream = *Stream::ALL.get(usize::from(stream))?;
             let mut spans = Spans::default();
             for _ in 0..r.u32()? {
                 spans.add(r.u64()?, r.u64()?);
             }
             self.spans.insert((relay, stream), spans);
         }
-        r.0.is_empty().then_some(())
+        let Summed { mut inner, sum } = r;
+        let mut rest = vec![];
+        inner.by_ref().take(33).read_to_end(&mut rest).ok()?;
+        (rest == sum.finalize().as_slice()).then_some(())
     }
 }
 
-struct Reader<'a>(&'a [u8]);
+/// Keeps the checksum of what goes through it.
+struct Summed<T> {
+    inner: T,
+    sum: Sha256,
+}
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(head)
+impl Summed<BufWriter<std::fs::File>> {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.sum.update(bytes);
+        self.inner.write_all(bytes)
+    }
+    fn num(&mut self, n: usize) -> io::Result<()> {
+        self.write_all(&(n as u32).to_le_bytes())
+    }
+    fn text(&mut self, t: &str) -> io::Result<()> {
+        self.write_all(&(t.len() as u16).to_le_bytes())?;
+        self.write_all(t.as_bytes())
+    }
+}
+
+impl Summed<BufReader<std::fs::File>> {
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let mut a = [0; N];
+        self.inner.read_exact(&mut a).ok()?;
+        self.sum.update(a);
+        Some(a)
     }
     fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+        self.array().map(u32::from_le_bytes)
     }
     fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        self.array().map(u64::from_le_bytes)
     }
     fn text(&mut self) -> Option<String> {
-        let n = u16::from_le_bytes(self.take(2)?.try_into().ok()?);
-        String::from_utf8(self.take(usize::from(n))?.to_vec()).ok()
+        let mut t = vec![0; usize::from(u16::from_le_bytes(self.array()?))];
+        self.inner.read_exact(&mut t).ok()?;
+        self.sum.update(&t);
+        String::from_utf8(t).ok()
     }
 }
