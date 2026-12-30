@@ -6110,13 +6110,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nosnya Terms of Use\n\nNosnya is an app for Nostr, a social network. Unlike X (Twitter), Nostr has no company running it. Your posts go to servers called \"relays\", run by many different people around the world, and reach others from there.\n\n• Instead of an account, you use a \"key\". It works like a password: if you lose it, it cannot be recovered, and anyone who learns it can pose as you. Keep it safe.\n• The Nosnya developer does not run the relays and cannot delete or restore your posts for you.\n\nProhibited conduct\nDo not use Nosnya to do any of the following. Objectionable content and abusive behavior are not tolerated.\n• Post or spread child sexual exploitation material or other illegal content\n• Harass, threaten or discriminate against others, or incite violence\n• Distribute spam, scams or malware\n• Pretend to be someone else\n\nIf you see something you don't want to see\n• Mute (block) a person from the ⋯ menu on a post or message, or from their profile. You will no longer see their posts, messages or notifications.\n• Report from the same menu. Reports of illegal content are reviewed, aiming for within 24 hours, and confirmed violations are hidden in Nosnya.\n\nPrivacy\n• Your key is stored only on this device. Nosnya never sends it anywhere.\n• The Nosnya developer does not collect how you use the app or track you for advertising.\n• Posts, reactions and follows are public; anyone can see them. Even after you delete something, some relays may keep it for a while.\n• Pictures are uploaded to the picture server you choose.\n\nNotifications (iPhone)\n• Nosnya notifies you of replies, mentions, reactions and reposts.\n• When you allow notifications, your public key (your ID on Nostr), this device's notification address, your language, and the channels, people and keywords you chose to be notified about are registered, encrypted, with the Nosnya notification server.\n• The notification server does not store post text.\n• To show a picture in a notification, the device fetches it directly from the picture's server, which sees the device's IP address.\n• You do not get notifications from people you muted. For this, the public keys of the people you muted (including mutes kept only on this device) are also registered, encrypted, with the notification server.\n• Turning notifications off in Settings removes the registration.\n\nContact\nhttps://github.com/kojira/nosnya/issues"
+            "value": "Nosnya Terms of Use\n\nNosnya is an app for Nostr, a social network. Unlike X (Twitter), Nostr has no company running it. Your posts go to servers called \"relays\", run by many different people around the world, and reach others from there.\n\n• Instead of an account, you use a \"key\". It works like a password: if you lose it, it cannot be recovered, and anyone who learns it can pose as you. Keep it safe.\n• The Nosnya developer does not run the relays and cannot delete or restore your posts for you.\n\nProhibited conduct\nDo not use Nosnya to do any of the following. Objectionable content and abusive behavior are not tolerated.\n• Post or spread child sexual exploitation material or other illegal content\n• Harass, threaten or discriminate against others, or incite violence\n• Distribute spam, scams or malware\n• Pretend to be someone else\n\nIf you see something you don't want to see\n• Mute (block) a person from the ⋯ menu on a post or message, or from their profile. You will no longer see their posts, messages or notifications.\n• Report from the same menu. Reports of illegal content are reviewed, aiming for within 24 hours, and confirmed violations are hidden in Nosnya.\n\nPrivacy\n• Your key is stored only on this device. Nosnya never sends it anywhere.\n• The Nosnya developer does not collect how you use the app or track you for advertising.\n• Posts, reactions and follows are public; anyone can see them. Even after you delete something, some relays may keep it for a while.\n• Pictures are uploaded to the picture server you choose.\n\nNotifications (iPhone)\n• Nosnya notifies you of replies, mentions, reactions and reposts.\n• When you allow notifications, your public key (your ID on Nostr), this device's notification address, your language, and the channels, people and keywords you chose to be notified about are registered, encrypted, with the Nosnya notification server.\n• The notification server does not store post text.\n• To show a picture in a notification, the device fetches it directly from the picture's server, which sees the device's IP address.\n• You do not get notifications for posts hidden in the app. For this, the public keys of the people you muted, your muted words and the setting that hides replies with links from people you don't follow are also registered, encrypted, with the notification server (including mutes kept only on this device).\n• Turning notifications off in Settings removes the registration.\n\nContact\nhttps://github.com/kojira/nosnya/issues"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "のすにゃ 利用規約\n\nのすにゃは、Nostrという SNS を使うためのアプリです。Nostr には、X（旧 Twitter）のような運営会社がありません。投稿は「リレー」と呼ばれる、世界中のいろいろな人が動かしているサーバーに送られて、そこからほかの人に届きます。\n\n・アカウントの代わりに「鍵」を使います。鍵はパスワードのようなもので、なくすと元に戻せず、人に知られると成りすまされます。大切に保管してください。\n・のすにゃの開発者は、リレーを運営していません。送った投稿を代わりに消したり、元に戻したりすることはできません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は一切許容しません。\n・児童の性的な搾取にあたる内容や、違法な内容を投稿したり広めたりすること\n・他人への嫌がらせ、脅し、差別、暴力をあおること\n・スパム、詐欺、ウイルスなどの配布\n・他人のふりをすること\n\n見たくないものがあったら\n・投稿やメッセージの「⋯」、または相手のプロフィールから、その人をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されなくなります。\n・同じメニューから通報できます。違法な内容の通報は、24 時間以内を目安に確認し、該当するものはのすにゃで表示されないようにします。\n\nプライバシー\n・鍵は、この端末の中にだけ保存します。のすにゃが鍵を外に送ることはありません。\n・のすにゃの開発者は、あなたの使い方を集めたり、広告のために追跡したりしていません。\n・投稿、リアクション、フォローは、誰でも見られる形で公開されます。消しても、リレーによってはしばらく残ることがあります。\n・画像は、あなたが選んだ画像用のサーバーにアップロードされます。\n\n通知（iPhone）\n・返信、メンション、リアクション、リポストがあったときに、通知でお知らせします。\n・通知を許可すると、のすにゃの通知サーバーに、あなたの公開鍵（Nostr での ID）、この端末への通知の宛先、言語、通知を選んだチャンネル・人・キーワードを暗号化して登録します。\n・通知サーバーは、投稿の本文を保存しません。\n・通知に画像を出すときは、端末が画像のサーバーから直接取ってきます。そのサーバーには、端末の IP アドレスが伝わります。\n・ミュートした人からの通知は届きません。そのために、ミュートした人の公開鍵も暗号化して通知サーバーに登録します（この端末だけのミュートも含みます）。\n・設定で通知をオフにすると、登録を消します。\n\n問い合わせ\nhttps://github.com/kojira/nosnya/issues"
+            "value": "のすにゃ 利用規約\n\nのすにゃは、Nostrという SNS を使うためのアプリです。Nostr には、X（旧 Twitter）のような運営会社がありません。投稿は「リレー」と呼ばれる、世界中のいろいろな人が動かしているサーバーに送られて、そこからほかの人に届きます。\n\n・アカウントの代わりに「鍵」を使います。鍵はパスワードのようなもので、なくすと元に戻せず、人に知られると成りすまされます。大切に保管してください。\n・のすにゃの開発者は、リレーを運営していません。送った投稿を代わりに消したり、元に戻したりすることはできません。\n\n禁止事項\nのすにゃを使って、次のことをしてはいけません。不適切な内容や迷惑行為は一切許容しません。\n・児童の性的な搾取にあたる内容や、違法な内容を投稿したり広めたりすること\n・他人への嫌がらせ、脅し、差別、暴力をあおること\n・スパム、詐欺、ウイルスなどの配布\n・他人のふりをすること\n\n見たくないものがあったら\n・投稿やメッセージの「⋯」、または相手のプロフィールから、その人をミュート（ブロック）できます。ミュートした人の投稿、メッセージ、通知は表示されなくなります。\n・同じメニューから通報できます。違法な内容の通報は、24 時間以内を目安に確認し、該当するものはのすにゃで表示されないようにします。\n\nプライバシー\n・鍵は、この端末の中にだけ保存します。のすにゃが鍵を外に送ることはありません。\n・のすにゃの開発者は、あなたの使い方を集めたり、広告のために追跡したりしていません。\n・投稿、リアクション、フォローは、誰でも見られる形で公開されます。消しても、リレーによってはしばらく残ることがあります。\n・画像は、あなたが選んだ画像用のサーバーにアップロードされます。\n\n通知（iPhone）\n・返信、メンション、リアクション、リポストがあったときに、通知でお知らせします。\n・通知を許可すると、のすにゃの通知サーバーに、あなたの公開鍵（Nostr での ID）、この端末への通知の宛先、言語、通知を選んだチャンネル・人・キーワードを暗号化して登録します。\n・通知サーバーは、投稿の本文を保存しません。\n・通知に画像を出すときは、端末が画像のサーバーから直接取ってきます。そのサーバーには、端末の IP アドレスが伝わります。\n・アプリで隠している投稿の通知は届きません。そのために、ミュートした人の公開鍵、ミュートした言葉、「フォロー外からのリンク付きリプライを隠す」の設定も暗号化して通知サーバーに登録します（この端末だけのミュートも含みます）。\n・設定で通知をオフにすると、登録を消します。\n\n問い合わせ\nhttps://github.com/kojira/nosnya/issues"
           }
         }
       }
@@ -6559,6 +6559,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "ここがチャンネルの始まりです"
+          }
+        }
+      }
+    },
+    "これより先は省略しています": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rest is not shown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これより先は省略しています"
+          }
+        }
+      }
+    },
+    "この時点のタイムラインを見る": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the timeline around this post"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この時点のタイムラインを見る"
           }
         }
       }
@@ -16100,19 +16134,19 @@
         }
       }
     },
-    "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。": {
+    "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。": {
       "extractionState": "manual",
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。"
+            "value": "通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The notification service receives your public key, device token, selected channels and authors. Public post previews and reactions are delivered via Apple. The service does not store post text or receive mute lists. You may receive alerts about muted accounts."
+            "value": "The notification service receives your public key, device token, selected channels and authors, and mutes. Public post previews and reactions are delivered via Apple. The service does not store post text."
           }
         }
       }
@@ -19479,6 +19513,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "発行者"
+          }
+        }
+      }
+    },
+    "保存中": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存中"
+          }
+        }
+      }
+    },
+    "保存できませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存できませんでした"
+          }
+        }
+      }
+    },
+    "写真への追加が許可されていません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding to Photos is not allowed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真への追加が許可されていません"
+          }
+        }
+      }
+    },
+    "設定を開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定を開く"
           }
         }
       }

@@ -66,6 +66,7 @@ struct MixPlayback: View {
                 }.buttonStyle(.bordered)
             }
         }
+        .showsPosts([song] + scenes.map(\.art))
         .onCoreChange { version = model.engine.creativeVersion() }
         .task(id: "\(version):\(scenes.map { "\($0.art)@\($0.bar)\($0.available)" }):\(song)") {
             let engine = model.engine, source = scenes, id = song

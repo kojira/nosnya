@@ -70,17 +70,19 @@ actor ImageLoader {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
-    private let session: URLSession = {
+    private let session = URLSession(configuration: network)
+    /// how pictures are fetched, to show them and to save them (`MediaSaver`)
+    static var network: URLSessionConfiguration {
         let c = URLSessionConfiguration.default
         c.urlCache = nil            // we keep our own, smaller, downsampled cache
         c.timeoutIntervalForRequest = 15
         c.httpMaximumConnectionsPerHost = 4
-        return URLSession(configuration: c)
-    }()
+        return c
+    }
 
     /// `animated`: the key `image(_:px:animated:)` was called with
-    nonisolated func cached(_ url: String, px: Int, animated: Bool = false, alpha: Bool = false) -> UIImage? {
-        memory.object(forKey: "\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(Self.cacheID(url))" as NSString)
+    nonisolated func cached(_ url: String, px: Int, animated: Bool = false, alpha: Bool = false, square: Bool = false) -> UIImage? {
+        memory.object(forKey: "\(square ? "s" : "")\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(Self.cacheID(url))" as NSString)
     }
 
     /// Memory, else the small already-resized file on disk (decoded now, on the
@@ -107,11 +109,12 @@ actor ImageLoader {
     /// ask `openedSVG` for the sharp one afterwards.
     /// `few`: one of many pictures shown together, decoded two at a time.
     /// `alpha`: transparent parts stay transparent in the disk cache too.
+    /// `square`: the middle of the picture as a square, `px` on each side.
     /// `patient`: false gives up at once on a file the server says is not there.
-    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false, alpha: Bool = false, patient: Bool = true) async -> UIImage? {
+    func image(_ url: String, px: Int, animated: Bool = false, opened: Bool = false, few: Bool = false, alpha: Bool = false, square: Bool = false, patient: Bool = true) async -> UIImage? {
         // data: URLs can be very long: key them by a hash
         let id = Self.cacheID(url)
-        let key = opened ? Self.openedKey(url, animated) : "\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(id)"
+        let key = opened ? Self.openedKey(url, animated) : "\(square ? "s" : "")\(alpha ? "t" : "")\(animated ? "a" : "")\(px)|\(id)"
         if let m = memory.object(forKey: key as NSString) { return m }
         if let t = inflight[key] { return await wait(t, key) }
         // stable across launches (String.hashValue is randomized per process)
@@ -122,7 +125,7 @@ actor ImageLoader {
         let t = Task<UIImage?, Never>.detached(priority: .utility) {
             // decode straight to bitmap at the target size (UIImage(data:) decodes lazily,
             // keeping the file data and a full-size bitmap around)
-            let decode = { (d: Data) in Self.downsample(d, maxPixel: opened && Self.isSVG(d) ? min(px, 1024) : px, animated: animated) }
+            let decode = { (d: Data) in Self.downsample(d, maxPixel: opened && Self.isSVG(d) ? min(px, 1024) : px, animated: animated, square: square) }
             if let d = try? Data(contentsOf: file), let img = decode(d) { return img }
             // data: URLs (e.g. a base64 picture written into a profile): no download
             if url.hasPrefix("data:") {
@@ -263,7 +266,7 @@ actor ImageLoader {
         return head.contains("<svg") || head.contains("<?xml")
     }
 
-    private static func picture(_ r: Rgba) -> UIImage? {
+    static func picture(_ r: Rgba) -> UIImage? {
         let w = Int(r.width), h = Int(r.height)
         guard let provider = CGDataProvider(data: r.pixels as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
@@ -273,7 +276,8 @@ actor ImageLoader {
         return UIImage(cgImage: cg)
     }
 
-    private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false) -> UIImage? {
+    private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false, square: Bool = false) -> UIImage? {
+        if square { return autoreleasepool { middle(data, px: maxPixel) } }
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(src) > 0 else { return svg(data, maxPixel: maxPixel) }
         let count = CGImageSourceGetCount(src)
@@ -286,6 +290,29 @@ actor ImageLoader {
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return svg(data, maxPixel: maxPixel) }
         return UIImage(cgImage: cg)
+    }
+
+    /// The middle square of a picture. Its short side is decoded to `px`, so that a
+    /// long picture is sharp too; what is cut off does not stay in memory.
+    private static func middle(_ data: Data, px: Int) -> UIImage? {
+        var longSide = px
+        if let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let w = p[kCGImagePropertyPixelWidth] as? Double, let h = p[kCGImagePropertyPixelHeight] as? Double, min(w, h) > 0 {
+            // an extremely long one is not worth the memory
+            longSide = Int((Double(px) * min(4, max(w, h) / min(w, h))).rounded(.up))
+        }
+        guard let whole = downsample(data, maxPixel: longSide), let cg = whole.cgImage else { return nil }
+        if cg.width == cg.height { return whole }
+        let side = min(px, cg.width, cg.height)
+        let scale = CGFloat(side) / CGFloat(min(cg.width, cg.height))
+        let size = CGSize(width: CGFloat(cg.width) * scale, height: CGFloat(cg.height) * scale)
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return whole }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2, width: size.width, height: size.height))
+        return context.makeImage().map { UIImage(cgImage: $0) }
     }
 
     /// Frames of an animated image, at most 90 (skipping evenly) and about

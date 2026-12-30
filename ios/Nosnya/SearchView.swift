@@ -34,7 +34,7 @@ struct SearchView: View {
             if token != nil {
                 if mode == "notes" || author != nil {
                     ForEach(notes, id: \.id) { r in
-                        Button { openNote(r.id) } label: { noteRow(r) }.buttonStyle(.plain)
+                        Button { openNote(r.id) } label: { noteRow(r) }.buttonStyle(.plain).showsPosts([r.id])
                     }
                 } else {
                     ForEach(people, id: \.pubkey) { p in

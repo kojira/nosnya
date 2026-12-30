@@ -4,6 +4,8 @@ import SwiftUI
 /// NIP-46 login: either show a nostrconnect:// QR / link for the signer app,
 /// or paste a bunker:// URI from it.
 struct RemoteLoginView: View {
+    /// Signed in: what comes next. nil closes this screen.
+    var onDone: (() -> Void)? = nil
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var mode = UserDefaults.standard.string(forKey: "testBunker") == nil ? 0 : 1
@@ -73,6 +75,10 @@ struct RemoteLoginView: View {
         }
     }
 
+    private func signedIn() {
+        if let onDone { onDone() } else { dismiss() }
+    }
+
     private func start() {
         error = nil
         do {
@@ -81,7 +87,7 @@ struct RemoteLoginView: View {
             Task {
                 do {
                     try await model.waitNostrConnect()
-                    dismiss()
+                    signedIn()
                 } catch {
                     self.error = error.message
                     connectURI = nil
@@ -95,7 +101,7 @@ struct RemoteLoginView: View {
         error = nil
         do {
             try await model.loginBunker(bunker)
-            dismiss()
+            signedIn()
         } catch { self.error = error.message }
         busy = false
     }

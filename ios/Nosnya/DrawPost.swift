@@ -517,6 +517,8 @@ struct DrawingView: View {
         .onCoreChange { mixVersion = model.engine.creativeVersion() }
         .task(id: row?.id) { if let row { model.engine.requestMixSources(ids: [row.id]) } }
         .task(id: "\(row?.id ?? ""):\(mixVersion)") { music = row.flatMap { model.engine.mixSource(id: $0.id) } }
+        // what it adds onto is part of the picture
+        .showsPosts((row.map { [$0.id] } ?? []) + path.map(\.id) + children.map(\.row.id))
         .onAppear { MemLog.shared.mark("drawing"); model.engine.openDrawingFamily(address: address); load() }
         .onCoreChange { load() }
     }
@@ -671,6 +673,7 @@ struct BranchList: View {
                             Spacer()
                             if n.children > 0 { Label("\(n.children)", systemImage: "arrow.triangle.branch").font(.caption2).foregroundStyle(.secondary) }
                         }
+                        .showsPosts([n.row.id])
                         .contentShape(Rectangle())
                         .onTapGesture { dismiss(); open(n.row) }
                         .accessibilityElement(children: .contain)

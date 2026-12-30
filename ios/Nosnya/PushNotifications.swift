@@ -100,8 +100,17 @@ final class PushNotifications: ObservableObject {
 
     private var syncing = false
     private var generation = 0
-    private var lastRegistration: String?
+    private let registration = PushRegistration(prefs: .standard)
     private var sentMutedRevision: String?
+    /// The settings the account did not sign. In memory only: the next launch asks once more.
+    private var declined: String?
+    private var waitingForMutes = false
+    private var installation: String?
+
+    private func installationSecret() -> String? {
+        if installation == nil { installation = Keychain.load(account: Self.key) }
+        return installation
+    }
     private var requestingToken = false
 
     private func random() -> String {
@@ -132,7 +141,9 @@ final class PushNotifications: ObservableObject {
         token = nil
         confirmed = false
         revision = nil
-        lastRegistration = nil
+        registration.forget()
+        declined = nil
+        waitingForMutes = false
         failed = false
         if prefs.bool(forKey: "pushRegistered") {
             UIApplication.shared.unregisterForRemoteNotifications()
@@ -221,6 +232,12 @@ final class PushNotifications: ObservableObject {
         return engine.myPubkey()
     }
 
+    /// The user asks again after a failure, also when the account did not sign.
+    func retry() {
+        declined = nil
+        refresh()
+    }
+
     func refresh() {
         guard Self.service != nil, AppModel.shared != nil else { return }
         let owner = signedInOwner
@@ -293,10 +310,12 @@ final class PushNotifications: ObservableObject {
         refresh()
     }
 
-    /// Core adds muted people to the settings; resend when they change.
+    /// Core adds the mutes and the link setting to the settings; resend when they change.
     func mutesMaybeChanged() {
-        guard confirmed, !syncing, let engine = AppModel.shared?.engine,
-              engine.pushMutedRevision() != sentMutedRevision else { return }
+        guard confirmed || waitingForMutes, !syncing, let engine = AppModel.shared?.engine,
+              let secret = installationSecret() else { return }
+        let mutes = engine.pushMuteState(secret: secret)
+        guard !mutes.reading, waitingForMutes || mutes.revision != sentMutedRevision else { return }
         sync()
     }
 
@@ -327,6 +346,7 @@ final class PushNotifications: ObservableObject {
                 syncing = false
                 busy = false
                 resumeRefreshIfNeeded()
+                mutesMaybeChanged() // those that changed meanwhile
             }
             while true {
                 let attempt = generation
@@ -338,7 +358,11 @@ final class PushNotifications: ObservableObject {
 
     private func submit(_ attempt: Int) async throws {
         guard let service = Self.service, let engine = AppModel.shared?.engine else { return }
+        waitingForMutes = false
         let owner = enabled && authorized ? account : nil
+        if owner != nil, installationSecret() == nil, !prefs.bool(forKey: "pushRegistered") {
+            Keychain.save(random(), account: Self.key)
+        }
         var fingerprint: String?
         var settings: [String: Any]?
         if let owner {
@@ -346,19 +370,32 @@ final class PushNotifications: ObservableObject {
             let language = AppLanguage.current.resolved(preferences: Locale.preferredLanguages).rawValue
             let watches = authors.keys.sorted().map { "\($0):\(authors[$0] ?? 0)" }
             let rules = keywords.keys.sorted().map { "keyword:\($0):\(keywords[$0] == true)" }
-            let muted = engine.pushMutedRevision()
-            sentMutedRevision = muted
-            let state = ([owner, token, language, String(images), muted] + channels.sorted() + watches + rules).joined(separator: "\n")
-            if lastRegistration == state { confirmed = true; refreshInbox(); flushRead(); return }
+            guard let secret = installationSecret() else { throw URLError(.userAuthenticationRequired) }
+            let mutes = engine.pushMuteState(secret: secret)
             let handle = session ?? random()
             session = handle
+            let state = PushRegistration.fingerprint([service, owner, token, handle, language, String(images), mutes.revision]
+                + channels.sorted() + watches + rules)
+            switch registration.step(state, readingMutes: mutes.reading, declined: declined) {
+            case .keep where revision != nil:
+                sentMutedRevision = mutes.revision
+                confirmed = true
+                refreshInbox()
+                flushRead()
+                return
+            case .wait:
+                waitingForMutes = true // mutesMaybeChanged goes on
+                return
+            case .declined:
+                failed = true
+                return
+            case .keep, .send:
+                sentMutedRevision = mutes.revision
+            }
             fingerprint = state
             settings = ["images": images, "keywords": keywords, "authors": authors, "session": handle, "token": token, "channels": channels.sorted(), "language": language]
         } else if !prefs.bool(forKey: "pushRegistered") { return }
-        if Keychain.load(account: Self.key) == nil, !prefs.bool(forKey: "pushRegistered"), owner != nil {
-            Keychain.save(random(), account: Self.key)
-        }
-        guard let secret = Keychain.load(account: Self.key) else { throw URLError(.userAuthenticationRequired) }
+        guard let secret = installationSecret() else { throw URLError(.userAuthenticationRequired) }
         // Reserve the sequence before any network I/O. Gaps are harmless even on crash.
         let previous = Int64(Keychain.load(account: Self.sequence) ?? "0") ?? -1
         guard previous >= 0, previous < Int64.max else { throw URLError(.cannotCreateFile) }
@@ -371,7 +408,7 @@ final class PushNotifications: ObservableObject {
         expectedNonce = nonce
         answer = nil
         defer { expectedNonce = nil; answer = nil }
-        lastRegistration = nil
+        registration.forget()
         prefs.set(true, forKey: "pushRegistered") // Even a lost ACK must be revocable.
         for retry in 0..<3 {
             guard attempt == generation else { return }
@@ -387,9 +424,14 @@ final class PushNotifications: ObservableObject {
                 continue
             }
             guard attempt == generation else { return }
+            if response == "unsigned" {
+                declined = fingerprint
+                throw URLError(.userAuthenticationRequired)
+            }
             if response.hasPrefix("ok:") {
                 revision = owner == nil ? nil : String(response.dropFirst(3))
-                lastRegistration = fingerprint
+                if let fingerprint { registration.accept(fingerprint) }
+                declined = nil
                 prefs.set(owner != nil, forKey: "pushRegistered")
                 confirmed = owner != nil
                 refreshInbox()
@@ -495,13 +537,13 @@ struct PushSettings: View {
                 if push.enabled && !push.denied && push.account != nil && !push.confirmed && !push.failed { Text("通知の登録を確認中です。") }
                 if push.failed {
                     Text("通知設定を同期できません。")
-                    Button("通知設定を再試行") { push.refresh() }
+                    Button("通知設定を再試行") { push.retry() }
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("返信・メンション・リアクション・リポストの通知は初期設定でオンです。チャンネルの新着は個別にオンにできます。")
                     Text("通知の対象は x.kojira.io・n.kojira.io・r.kojira.io（国内IP限定）のいずれかに届いた投稿だけです。通常の読み書き設定は変わりません。")
-                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者を登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存せず、ミュートリストは送信しません。ミュート中の相手の通知も届く場合があります。")
+                    Text("通知サーバーに公開鍵・端末の通知先・選んだチャンネルと投稿者・ミュートを登録します。公開投稿の冒頭やリアクションをApple経由で通知します。通知サーバーに本文は保存しません。")
                 }
             }
             if push.enabled && push.account != nil && !push.denied {

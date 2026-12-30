@@ -128,6 +128,10 @@ extension View {
                 NoteView(id: r.id).environment(\.openProfile, openP).environment(\.openNote, openN.quoting(to: r.destination)).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))
             }
+            .navigationDestination(for: MomentRoute.self) { r in
+                MomentView(moment: r).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
+            }
             .navigationDestination(for: DrawingRoute.self) { r in
                 DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))

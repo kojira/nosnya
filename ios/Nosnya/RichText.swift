@@ -442,14 +442,11 @@ struct InlineImage: View {
     }
 }
 
-/// Many pictures and videos of one post: two columns of squares, as wide as one
-/// picture. Its height is known before anything loads. Tap opens full screen.
+/// Many pictures and videos of one post: squares in as many columns as the width
+/// has room for. Its height is known before anything loads. Tap opens full screen.
 struct MediaGrid: View {
     /// up to this many are shown one below the other, in their own shape
     static let stacked = 4
-    /// squares shown; the last one counts the rest
-    private static let shown = 10
-    private static let side: CGFloat = 118, gap: CGFloat = 4
 
     let media: [MediaItem]
     @Environment(\.blurImages) private var blurImages
@@ -458,26 +455,34 @@ struct MediaGrid: View {
     private struct Opened: Identifiable { let id: Int }
 
     var body: some View {
-        let count = min(media.count, Self.shown)
-        VStack(alignment: .leading, spacing: Self.gap) {
-            ForEach(Array(stride(from: 0, to: count, by: 2)), id: \.self) { row in
-                HStack(spacing: Self.gap) {
-                    ForEach(row..<min(row + 2, count), id: \.self) { i in tile(i, last: i == count - 1) }
-                }
+        MediaGridSpace(count: media.count) {
+            // the space is already the grid's own size: the columns are right in the first frame
+            GeometryReader { space in
+                squares(MediaGridLayout(width: space.size.width, count: media.count))
             }
         }
         .fullScreenCover(item: $opened) { ImageGallery(media: media, start: $0.id) }
     }
 
-    private func tile(_ i: Int, last: Bool) -> some View {
-        MediaTile(item: media[i])
-            .frame(width: Self.side, height: Self.side)
+    private func squares(_ grid: MediaGridLayout) -> some View {
+        VStack(alignment: .leading, spacing: MediaGridLayout.gap) {
+            ForEach(Array(stride(from: 0, to: grid.shown, by: grid.columns)), id: \.self) { row in
+                HStack(spacing: MediaGridLayout.gap) {
+                    ForEach(row..<min(row + grid.columns, grid.shown), id: \.self) { i in tile(i, grid) }
+                }
+            }
+        }
+    }
+
+    private func tile(_ i: Int, _ grid: MediaGridLayout) -> some View {
+        MediaTile(item: media[i], side: grid.pictureSide)
+            .frame(width: grid.side, height: grid.side)
             .blur(radius: blurImages && !revealed ? 24 : 0)
             .overlay {
                 if blurImages && !revealed {
                     Image(systemName: "eye.slash").foregroundStyle(.white)
-                } else if last, media.count > Self.shown {
-                    Color.black.opacity(0.5).overlay(Text("+\(media.count - Self.shown)").font(.title2.bold()).foregroundStyle(.white))
+                } else if i == grid.shown - 1, grid.hidden > 0 {
+                    Color.black.opacity(0.5).overlay(Text("+\(grid.hidden)").font(.title2.bold()).foregroundStyle(.white))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -489,18 +494,33 @@ struct MediaGrid: View {
     }
 }
 
+/// Takes the size of a `MediaGrid` of `count` pictures in the width it is offered.
+private struct MediaGridSpace: Layout {
+    let count: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        MediaGridLayout(width: proposal.width, count: count).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for v in subviews { v.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+    }
+}
+
 /// One square of `MediaGrid`: a still picture, cut to fill it.
 private struct MediaTile: View {
     let item: MediaItem
+    /// the size to load the picture in, in points
+    let side: CGFloat
     @State private var image: UIImage?
     @State private var failed = false
     @Environment(\.displayScale) private var scale
-    private var px: Int { Int(160 * scale) }
+    private var px: Int { Int(side * scale) }
 
     var body: some View {
         Color(.tertiarySystemFill)
             .overlay {
-                if let image = image ?? (item.video ? nil : ImageLoader.shared.cached(item.url, px: px)) {
+                if let image = image ?? (item.video ? nil : ImageLoader.shared.cached(item.url, px: px, square: true)) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if failed {
                     Image(systemName: "photo").foregroundStyle(.secondary)
@@ -518,7 +538,7 @@ private struct MediaTile: View {
                 if item.video {
                     if URL(string: item.url)?.pathExtension.lowercased() != "webm" { image = await VideoPoster.shared.poster(item.url) }
                 } else {
-                    image = await ImageLoader.shared.image(item.url, px: px, few: true)
+                    image = await ImageLoader.shared.image(item.url, px: px, few: true, square: true)
                     failed = image == nil && !Task.isCancelled
                 }
             }
@@ -569,13 +589,16 @@ struct ImageGallery: View {
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.white.opacity(0.18)))
                 }
                 Spacer()
+                if urls.indices.contains(page) { SaveMediaButton(url: urls[page].url) }
                 Button { closing.fire(); dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 40, height: 40).background(Circle().fill(.white.opacity(0.18)))
+                    GalleryButtonFace { Image(systemName: "xmark") }
                 }
             }
             .padding(.horizontal).padding(.top, 8)
             .opacity(chrome && fade > 0.95 ? 1 : 0)
+            if urls.indices.contains(page) {
+                SaveMediaMessage(url: urls[page].url).padding(.top, 60).opacity(fade > 0.95 ? 1 : 0)
+            }
         }
         .statusBarHidden()
         .presentationBackground(.clear)
