@@ -74,6 +74,8 @@ pub enum QueryReply {
     /// created_at of an event (the event itself goes into nostrdb)
     Event(u64),
     Mute(String),
+    /// an EVENT message that is not stored (see `raw_page`)
+    Raw(String),
     /// (id, created_at) of an event answering a history page
     Page(String, u64),
     /// end of stored events from this relay
@@ -83,6 +85,26 @@ pub enum QueryReply {
 }
 
 type Pending = Arc<Mutex<BTreeMap<String, mpsc::UnboundedSender<QueryReply>>>>;
+
+/// Ids of `raw_page`: what answers them never goes into nostrdb, not even late.
+fn is_raw(id: &str) -> bool {
+    id.strip_prefix('s').is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Ends a `raw_page` request, also when whoever asked is gone.
+struct RawRequest {
+    pending: Pending,
+    tx: mpsc::UnboundedSender<Cmd>,
+    epoch: u64,
+    id: String,
+}
+
+impl Drop for RawRequest {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.id);
+        let _ = self.tx.send(Cmd::SendOnce(self.epoch, format!(r#"["CLOSE","{}"]"#, self.id)));
+    }
+}
 
 struct Handle {
     tx: mpsc::UnboundedSender<Cmd>,
@@ -362,6 +384,39 @@ impl RelayPool {
         self.pending.lock().unwrap().remove(&id);
         let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["CLOSE","{id}"]"#)));
         result.ok().flatten()
+    }
+
+    /// The EVENT messages one connected relay answers to `filter`, not stored.
+    /// None when it did not finish (refused, connection lost, nothing for
+    /// `patience`) or sent more than `max`.
+    pub(crate) async fn raw_page(&self, url: &str, filter: &str, max: usize, patience: Duration) -> Option<Vec<String>> {
+        let (tx, status) = {
+            let relays = self.relays.lock().unwrap();
+            let h = relays.get(url)?;
+            (h.tx.clone(), h.status.clone())
+        };
+        let connection = || {
+            let s = status.lock().unwrap();
+            (s.state == ConnState::Connected).then_some(s.connection)
+        };
+        let epoch = connection()?;
+        let id = format!("s{}", self.next_query.fetch_add(1, Ordering::Relaxed));
+        let (reply, mut rx) = mpsc::unbounded_channel();
+        self.pending.lock().unwrap().insert(id.clone(), reply);
+        let _ = tx.send(Cmd::SendOnce(epoch, format!(r#"["REQ","{id}",{filter}]"#)));
+        let _request = RawRequest { pending: self.pending.clone(), tx, epoch, id };
+        let mut events = vec![];
+        let mut heard = tokio::time::Instant::now();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                Ok(Some(QueryReply::Raw(event))) if events.len() < max => events.push(event),
+                Ok(Some(QueryReply::Eose)) => return Some(events),
+                Ok(_) => return None,
+                Err(_) if connection() != Some(epoch) || heard.elapsed() >= patience => return None,
+                Err(_) => continue,
+            }
+            heard = tokio::time::Instant::now();
+        }
     }
 
     /// One-shot query to every connected relay; waits for EOSE from all of them
@@ -815,6 +870,7 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                         _ = auth::until(session.deadline()) => session.expire(tokio::time::Instant::now()),
                         msg = r.next() => match msg {
                             Some(Ok(Message::Text(t))) => {
+                                let raw = sub_id_of(t.as_str(), "[\"EVENT\"").is_some_and(|id| is_raw(&id));
                                 let steps = session.message(t.as_str()).or_else(|| {
                                     if session.over_already(t.as_str()) { return Some(vec![]); }
                                     let id = refused_read(t.as_str())?;
@@ -822,7 +878,8 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                                 }).unwrap_or_else(|| {
                                     handle_message(t.as_str(), &url, &store, &status, &pending, &outbox, &accepted, &deliveries).map(|post| session.required(post)).unwrap_or_default()
                                 });
-                                on_change();
+                                // nothing on screen comes from these
+                                if !raw { on_change(); }
                                 steps
                             }
                             Some(Ok(Message::Close(_))) | None => break,
@@ -956,8 +1013,15 @@ fn answered(outbox: &mut BTreeMap<String, OutEntry>, url: &str, id: &str, accept
 #[allow(clippy::too_many_arguments)]
 fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStatus>, pending: &Pending, outbox: &Outbox, accepted_by: &Accepted, deliveries: &auth::Deliveries) -> Option<auth::Held> {
     if text.starts_with("[\"EVENT\"") {
+        let id = sub_id_of(text, "[\"EVENT\"");
+        if let Some(id) = id.as_deref().filter(|id| is_raw(id)) {
+            if let Some(tx) = pending.lock().unwrap().get(id) {
+                let _ = tx.send(QueryReply::Raw(text.to_owned()));
+            }
+            return None;
+        }
         let _ = store.ingest_from(text, url);
-        if let Some(id) = sub_id_of(text, "[\"EVENT\"") {
+        if let Some(id) = id {
             if let Some(tx) = pending.lock().unwrap().get(&id) {
                 if id.starts_with("mute") {
                     let _ = tx.send(QueryReply::Mute(text.to_owned()));
