@@ -275,17 +275,13 @@ private struct StatsBars: View {
     var body: some View {
         // by place, not by time: the core has already cut the days in this time zone
         Chart(Array(bars.enumerated()), id: \.offset) { i, b in
-            BarMark(xStart: .value("", Double(i) + 0.1), xEnd: .value("", Double(i) + 0.9), y: .value(L("投稿"), Int(b.count)))
-                .foregroundStyle(Theme.accent)
-                .cornerRadius(2)
-                .accessibilityLabel(name(b, full: true))
-                .accessibilityValue(String(b.count))
+            mark(i, b)
         }
         .chartXScale(domain: 0...Double(bars.count))
         .chartXAxis {
             AxisMarks(values: ticks.map { Double($0) + 0.5 }) { v in
                 AxisValueLabel {
-                    if let x = v.as(Double.self), bars.indices.contains(Int(x)) { Text(name(bars[Int(x)], full: false)) }
+                    if let x = v.as(Double.self), bars.indices.contains(Int(x)) { Text(name(bars[Int(x)], full: false)).fixedSize() }
                 }
             }
         }
@@ -293,6 +289,16 @@ private struct StatsBars: View {
         .frame(height: 150)
         // the axis has no room to grow; every bar is read aloud with its date
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private func mark(_ i: Int, _ b: StatsBar) -> some ChartContent {
+        let left = Double(i) + 0.1, right = Double(i) + 0.9
+        let posts = L("投稿"), count = Int(b.count)
+        return RectangleMark(xStart: .value("", left), xEnd: .value("", right), yStart: .value(posts, 0), yEnd: .value(posts, count))
+            .foregroundStyle(Theme.accent)
+            .cornerRadius(2)
+            .accessibilityLabel(name(b, full: true))
+            .accessibilityValue(String(count))
     }
 
     private var ticks: [Int] {
@@ -330,25 +336,31 @@ private struct StatsHours: View {
         // the week begins as it does in the region of the device
         let first = Calendar.current.firstWeekday - 1
         VStack(alignment: .leading, spacing: 8) {
-            Grid(horizontalSpacing: 2, verticalSpacing: 2) {
-                ForEach(0..<7, id: \.self) { row in
+            // one drawing: 168 views would take megabytes
+            Canvas { g, size in
+                let step = (size.width - Self.names) / 24
+                for row in 0..<7 {
                     let day = (row + first) % 7
-                    GridRow {
-                        Text(c.veryShortStandaloneWeekdaySymbols[day]).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
-                        ForEach(0..<24, id: \.self) { h in cell(Double(hours[day * 24 + h]) / Double(most)) }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spoken(day, c))
-                }
-                GridRow {
-                    Color.clear.frame(width: 16, height: 1)
-                    ForEach(0..<4, id: \.self) { q in
-                        Text(String(q * 6)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .gridCellColumns(6)
+                    let y = CGFloat(row) * step
+                    g.draw(small(c.veryShortStandaloneWeekdaySymbols[day]), at: CGPoint(x: Self.names / 2 - 2, y: y + step / 2))
+                    for h in 0..<24 {
+                        let box = CGRect(x: Self.names + CGFloat(h) * step, y: y, width: step - 2, height: step - 2)
+                        g.fill(Path(roundedRect: box, cornerRadius: 2), with: .color(Color(.tertiarySystemFill)))
+                        let share = Double(hours[day * 24 + h]) / Double(most)
+                        guard share > 0 else { continue }
+                        let inset = box.width * (0.55 - 0.55 * share.squareRoot()) / 2
+                        g.fill(Path(roundedRect: box.insetBy(dx: inset, dy: inset), cornerRadius: 2), with: .color(Theme.accent.opacity(0.35 + 0.65 * share)))
                     }
                 }
-                .accessibilityHidden(true)
+                for h in stride(from: 0, to: 24, by: 6) {
+                    g.draw(small(String(h)), at: CGPoint(x: Self.names + CGFloat(h) * step, y: 7 * step + 2), anchor: .topLeading)
+                }
+            }
+            .aspectRatio(CGSize(width: 24 + 1.5, height: 7 + 1.3), contentMode: .fit)
+            .accessibilityChildren {
+                ForEach(0..<7, id: \.self) { row in
+                    Rectangle().accessibilityLabel(spoken((row + first) % 7, c))
+                }
             }
             if let top = hours.indices.max(by: { hours[$0] < hours[$1] }) {
                 Label(L("%@ %@時台がいちばん多い", c.standaloneWeekdaySymbols[top / 24], top % 24), systemImage: "crown.fill")
@@ -357,15 +369,10 @@ private struct StatsHours: View {
         }
     }
 
-    private func cell(_ share: Double) -> some View {
-        RoundedRectangle(cornerRadius: 2).fill(Color(.tertiarySystemFill))
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if share > 0 {
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.35 + 0.65 * share))
-                        .scaleEffect(0.45 + 0.55 * share.squareRoot())
-                }
-            }
+    private static let names: CGFloat = 18
+
+    private func small(_ t: String) -> Text {
+        Text(t).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
     }
 
     private func spoken(_ day: Int, _ c: Calendar) -> String {
