@@ -63,6 +63,7 @@ pub(super) fn date(day: i64) -> (i32, u32, u32) {
     ((y + era * 400 + i64::from(month <= 2)) as i32, month, (of_year - (153 * m + 2) / 5 + 1) as u32)
 }
 
+/// Numbers of people, for one post.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Response {
     pub reactions: u32,
@@ -124,24 +125,25 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
         let at = deletions.entry((short(&b.keys[r.target as usize]), r.actor)).or_default();
         *at = r.at.max(*at);
     }
-    let deleted = |r: &Record| r.sort != Sort::Zap && deletions.contains_key(&(short(&r.id), r.actor));
+    let deleted = |r: &Record| r.sort != Sort::Zap && deletions.contains_key(&(r.id, r.actor));
 
+    let id = |r: &Record| b.keys[r.owner as usize];
     // own posts, found by event id and, for works, by address
     let mut posts: Vec<Post> = vec![];
     let mut places: HashMap<u64, u32> = HashMap::new();
     for (i, r) in b.records.iter().enumerate().filter(|(_, r)| r.sort.is_post()) {
-        let name = short(if r.sort.is_work() { &b.keys[r.target as usize] } else { &r.id });
+        let name = if r.sort.is_work() { short(&b.keys[r.target as usize]) } else { r.id };
         let place = *places.entry(name).or_insert_with(|| {
             posts.push(Post { newest: NONE, first: u32::MAX });
             posts.len() as u32 - 1
         });
-        places.insert(short(&r.id), place);
+        places.insert(r.id, place);
         if deleted(r) || (r.sort.is_work() && deletions.get(&(name, r.actor)).is_some_and(|at| r.at <= *at)) {
             continue;
         }
         let p = &mut posts[place as usize];
         p.first = p.first.min(r.at);
-        if p.newest == NONE || (r.at, r.id) > (b.records[p.newest as usize].at, b.records[p.newest as usize].id) {
+        if p.newest == NONE || (r.at, id(r)) > (b.records[p.newest as usize].at, id(&b.records[p.newest as usize])) {
             p.newest = i as u32;
         }
     }
@@ -160,6 +162,8 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
     let mut people: HashMap<u32, (u32, u32)> = HashMap::new();
     let (mut used, mut received): (HashMap<u32, u32>, HashMap<u32, u32>) = Default::default();
     let mut responses: HashMap<u32, Response> = HashMap::new();
+    // (post, kind of response) and who: each person counts once
+    let mut answers: Vec<(u32, u32)> = vec![];
     let mut invoices: HashSet<u32> = HashSet::new();
     let mut is_muted: HashMap<u32, bool> = HashMap::new();
     for r in &b.records {
@@ -196,14 +200,21 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
             *received.entry(r.text).or_default() += 1;
         }
         if let Some(place) = own {
-            let x = responses.entry(place).or_default();
-            match r.sort {
-                Sort::Reaction => x.reactions += 1,
-                Sort::Reply => x.replies += 1,
-                Sort::Zap => x.zaps += 1,
-                _ => x.reposts += 1,
-            }
+            let kind = match r.sort {
+                Sort::Reaction => 0,
+                Sort::Reply => 1,
+                Sort::Zap => 2,
+                _ => 3,
+            };
+            answers.push((place * 4 + kind, r.actor));
         }
+    }
+    answers.sort_unstable();
+    // nobody knows whether anonymous ones are the same person
+    answers.dedup_by(|a, b| a == b && a.1 != NONE);
+    for (what, _) in answers {
+        let x = responses.entry(what / 4).or_default();
+        *[&mut x.reactions, &mut x.replies, &mut x.zaps, &mut x.reposts][what as usize % 4] += 1;
     }
 
     let mut people: Vec<(Key, u32, u32)> = people.into_iter().map(|(p, (a, b_))| (b.keys[p as usize], a, b_)).filter(|p| !muted(&p.0)).collect();
@@ -216,7 +227,7 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
             let p = posts.get(place as usize).filter(|p| counted(p.first))?;
             let r = newest(p)?;
             let identifier = r.sort.is_work().then(|| b.texts[r.text as usize].clone());
-            Some(PopularPost { id: r.id, sort: r.sort, at: p.first.into(), identifier, response })
+            Some(PopularPost { id: id(r), sort: r.sort, at: p.first.into(), identifier, response })
         })
         .collect();
     popular.sort_by_key(|p| std::cmp::Reverse((p.response.total(), p.at, p.id)));

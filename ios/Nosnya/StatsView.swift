@@ -219,7 +219,7 @@ struct StatsView: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(([p.text.isEmpty ? L("投稿") : p.text] + p.numbers.map { "\($0.name) \($0.count)" }).joined(separator: ", "))
+                .accessibilityLabel(([p.text.isEmpty ? L("投稿") : p.text] + p.numbers.map { "\($0.name) " + L("%@ 人", $0.count) }).joined(separator: ", "))
             }
         }
     }

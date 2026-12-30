@@ -62,6 +62,7 @@ pub struct StatsPost {
     /// start of the text or the title; empty when there is none, or not here yet
     pub text: String,
     pub created_at: u64,
+    /// people, for these four; an anonymous Zap counts as one
     pub reactions: u32,
     pub replies: u32,
     /// quotes included

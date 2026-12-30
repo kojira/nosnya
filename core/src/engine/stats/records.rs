@@ -13,11 +13,12 @@ use crate::store::FeedNote;
 
 /// In the data directory: a file per account, named by its public key.
 const DIR: &str = "stats";
-const MAGIC: &[u8; 8] = b"nsstats1";
+/// Another number when the meaning changes: older files are collected again.
+const MAGIC: &[u8; 8] = b"nsstats2";
 /// The oldest records go when the file would become larger. In memory they take
 /// about twice as much, and the app has little.
-pub(super) const MAX_BYTES: usize = 6 << 20;
-const RECORD_BYTES: usize = 53;
+pub(super) const MAX_BYTES: usize = 4 << 20;
+const RECORD_BYTES: usize = 29;
 /// Reactions are an emoji or a shortcode; longer ones are cut.
 const REACTION_CHARS: usize = 64;
 const URL_MAX: usize = 2048;
@@ -89,12 +90,14 @@ pub(super) struct Reduced {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Record {
-    pub id: Key,
+    /// `short` of the event id
+    pub id: u64,
     pub at: u32,
     pub sort: Sort,
     pub withdrawn: bool,
     /// these are places in `Book::keys`, and `text` in `Book::texts`
     pub actor: u32,
+    /// author of the target; for a post (`Sort::is_post`) the post's own id
     pub owner: u32,
     pub target: u32,
     pub text: u32,
@@ -120,6 +123,21 @@ fn address_of(a: &str) -> Option<(Key, Key)> {
 
 fn tags<'a>(n: &'a FeedNote, name: &'a str) -> impl DoubleEndedIterator<Item = &'a Vec<String>> {
     n.tags.iter().filter(move |t| t.len() > 1 && t[0] == name)
+}
+
+/// The event a reply answers. Some apps mark only the root and add the event
+/// answered without a mark; `parent_of` takes those for answers to the root.
+fn answered(n: &FeedNote) -> Option<String> {
+    let mark = |t: &Vec<String>| t.get(3).cloned().unwrap_or_default();
+    let es: Vec<&Vec<String>> = tags(n, "e").filter(|t| t[1].len() == 64).collect();
+    if !es.iter().any(|t| mark(t) == "reply") {
+        if let Some(root) = es.iter().find(|t| mark(t) == "root") {
+            if let Some(t) = es.iter().rev().find(|t| mark(t).is_empty() && t[1] != root[1]) {
+                return Some(t[1].clone());
+            }
+        }
+    }
+    if n.kind == 42 { post_parent(n) } else { parent_of(&n.tags) }
 }
 
 /// Author of the event a reply answers: named in its `e` tag, known on this
@@ -181,7 +199,7 @@ pub(super) fn reduce(event: &Event, me: &str, author_of: &dyn Fn(&str) -> Option
                 entries.push(own_post(&n, entry(Sort::Note))?);
             }
             if matches!(n.kind, 1 | 42) {
-                let parent = if n.kind == 42 { post_parent(&n) } else { parent_of(&n.tags) };
+                let parent = answered(&n);
                 if let Some(p) = &parent {
                     entries.push(Entry { owner: parent_owner(&n, p, author_of), target: key(p), ..entry(Sort::Reply) });
                 }
@@ -388,9 +406,10 @@ impl Book {
             }
             for x in e.entries {
                 let mut place = |k: Option<Key>| k.map_or(NONE, |k| self.place(k));
-                let (actor, owner, target) = (place(x.actor), place(x.owner), place(x.target));
+                let owner = if x.sort.is_post() { Some(e.id) } else { x.owner };
+                let (actor, owner, target) = (place(x.actor), place(owner), place(x.target));
                 let text = x.text.map_or(NONE, |t| self.text_place(t));
-                self.records.push(Record { id: e.id, at: e.at, sort: x.sort, withdrawn: x.withdrawn, actor, owner, target, text });
+                self.records.push(Record { id: short(&e.id), at: e.at, sort: x.sort, withdrawn: x.withdrawn, actor, owner, target, text });
             }
             self.changed = true;
         }
@@ -408,21 +427,25 @@ impl Book {
         let mut ats: Vec<u32> = self.records.iter().map(|r| r.at).collect();
         ats.sort_unstable();
         self.cut = u64::from(ats[ats.len() / 10]) + 1;
+        drop(ats);
         let (keys, texts) = (std::mem::take(&mut self.keys), std::mem::take(&mut self.texts));
-        let (records, authors) = (std::mem::take(&mut self.records), std::mem::take(&mut self.authors));
+        // changed in place: a second list would show in the app's memory
+        let (mut records, authors) = (std::mem::take(&mut self.records), std::mem::take(&mut self.authors));
         self.places.clear();
         self.text_places.clear();
         self.text_bytes = 0;
         self.seen.clear();
         self.place(keys[ME as usize]);
         let cut = self.cut;
-        for r in records.into_iter().filter(|r| u64::from(r.at) >= cut) {
-            self.seen.insert(short(&r.id));
+        records.retain(|r| u64::from(r.at) >= cut);
+        for r in &mut records {
+            self.seen.insert(r.id);
             let mut again = |i: u32| if i == NONE { NONE } else { self.place(keys[i as usize]) };
             let (actor, owner, target) = (again(r.actor), again(r.owner), again(r.target));
             let text = if r.text == NONE { NONE } else { self.text_place(texts[r.text as usize].clone()) };
-            self.records.push(Record { actor, owner, target, text, ..r });
+            *r = Record { actor, owner, target, text, ..*r };
         }
+        self.records = records;
         for (event, author) in authors {
             if let Some(e) = self.place_of(&keys[event as usize]) {
                 let a = if author == NONE { NONE } else { self.place(keys[author as usize]) };
@@ -433,17 +456,17 @@ impl Book {
 
     /// Events we answered, quoted, reposted or reacted to without saying whose they are.
     pub fn unknown_authors(&self) -> Vec<Key> {
-        let own: HashSet<&Key> = self.records.iter().filter(|r| r.sort.is_post()).map(|r| &r.id).collect();
+        let own: HashSet<u32> = self.records.iter().filter(|r| r.sort.is_post()).map(|r| r.owner).collect();
         let mut places: Vec<u32> = self
             .records
             .iter()
             .filter(|r| r.actor == ME && r.owner == NONE && r.target != NONE && matches!(r.sort, Sort::Reply | Sort::Quote | Sort::Repost | Sort::Reaction))
             .map(|r| r.target)
-            .filter(|t| !self.authors.contains_key(t))
+            .filter(|t| !self.authors.contains_key(t) && !own.contains(t))
             .collect();
         places.sort_unstable();
         places.dedup();
-        places.into_iter().map(|t| self.keys[t as usize]).filter(|k| !own.contains(k)).collect()
+        places.into_iter().map(|t| self.keys[t as usize]).collect()
     }
 
     pub fn set_author(&mut self, event: Key, author: Option<Key>) {
@@ -491,7 +514,7 @@ impl Book {
         }
         o.num(self.records.len())?;
         for r in &self.records {
-            o.write_all(&r.id)?;
+            o.write_all(&r.id.to_le_bytes())?;
             o.write_all(&[r.sort as u8 | if r.withdrawn { 0x80 } else { 0 }])?;
             for v in [r.at, r.actor, r.owner, r.target, r.text] {
                 o.write_all(&v.to_le_bytes())?;
@@ -545,7 +568,7 @@ impl Book {
         }
         self.records.reserve_exact(n as usize);
         for _ in 0..n {
-            let id: Key = r.array()?;
+            let id = r.u64()?;
             let [sort] = r.array()?;
             let x = Record {
                 id,
@@ -561,10 +584,13 @@ impl Book {
                 return None;
             }
             // counting relies on these
+            if x.sort.is_post() && x.owner == NONE {
+                return None;
+            }
             if x.sort.is_work() && (x.target == NONE || x.text == NONE) {
                 return None;
             }
-            self.seen.insert(short(&id));
+            self.seen.insert(id);
             self.records.push(x);
         }
         for _ in 0..r.u32()? {
