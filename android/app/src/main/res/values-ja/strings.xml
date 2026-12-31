@@ -1094,6 +1094,12 @@
     <string name="stats_from">%1$s からの分</string>
     <string name="stats_people">よく絡む人</string>
     <string name="stats_bars">投稿数の推移</string>
+    <string name="stats_total_posts">投稿</string>
+    <string name="stats_total_posts_spoken">投稿 %1$s 件</string>
+    <string name="stats_total_characters">文字</string>
+    <string name="stats_total_characters_spoken">%1$s 文字</string>
+    <string name="stats_per_post">1投稿あたり</string>
+    <string name="stats_per_post_spoken">1投稿あたり %1$s 文字</string>
     <string name="stats_hours">活動時間帯</string>
     <string name="stats_posts">人気だった投稿</string>
     <string name="stats_channels">よくいるチャンネル</string>

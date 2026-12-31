@@ -1,5 +1,6 @@
 package io.kojira.nosnya
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -64,7 +66,7 @@ fun statsFormat(skeleton: String): DateTimeFormatter =
 @Composable
 fun StatsCards(s: OwnStats, visit: StatsVisit, stack: NavStack<PostRoute>) {
     if (s.people.isNotEmpty()) PeopleCard(s.people, visit, stack)
-    if (s.bars.isNotEmpty()) BarsCard(s.bars, s.countedFrom, visit.period)
+    if (s.bars.isNotEmpty()) BarsCard(s.bars, s.characters, s.charactersPerPost, s.countedFrom, visit.period)
     if (s.hours.isNotEmpty()) StatsCard(stringResource(R.string.stats_hours), Ph.ClockFill) { StatsHours(s.hours) }
     if (s.posts.isNotEmpty()) PostsCard(s.posts, stack)
     if (s.reactionsUsed.isNotEmpty() || s.reactionsReceived.isNotEmpty()) ReactionsCard(s.reactionsUsed, s.reactionsReceived)
@@ -91,9 +93,32 @@ private fun StatsCard(title: String, icon: ImageVector, note: String? = null, co
 }
 
 @Composable
-private fun BarsCard(bars: List<StatsBar>, countedFrom: ULong?, period: StatsPeriod) {
+private fun BarsCard(bars: List<StatsBar>, characters: ULong, perPost: UInt?, countedFrom: ULong?, period: StatsPeriod) {
     StatsCard(stringResource(R.string.stats_bars), Ph.ChartBarFill, countedFrom?.let { stringResource(R.string.stats_from, statsDate(it)) }) {
+        Totals(bars, characters, perPost)
         StatsBars(bars, period)
+    }
+}
+
+/** What the bars add up to, and how much was written. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Totals(bars: List<StatsBar>, characters: ULong, perPost: UInt?) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Total(R.string.stats_total_posts, bars.sumOf { it.count.toLong() }, R.string.stats_total_posts_spoken)
+        Total(R.string.stats_total_characters, characters.toLong(), R.string.stats_total_characters_spoken)
+        if (perPost != null) Total(R.string.stats_per_post, perPost.toLong(), R.string.stats_per_post_spoken)
+    }
+}
+
+/** A number over its name, one element for TalkBack. */
+@Composable
+private fun Total(@StringRes name: Int, n: Long, @StringRes spoken: Int) {
+    val number = NumberFormat.getIntegerInstance(appLocale).format(n)
+    val label = stringResource(spoken, number)
+    Column(Modifier.clearAndSetSemantics { contentDescription = label }, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(number, style = MaterialTheme.typography.bodyMedium.tabular(), fontWeight = FontWeight.SemiBold)
+        Text(stringResource(name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

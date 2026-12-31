@@ -1114,6 +1114,12 @@
     <string name="stats_from">From %1$s</string>
     <string name="stats_people">People you interact with</string>
     <string name="stats_bars">Posts over time</string>
+    <string name="stats_total_posts">Posts</string>
+    <string name="stats_total_posts_spoken">%1$s posts</string>
+    <string name="stats_total_characters">Characters</string>
+    <string name="stats_total_characters_spoken">%1$s characters</string>
+    <string name="stats_per_post">Per post</string>
+    <string name="stats_per_post_spoken">%1$s characters per post</string>
     <string name="stats_hours">Active hours</string>
     <string name="stats_posts">Popular posts</string>
     <string name="stats_channels">Top channels</string>

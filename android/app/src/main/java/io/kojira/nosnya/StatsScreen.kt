@@ -150,7 +150,12 @@ private suspend fun StatsVisit.update(new: OwnStats) {
     var s = stats ?: run { stats = new; return }
     val steps = listOf<(OwnStats) -> OwnStats>(
         { it.copy(people = new.people) },
-        { it.copy(bars = new.bars, countedFrom = new.countedFrom) },
+        {
+            it.copy(
+                bars = new.bars, countedFrom = new.countedFrom,
+                characters = new.characters, textPosts = new.textPosts, charactersPerPost = new.charactersPerPost,
+            )
+        },
         { it.copy(hours = new.hours) },
         { it.copy(posts = new.posts) },
         { it.copy(reactionsUsed = new.reactionsUsed, reactionsReceived = new.reactionsReceived) },
