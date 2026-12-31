@@ -18,7 +18,7 @@ use super::records::{key, short, Entry, Key, Reduced, Sort, Stream};
 /// In the data directory: a file per account, named by its public key.
 const DIR: &str = "stats";
 /// Another number when the meaning changes: older files are collected again.
-const MAGIC: &[u8; 8] = b"nsstats3";
+const MAGIC: &[u8; 8] = b"nsstats4";
 /// The magic and the account.
 const HEADER: u64 = 40;
 /// The oldest records go when there are more. An event takes about 80 bytes in
@@ -72,6 +72,8 @@ pub(super) struct Record<'a> {
     pub target: Option<u64>,
     pub target_key: Option<&'a Key>,
     pub text: &'a str,
+    /// of an own post in words
+    pub characters: u32,
     /// where in the file this record is
     pub place: u32,
 }
@@ -151,11 +153,12 @@ impl<'a> Reader<'a> {
         let target_key = if flags & TARGET_KEY != 0 { Some(self.key()?) } else { None };
         let target = if flags & TARGET != 0 { Some(self.u64()?) } else { target_key.map(short) };
         let text = if flags & TEXT != 0 { self.text()? } else { "" };
+        let characters = if sort.is_text() { self.u32()? } else { 0 };
         // counting relies on this
         if sort.is_work() && target.is_none() {
             return None;
         }
-        Some(Item::Record(Record { sort, withdrawn: first & WITHDRAWN != 0, id, post, at, actor, owner, target, target_key, text, place }))
+        Some(Item::Record(Record { sort, withdrawn: first & WITHDRAWN != 0, id, post, at, actor, owner, target, target_key, text, characters, place }))
     }
 }
 
@@ -213,6 +216,9 @@ impl Writer {
         }
         if let Some(t) = &x.text {
             self.text(t);
+        }
+        if x.sort.is_text() {
+            self.open.extend(x.characters.to_le_bytes());
         }
     }
     fn cover(&mut self, relay: &str, stream: Stream, from: u64, to: u64) {

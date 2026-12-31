@@ -99,6 +99,14 @@ pub struct OwnStats {
     pub bars: Vec<StatsBar>,
     /// posts by weekday and hour on this device: 7 × 24, Sunday 0:00 first
     pub hours: Vec<u32>,
+    /// in the posts in words: notes, replies, quotes, channel messages and polls.
+    /// As a person counts them, without spaces, links and references.
+    pub characters: u64,
+    /// how many posts those are, pictures without words included; `bars` also has
+    /// articles, songs and drawings
+    pub text_posts: u32,
+    /// average, rounded; None without such posts
+    pub characters_per_post: Option<u32>,
     pub posts: Vec<StatsPost>,
     pub reactions_used: Vec<ReactionCount>,
     pub reactions_received: Vec<ReactionCount>,
@@ -157,6 +165,12 @@ pub(super) struct StatsState {
     run: AtomicU64,
     version: AtomicU64,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+/// Rounded, a half up.
+fn average(sum: u64, of: u32) -> Option<u32> {
+    let of = u64::from(of);
+    (of > 0).then(|| ((sum + of / 2) / of) as u32)
 }
 
 /// With the database: these are records about posts.
@@ -255,6 +269,9 @@ impl Engine {
                 .collect(),
             bars: c.bars,
             hours: c.hours,
+            characters: c.characters,
+            text_posts: c.text_posts,
+            characters_per_post: average(c.characters, c.text_posts),
             posts: c.popular.into_iter().map(|p| self.stats_post(p, &me)).collect(),
             reactions_used: reactions(c.used),
             reactions_received: reactions(c.received),

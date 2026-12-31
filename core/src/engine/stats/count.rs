@@ -97,6 +97,9 @@ pub(super) struct Counts {
     pub bars: Vec<StatsBar>,
     /// posts by local weekday (Sunday first) and hour; empty without posts
     pub hours: Vec<u32>,
+    /// in own posts in words, and how many posts those are
+    pub characters: u64,
+    pub text_posts: u32,
     pub popular: Vec<PopularPost>,
     /// (content, picture, count)
     pub used: Vec<(String, Option<String>, u32)>,
@@ -249,6 +252,7 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
     let mut people = People { book: b, muted, places: HashMap::new(), all: vec![] };
     let (mut used, mut received): (HashMap<String, u32>, HashMap<String, u32>) = Default::default();
     let mut channels: HashMap<Key, u32> = HashMap::new();
+    let (mut characters, mut text_posts) = (0, 0);
     // (post, kind of response) and who: each person counts once. Works come after the posts.
     let mut answers: Vec<(u32, u32)> = vec![];
     let mut invoices: HashSet<u64> = HashSet::new();
@@ -260,6 +264,10 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
             return;
         }
         if r.sort.is_post() {
+            if r.sort.is_text() {
+                characters += u64::from(r.characters);
+                text_posts += 1;
+            }
             if let (Sort::Message, Some(channel)) = (r.sort, r.target_key) {
                 *channels.entry(*channel).or_default() += 1;
             }
@@ -382,7 +390,7 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
     channels.truncate(CHANNELS);
 
     let missing: Vec<(i64, i64)> = gaps.iter().map(|(from, to)| (local(*from).0, local(to - 1).0)).collect();
-    Some(Counts { people, bars: bars(&days, first_day, today, &missing), hours, popular, used: reactions(used), received: reactions(received), channels })
+    Some(Counts { people, bars: bars(&days, first_day, today, &missing), hours, characters, text_posts, popular, used: reactions(used), received: reactions(received), channels })
 }
 
 /// Whether a moment lies on a day that is counted.

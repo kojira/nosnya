@@ -175,8 +175,11 @@ fn records_of_an_older_version_are_collected_again() {
         until("closed", || e.stats.book.lock().unwrap().is_none());
     };
     close();
-    // as the second version wrote it: magic, cut, keys, no texts, records, authors or spans
     let path = book::dir(Path::new(&e.data_dir)).join(hex(&me));
+    // the third version, without the number of characters, looked the same from outside
+    let mut third = std::fs::read(&path).unwrap();
+    third[..8].copy_from_slice(b"nsstats3");
+    // as the second version wrote it: magic, cut, keys, no texts, records, authors or spans
     let mut old = b"nsstats2".to_vec();
     old.extend(0u64.to_le_bytes());
     old.extend(1u32.to_le_bytes());
@@ -184,13 +187,59 @@ fn records_of_an_older_version_are_collected_again() {
     old.extend([0; 16]);
     let sum = Sha256::digest(&old);
     old.extend_from_slice(&sum);
-    std::fs::write(&path, old).unwrap();
-    r.asked();
-    assert_eq!(total(&collect(&e, StatsPeriod::Month, NOW)), 30);
-    let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
-    assert!(reqs.iter().any(|f| f.get("authors").is_some() && f["since"].as_u64().unwrap() < NOW - 29 * DAY), "from the start: {reqs:?}");
-    close();
-    assert_eq!(&std::fs::read(&path).unwrap()[..8], b"nsstats3");
+    for old in [old, third] {
+        std::fs::write(&path, old).unwrap();
+        r.asked();
+        let s = collect(&e, StatsPeriod::Month, NOW);
+        // "0" to "29"
+        assert_eq!((total(&s), s.characters, s.text_posts, s.characters_per_post), (30, 50, 30, Some(2)));
+        let reqs = std::mem::take(&mut *r.reqs.lock().unwrap());
+        assert!(reqs.iter().any(|f| f.get("authors").is_some() && f["since"].as_u64().unwrap() < NOW - 29 * DAY), "from the start: {reqs:?}");
+        close();
+        assert_eq!(&std::fs::read(&path).unwrap()[..8], b"nsstats4");
+    }
+}
+
+#[test]
+fn characters_of_posts_in_words_add_up() {
+    let mut s = Sheet::new();
+    let (them, me, x) = (Keys::generate(), hex(&s.me), "1".repeat(64));
+    let of = |s: &Sheet, p| { let c = s.count(p); (c.characters, c.text_posts) };
+    assert_eq!(of(&s, StatsPeriod::All), (0, 0));
+    // a note, a reply, a quote, a channel message, a poll; a picture is a post of 0
+    s.mine(1, "おはよう https://x.example/", &[], NOW - 10);
+    s.mine(1, "はい", &[&["e", &x, "", "reply"], &["p", &hex(&them)]], NOW - 11);
+    s.mine(1, "これ", &[&["q", &x]], NOW - 12);
+    s.mine(42, "やあ", &[&["e", &x, "", "root"]], NOW - 13);
+    s.mine(1068, "どれ？", &[], NOW - 14);
+    s.mine(1, "https://x.example/a.jpg", &[], NOW - 15);
+    assert_eq!(of(&s, StatsPeriod::Month), (13, 6));
+    // works, reposts, reactions, and what others write
+    s.mine(30023, "long article", &[&["d", "a"]], NOW - 20);
+    s.mine(31892, "drawing", &[&["d", "b"]], NOW - 21);
+    s.mine(30078, r#"{"tracks":[{"steps":[[440,1]]}]}"#, &[&["d", "sfx-song/x"]], NOW - 22);
+    s.mine(6, "{}", &[&["e", &x]], NOW - 23);
+    s.mine(7, "+", &[&["e", &x]], NOW - 24);
+    s.add(&event(&them, 1, "hello", &[&["p", &me]], NOW - 25));
+    assert_eq!(of(&s, StatsPeriod::Month), (13, 6));
+    assert_eq!(s.posts(), 9, "the bars have the three works too");
+    // deleted; and by period
+    let gone = s.mine(1, "まちがい", &[], NOW - 30);
+    assert_eq!(of(&s, StatsPeriod::Month), (17, 7));
+    s.mine(5, "", &[&["e", &gone]], NOW - 29);
+    s.mine(1, "先月", &[], NOW - 40 * DAY);
+    s.mine(1, "おととし", &[], NOW - 700 * DAY);
+    s.mine(1, "未来", &[], NOW + 5);
+    assert_eq!([StatsPeriod::Month, StatsPeriod::Year, StatsPeriod::All].map(|p| of(&s, p)), [(13, 6), (15, 7), (19, 8)]);
+    // the same from the file
+    let again = count(&Book::open(&s.dir, &me), StatsPeriod::All, NOW, &utc, &|_| false, &[]).unwrap();
+    assert_eq!((again.characters, again.text_posts), (19, 8));
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+#[test]
+fn the_average_is_rounded_and_needs_a_post() {
+    assert_eq!([(0, 0), (0, 3), (4, 3), (5, 2), (5, 3)].map(|(sum, of)| average(sum, of)), [None, Some(0), Some(1), Some(3), Some(2)]);
 }
 
 #[test]
