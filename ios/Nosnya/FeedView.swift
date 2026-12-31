@@ -30,8 +30,6 @@ struct FeedView: View {
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
     @State private var error: String?
-    /// short "sent" note, gone after a moment
-    @State private var done: String?
     /// bumped to make the list scroll to its bottom (latest / end of a jump)
     @State private var scrollToken = 0
     /// time-travel: showing notes up to this time (nil = following latest)
@@ -85,6 +83,9 @@ struct FeedView: View {
             // notifications have no composer; replying opens one under the list
             if !composer && replyTo != nil { composerBar }
         }
+        // a new reply starts clean (no message left from the last one); watched here
+        // because under the notifications the bar itself goes away between replies
+        .onChange(of: replyTo?.id) { _, _ in error = nil }
         // "+ button" mode: a floating button opens a separate compose sheet
         .overlay(alignment: .bottomTrailing) {
             if composer && !settings.chatComposer && model.npub != nil {
@@ -207,19 +208,6 @@ struct FeedView: View {
         .asksToStartWhenSignedOut()
         .padding(.top, 6).padding(.bottom, 8)
         .background(.bar)
-        // a new reply starts clean (no message left from the last one)
-        .onChange(of: replyTo?.id) { _, _ in error = nil }
-        .overlay(alignment: .top) {
-            if let d = done {
-                Label(d, systemImage: "checkmark.circle.fill").font(.footnote.bold())
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Capsule().fill(Color(.secondarySystemBackground)))
-                    .foregroundStyle(Theme.ok)
-                    .offset(y: -40)
-                    .transition(.opacity)
-                    .task(id: d) { try? await Task.sleep(for: .seconds(2)); withAnimation { done = nil } }
-            }
-        }
     }
 
     /// The poll went out: the composer starts empty and follows our new post.
@@ -251,8 +239,8 @@ struct FeedView: View {
             let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
             let wasReply = replyTo != nil
             text = ""; replyTo = nil; tray.clear(); showCompose = false; _protected.reset()
-            // notifications: say it went, briefly, above the box (not as a red note under it)
-            if wasReply && !composer { error = nil; withAnimation { done = L("返信しました") }; return }
+            // notifications: the list stays where it was
+            if wasReply && !composer { error = nil; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
