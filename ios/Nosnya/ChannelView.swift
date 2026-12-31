@@ -252,10 +252,13 @@ struct ChannelView: View {
         if messages.isEmpty || mutesChanged {
             let before = atLatest ? nil : messages.last.map { $0.createdAt + 1 }
             if let first = messages.first {
-                messages = model.engine.messagesPage(channelId: channelId, limit: max(Self.pageSize, UInt32(messages.count)), before: before ?? History.now, floor: first.createdAt)
-            } else {
-                messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before)
+                // messages that come back are not to push out the ones being read
+                messages = model.engine.messagesPage(channelId: channelId, limit: UInt32(Self.window), before: before ?? History.now, floor: first.createdAt)
             }
+            // (all of them may have been hidden)
+            if messages.isEmpty { messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before) }
+            // too few to scroll, which is what loads older ones
+            if mutesChanged, messages.count < 30 { loadOlder() }
             return
         }
         if atLatest {
@@ -579,7 +582,7 @@ struct MessageList: UIViewRepresentable {
         let changedLayout = co.fontStep != style
         // anchor: keep the first visible message at the same screen position
         let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count,
+            guard !first, let ip = cv.indexPathsForVisibleItems.sorted().first(where: { $0.item < co.ids.count && ids.contains(co.ids[$0.item]) }),
                   let attr = cv.layoutAttributesForItem(at: ip) else { return nil }
             return (co.ids[ip.item], attr.frame.minY)
         }()

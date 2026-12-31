@@ -270,9 +270,13 @@ struct ThreadRow: View, Equatable {
 
     @ViewBuilder private var content: some View {
         if let r = post.row {
-            MutedFold(muted: r.muted, inset: isReply ? 16 : 62) {
-                Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
-            }
+            Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
+        } else if post.state == .muted {
+            // between posts that are shown: says that one is missing, not whose or what
+            Label("ミュートしています", systemImage: "eye.slash")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .padding(.leading, isReply ? 16 : 62).padding(.trailing, 16)
         } else {
             HStack(spacing: 8) {
                 if post.state == .loading {
