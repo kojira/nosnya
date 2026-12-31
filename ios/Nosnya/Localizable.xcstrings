@@ -20367,19 +20367,19 @@
         }
       }
     },
-    "設定で「メディアと Apple Music」をオンにして、もう一度 ♪ を押してください。": {
+    "設定で「メディアと Apple Music」をオンにして、もう一度試してください。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on “Media & Apple Music” in Settings, then tap ♪ again."
+            "value": "Turn on “Media & Apple Music” in Settings, then try again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定で「メディアと Apple Music」をオンにして、もう一度 ♪ を押してください。"
+            "value": "設定で「メディアと Apple Music」をオンにして、もう一度試してください。"
           }
         }
       }
@@ -20414,6 +20414,125 @@
           "stringUnit": {
             "state": "translated",
             "value": "「ミュージック」アプリで曲を再生してから、♪ を押してください。"
+          }
+        }
+      }
+    },
+    "聴いている曲をプロフィールに出す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the song on your profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲をプロフィールに出す"
+          }
+        }
+      }
+    },
+    "止まりました：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "止まりました：%@"
+          }
+        }
+      }
+    },
+    "だれでも見られます。のすにゃを開いている間だけ動きます。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone can see it. Works only while Nosnya is open."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "だれでも見られます。のすにゃを開いている間だけ動きます。"
+          }
+        }
+      }
+    },
+    "聴いている曲を公開しますか？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make your songs public?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲を公開しますか？"
+          }
+        }
+      }
+    },
+    "オンにする": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにする"
+          }
+        }
+      }
+    },
+    "リレーに受け付けられませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relays did not accept it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リレーに受け付けられませんでした"
+          }
+        }
+      }
+    },
+    "曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each time the song changes, its title and artist are published on your profile. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。"
           }
         }
       }

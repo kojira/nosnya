@@ -369,6 +369,9 @@ struct ProfileView: View {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    if let song = p.music {
+                        Label(song, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     if p.followsMe {
                         Text("フォローされています").font(.caption2.bold()).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)

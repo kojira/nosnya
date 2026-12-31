@@ -19,12 +19,11 @@ enum NowPlaying {
         // the last song of Music stays there while another app plays
         if !playing, AVAudioSession.sharedInstance().isOtherAudioPlaying { return .unreadable }
         guard playing || music.playbackState == .paused, let item = music.nowPlayingItem else { return playing ? .unreadable : .nothingPlaying }
-        guard let title = item.title, !title.isEmpty else { return .unreadable }
-        let song = NowPlayingSong(title: title, artist: item.artist ?? item.albumArtist ?? "", album: item.albumTitle ?? "")
+        guard let song = NowPlayingSong(item) else { return .unreadable }
         return .song(song, cover: cover ? item.artwork.flatMap { $0.image(at: $0.bounds.isEmpty ? CGSize(width: 600, height: 600) : $0.bounds.size) } : nil)
     }
 
-    private nonisolated static func allowed() async -> Bool {
+    nonisolated static func allowed() async -> Bool {
         guard MPMediaLibrary.authorizationStatus() == .notDetermined else { return MPMediaLibrary.authorizationStatus() == .authorized }
         return await withCheckedContinuation { done in
             MPMediaLibrary.requestAuthorization { done.resume(returning: $0 == .authorized) }
@@ -34,7 +33,7 @@ enum NowPlaying {
     var problem: (title: String, text: String)? {
         switch self {
         case .song: nil
-        case .noAccess: (L("曲を読む許可が必要です"), L("設定で「メディアと Apple Music」をオンにして、もう一度 ♪ を押してください。"))
+        case .noAccess: (L("曲を読む許可が必要です"), L("設定で「メディアと Apple Music」をオンにして、もう一度試してください。"))
         case .nothingPlaying: (L("再生中の曲がありません"), L("「ミュージック」アプリで曲を再生してから、♪ を押してください。"))
         case .unreadable: (L("この曲は読めません"), L("iOS で読めるのは「ミュージック」アプリの曲だけです。"))
         }
@@ -94,7 +93,7 @@ struct NowPlayingButton: View {
     }
 }
 
-/// Settings → なうプレ: the ♪ button, its text and the cover.
+/// Settings → なうプレ: the ♪ button, its text and the cover, and the songs on the profile.
 struct NowPlayingSettingsView: View {
     @EnvironmentObject var settings: Settings
     @State private var format = ""
@@ -109,6 +108,7 @@ struct NowPlayingSettingsView: View {
             } footer: {
                 Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。")
             }
+            MusicStatusSection()
             Section("文の形") {
                 ImagePasteField(placeholder: Settings.firstNowPlayingFormat, text: $format, focused: $focused, lines: 1...5, tint: UIColor(Theme.accent),
                                 takesImages: false, cursor: cursor) { _ in }
@@ -134,5 +134,54 @@ struct NowPlayingSettingsView: View {
 
     private func field(_ label: LocalizedStringKey, _ name: String) -> some View {
         Button(label) { cursor.insert(replacing: true) { before, _ in nowPlayingField(field: name, before: before) } }
+    }
+}
+
+/// Whether the profile of this account shows the song being listened to (NIP-38).
+private struct MusicStatusSection: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.openURL) private var openURL
+    @State private var status = MusicStatus(on: false, error: nil)
+    @State private var asking = false
+    @State private var refused = false
+
+    var body: some View {
+        Section {
+            Toggle("聴いている曲をプロフィールに出す", isOn: Binding(get: { status.on }, set: { if $0 { asking = true } else { set(false) } }))
+                .disabled(model.npub == nil || model.engine.signerKind() == "readonly")
+            if let error = status.error {
+                Label(L("止まりました：%@", AppLanguage.coreMessage(error)), systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+            } else if status.on, !MusicWatcher.allowed {
+                Label("曲を読む許可が必要です", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("だれでも見られます。のすにゃを開いている間だけ動きます。")
+        }
+        .onAppear { status = model.engine.musicStatus() }
+        .onCoreChange { status = model.engine.musicStatus() }
+        .alert("聴いている曲を公開しますか？", isPresented: $asking) {
+            Button("オンにする") { turnOn() }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。")
+        }
+        .alert(NowPlaying.noAccess.problem?.title ?? "", isPresented: $refused) {
+            Button("設定を開く") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { Text(NowPlaying.noAccess.problem?.text ?? "") }
+    }
+
+    private func turnOn() {
+        let account = model.npub
+        Task {
+            guard await NowPlaying.allowed() else { refused = true; return }
+            if model.npub == account { set(true) }
+        }
+    }
+
+    private func set(_ on: Bool) {
+        model.engine.setMusicStatus(on: on)
+        status = model.engine.musicStatus()
+        model.music.update()
     }
 }

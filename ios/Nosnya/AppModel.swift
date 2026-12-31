@@ -43,7 +43,8 @@ final class AppModel: ObservableObject {
     private var relaysVersion: UInt64 = 0
     /// a tab's button was tapped while that tab was already selected
     let tabReselected = PassthroughSubject<Int, Never>()
-    @Published var npub: String?
+    @Published var npub: String? { didSet { music.update() } }
+    private(set) lazy var music = MusicWatcher(engine: engine)
     /// emoji picker request (presented from the app root, see ReactionPickerHost)
     @Published var reactionTarget: ReactionTarget?
     /// "who reacted" sheet
