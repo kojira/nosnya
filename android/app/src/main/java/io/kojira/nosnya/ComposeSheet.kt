@@ -137,6 +137,7 @@ fun ComposeSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
                 EmojiPaletteButton(model, field.text, !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
+                NowPlayingButton(model, tray) { field = field.withSong(it) }
                 Spacer(Modifier.weight(1f))
             }
             if (error != null) Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)

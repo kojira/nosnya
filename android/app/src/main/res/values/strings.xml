@@ -1132,4 +1132,26 @@
     <string name="stats_missing">some may be missing</string>
     <string name="stats_busiest">Most on %1$s at %2$s:00</string>
     <string name="stats_weekday">%1$s: %2$s, most at %3$s:00</string>
+    <string name="now_playing">Now playing</string>
+    <string name="now_playing_insert">Insert the song you are listening to</string>
+    <string name="now_playing_format">♪ {title} / {artist} #nowplaying</string>
+    <string name="now_playing_show">Show the ♪ button</string>
+    <string name="now_playing_cover">Attach the cover</string>
+    <string name="now_playing_footer">♪ puts the song you are listening to into your post. It never posts by itself.</string>
+    <string name="now_playing_text">Text</string>
+    <string name="now_playing_title">Title</string>
+    <string name="now_playing_artist">Artist</string>
+    <string name="now_playing_album">Album</string>
+    <string name="now_playing_reset">Restore default</string>
+    <string name="now_playing_sample_title">Cat Waltz</string>
+    <string name="now_playing_sample_artist">Nosnya Band</string>
+    <string name="now_playing_sample_album">Moonlight</string>
+    <string name="now_playing_access">Allow reading the song</string>
+    <string name="now_playing_access_text">Android shows the song to apps with “notification access”.\n\nNosnya reads the title, artist, album and cover, only when you tap ♪. It does not read your notifications.\n\nTurn on Nosnya in the settings, then tap ♪ again.</string>
+    <string name="now_playing_access_label">Nosnya: now playing</string>
+    <string name="now_playing_open_settings">Open settings</string>
+    <string name="now_playing_nothing">Nothing is playing</string>
+    <string name="now_playing_nothing_text">Play a song in your music app, then tap ♪.</string>
+    <string name="now_playing_unreadable">Cannot read this song</string>
+    <string name="now_playing_unreadable_text">The app that is playing does not give the title. Try another music app.</string>
 </resources>

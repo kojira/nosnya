@@ -135,12 +135,12 @@ fun Composer(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = settings.bodySize.sp, color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         decorationBox = { inner ->
-                            Box(
-                                Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
-                                inner()
+                            Row(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape), verticalAlignment = Alignment.Bottom) {
+                                Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
+                                    if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
+                                    inner()
+                                }
+                                NowPlayingButton(model, tray, Modifier.padding(end = 4.dp)) { field = field.withSong(it) }
                             }
                         },
                     )

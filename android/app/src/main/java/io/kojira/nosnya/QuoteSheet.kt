@@ -96,7 +96,10 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
                 Text(stringResource(R.string.remove_failed_attachments), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AttachButton(model, tray)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    NowPlayingButton(model, tray) { field = field.withSong(it) }
+                    AttachButton(model, tray)
+                }
                 TakesPastedImages(model, tray) {
                     OutlinedTextField(
                         field, { field = it }, Modifier.weight(1f).focusRequester(focus), enabled = !tray.sending,

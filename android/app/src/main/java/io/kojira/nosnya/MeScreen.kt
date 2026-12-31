@@ -85,6 +85,7 @@ private fun MeRouteScreen(model: AppModel, r: MeRoute) {
         MeRoute.Terms -> TermsScreen(back)
         MeRoute.Licenses -> LicensesScreen(back)
         MeRoute.Media -> MediaSettingsScreen(model, back)
+        MeRoute.NowPlaying -> NowPlayingSettingsScreen(model, back)
         MeRoute.Relays -> RelayListScreen(model, back)
         MeRoute.Cache -> CacheSettingsScreen(model, back)
         MeRoute.Mute -> MuteSettingsScreen(model, back)
@@ -126,6 +127,7 @@ private fun MeScreen(
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display), Ph.TextAa) { model.meStack.push(MeRoute.Display) }
                 NavRow(stringResource(R.string.media_settings), Ph.Image) { model.meStack.push(MeRoute.Media) }
+                NavRow(stringResource(R.string.now_playing), Ph.MusicNote) { model.meStack.push(MeRoute.NowPlaying) }
                 NavRow(stringResource(R.string.wallet), Ph.Lightning) { model.meStack.push(MeRoute.Wallet) }
                 NavRow(stringResource(R.string.mute), Ph.SpeakerSlash) { model.meStack.push(MeRoute.Mute) }
                 if (model.push != null) NavRow(stringResource(R.string.push), Ph.Bell) { model.meStack.push(MeRoute.Push) }

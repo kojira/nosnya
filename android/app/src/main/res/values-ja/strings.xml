@@ -1112,4 +1112,26 @@
     <string name="stats_missing">取れていない分あり</string>
     <string name="stats_busiest">%1$s %2$s時台がいちばん多い</string>
     <string name="stats_weekday">%1$s %2$s 件、%3$s時台がいちばん多い</string>
+    <string name="now_playing">なうプレ</string>
+    <string name="now_playing_insert">聴いている曲を入れる</string>
+    <string name="now_playing_format">♪ {title} / {artist} #なうぷれ</string>
+    <string name="now_playing_show">♪ ボタンを出す</string>
+    <string name="now_playing_cover">ジャケット画像を付ける</string>
+    <string name="now_playing_footer">♪ を押すと、聴いている曲を投稿欄に入れます。自動では投稿しません。</string>
+    <string name="now_playing_text">文の形</string>
+    <string name="now_playing_title">曲名</string>
+    <string name="now_playing_artist">アーティスト</string>
+    <string name="now_playing_album">アルバム</string>
+    <string name="now_playing_reset">初期値に戻す</string>
+    <string name="now_playing_sample_title">ねこのワルツ</string>
+    <string name="now_playing_sample_artist">のすにゃ楽団</string>
+    <string name="now_playing_sample_album">月夜</string>
+    <string name="now_playing_access">曲を読む許可が必要です</string>
+    <string name="now_playing_access_text">Android では、「通知へのアクセス」を許可したアプリだけが曲名を読めます。\n\nのすにゃが読むのは、♪ を押したときの曲名・アーティスト・アルバム・ジャケットだけです。通知の中身は読みません。\n\n設定で「のすにゃ」をオンにして、もう一度 ♪ を押してください。</string>
+    <string name="now_playing_access_label">のすにゃ：なうプレ</string>
+    <string name="now_playing_open_settings">設定を開く</string>
+    <string name="now_playing_nothing">再生中の曲がありません</string>
+    <string name="now_playing_nothing_text">音楽アプリで曲を再生してから、♪ を押してください。</string>
+    <string name="now_playing_unreadable">この曲は読めません</string>
+    <string name="now_playing_unreadable_text">再生中のアプリが曲名を出していません。ほかの音楽アプリで試してください。</string>
 </resources>

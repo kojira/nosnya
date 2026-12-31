@@ -171,6 +171,24 @@ class AttachmentTray {
         for (a in added) a.job = launch { read(a, context) }
     }
 
+    /** Adds a song's cover like a pasted picture, if there is still room for it. */
+    suspend fun add(cover: Bitmap, context: Context) = coroutineScope {
+        arriving++
+        val file = File(pastedDir(context), UUID.randomUUID().toString())
+        try {
+            val written = away {
+                file.parentFile?.mkdirs()
+                runCatching { file.outputStream().use { cover.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false)
+            }
+            if (!written || !canAdd) { file.delete(); return@coroutineScope }
+        } finally {
+            arriving--
+        }
+        val a = Attachment(Uri.fromFile(file), "image/png", file)
+        items.add(a)
+        a.job = launch { read(a, context) }
+    }
+
     /** After a rotation: what was being read when the old screen went is read again. */
     suspend fun resume(context: Context) = coroutineScope {
         for (a in items) if (!a.ready && a.error == null && a.job?.isActive != true) a.job = launch { read(a, context) }
