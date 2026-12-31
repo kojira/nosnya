@@ -13,10 +13,12 @@
 - 「自分の統計」を開くと、集計のための記録（いつ、だれと、どの投稿か、自分の投稿の文字数。本文は含みません）を端末に保存します。集計は端末の中だけで行い、結果は外に送りません。投稿のキャッシュを消すと、この記録も消えます。
 
 ## 聴いている曲（なうプレ）
-- 投稿欄の ♪ を押したときだけ、そのとき聴いている曲の曲名・アーティスト・アルバムを読み、投稿欄に入れます。設定でオンにしたときは、ジャケット画像も読んで付けます。
-- iOS では「ミュージック」アプリの曲だけを読みます。初めて ♪ を押したときに、iOS が許可を確認します。
+- 投稿欄の ♪ を押したとき、そのとき聴いている曲の曲名・アーティスト・アルバムを読み、投稿欄に入れます。設定でオンにしたときは、ジャケット画像も読んで付けます。
+- iOS では「ミュージック」アプリの曲だけを読みます。初めて使うときに、iOS が許可を確認します。
 - Android では、音楽アプリが端末に知らせている再生中の曲を読みます。Android の決まりで「通知へのアクセス」の許可が必要ですが、通知の中身は読まず、保存も送信もしません。
-- 読んだ曲の情報は、投稿欄に入れること以外に使いません。自動で投稿したり、どこかへ送ったりしません。あなたが投稿すると、その文と画像は、ふつうの投稿と同じように公開されます。
+- ♪ で読んだ曲の情報は、投稿欄に入れること以外に使いません。自動では投稿しません。あなたが投稿すると、その文と画像は、ふつうの投稿と同じように公開されます。
+- 「聴いている曲をプロフィールに出す」をオンにしたとき（最初はオフ、アカウントごと）は、アプリを開いている間、再生中の曲を読み、曲が変わるたびに曲名とアーティストをあなたの鍵で署名してリレーに送ります。これは公開され、だれでも見られます。曲が終わるころに期限が切れます。止めたとき、オフにしたとき、ログアウトしたときは、空の内容で上書きします。ただし、前の内容を残すリレーやアプリがあるかもしれません。
+- どちらも使わないときは、曲を読みません。
 - 許可しなくても、ほかの機能はすべて使えます。許可は端末の設定でいつでも取り消せます。
 
 ## 外に送るもの
@@ -66,10 +68,12 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - When you open “My stats”, records for counting (when, with whom, which post and how many characters you wrote, never the text) are kept on the device. Counting happens on the device only and the results are never sent anywhere. Clearing the post cache removes these records too.
 
 ## The song you are listening to (Now playing)
-- Only when you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned it on in Settings, it reads and attaches the cover too.
-- On iOS, only songs in the Music app are read. iOS asks for your permission the first time you tap ♪.
+- When you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned it on in Settings, it reads and attaches the cover too.
+- On iOS, only songs in the Music app are read. iOS asks for your permission the first time you use this.
 - On Android, the app reads the song that your music app reports to the device. Android requires the “notification access” permission for this, but the app does not read, store or send your notifications.
-- Song information is used only to fill in your text. Nothing is posted or sent anywhere automatically. If you post it, the text and picture become public like any other post.
+- What ♪ reads is used only to fill in your text. It is never posted automatically. If you post it, the text and picture become public like any other post.
+- If you turn on “Show the song on your profile” (off at first, set for each account), the app reads the song playing while the app is open. Each time the song changes, its title and artist are signed with your key and sent to your relays. This is public and anyone can see it. It expires around the end of the song. When you stop the music, turn this off or log out, it is overwritten with an empty one, but some relays or apps may keep the earlier one.
+- If you use neither, no song is read.
 - Everything else works without this permission, and you can take it back in your device's settings at any time.
 
 ## Sent off the device
