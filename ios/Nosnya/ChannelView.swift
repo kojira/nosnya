@@ -31,6 +31,7 @@ struct ChannelView: View {
     @State private var filling: Task<Void, Never>?
     /// older messages were loaded since the channel was opened
     @State private var paged = false
+    @State private var paging = Paging()
     private var history: String { "ch:\(channelId)" }
     @State private var version = ""
     @State private var showInfo = false
@@ -55,6 +56,7 @@ struct ChannelView: View {
                 },
                 onPickReaction: { m in model.reactionTarget = ReactionTarget(noteId: m.id, author: m.pubkey) },
                 scrollToken: scrollToken,
+                paging: paging,
                 onTop: loadOlder,
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
@@ -253,7 +255,18 @@ struct ChannelView: View {
             let before = atLatest ? nil : messages.last.map { $0.createdAt + 1 }
             if let first = messages.first {
                 // messages that come back are not to push out the ones being read
-                messages = model.engine.messagesPage(channelId: channelId, limit: UInt32(Self.window), before: before ?? History.now, floor: first.createdAt)
+                var next = model.engine.messagesPage(channelId: channelId, limit: UInt32(Self.window), before: before ?? History.now, floor: first.createdAt)
+                if next.count >= Self.window {
+                    if olderState == .none { olderState = .idle }
+                    // more came back than the window holds: keep the part around the message being read
+                    if let id = paging.readingRow?(), let read = messages.first(where: { $0.id == id }), !next.contains(where: { $0.id == id }) {
+                        let half = UInt32(Self.window / 2)
+                        next = model.engine.messagesPage(channelId: channelId, limit: half, before: read.createdAt + 1, floor: first.createdAt)
+                            + model.engine.messagesAfter(channelId: channelId, after: read.createdAt, limit: half)
+                        atLatest = false
+                    }
+                }
+                messages = next
             }
             // (all of them may have been hidden)
             if messages.isEmpty { messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before) }
@@ -437,6 +450,7 @@ struct MessageList: UIViewRepresentable {
     var onPickReaction: (Message42) -> Void = { _ in }
     /// bump to force a scroll to the bottom (after posting / jump to latest)
     var scrollToken = 0
+    var paging: Paging?
     let onTop: () -> Void
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
@@ -542,6 +556,7 @@ struct MessageList: UIViewRepresentable {
         co.openNote = openNote.quoting(to: .channel(channelId))
         co.blurImages = blurImages
         co.followsLatest = followsLatest
+        paging?.readingRow = { [weak co] in co.flatMap { co in co.cv?.rowToHold(of: co.ids, kept: Set(co.ids))?.id } }
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {

@@ -269,7 +269,19 @@ struct FeedView: View {
             if let first = rows.first {
                 // rows that come back are not to push out the ones being read
                 let limit = mutesChanged ? UInt32(Self.window) : max(Self.pageSize, UInt32(rows.count))
-                rows = withMoment(model.engine.feedPage(name: feed, limit: limit, before: before ?? History.now, floor: first.createdAt), shown: rows)
+                var next = model.engine.feedPage(name: feed, limit: limit, before: before ?? History.now, floor: first.createdAt)
+                if mutesChanged, next.count >= Self.window {
+                    if olderState == .none { olderState = .idle }
+                    // more came back than the window holds: keep the part around the row being read
+                    if let id = paging.readingRow?(), let read = rows.first(where: { $0.id == id }), !next.contains(where: { $0.id == id }) {
+                        let half = UInt32(Self.window / 2)
+                        next = model.engine.feedPage(name: feed, limit: half, before: read.createdAt + 1, floor: first.createdAt)
+                            + model.engine.feedPageAfter(name: feed, limit: half, after: read.createdAt, ceil: before ?? History.now)
+                        atLatest = false
+                        paging.solid = nil
+                    }
+                }
+                rows = withMoment(next, shown: rows)
             }
             // (all of them may have been hidden)
             if rows.isEmpty { rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before) }
@@ -756,6 +768,7 @@ struct FeedList: UIViewRepresentable {
         co.followsLatest = followsLatest
         co.paging = paging
         paging?.visibleAuthors = { [weak co] in co?.visibleAuthors() ?? [] }
+        paging?.readingRow = { [weak co] in co.flatMap { co in co.cv?.rowToHold(of: co.ids, kept: Set(co.byId.keys))?.id } }
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {
