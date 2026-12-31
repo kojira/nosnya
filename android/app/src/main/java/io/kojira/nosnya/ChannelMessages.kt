@@ -85,7 +85,10 @@ class ChannelMessages(private val engine: Engine, private val channelId: String,
         if (messages.isEmpty() || mutesChanged) {
             val before = if (atLatest) null else messages.lastOrNull()?.let { it.createdAt + 1u }
             val first = messages.firstOrNull()
-            messages = if (first == null) pageOf(PAGE_SIZE, before) else pageDownTo(first.createdAt, maxOf(PAGE_SIZE, messages.size.toUInt()), before ?: History.now)
+            // messages that come back after unmuting are not to push out the ones being read
+            val again = if (first == null) emptyList() else pageDownTo(first.createdAt, WINDOW.toUInt(), before ?: History.now)
+            // (all of them may have been hidden)
+            messages = again.ifEmpty { pageOf(PAGE_SIZE, before) }
             return
         }
         if (atLatest) {

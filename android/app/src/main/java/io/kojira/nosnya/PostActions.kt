@@ -1,15 +1,10 @@
 package io.kojira.nosnya
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -28,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** 🔁: リポスト or 引用 (iOS RepostButton); green once reposted. */
@@ -66,25 +60,5 @@ fun NoteButtons(noteId: String, pubkey: String, author: String, text: String, re
         ReactionButtons(noteId, pubkey, reacted, settings)
         if (zappable) ZapButton(pubkey, noteId, author, showsZapTotal)
         ModerationMenu(pubkey, author, noteId, text)
-    }
-}
-
-/** A muted person's note folds to one line; tap shows it (iOS MutedFold). */
-@Composable
-fun MutedFold(muted: Boolean, inset: Dp = 0.dp, content: @Composable () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
-    if (!muted || shown) {
-        content()
-        return
-    }
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { shown = true }.padding(start = inset),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Ph.EyeSlash, null, Modifier.size(16.dp), tint = secondary)
-        Spacer(Modifier.width(6.dp))
-        Text(stringResource(R.string.muted), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = secondary)
-        Icon(Ph.Eye, null, Modifier.size(16.dp), tint = secondary)
     }
 }

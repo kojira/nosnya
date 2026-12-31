@@ -96,16 +96,14 @@ private fun RepostLine(r: FeedRow, settings: Settings, missing: Boolean = false)
 private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         RepostLine(r, settings)
-        MutedFold(o.muted, inset = 30.dp) {
-            NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings) {
-                o.replyToContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, 3) }
-                ContentWarningCover(o.id, o.contentWarning, settings) {
-                    RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = o.id)
-                }
-                if (settings.feedReactions) ReactionRow(r.reactions, o.id, o.pubkey)
-                val ref = r.noteRef()
-                NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, o.zappable && o.pubkey != LocalAppModel.current.engine.myPubkey(), settings, { onReply(ref) }, { onQuote(ref) })
+        NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings) {
+            o.replyToContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, 3) }
+            ContentWarningCover(o.id, o.contentWarning, settings) {
+                RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = o.id)
             }
+            if (settings.feedReactions) ReactionRow(r.reactions, o.id, o.pubkey)
+            val ref = r.noteRef()
+            NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, o.zappable && o.pubkey != LocalAppModel.current.engine.myPubkey(), settings, { onReply(ref) }, { onQuote(ref) })
         }
     }
 }

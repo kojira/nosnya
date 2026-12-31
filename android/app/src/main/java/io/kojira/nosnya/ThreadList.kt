@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -222,7 +224,9 @@ private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings
     ) {
         val row = post.row
         if (row != null) {
-            MutedFold(row.muted, inset = TEXT_START) { CompactNote(row, null, settings) }
+            CompactNote(row, null, settings)
+        } else if (post.state == ConversationPostState.MUTED) {
+            MutedLine(TEXT_START)
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = TEXT_START, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (post.state == ConversationPostState.LOADING) {
@@ -239,7 +243,7 @@ private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings
 /** A reply, set in by its level; past the last level it says whom it answers. */
 @Composable
 private fun Reply(post: ConversationPost, settings: Settings, modifier: Modifier) {
-    val row = post.row ?: return
+    val row = post.row
     val level = post.depth.toInt().coerceIn(1, LEVELS) - 1
     val inset: Dp = STEP * level
     val line = MaterialTheme.colorScheme.outlineVariant
@@ -248,8 +252,21 @@ private fun Reply(post: ConversationPost, settings: Settings, modifier: Modifier
             if (level > 0) drawRect(line, Offset((inset + 6.dp).toPx(), 0f), Size(2.dp.toPx(), size.height))
         }.padding(start = inset),
     ) {
-        MutedFold(row.muted, inset = 16.dp) { CompactNote(row, post.parentAuthor.takeIf { post.depth.toInt() > LEVELS }, settings) }
+        if (row != null) CompactNote(row, post.parentAuthor.takeIf { post.depth.toInt() > LEVELS }, settings) else MutedLine(16.dp)
         HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp)
+    }
+}
+
+/** A muted post between posts that are shown: says that one is missing, not whose or what. */
+@Composable
+private fun MutedLine(start: Dp) {
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(start = start, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Ph.EyeSlash, null, Modifier.size(16.dp), tint = secondary)
+        Text(stringResource(R.string.muted), style = MaterialTheme.typography.bodySmall, color = secondary)
     }
 }
 
