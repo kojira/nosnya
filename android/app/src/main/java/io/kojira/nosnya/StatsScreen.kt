@@ -51,7 +51,7 @@ class StatsVisit {
     var stats by mutableStateOf<OwnStats?>(null)
     var allPeople by mutableStateOf(false)
     val scroll = ScrollState(0)
-    private var account: String? = null
+    private var account by mutableStateOf<String?>(null)
 
     fun show(period: StatsPeriod) {
         if (period == this.period) return
@@ -59,7 +59,9 @@ class StatsVisit {
         clear()
     }
 
-    /** The numbers of another account are never shown. */
+    /** The numbers of another account are never shown, not even until `belongsTo` is called. */
+    fun statsOf(account: String?): OwnStats? = stats.takeIf { account != null && account == this.account }
+
     fun belongsTo(account: String?) {
         if (this.account != null && this.account != account) clear()
         this.account = account
@@ -90,6 +92,11 @@ fun StatsScreen(model: AppModel, visit: StatsVisit, stack: NavStack<PostRoute>, 
     }
     LaunchedEffect(visit, visit.period, attempt, model.npub) {
         visit.belongsTo(model.npub)
+        // logged out while this was open under another tab
+        if (model.npub == null) {
+            onBack()
+            return@LaunchedEffect
+        }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             quiet = visit.stats?.let { !it.loading && !it.noRelay && it.failedRelays == 0u } ?: false
             follow(model, visit)
@@ -101,7 +108,7 @@ fun StatsScreen(model: AppModel, visit: StatsVisit, stack: NavStack<PostRoute>, 
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             PeriodPicker(visit.period) { visit.show(it) }
-            val stats = visit.stats
+            val stats = visit.statsOf(model.npub)
             if (stats == null) {
                 CircularProgressIndicator(Modifier.padding(top = 60.dp))
             } else {
