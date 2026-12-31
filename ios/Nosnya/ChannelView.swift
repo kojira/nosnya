@@ -367,7 +367,8 @@ struct ChannelView: View {
             .filter { $0.createdAt == last.createdAt }
         var seen = Set(messages.map(\.id))
         let add = (same + newer).filter { seen.insert($0.id).inserted }
-        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
+        // a short page is not the end: the core returns fewer when it cannot tell which come first
+        if add.isEmpty || (newer.count < Int(Self.pageSize) && model.engine.messagesAfter(channelId: channelId, after: newer.last?.createdAt ?? last.createdAt, limit: Self.pageSize).isEmpty) { atLatest = true }
         var next = messages + add
         if next.count > Self.window {
             next.removeFirst(next.count - Self.window)
