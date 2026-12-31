@@ -27,7 +27,13 @@
 - 通知画像の自動取得時は、Apple に公開画像の URL が、配信元に端末の IP アドレスが伝わります。
 - アプリで隠している投稿の通知が届かないように、ミュートした人の公開鍵、ミュートした言葉、「フォロー外からのリンク付きリプライを隠す」の設定も暗号化して登録します（端末だけのミュートも含みます）。通知サーバーは復号して照合に使い、登録を解除すると消します。
 - 設定でオフにすると登録を解除します。
-- Android 版には、今はプッシュ通知がありません。
+
+## プッシュ通知（Android）
+- 通知を受け取るには、UnifiedPush に対応した別のアプリ（ntfy など。以下「受け取り用のアプリ」）が必要です。投稿できるアカウントでログインし、通知を許可して受け取り用のアプリが使える状態になると、iOS 版と同じ内容を暗号化して通知サーバーに登録します。端末の通知先には、受け取り用のアプリが発行した宛先と、通知を暗号化するための公開鍵を使います。
+- 通知サーバーは、公開投稿の冒頭（最大 160 文字）やリアクションを暗号化し、受け取り用のアプリとそのサーバーを通して端末に送ります。受け取り用のアプリとそのサーバーには、通知の宛先・時刻・おおよその大きさ・接続元が見えますが、内容は見えません。その扱いは、それぞれのアプリとサーバーの方針によります。Google の通知の仕組み（FCM）は使いません。
+- 登録語の照合と、該当した投稿の ID と時刻の保持、ミュートの扱いは iOS 版と同じです。
+- 通知画像の自動取得時は、画像の配信元に端末の IP アドレスが伝わります。
+- 設定でオフにすると登録を解除します。
 
 ## 消したいとき
 - 端末のデータは、アプリを削除すると消えます。
@@ -67,7 +73,13 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - When notification pictures are fetched, Apple sees the public picture URL and the host sees the device's IP address.
 - So that posts hidden in the app do not notify you, the public keys of people you muted, your muted words and the setting that hides replies with links from people you don't follow are registered too, encrypted (including mutes kept only on the device). The server decrypts them for matching and deletes them when the registration is removed.
 - Turning notifications off in Settings removes the registration.
-- The Android version has no push notifications at present.
+
+## Push notifications (Android)
+- Receiving notifications needs another app that supports UnifiedPush, such as ntfy ("the receiving app"). When you sign in with an account that can post, allow notifications and have a receiving app ready, the same information as on iOS is registered, encrypted, with the notification server. In place of the push token, it holds the address issued by the receiving app and the public key used to encrypt notifications.
+- The server encrypts the start of a public post (up to 160 characters) or the reaction and sends it to the device through the receiving app and its server. They can see where a notification goes, when, its approximate size and where connections come from, but not its content. How they handle this is up to each app and server. Google's notification service (FCM) is not used.
+- Matching of keywords, the IDs and times kept for matching posts, and the handling of mutes are the same as on iOS.
+- When notification pictures are fetched, the host sees the device's IP address.
+- Turning notifications off in Settings removes the registration.
 
 ## Deleting
 - Deleting the app removes its data from the device.
