@@ -36,6 +36,8 @@ simplecss = "0.2"
 filtra_types = { version = "0.1", default-features = false }
 argon2 = "0.5"
 unicode-normalization = "0.1"
+# what a person sees as one character (own statistics); no dependencies of its own
+unicode-segmentation = "1"
 
 # Android: the platform verifier calls the JVM trust manager (initialized from the app, see src/android.rs)
 [target.'cfg(target_os = "android")'.dependencies]

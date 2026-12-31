@@ -1,5 +1,5 @@
-//! What is taken from the events behind the own statistics: who, when, what kind
-//! and about which post, never the text.
+//! What is taken from the events behind the own statistics: who, when, what kind,
+//! about which post and how long, never the text.
 use std::collections::HashSet;
 
 use nostr::prelude::*;
@@ -47,6 +47,11 @@ impl Sort {
         (self as u8) < Sort::Reply as u8
     }
 
+    /// Own posts whose characters are counted.
+    pub fn is_text(self) -> bool {
+        matches!(self, Sort::Note | Sort::Poll | Sort::Message)
+    }
+
     pub fn is_work(self) -> bool {
         matches!(self, Sort::Article | Sort::Song | Sort::Drawing)
     }
@@ -64,6 +69,8 @@ pub(super) struct Entry {
     pub owner: Option<Key>,
     pub target: Option<Key>,
     pub text: Option<String>,
+    /// of the post, where `Sort::is_text`
+    pub characters: u32,
 }
 
 /// An event with a valid signature, reduced to what is counted.
@@ -166,7 +173,7 @@ pub(super) fn reduce(event: &Event, me: &str, author_of: &dyn Fn(&str) -> Option
         return None;
     }
     let actor = key(&n.pubkey);
-    let entry = |sort| Entry { sort, withdrawn: false, actor, owner: None, target: None, text: None };
+    let entry = |sort| Entry { sort, withdrawn: false, actor, owner: None, target: None, text: None, characters: 0 };
     let mut entries = vec![];
     match n.kind {
         1 | 42 | 1068 | 30023 | 30078 | 31892 => {
@@ -229,10 +236,14 @@ fn own_post(n: &FeedNote, base: Entry) -> Option<Entry> {
         let address = address_key(&format!("{}:{}:{d}", n.kind, n.pubkey));
         Some(Entry { sort, withdrawn, target: Some(address), text: Some(d), ..base.clone() })
     };
+    let characters = || crate::content::count_characters(&n.content, &n.tags) as u32;
     match n.kind {
-        1 => Some(base),
-        1068 => Some(Entry { sort: Sort::Poll, ..base }),
-        42 => Some(Entry { sort: Sort::Message, target: super::super::thread_root(&n.tags).and_then(|c| key(&c)), ..base }),
+        1 => Some(Entry { characters: characters(), ..base }),
+        1068 => Some(Entry { sort: Sort::Poll, characters: characters(), ..base }),
+        42 => {
+            let channel = super::super::thread_root(&n.tags).and_then(|c| key(&c));
+            Some(Entry { sort: Sort::Message, target: channel, characters: characters(), ..base })
+        }
         30023 => work(Sort::Article, false),
         31892 => work(Sort::Drawing, false),
         30078 => {
