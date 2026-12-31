@@ -14,6 +14,7 @@ mod push;
 mod polls;
 mod watched;
 mod history;
+mod stats;
 mod store_limit;
 mod live_reactions;
 mod mentions;
@@ -28,6 +29,7 @@ pub mod palettes;
 pub mod studio;
 pub use followers::{Follower, FollowerPage};
 pub use people_pick::PeoplePick;
+pub use stats::{OwnStats, StatsBar, StatsChannel, StatsPeriod, StatsPerson, StatsPost};
 pub use polls::{Poll, PollOption};
 pub use zaps::{zap_sum_sats, ZapInfo, Zapper};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
@@ -605,6 +607,7 @@ pub struct Engine {
     private_mutes: private_mutes::PrivateMutes,
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
+    stats: Arc<stats::StatsState>,
     badges: Arc<badges::BadgeState>,
     pins: Arc<pins::PinState>,
     conversations: conversation::Conversations,
@@ -779,6 +782,7 @@ impl Engine {
             private_mutes: private_mutes::PrivateMutes::default(),
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
+            stats: Default::default(),
             badges: Default::default(),
             pins: Default::default(),
             conversations: Default::default(),

@@ -23,7 +23,7 @@ pub(super) struct ZapReceipt {
     pub comment: String,
     pub target: Option<String>,
     pub anonymous: bool,
-    invoice: String,
+    pub(super) invoice: String,
 }
 
 /// receipt id -> what it says (None: it does not check out)
@@ -62,7 +62,7 @@ fn values<'a>(tags: &'a [Vec<String>], name: &'a str) -> impl DoubleEndedIterato
     tags.iter().filter(move |t| t.first().is_some_and(|k| k == name)).filter_map(|t| t.get(1).map(String::as_str))
 }
 
-fn read_receipt(n: &FeedNote) -> Option<ZapReceipt> {
+pub(super) fn read_receipt(n: &FeedNote) -> Option<ZapReceipt> {
     if n.kind != 9735 {
         return None;
     }

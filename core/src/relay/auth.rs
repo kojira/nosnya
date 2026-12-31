@@ -62,9 +62,9 @@ struct Read {
     answered: bool,
 }
 
-/// Ids of `query_eose`, `query_pages` and `request_once`.
+/// Ids of `query_eose`, `query_pages`, `raw_page` and `request_once`.
 fn one_shot(id: &str) -> bool {
-    id.strip_prefix(['h', 'q', 'b']).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+    id.strip_prefix(['h', 'q', 's', 'b']).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 impl Read {

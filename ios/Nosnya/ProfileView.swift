@@ -82,6 +82,11 @@ private struct AuthorTapArea: Shape {
 /// Navigation value for profiles (distinct from channel ids, which are Strings).
 struct ProfileRoute: Hashable { let pubkey: String }
 
+/// The own statistics, and a channel opened from there. On the path like the
+/// profiles opened from them, so that going back leads here again.
+struct StatsRoute: Hashable {}
+struct StatsChannelRoute: Hashable { let id: String; let name: String; let picture: String? }
+
 /// Icon / banner opened in the full-screen viewer.
 struct ImageViewerTarget: Identifiable {
     let urls: [String]
@@ -134,6 +139,14 @@ extension View {
             }
             .navigationDestination(for: DrawingRoute.self) { r in
                 DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
+            }
+            .navigationDestination(for: StatsRoute.self) { _ in
+                StatsView().environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
+            }
+            .navigationDestination(for: StatsChannelRoute.self) { r in
+                ChannelView(channelId: r.id, name: r.name, picture: r.picture).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))
             }
             .navigationDestination(for: SearchRoute.self) { r in
@@ -194,6 +207,7 @@ struct ProfileView: View {
     @State private var givingBadge = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openProfile) private var openProfile
+    @Environment(\.openNote) private var openNote
 
     var body: some View {
         // the profile scrolls away with the posts (newest first)
@@ -398,6 +412,15 @@ struct ProfileView: View {
                             .background(Capsule().fill(Color(.tertiarySystemFill)))
                     }
                     .accessibilityLabel("Zap")
+                }
+                if p.isMe && model.npub != nil {
+                    NavigationLink(value: StatsRoute()) {
+                        Image(systemName: "chart.bar.xaxis").font(.subheadline.bold())
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Capsule().fill(Color(.tertiarySystemFill)))
+                            .foregroundStyle(Color.primary)
+                    }
+                    .accessibilityLabel(L("自分の統計"))
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {
                     Button { editing = true } label: {
