@@ -143,13 +143,7 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
             }
         }
         guard nextIds != ids || !changed.isEmpty else { return }
-        let kept = Set(nextIds)
-        // the first row on screen that stays
-        let anchor: (id: String, y: CGFloat)? = holding ? nil : cv.indexPathsForVisibleItems.sorted().lazy.compactMap { ip in
-            guard ip.item < self.ids.count, kept.contains(self.ids[ip.item]), let a = cv.layoutAttributesForItem(at: ip),
-                  a.frame.maxY > cv.contentOffset.y + cv.adjustedContentInset.top else { return nil }
-            return (self.ids[ip.item], a.frame.minY - cv.contentOffset.y)
-        }.first
+        let anchor = holding ? nil : cv.rowToHold(of: ids, kept: Set(nextIds))
         ids = nextIds
         rows = next
         replyCount = replies.count
@@ -160,21 +154,9 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
         snap.reconfigureItems(changed)
         applying = true
         dataSource.apply(snap, animatingDifferences: false)
-        if let anchor { put(anchor.id, at: anchor.y) } else { cv.layoutIfNeeded() }
+        if let anchor, let i = ids.firstIndex(of: anchor.id) { cv.holdRow(i, at: anchor.y) } else { cv.layoutIfNeeded() }
         applying = false
         if !changed.isEmpty { cv.layoutVisibleCellsAgain() }
-    }
-
-    /// Rows get their real heights only once laid out: settle in a few rounds.
-    private func put(_ id: String, at y: CGFloat) {
-        guard let cv, let i = ids.firstIndex(of: id) else { return }
-        for _ in 0..<4 {
-            cv.layoutIfNeeded()
-            guard let a = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
-            let off = a.frame.minY - cv.contentOffset.y - y
-            guard abs(off) > 0.5 else { return }
-            cv.contentOffset.y += off
-        }
     }
 
     private func laidOut() {
