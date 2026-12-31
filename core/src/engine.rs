@@ -1496,7 +1496,9 @@ impl Engine {
 
     /// Changes whenever the channel list or names/pictures change.
     pub fn channels_version(&self) -> u64 {
-        self.index_gen.load(std::sync::atomic::Ordering::Acquire) * 1_000_003 + self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
+        let g = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Acquire);
+        // (a quote that arrives muted takes its message out of the preview line)
+        g(&self.index_gen) * 1_000_003 + g(&self.meta_gen) + g(&self.mute_gen)
     }
 
     /// Ask relays for older channels (kind 40 and 42 before the oldest we know).
