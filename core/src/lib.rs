@@ -19,6 +19,7 @@ pub mod discovery;
 pub mod engine;
 pub mod relay;
 mod mute_rules;
+pub mod now_playing;
 mod push_wire;
 pub mod store;
 pub mod song;
