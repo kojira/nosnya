@@ -98,7 +98,6 @@ fn split_inline(out: &mut Vec<Segment>, s: &str, emoji: &HashMap<String, String>
 
 fn decode_ref(bech: &str) -> Option<Segment> {
     use nostr::prelude::*;
-    let bech = bech.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
     match Nip19::from_bech32(bech).ok()? {
         Nip19::Pubkey(p) => Some(Segment::Mention { pubkey: p.to_hex(), label: String::new() }),
         Nip19::Profile(p) => Some(Segment::Mention { pubkey: p.public_key.to_hex(), label: String::new() }),
@@ -139,6 +138,9 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
             }
         }
         if prefix == "nostr:" {
+            // text can follow without a space (nostr:npub…さん)
+            let end = token[6..].find(|c: char| !c.is_ascii_alphanumeric()).map_or(token.len(), |i| 6 + i);
+            token = &token[..end];
             match decode_ref(&token[6..]) {
                 Some(seg) => out.push(seg),
                 None => push_text(&mut out, token),
@@ -228,6 +230,14 @@ mod tests {
         let note = EventId::from_hex(&id).unwrap().to_bech32().unwrap();
         let segs = parse(&format!("許された！\nnostr:{note}"), &[]);
         assert_eq!(segs[1], Segment::Quote { id: id.clone(), relays: vec![] });
+    }
+
+    #[test]
+    fn text_right_after_a_reference_stays() {
+        let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        let segs = parse(&format!("nostr:{npub}さん https://x.example/"), &[]);
+        assert!(matches!(segs[0], Segment::Mention { .. }));
+        assert_eq!(segs[1], Segment::Text { text: "さん ".into() });
     }
 
     #[test]
