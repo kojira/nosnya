@@ -581,11 +581,8 @@ struct MessageList: UIViewRepresentable {
         let first = co.ids.isEmpty || forceBottom
         let changedLayout = co.fontStep != style
         // anchor: keep the first visible message at the same screen position
-        let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.sorted().first(where: { $0.item < co.ids.count && ids.contains(co.ids[$0.item]) }),
-                  let attr = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], attr.frame.minY)
-        }()
+        let anchor = first ? nil : cv.rowToHold(of: co.ids, kept: Set(ids))
+        let offsetY = cv.contentOffset.y
         let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
         co.rows = rows
         co.ids = ids
@@ -594,10 +591,12 @@ struct MessageList: UIViewRepresentable {
         snap.appendSections([0])
         snap.appendItems(ids)
         if changedLayout { snap.reconfigureItems(ids) } else if !changedRows.isEmpty { snap.reconfigureItems(changedRows) }
+        let toLatest = !ids.isEmpty && (first || (atBottom && followsLatest && !prepended))
+        var held = false
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
+            if toLatest {
                 let last = IndexPath(item: ids.count - 1, section: 0)
                 cv.layoutIfNeeded()
                 cv.safeScrollToItem(at: last, at: .bottom, animated: false)
@@ -606,12 +605,21 @@ struct MessageList: UIViewRepresentable {
                     cv.safeScrollToItem(at: last, at: .bottom, animated: false)
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
-                cv.layoutIfNeeded()
-                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
-                    cv.keepAnchor(movedBy: attr.frame.minY - a.minY)
+                if cv.userScrolling {
+                    cv.layoutIfNeeded()
+                    if !held, let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
+                        cv.keepAnchor(movedBy: attr.frame.minY - (a.y + offsetY))
+                    }
+                } else {
+                    cv.holdRow(i, at: a.y)
                 }
             }
             co.updateJump()
+        }
+        // the completion can come a frame or two later: no frame may show the rows moved
+        if !toLatest, !cv.userScrolling, let a = anchor, let i = ids.firstIndex(of: a.id) {
+            cv.holdRow(i, at: a.y)
+            held = true
         }
         if !changedRows.isEmpty { cv.layoutVisibleCellsAgain() }
     }

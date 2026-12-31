@@ -809,17 +809,17 @@ struct FeedList: UIViewRepresentable {
         let pinsOnly = !first && pinIds != co.pinIds && ids.dropFirst(1 + pinIds.count).elementsEqual(co.ids.dropFirst(1 + co.pinIds.count))
         let pinsToggled = co.pinsOpen != pinsOpen
         co.pinsOpen = pinsOpen
-        let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.sorted().first(where: {
+        let offsetY = cv.contentOffset.y
+        let anchor: (id: String, y: CGFloat)? = {
+            guard !first else { return nil }
+            guard pinsOnly else { return cv.rowToHold(of: co.ids, kept: Set(ids)) }
+            guard let ip = cv.indexPathsForVisibleItems.sorted().first(where: {
                 // a pinned row may be the one that went: hold on to a post of the list
-                // (or the first one may have been hidden by muting)
-                guard $0.item < co.ids.count else { return false }
-                return pinsOnly ? pinsToggled || !co.pinIds.contains(co.ids[$0.item]) : ids.contains(co.ids[$0.item])
-            }), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], a.frame.minY)
+                $0.item < co.ids.count && (pinsToggled || !co.pinIds.contains(co.ids[$0.item]))
+            }), let a = cv.layoutAttributesForItem(at: ip) else { return nil }
+            return (co.ids[ip.item], a.frame.minY - offsetY)
         }()
         // older history arrived at the far end from the latest edge
-        let offsetY = cv.contentOffset.y
         let prepended = top ? false : (!first && co.ids.first != ids.first && ids.contains(co.ids.first ?? ""))
         co.pinIds = pinIds
         co.byId = byId; co.ids = ids; co.fontStep = settings.fontStep
@@ -828,12 +828,15 @@ struct FeedList: UIViewRepresentable {
         if relayout { snap.reconfigureItems(ids) } else if !changed.isEmpty { snap.reconfigureItems(changed) }
         // newer rows added below the travel point: stay, do not follow them down
         if !first || marked != nil, !followsLatest, !top { (view as? KeepBottomContainer)?.unpin() }
+        let toMarked = co.holdsMarked || (first && !followsLatest && marked.map(ids.contains) == true)
+        let toLatest = !ids.isEmpty && (first || (atBottom && followsLatest && !prepended && !pinsOnly))
+        var held = false
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if co.holdsMarked || (first && !followsLatest && marked.map(ids.contains) == true) {
+            if toMarked {
                 co.placeMarked()
-            } else if !ids.isEmpty, first || (atBottom && followsLatest && !prepended && !pinsOnly) {
+            } else if toLatest {
                 if top {
                     // newest first: stay at the top
                     let firstIP = IndexPath(item: 0, section: 0)
@@ -844,22 +847,22 @@ struct FeedList: UIViewRepresentable {
                     DispatchQueue.main.async { cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false) }
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
-                cv.layoutIfNeeded()
-                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - a.minY) }
-                // the list may have shifted itself, and rows put in above get
-                // their real heights only once laid out: settle on the place it had
-                if pinsOnly, !cv.userScrolling {
-                    for _ in 0..<3 {
-                        cv.layoutIfNeeded()
-                        guard let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { break }
-                        cv.keepAnchor(movedBy: (attr.frame.minY - cv.contentOffset.y) - (a.minY - offsetY))
-                    }
+                if cv.userScrolling {
+                    cv.layoutIfNeeded()
+                    if !held, let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - (a.y + offsetY)) }
+                } else {
+                    cv.holdRow(i, at: a.y)
                 }
             } else if pinsOnly, let i = ids.firstIndex(of: Self.pinsId) {
                 // closed from further down: back to the pinned post
                 cv.layoutIfNeeded(); cv.safeScrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
             }
             co.updateJump()
+        }
+        // the completion can come a frame or two later: no frame may show the rows moved
+        if !toMarked, !toLatest, !cv.userScrolling, let a = anchor, let i = ids.firstIndex(of: a.id) {
+            cv.holdRow(i, at: a.y)
+            held = true
         }
         if !changed.isEmpty { cv.layoutVisibleCellsAgain() }
     }
