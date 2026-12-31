@@ -89,6 +89,7 @@ struct MeView: View {
                     }
                     NavigationLink { DisplaySettingsView() } label: { Label("表示", systemImage: "textformat.size") }
                     NavigationLink { MediaSettingsView() } label: { Label("画像の投稿", systemImage: "photo") }
+                    NavigationLink { NowPlayingSettingsView() } label: { Label("なうプレ", systemImage: "music.note") }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }
                     NavigationLink { MuteSettingsView() } label: { Label("ミュート", systemImage: "speaker.slash") }
                     NavigationLink { RelayListEditor() } label: { Label("リレー", systemImage: "antenna.radiowaves.left.and.right") }

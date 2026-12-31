@@ -17,6 +17,7 @@ struct ChannelView: View {
     @State private var replyTo: Message42?
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var joined = false
     @State private var myCategory: String?
     @State private var categoryShown: String?
@@ -168,11 +169,14 @@ struct ChannelView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", title),
-                              text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.tertiarySystemFill)))
-                    .disabled(model.npub == nil)
+                HStack(alignment: .bottom, spacing: 0) {
+                    PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : L("%@ へメッセージ", title),
+                                  text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                    NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
+                }
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
                            send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected)
             }

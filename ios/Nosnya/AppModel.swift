@@ -224,6 +224,12 @@ final class Settings: ObservableObject {
     @AppStorage("animServer") var animServer = "https://blossom.primal.net"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// the ♪ button of the composers
+    @AppStorage("nowPlayingButton") var nowPlayingButton = true
+    /// its text with {title}, {artist} and {album}; "" = the first one, in the display language
+    @AppStorage("nowPlayingFormat") var nowPlayingFormat = ""
+    /// it also attaches the cover
+    @AppStorage("nowPlayingCover") var nowPlayingCover = false
     /// hide replies / mentions with links from people we do not follow (spam)
     @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered

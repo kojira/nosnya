@@ -29,6 +29,7 @@ struct FeedView: View {
     @State private var replyTo: FeedRow?
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var error: String?
     /// bumped to make the list scroll to its bottom (latest / end of a jump)
     @State private var scrollToken = 0
@@ -191,11 +192,14 @@ struct FeedView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")),
-                              text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.tertiarySystemFill)))
-                    .disabled(model.npub == nil)
+                HStack(alignment: .bottom, spacing: 0) {
+                    PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")),
+                                  text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                    NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
+                }
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
                            send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected,
                            // a poll is a new post: not offered while replying or without a key
@@ -1491,6 +1495,7 @@ struct ComposeSheet: View {
     @Binding var protected: Bool
     /// with the NIP-36 reason when sent with a content warning
     let onSend: (String?) -> Void
+    @State private var cursor = TextCursor()
     @State private var askingWarning = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
@@ -1508,7 +1513,7 @@ struct ComposeSheet: View {
                 }
                 .frame(height: 34)
             }
-            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20)
+            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             AttachmentStrip(tray: tray)
             Spacer(minLength: 0)
@@ -1516,6 +1521,7 @@ struct ComposeSheet: View {
             HStack {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
+                NowPlayingButton(cursor: cursor, tray: tray)
                 Spacer()
                 SigningBanner()
             }

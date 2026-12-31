@@ -45,6 +45,7 @@ struct NoteView: View {
     @ProtectedChoice private var protected
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
@@ -293,11 +294,14 @@ struct NoteView: View {
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
-                              text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.tertiarySystemFill)))
-                    .disabled(model.npub == nil)
+                HStack(alignment: .bottom, spacing: 0) {
+                    PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
+                                  text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                    NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
+                }
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
                            send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected)
             }
