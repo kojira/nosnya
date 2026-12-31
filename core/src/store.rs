@@ -91,6 +91,8 @@ pub fn normalize_escapes(json: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// How much of its last message a channel is listed with.
+pub const PREVIEW_CHARS: usize = 120;
 /// Notes read at once by `Store::scan_channel_notes`.
 const SCAN_PAGE: i32 = 1000;
 
@@ -838,7 +840,7 @@ impl ChannelNote {
             created_at: n.created_at(),
             is_create: k == KIND_CHANNEL_CREATE,
             pubkey: hex::encode(n.pubkey()),
-            content: if k == KIND_CHANNEL_MESSAGE { n.content().chars().take(120).collect() } else { String::new() },
+            content: if k == KIND_CHANNEL_MESSAGE { n.content().chars().take(PREVIEW_CHARS).collect() } else { String::new() },
         })
     }
 }

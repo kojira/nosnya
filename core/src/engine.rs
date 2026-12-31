@@ -9,6 +9,7 @@ mod cache;
 mod cluster_switch;
 mod conversation;
 mod follows;
+mod hidden;
 mod private_mutes;
 mod push;
 mod polls;
@@ -241,8 +242,6 @@ pub struct RepostedNote {
     pub zappable: bool,
     /// it is a reply: a short preview of what it answers
     pub reply_to_content: Option<String>,
-    /// the author or a word in it is muted: drawn folded until tapped
-    pub muted: bool,
     /// NIP-36 `content-warning` reason ("" when the tag has none)
     pub content_warning: Option<String>,
     /// only its author may publish it (NIP-70)
@@ -393,9 +392,6 @@ pub struct FeedRow {
     /// how many of the embedded notes / addressable events (quotes, drawings…)
     /// are here: changes when one arrives, so the row is measured again
     pub embeds_ready: u32,
-    /// a quoted or reposted note from a muted author or with a muted word
-    /// (only embedded notes keep these; feeds still drop them)
-    pub muted: bool,
     /// NIP-36 `content-warning` reason ("" when the tag has none); drawn covered
     pub content_warning: Option<String>,
     /// only its author may publish it (NIP-70)
@@ -651,6 +647,10 @@ pub struct Mutes {
 }
 
 impl Mutes {
+    pub fn is_empty(&self) -> bool {
+        self.pubkeys.is_empty() && self.words.is_empty()
+    }
+
     pub fn hides(&self, pubkey: &str, content: &str) -> bool {
         self.pubkeys.contains(pubkey) || crate::mute_rules::has_muted_word(&self.words, content)
     }
@@ -1392,7 +1392,7 @@ impl Engine {
             v
         });
         let nevent = Nip19Event::new(id).author(creator).kind(Kind::ChannelCreation).relays(hints).to_bech32().ok()?;
-        let mut about_segments = crate::content::parse(&info.about, &info.tags);
+        let mut about_segments = self.visible_segments(&self.mutes(), 0, crate::content::parse(&info.about, &info.tags), 0).map_or(vec![], |(s, _)| s);
         for s in about_segments.iter_mut() {
             if let crate::content::Segment::Mention { pubkey, label } = s {
                 *label = self.name_of(pubkey);
@@ -1534,14 +1534,12 @@ impl Engine {
 
     /// Newest `limit` messages, oldest first. `before`: page back from this timestamp.
     pub fn messages(&self, channel_id: String, limit: u32, before: Option<u64>) -> Vec<Message42> {
-        let rows = self.store.channel_messages(&channel_id, limit, before).unwrap_or_default();
-        self.to_rows(rows)
+        self.messages_before(&channel_id, limit, before, 0)
     }
 
-
     pub fn messages_after(&self, channel_id: String, after: u64, limit: u32) -> Vec<Message42> {
-        let rows = self.store.channel_messages_after(&channel_id, after, limit, Timestamp::now().as_secs()).unwrap_or_default();
-        self.to_rows(rows)
+        let read = |limit| self.store.channel_messages_after(&channel_id, after, limit, Timestamp::now().as_secs()).unwrap_or_default();
+        Self::page_after(limit, read, |m| &m.id, |raw| self.to_rows(raw))
     }
 
     /// Subscribe to one channel's messages and fetch older ones.
@@ -1596,16 +1594,17 @@ impl Engine {
 
     /// Newest `limit` rows of a feed, oldest first. `before`: page back (exclusive).
     pub fn feed(&self, name: String, limit: u32, before: Option<u64>) -> Vec<FeedRow> {
-        let Some(base) = self.feed_filter(&name) else { return vec![] };
-        let rows = if name == "notifications" { self.notification_notes(&base, limit, before, None) } else { self.store.feed(&base, limit, before).unwrap_or_default() };
-        self.render_feed(&name, rows)
+        self.feed_before(&name, limit, before, 0)
     }
 
     /// Rows after `after` (exclusive), oldest first.
     pub fn feed_after(&self, name: String, after: u64, limit: u32) -> Vec<FeedRow> {
         let Some(base) = self.feed_filter(&name) else { return vec![] };
-        let rows = if name == "notifications" { self.notification_notes(&base, limit, None, Some(after)) } else { self.store.feed_after(&base, after, limit, Timestamp::now().as_secs()).unwrap_or_default() };
-        self.render_feed(&name, rows)
+        let read = |limit| match name.as_str() {
+            "notifications" => self.notification_notes(&base, limit, None, Some(after)),
+            _ => self.store.feed_after(&base, after, limit, Timestamp::now().as_secs()).unwrap_or_default(),
+        };
+        Self::page_after(limit, read, |n| &n.id, |raw| self.render_feed(&name, raw))
     }
 
     /// Change token: newest created_at + count of the head of the feed + meta generation.
@@ -1631,13 +1630,25 @@ impl Engine {
         let (Some(base), Some(me)) = (self.feed_filter("notifications"), self.my_pubkey()) else { return 0 };
         let stranger_link = self.stranger_link_filter();
         let mutes = self.mutes();
-        self.zaps_by_sender(self.notification_notes(&base, 100, None, Some(since)), false)
-            .0
-            .into_iter()
-            .filter(|n| n.pubkey != me && (n.kind == 9735 || !self.is_deleted(&n.id, &n.pubkey)))
-            .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
-            .filter(|n| !mutes.hides(&n.pubkey, &n.content))
-            .count() as u32
+        let mut limit = 100;
+        loop {
+            let notes = self.notification_notes(&base, limit, None, Some(since));
+            let more = notes.len() >= limit as usize;
+            let shown = self
+                .zaps_by_sender(notes, false)
+                .0
+                .into_iter()
+                .filter(|n| n.pubkey != me && (n.kind == 9735 || !self.is_deleted(&n.id, &n.pubkey)))
+                .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
+                .filter(|n| !self.hides(&mutes, n))
+                .take(100)
+                .count() as u32;
+            // hidden ones do not use up the count
+            if shown >= 100 || !more || limit >= 6400 {
+                return shown;
+            }
+            limit *= 4;
+        }
     }
 
     /// Subscribe a feed on the relays (live) and fetch its recent history.
@@ -1778,7 +1789,7 @@ impl Engine {
 
     /// One note for the single-note screen (from nostrdb, else fetched; observer fires).
     pub fn note(&self, id: String) -> Option<FeedRow> {
-        self.quoted_note(id, vec![])
+        self.stored_or_asked(id, vec![], true)
     }
 
     /// Relays this event was received from (and, for our own, the relays that accepted it).
@@ -2543,7 +2554,7 @@ impl Engine {
         let has_contacts = self.store.contact_list(&pk).is_some();
         let followed_by_me = me.as_ref().map(|m| self.store.follows(m).contains(&pk)).unwrap_or(false);
         let follows_me = me.as_ref().is_some_and(|m| *m != pk && contacts.contains(m));
-        let mut about_segments = crate::content::parse(&info.about, &[]);
+        let mut about_segments = self.visible_segments(&self.mutes(), 0, crate::content::parse(&info.about, &[]), 0).map_or(vec![], |(s, _)| s);
         for s in about_segments.iter_mut() {
             if let crate::content::Segment::Mention { pubkey, label } = s {
                 *label = self.name_of(pubkey);
@@ -2667,38 +2678,11 @@ impl Engine {
         self.finish_plain(EventBuilder::new(Kind::ContactList, content).custom_created_at(Timestamp::from(at)), tags, &signer)
     }
 
-    /// A quoted note (`nostr:note…` / `nevent…`). Returns it when stored;
-    /// otherwise asks relays (and the nevent relay hints) and returns None —
+    /// A quoted note (`nostr:note…` / `nevent…`). Returns it when stored (None when it
+    /// is hidden); otherwise asks relays (and the nevent relay hints) and returns None —
     /// the observer fires when it arrives.
     pub fn quoted_note(&self, id: String, relays: Vec<String>) -> Option<FeedRow> {
-        let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
-        if let Some(n) = found {
-            let rows = self.embedded_rows(vec![n]);
-            self.fetch_mentioned_in(&rows);
-            return rows.into_iter().next();
-        }
-        {
-            let mut asked = self.asked_notes.lock().unwrap();
-            if asked.contains(&id) {
-                return None;
-            }
-            asked.insert(id.clone());
-        }
-        let f = serde_json::json!({"ids": [id]}).to_string();
-        self.awaited.lock().unwrap().insert(id.clone());
-        self.pool.request_once("quote", std::slice::from_ref(&f));
-        // relays from the nevent that we are not connected to: one-shot fetch
-        let ours = self.pool.urls();
-        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
-        if !extra.is_empty() {
-            let store = self.store.clone();
-            self.rt.spawn(async move {
-                for url in extra {
-                    let _ = fetch_once(&url, &f, &store).await;
-                }
-            });
-        }
-        None
+        self.stored_or_asked(id, relays, false)
     }
 
     /// Title / summary of any stored event (for the event card of non-text kinds).
@@ -2710,8 +2694,11 @@ impl Engine {
     /// An addressable event (naddr: kind + author + d). Newest stored one, or
     /// None while it is fetched from relays and the naddr hints (observer fires).
     pub fn addressable(&self, kind: u32, pubkey: String, identifier: String, relays: Vec<String>) -> Option<AddrEvent> {
-        let f = serde_json::json!({"kinds": [kind], "authors": [pubkey], "#d": [identifier]});
+        let f = hidden::address_filter(kind, &pubkey, &identifier);
         if let Some(n) = self.store.feed(&f, 1, None).ok().and_then(|v| v.into_iter().last()) {
+            if self.hides(&self.mutes(), &n) {
+                return None;
+            }
             let title = addr_title(&n);
             let summary = addr_summary(&n);
             let row = self.feed_rows(vec![n.clone()]).into_iter().next();
@@ -2823,54 +2810,6 @@ impl Engine {
                 });
             }
         }
-    }
-
-    /// Some awaited quote / addressable event is now stored (they are taken off the list).
-    fn embed_arrived(&self) -> bool {
-        let waiting: Vec<String> = self.awaited.lock().unwrap().iter().cloned().collect();
-        if waiting.is_empty() {
-            return false;
-        }
-        let mut got = vec![];
-        for w in &waiting {
-            let have = if let Some(f) = w.strip_prefix("a:") {
-                serde_json::from_str::<serde_json::Value>(f).ok().and_then(|f| self.store.feed(&f, 1, None).ok()).is_some_and(|v| !v.is_empty())
-            } else {
-                self.store.feed(&serde_json::json!({"ids": [w]}), 1, None).map(|v| !v.is_empty()).unwrap_or(false)
-            };
-            if have {
-                got.push(w.clone());
-            }
-        }
-        let mut a = self.awaited.lock().unwrap();
-        for g in &got {
-            a.remove(g);
-        }
-        // forget old asks that never came
-        if a.len() > 500 {
-            a.clear();
-        }
-        !got.is_empty()
-    }
-
-    /// How many quoted notes / addressable events of these segments we have.
-    fn embeds_ready(&self, segs: &[crate::content::Segment]) -> u32 {
-        let mut n = 0;
-        for s in segs {
-            let have = match s {
-                crate::content::Segment::Quote { id, .. } => self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).map(|v| !v.is_empty()).unwrap_or(false),
-                crate::content::Segment::Addr { kind, pubkey, identifier, .. } => self
-                    .store
-                    .feed(&serde_json::json!({"kinds": [kind], "authors": [pubkey], "#d": [identifier]}), 1, None)
-                    .map(|v| !v.is_empty())
-                    .unwrap_or(false),
-                _ => continue,
-            };
-            if have {
-                n += 1;
-            }
-        }
-        n
     }
 
     /// The link card the app would show for these segments is in the cache.
@@ -3036,6 +2975,11 @@ pub(crate) fn content_warning_of(tags: &[Vec<String>]) -> Option<String> {
     tags.iter()
         .find(|t| t.first().map(String::as_str) == Some("content-warning"))
         .map(|t| t.get(1).map(|r| r.trim().to_owned()).unwrap_or_default())
+}
+
+/// What a repost or a reaction is about: its last `e` tag.
+fn last_e(tags: &[Vec<String>]) -> Option<String> {
+    tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned())
 }
 
 /// What a preview of a post in another row may say: a warned post (NIP-36) keeps its
@@ -3506,7 +3450,8 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn channel_row(&self, s: crate::chanindex::Entry) -> ChannelRow {
+    fn channel_row(&self, mut s: crate::chanindex::Entry) -> ChannelRow {
+        self.skip_hidden_preview(&mut s);
         let info = self.channel_meta(&s.id);
         let labels = self.labels();
         let l = labels.get(&s.id);
@@ -3711,15 +3656,43 @@ impl Engine {
         self.feed_rows_inner(rows, false, false)
     }
 
-    /// Notes embedded in another one (quotes, repost originals, the note screen):
-    /// muted ones are kept and marked, so the app can fold them instead of
-    /// waiting for a note that never comes.
-    fn embedded_rows(&self, rows: Vec<crate::store::FeedNote>) -> Vec<FeedRow> {
-        self.feed_rows_inner(rows, false, true)
+    /// `opened`: on purpose, so it is shown even when muted.
+    fn stored_or_asked(&self, id: String, relays: Vec<String>, opened: bool) -> Option<FeedRow> {
+        let found = self.store.feed(&serde_json::json!({"ids": [id]}), 1, None).ok().and_then(|v| v.into_iter().next());
+        if let Some(n) = found {
+            let rows = self.feed_rows_inner(vec![n], false, opened);
+            self.fetch_mentioned_in(&rows);
+            return rows.into_iter().next();
+        }
+        {
+            let mut asked = self.asked_notes.lock().unwrap();
+            if asked.contains(&id) {
+                return None;
+            }
+            asked.insert(id.clone());
+        }
+        let f = serde_json::json!({"ids": [id]}).to_string();
+        self.awaited.lock().unwrap().insert(id.clone());
+        self.pool.request_once("quote", std::slice::from_ref(&f));
+        // relays from the nevent that we are not connected to: one-shot fetch
+        let ours = self.pool.urls();
+        let extra: Vec<String> = relays.into_iter().filter_map(|r| cluster::normalize_relay_url(&r)).filter(|r| !ours.contains(r)).take(3).collect();
+        if !extra.is_empty() {
+            let store = self.store.clone();
+            self.rt.spawn(async move {
+                for url in extra {
+                    let _ = fetch_once(&url, &f, &store).await;
+                }
+            });
+        }
+        None
     }
 
-    fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool, keep_muted: bool) -> Vec<FeedRow> {
-        let (rows, zaps) = self.zaps_by_sender(rows, !feed);
+    fn feed_rows_inner(&self, rows: Vec<crate::store::FeedNote>, feed: bool, opened: bool) -> Vec<FeedRow> {
+        let (mut rows, zaps) = self.zaps_by_sender(rows, !feed);
+        let mutes = self.mutes();
+        // before anything is read or asked for them
+        rows.retain(|n| opened || !mutes.hides(&n.pubkey, &n.content));
         // an anonymous Zap's key is used once and has no profile
         self.fetch_profiles(rows.iter().filter(|n| !zaps.get(&n.id).is_some_and(|z| z.anonymous)).map(|n| n.pubkey.as_str()));
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
@@ -3746,32 +3719,39 @@ impl Engine {
             }
         }
         let me = self.my_pubkey();
-        let mutes = self.mutes();
         let stranger_link = self.stranger_link_filter();
         rows.into_iter()
             .filter(|n| !stranger_link(&n.pubkey, n.kind, &n.content, &n.tags))
             .filter(|n| n.kind == 9735 || !self.is_deleted(&n.id, &n.pubkey)) // receipts: checked above
-            .filter(|n| keep_muted || !mutes.hides(&n.pubkey, &n.content))
             // in feeds, our own reactions / zaps etc. are not shown as rows
             .filter(|n| !feed || me.as_deref() != Some(n.pubkey.as_str()) || n.kind == 1 || n.kind == 6 || n.kind == 16 || n.kind == polls::KIND_POLL)
-            .map(|n| {
+            .filter_map(|n| {
                 let zap = zaps.get(&n.id);
                 let target = match n.kind {
                     9735 => zap.and_then(|z| z.target.clone()),
-                    6 | 7 | 16 => n.tags.iter().rev().find(|t| t.first().map(String::as_str) == Some("e")).and_then(|t| t.get(1).cloned()),
+                    6 | 7 | 16 => last_e(&n.tags),
                     // replies: the same rule as the thread view (reply marker, else root, else the last unmarked e)
                     1 => parent_of(&n.tags),
                     _ => None,
                 };
-                let target_content = target.as_ref().and_then(|t| {
-                    self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next().map(|x| if song_identifier(&x).is_some() { "♫ sfx-song".into() } else { quotable(&x).chars().take(200).collect() })
-                });
-                let mut segments = if song_identifier(&n).is_some() {
+                let is_repost = n.kind == 6 || n.kind == 16;
+                let target_note = target.as_ref().and_then(|t| self.store.note(t));
+                if is_repost && !opened && self.hides_repost(&mutes, &n, target_note.as_ref(), 0) {
+                    return None;
+                }
+                // (a repost of something hidden is gone already)
+                let target_content = target_note.as_ref().filter(|x| (is_repost && !opened) || !self.hides(&mutes, x)).map(|x| if song_identifier(x).is_some() { "♫ sfx-song".into() } else { quotable(x).chars().take(200).collect() });
+                let segments = if song_identifier(&n).is_some() {
                     vec![crate::content::Segment::Song { id: n.id.clone() }]
                 } else if matches!(n.kind, 6 | 7 | 16) || zap.is_some() {
                     vec![]
                 } else {
                     crate::content::parse(&n.content, &n.tags)
+                };
+                let (mut segments, embeds_ready) = match self.visible_segments(&mutes, n.kind, segments, 0) {
+                    Some(v) => v,
+                    None if opened => (vec![], 0),
+                    None => return None,
                 };
                 for s in segments.iter_mut() {
                     if let crate::content::Segment::Mention { pubkey, label } = s {
@@ -3787,15 +3767,12 @@ impl Engine {
                 // kind 6: the original note, looked up by its e tag (fetched from
                 // relays like any target). The repost's own content is never used:
                 // a copied note would stay visible after its author deleted it.
-                let reposted = if n.kind == 6 || n.kind == 16 {
-                    let orig = target
-                        .as_ref()
-                        .and_then(|t| self.store.feed(&serde_json::json!({"ids": [t]}), 1, None).ok()?.into_iter().next())
+                let reposted = if is_repost {
+                    let orig = target_note
                         // never from the repost's content: a copy would outlive the author's deletion
                         .filter(|o| !self.is_deleted(&o.id, &o.pubkey));
                     // any kind: looked up by id only, shown with its content
-                    // a muted original stays, marked: the row folds it
-                    orig.and_then(|o| self.embedded_rows(vec![o]).into_iter().next()).map(|r| RepostedNote {
+                    orig.and_then(|o| self.feed_rows_any(vec![o]).into_iter().next()).map(|r| (r.embeds_ready, RepostedNote {
                         id: r.id,
                         pubkey: r.pubkey,
                         author: r.author,
@@ -3805,21 +3782,19 @@ impl Engine {
                         client: r.client,
                         zappable: r.zappable,
                         reply_to_content: r.target_content,
-                        muted: r.muted,
                         content_warning: r.content_warning,
                         protected: r.protected,
-                    })
+                    }))
                 } else {
                     None
                 };
-                let muted = mutes.hides(&n.pubkey, &n.content);
-                FeedRow {
-                    muted,
+                let (inner_ready, reposted) = reposted.map_or((0, None), |(ready, o)| (ready, Some(o)));
+                Some(FeedRow {
                     content_warning: content_warning_of(&n.tags),
                     protected: is_protected(&n.tags),
                     watched: false,
                     card_ready: false,
-                    embeds_ready: 0,
+                    embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],
                     reposted,
                     zappable,
@@ -3838,7 +3813,7 @@ impl Engine {
                     client: client_of(&n.tags),
                     target,
                     target_content,
-                }
+                })
             })
             .collect::<Vec<FeedRow>>()
             .into_iter()
@@ -3853,7 +3828,6 @@ impl Engine {
             .into_iter()
             .map(|mut r| {
                 r.card_ready = self.card_ready(&r.segments) || r.reposted.as_ref().is_some_and(|o| self.card_ready(&o.segments));
-                r.embeds_ready = self.embeds_ready(&r.segments) + r.reposted.as_ref().map(|o| self.embeds_ready(&o.segments)).unwrap_or(0);
                 r
             })
             .collect()
@@ -3977,7 +3951,9 @@ impl Engine {
         session
     }
 
-    fn to_rows(&self, rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {
+    fn to_rows(&self, mut rows: Vec<crate::store::ChannelMessage>) -> Vec<Message42> {
+        let mutes = self.mutes();
+        rows.retain(|m| !mutes.hides(&m.pubkey, &m.content));
         self.fetch_profiles(rows.iter().map(|n| n.pubkey.as_str()));
         let me = self.my_pubkey();
         let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
@@ -3985,7 +3961,6 @@ impl Engine {
         let mut by_target = self.reaction_counts(&ids);
         self.follow_reactions(&ids);
         let mut zap_cache: HashMap<String, bool> = HashMap::new();
-        let mutes = self.mutes();
         // NIP-09: deletions by the authors of this page, in one query
         let deleted: std::collections::HashSet<String> = {
             let authors: Vec<&str> = rows.iter().map(|m| m.pubkey.as_str()).collect::<std::collections::HashSet<_>>().into_iter().collect();
@@ -4008,21 +3983,20 @@ impl Engine {
         let out: Vec<Message42> = rows
             .into_iter()
             .filter(|m| !deleted.contains(&m.id))
-            .filter(|m| !mutes.hides(&m.pubkey, &m.content))
-            .map(|m| {
+            .filter_map(|m| {
+                let (mut segments, _) = self.visible_segments(&mutes, 42, crate::content::parse(&m.content, &m.tags), 0)?;
                 let zappable = *zap_cache.entry(m.pubkey.clone()).or_insert_with(|| self.zap_address(m.pubkey.clone()).is_some());
-                let mut segments = crate::content::parse(&m.content, &m.tags);
                 for s in segments.iter_mut() {
                     if let crate::content::Segment::Mention { pubkey, label } = s {
                         *label = self.name_of(pubkey);
                     }
                 }
                 let reply_preview = m.reply_to.as_ref().and_then(|r| {
-                    let n = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok()?.into_iter().next()?;
+                    let n = self.store.note(r).filter(|n| !self.hides(&mutes, n))?;
                     Some(format!("{}: {}", self.name_of(&n.pubkey), quotable(&n).lines().next().unwrap_or("").chars().take(80).collect::<String>()))
                 });
                 let reactions = by_target.remove(&m.id).unwrap_or_default();
-                Message42 {
+                Some(Message42 {
                     zappable,
                     content_warning: content_warning_of(&m.tags),
                     protected: is_protected(&m.tags),
@@ -4038,7 +4012,7 @@ impl Engine {
                     reply_preview,
                     reactions,
                     client: client_of(&m.tags),
-                }
+                })
             })
             .collect::<Vec<Message42>>()
             .into_iter()
@@ -5326,7 +5300,7 @@ mod embedded_mute_tests {
     use super::*;
 
     #[test]
-    fn muted_quotes_and_repost_originals_are_marked_but_stay_out_of_feeds() {
+    fn muted_quotes_and_reposts_of_muted_notes_are_gone() {
         let me = Keys::generate();
         let hidden = Keys::generate();
         let friend = Keys::generate();
@@ -5356,37 +5330,29 @@ mod embedded_mute_tests {
         e.set_muted_local(pk.clone(), true).unwrap();
         e.set_muted_word_local("spoiler".into(), true).unwrap();
 
-        // the quote card: found at once and marked, content still readable
-        let row = e.quoted_note(id.clone(), vec![]).expect("muted quote is returned");
-        assert!(row.muted);
-        assert!(matches!(&row.segments[..], [crate::content::Segment::Text { .. }]));
-        assert!(e.quoted_note(worded.id.to_hex(), vec![]).unwrap().muted);
-        assert!(!e.quoted_note(quote.id.to_hex(), vec![]).unwrap().muted);
+        // no quote card, but the quoting post has one
+        assert!(e.quoted_note(id.clone(), vec![]).is_none());
+        assert!(e.quoted_note(worded.id.to_hex(), vec![]).is_none());
+        assert!(e.quoted_note(quote.id.to_hex(), vec![]).is_some());
 
-        // reposts of muted notes: the original is attached and marked
+        // neither the muted notes nor their reposts
         let feed = e.feed("global".into(), 20, None);
-        let ids: Vec<&str> = feed.iter().map(|r| r.id.as_str()).collect();
-        assert!(!ids.contains(&id.as_str()));
-        assert!(!ids.contains(&worded.id.to_hex().as_str()));
-        assert!(ids.contains(&quote.id.to_hex().as_str()));
-        for r in [repost.id.to_hex(), word_repost.id.to_hex()] {
-            let row = feed.iter().find(|x| x.id == r).expect("repost row stays");
-            assert!(!row.muted);
-            assert!(row.reposted.as_ref().is_some_and(|o| o.muted && !o.segments.is_empty()));
-        }
+        assert_eq!(feed.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), [quote.id.to_hex()]);
 
         // a muted reposter stays hidden as before
         e.set_muted_local(friend.public_key().to_hex(), true).unwrap();
         let feed = e.feed("global".into(), 20, None);
         assert!(!feed.iter().any(|r| r.id == repost.id.to_hex() || r.id == quote.id.to_hex()));
 
-        // unmuting clears the mark without refetching
+        // unmuting brings them back without refetching
         e.set_muted_local(friend.public_key().to_hex(), false).unwrap();
         e.set_muted_local(pk, false).unwrap();
         e.set_muted_word_local("spoiler".into(), false).unwrap();
-        assert!(!e.quoted_note(id, vec![]).unwrap().muted);
+        assert!(e.quoted_note(id, vec![]).is_some());
         let feed = e.feed("global".into(), 20, None);
-        assert!(feed.iter().any(|r| r.id == muted_note.id.to_hex()));
+        for back in [&muted_note, &repost, &word_repost] {
+            assert!(feed.iter().any(|r| r.id == back.id.to_hex()));
+        }
     }
 }
 

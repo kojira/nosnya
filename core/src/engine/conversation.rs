@@ -34,6 +34,8 @@ pub enum ConversationPostState {
     Loading,
     /// no relay has it, or its author deleted it
     Missing,
+    /// hidden by muting, but between posts that are shown: only a line, without name or text
+    Muted,
 }
 
 #[derive(uniffi::Record, Clone, PartialEq)]
@@ -231,8 +233,15 @@ impl Tree {
     }
 }
 
-/// Rows drawn before, and what they were made from.
-type Drawn = (Option<([u64; 5], bool, Option<String>)>, HashMap<String, Option<FeedRow>>);
+enum Post {
+    Shown(Box<FeedRow>),
+    Muted,
+    /// deleted, or hidden by a setting (links from strangers)
+    Left,
+}
+
+/// Posts drawn before, and what they were made from.
+type Drawn = (Option<([u64; 5], bool, Option<String>)>, HashMap<String, Post>);
 
 struct Session {
     id: String,
@@ -537,8 +546,8 @@ impl Engine {
         format!("{}:{changed}:{:?}:{}", s.opening, self.drawn_from(), self.rx_gen.load(Ordering::Acquire))
     }
 
-    /// The posts above and below an open post. Muted people's posts above are kept
-    /// and marked; their replies are left out, but not what others answered to them.
+    /// The posts above and below an open post. Muted ones above, and those with
+    /// something to show below them, stay as `Muted`; other muted replies are left out.
     /// Rows are made here: call off the main thread for long conversations.
     pub fn conversation(&self, id: String) -> Conversation {
         let mut out = Conversation { above: vec![], replies: vec![], more_above: false, more_replies: false };
@@ -562,30 +571,45 @@ impl Engine {
         };
         let new = |notes: Vec<&FeedNote>| -> Vec<FeedNote> { notes.into_iter().filter(|n| !drawn.1.contains_key(&n.id)).cloned().collect() };
         let (up, down) = (new(above.iter().filter_map(|(_, n)| n.as_ref()).collect()), new(replies.iter().collect()));
-        let ids: Vec<String> = up.iter().chain(&down).map(|n| n.id.clone()).collect();
-        let mut rows = if up.is_empty() { vec![] } else { self.embedded_rows(up) };
-        if !down.is_empty() {
-            rows.extend(self.feed_rows_any(down));
-        }
-        if !rows.is_empty() {
+        let fresh: Vec<FeedNote> = up.into_iter().chain(down).collect();
+        if !fresh.is_empty() {
+            let rows = self.feed_rows_any(fresh.clone());
             self.fetch_mentioned_in(&rows);
+            let mut rows: HashMap<String, FeedRow> = rows.into_iter().map(|r| (r.id.clone(), r)).collect();
+            let mutes = self.mutes();
+            for n in fresh {
+                let post = match rows.remove(&n.id) {
+                    Some(mut r) => {
+                        r.target_content = None;
+                        Post::Shown(Box::new(r))
+                    }
+                    None if !self.is_deleted(&n.id, &n.pubkey) && self.hides(&mutes, &n) => Post::Muted,
+                    None => Post::Left,
+                };
+                drawn.1.insert(n.id, post);
+            }
         }
-        // those left out are remembered too
-        drawn.1.extend(ids.into_iter().map(|i| (i, None)));
-        for mut r in rows {
-            r.target_content = None;
-            drawn.1.insert(r.id.clone(), Some(r));
+        let shown: Vec<String> = above.iter().map(|(i, _)| i).chain(replies.iter().map(|n| &n.id)).filter(|i| matches!(drawn.1.get(*i), Some(Post::Shown(_)))).cloned().collect();
+        // what has something to show below it (each reply comes before its own)
+        let mut leads: HashSet<&String> = HashSet::new();
+        for n in replies.iter().rev() {
+            if leads.contains(&n.id) || matches!(drawn.1.get(&n.id), Some(Post::Shown(_))) {
+                leads.extend(parents.get(&n.id));
+            }
         }
-        let shown: Vec<String> = above.iter().map(|(i, _)| i).chain(replies.iter().map(|n| &n.id)).filter(|i| matches!(drawn.1.get(*i), Some(Some(_)))).cloned().collect();
         let mut counts = self.reaction_counts(&shown);
         let missing = s.missing.lock().unwrap().clone();
         let mut post = |id: String, state: ConversationPostState| {
-            let row = drawn.1.get(&id).cloned().flatten().map(|mut r| {
-                r.reactions = counts.remove(&id).unwrap_or_default();
-                r
-            });
+            let row = match drawn.1.get(&id) {
+                Some(Post::Shown(r)) => {
+                    let mut r = (**r).clone();
+                    r.reactions = counts.remove(&id).unwrap_or_default();
+                    Some(r)
+                }
+                _ => None,
+            };
             let parent = parents.get(&id).cloned();
-            let parent_author = parent.as_ref().and_then(|p| drawn.1.get(p)?.as_ref()).map(|r| r.author.clone());
+            let parent_author = parent.as_ref().and_then(|p| if let Post::Shown(r) = drawn.1.get(p)? { Some(r.author.clone()) } else { None });
             ConversationPost { depth: depth.get(&id).copied().unwrap_or(0), id, state, row, parent, parent_author }
         };
         for (id, note) in above {
@@ -593,6 +617,7 @@ impl Engine {
                 None if missing.contains(&id) => ConversationPostState::Missing,
                 None => ConversationPostState::Loading,
                 Some(n) if self.is_deleted(&n.id, &n.pubkey) => ConversationPostState::Missing,
+                Some(n) if matches!(drawn.1.get(&n.id), Some(Post::Muted)) => ConversationPostState::Muted,
                 Some(_) => ConversationPostState::Here,
             };
             let mut p = post(id, state);
@@ -604,7 +629,14 @@ impl Engine {
             }
             out.above.push(p);
         }
-        out.replies = replies.into_iter().map(|n| post(n.id, ConversationPostState::Here)).filter(|p| p.row.is_some()).collect();
+        out.replies = replies
+            .iter()
+            .filter_map(|n| match drawn.1.get(&n.id)? {
+                Post::Shown(_) => Some(post(n.id.clone(), ConversationPostState::Here)),
+                Post::Muted if leads.contains(&n.id) => Some(post(n.id.clone(), ConversationPostState::Muted)),
+                _ => None,
+            })
+            .collect();
         out
     }
 }
@@ -948,15 +980,15 @@ mod tests {
         en.set_muted_local(hex_of(&b), true).unwrap();
         assert_ne!(en.conversation_version(hex.clone()), before);
         let now = shown();
-        assert_eq!(texts(&now.replies), ["under it", "deleted", "under that"]);
-        assert_eq!((now.replies[0].depth, now.replies[0].parent_author.clone()), (2, None));
-        assert!(now.above[0].row.as_ref().unwrap().muted);
+        assert_eq!(texts(&now.replies), ["Muted", "under it", "deleted", "under that"]);
+        assert_eq!((now.replies[1].depth, now.replies[1].parent_author.clone()), (2, None));
+        assert_eq!((now.above[0].state, now.above[0].row.is_none()), (ConversationPostState::Muted, true));
         for (k, ev) in [(&c, &r3), (&b, &top)] {
             en.store.ingest_own_event(&event(k, 5, &[t(&["e", &ev.id.to_hex()])], 200).as_json()).unwrap();
         }
         until("deleted", || {
             let c = shown();
-            texts(&c.replies) == ["under it", "under that"] && texts(&c.above) == ["Missing"]
+            texts(&c.replies) == ["Muted", "under it", "under that"] && texts(&c.above) == ["Missing"]
         });
     }
 }

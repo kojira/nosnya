@@ -64,10 +64,10 @@ impl Engine {
 
 #[uniffi::export]
 impl Engine {
-    /// Changes when names / pictures may have changed (cheap: a counter). For views
-    /// that keep a post they read once, like a quote.
+    /// Changes when names / pictures or what is muted may have changed (cheap:
+    /// counters that only grow). For views that keep a post they read once, like a quote.
     pub fn names_version(&self) -> u64 {
-        self.meta_gen.load(std::sync::atomic::Ordering::Acquire)
+        self.meta_gen.load(std::sync::atomic::Ordering::Acquire) + self.mute_gen.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
