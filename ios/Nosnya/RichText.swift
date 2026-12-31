@@ -1107,7 +1107,9 @@ struct QuoteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let n = note {
+            // from the first frame when it is stored: a row measured before the note
+            // was read could keep that height
+            if let n = note ?? model.engine.quotedNote(id: id, relays: relays) {
                 quoted(n).id(n.id)
             } else {
                 HStack(spacing: 6) {
