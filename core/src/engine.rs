@@ -19,6 +19,7 @@ mod stats;
 mod store_limit;
 mod live_reactions;
 mod mentions;
+mod music_status;
 mod nip05;
 mod people_pick;
 mod pins;
@@ -31,6 +32,7 @@ pub mod studio;
 pub use followers::{Follower, FollowerPage};
 pub use people_pick::PeoplePick;
 pub use stats::{OwnStats, StatsBar, StatsChannel, StatsPeriod, StatsPerson, StatsPost};
+pub use music_status::MusicStatus;
 pub use polls::{Poll, PollOption};
 pub use zaps::{zap_sum_sats, ZapInfo, Zapper};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
@@ -187,6 +189,8 @@ pub struct Profile {
     pub event_id: Option<String>,
     /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
     pub status: Option<String>,
+    /// the same with d = "music": the song being listened to
+    pub music: Option<String>,
     /// kind 0 `birthday` ({year?, month?, day?}) as text, e.g. "8月25日" / "1990年8月25日"
     pub birthday: Option<String>,
     /// today is the birthday
@@ -603,6 +607,7 @@ pub struct Engine {
     local_mutes: Mutex<LocalMutes>,
     local_mutes_path: String,
     private_mutes: private_mutes::PrivateMutes,
+    music: music_status::Music,
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
     stats: Arc<stats::StatsState>,
@@ -783,6 +788,7 @@ impl Engine {
             zap_receipts: Mutex::default(),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
+            music: music_status::Music::open(&data_dir),
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
             stats: Default::default(),
@@ -2592,18 +2598,7 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
-        // NIP-38 general status
         let now = Timestamp::now().as_secs();
-        let status = self
-            .store
-            .feed(&serde_json::json!({"kinds": [30315], "authors": [pk], "#d": ["general"]}), 1, None)
-            .ok()
-            .and_then(|v| v.into_iter().last())
-            .filter(|n| {
-                !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("expiration") && t.get(1).and_then(|x| x.parse::<u64>().ok()).is_some_and(|x| x <= now))
-            })
-            .map(|n| n.content.trim().to_string())
-            .filter(|c| !c.is_empty());
         let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
             let (tm, td) = local_month_day();
             Some(tm) == *m && Some(td) == *d
@@ -2611,7 +2606,8 @@ impl Engine {
         Profile {
             birthday: birthday.map(|(_, _, s)| s),
             birthday_today,
-            status,
+            status: self.user_status(&pk, "general", now),
+            music: self.user_status(&pk, "music", now),
             extra,
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
@@ -2646,7 +2642,7 @@ impl Engine {
             &key,
             &[
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
-                serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general"]}).to_string(),
+                serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general", "music"]}).to_string(),
                 self.with_since(serde_json::json!({"kinds": [1, 6, 1068], "authors": [pubkey], "limit": 100})),
                 self.with_since(serde_json::json!({"kinds": [5], "authors": [pubkey], "limit": 100})),
             ],

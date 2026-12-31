@@ -52,6 +52,15 @@ pub fn now_playing_insertion(piece: String, before: String, after: String) -> St
     format!("{lead}{piece}{trail}")
 }
 
+/// `title - artist`, the content of a NIP-38 music status; empty without a title.
+pub(crate) fn status_text(song: &NowPlayingSong) -> String {
+    let (title, artist) = (plain(&song.title), plain(&song.artist));
+    if title.is_empty() || artist.is_empty() {
+        return title;
+    }
+    format!("{title} - {artist}")
+}
+
 /// `field` (such as `{album}`) as a button adds it to the format after `before`:
 /// apart from a hashtag, which would otherwise take the value in. `#{artist}` stays possible.
 #[uniffi::export]

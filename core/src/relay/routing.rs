@@ -55,7 +55,7 @@ impl RelayPool {
 
     pub(crate) fn publish_signed(self: &Arc<Self>, event: &Event, json: &str) -> Vec<String> {
         let (protected, busy) = self.follow_protected(event);
-        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10001 | 10008 | 30008 | 30009) {
+        if !matches!(event.kind.as_u16(), 1 | 8 | 42 | 10001 | 10008 | 30008 | 30009 | 30315) {
             return self.publish(json);
         }
         let author = event.pubkey.to_hex();
