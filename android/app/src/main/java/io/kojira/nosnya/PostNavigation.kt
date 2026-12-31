@@ -68,6 +68,8 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.EditBadge -> BadgeEditorScreen(model, r.making) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
         is PostRoute.Moment -> MomentScreen(model, r.timeline) { stack.pop() }
+        is PostRoute.Stats -> StatsScreen(model, r.visit, stack) { stack.pop() }
+        is PostRoute.Channel -> ChannelScreen(model, r.channel) { stack.pop() }
         is PostRoute.Search -> SearchScreen(model, stack, r.author, r.authorName, r.initial) { stack.pop() }
         is PostRoute.Drawing -> DrawingScreen(model, r.pubkey, r.identifier, stack) { stack.pop() }
         is PostRoute.Song -> SongDetailScreen(model, r.id, stack) { stack.pop() }

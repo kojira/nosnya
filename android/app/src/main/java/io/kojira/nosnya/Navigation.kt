@@ -46,6 +46,10 @@ sealed interface PostRoute {
     data object Push : PostRoute
     /** the timeline around the time of a post; the route holds its rows and place, so they are there on the way back */
     class Moment(val timeline: MomentTimeline) : PostRoute
+    /** my statistics; the route holds the period, the numbers and the place, so they are there on the way back */
+    class Stats(val visit: StatsVisit = StatsVisit()) : PostRoute
+    /** a channel, from my statistics */
+    data class Channel(val channel: ChatRoute.Channel) : PostRoute
     /** search; with `author` that person's posts; `initial` runs at once (a hashtag) */
     data class Search(val author: String? = null, val authorName: String? = null, val initial: String? = null) : PostRoute
     /** a posted drawing (iOS DrawingRoute) */
