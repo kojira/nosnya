@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct LinkPreview {
@@ -32,7 +31,12 @@ pub struct SocialPost {
 
 const MAX_BYTES: u64 = 256 * 1024;
 const CACHE_MAX: usize = 1500;
-/// fetches at the same time
+/// fetches at the same time. Android checks revocation of each HTTPS certificate
+/// in Java (the platform verifier downloads and parses CRLs, megabytes of native
+/// memory per handshake until the GC runs), so it fetches fewer at once.
+#[cfg(target_os = "android")]
+const PARALLEL: usize = 2;
+#[cfg(not(target_os = "android"))]
 const PARALLEL: usize = 8;
 /// disk cache: keep results this long (failures for a shorter time)
 const DISK_TTL: u64 = 7 * 86400;
@@ -266,7 +270,7 @@ pub fn x_status_id(url: &str) -> Option<String> {
 /// X's page carries no post text (and an almost empty picture), so read the
 /// public embed data the X embed widget uses.
 fn fetch_x(url: &str, id: &str) -> Option<LinkPreview> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
+    let agent = crate::tls::x_embed_agent();
     // the endpoint answers 403 without the widget's query values and its Origin
     let query = tweet_result_query(id, "ja");
     let mut resp = agent.get(&format!("https://cdn.syndication.twimg.com/tweet-result?{query}"))
@@ -488,7 +492,7 @@ fn chrono_like(t: &str) -> Option<u64> {
 /// X's oEmbed: name, text and date only (no avatar, no photo). Used when the
 /// embed data can't be read.
 fn fetch_x_oembed(url: &str, id: &str) -> Option<LinkPreview> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(8))).build().into();
+    let agent = crate::tls::x_embed_agent();
     let mut resp = agent.get(&format!("https://publish.twitter.com/oembed?url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F{id}&lang=ja&omit_script=1")).call().ok()?;
     use std::io::Read;
     let mut bytes = vec![];
@@ -593,12 +597,7 @@ fn fetch(url: &str) -> Option<LinkPreview> {
             return Some(p);
         }
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls())
-        .timeout_global(Some(Duration::from_secs(8)))
-        // many sites (YouTube, X) only put OG tags in the page for link-preview crawlers
-        .user_agent("facebookexternalhit/1.1 (compatible; nosnya)")
-        .build()
-        .into();
+    let agent = crate::tls::preview_agent();
     let mut resp = agent.get(url).header("Accept", "text/html,application/xhtml+xml").call().ok()?;
     let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
     if !ct.is_empty() && !ct.contains("html") {
@@ -739,7 +738,7 @@ mod tests {
             let url = format!("https://b.example/{i}");
             write(&url, now(), Some(p));
             let f = std::fs::File::options().write(true).open(key_file(&dir, &url)).unwrap();
-            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(1000 - i)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(1000 - i)).unwrap();
         }
         o.trim_disk();
         assert!(o.disk_bytes() <= DISK_TARGET);

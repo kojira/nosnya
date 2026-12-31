@@ -1531,6 +1531,7 @@ dependencies = [
  "filtra_types",
  "futures-util",
  "hex",
+ "jni",
  "libc",
  "libwebp-sys",
  "nostr",

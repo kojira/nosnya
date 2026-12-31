@@ -1,5 +1,7 @@
 //! nosnya core: Nostr protocol, storage and relay selection for the iOS app.
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod blossom;
 pub mod chanindex;
 pub mod cluster;

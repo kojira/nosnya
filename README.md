@@ -16,6 +16,19 @@ cd ios && xcodegen generate && open Nosnya.xcodeproj
 
 テスト：`cd core && cargo test`
 
+### Android のプッシュ通知
+
+通知サーバーの公開鍵を書いたファイルをリポジトリの外に置き、その場所を環境変数 `NOSNYA_PUSH_PROPERTIES` で渡してビルドする。渡さなければ、通知の設定も通信もないアプリになる。
+
+```properties
+# 通知サーバー（push/）の Nostr 公開鍵。64 桁の 16 進
+NOSNYA_PUSH_PUBKEY=
+# 通知サーバーの VAPID 公開鍵。base64url で 87 文字
+NOSNYA_PUSH_VAPID=
+```
+
+どちらも公開してよい値で、通知サーバーが使っている鍵と組になっている必要がある。受け取りには [UnifiedPush](https://unifiedpush.org/) に対応したアプリ（ntfy など）を使う。
+
 ## ライセンス
 
 MIT

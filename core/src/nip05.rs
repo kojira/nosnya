@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::NextTimeout;
 
 const TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_BYTES: u64 = 512 * 1024;
@@ -77,13 +77,11 @@ pub(crate) fn lookup(addr: &str, reach: Reach) -> Lookup {
 }
 
 fn fetch(url: &str, name: &str, reach: Reach, timeout: Duration) -> Lookup {
-    let config = ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(timeout)).max_redirects(0);
-    let agent: ureq::Agent = match reach {
-        Reach::Any => config.build().into(),
-        // no proxy: it would look the name up itself, past the address check
-        Reach::PublicOnly => ureq::Agent::with_parts(config.proxy(None).build(), DefaultConnector::default(), PublicResolver::default()),
+    let agent = match reach {
+        Reach::Any => crate::tls::nip05_agent(),
+        Reach::PublicOnly => crate::tls::nip05_public_agent(PublicResolver::default()),
     };
-    let Ok(mut resp) = agent.get(url).call() else { return Lookup::Failed };
+    let Ok(mut resp) = agent.get(url).config().timeout_global(Some(timeout)).build().call() else { return Lookup::Failed };
     // redirects must be ignored, whatever they carry
     if !resp.status().is_success() {
         return Lookup::Failed;

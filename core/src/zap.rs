@@ -21,7 +21,7 @@ pub struct PayEndpoint {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().tls_config(crate::tls::ureq_tls()).timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into()
+    crate::tls::zap_agent()
 }
 
 fn get_json(url: &str) -> Result<serde_json::Value, String> {
