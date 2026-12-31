@@ -52,6 +52,18 @@ pub fn now_playing_insertion(piece: String, before: String, after: String) -> St
     format!("{lead}{piece}{trail}")
 }
 
+/// `field` (such as `{album}`) as a button adds it to the format after `before`:
+/// apart from a hashtag, which would otherwise take the value in. `#{artist}` stays possible.
+#[uniffi::export]
+pub fn now_playing_field(field: String, before: String) -> String {
+    let word = before.rsplit(char::is_whitespace).next().unwrap_or_default();
+    if word.len() > 1 && word.starts_with('#') {
+        format!(" {field}")
+    } else {
+        field
+    }
+}
+
 /// Song data as harmless text on one line: no control or direction characters, and
 /// full-width look-alikes where `#`, `nostr:` or `scheme://` would mean something.
 fn plain(s: &str) -> String {
@@ -243,6 +255,13 @@ mod tests {
             assert!(!t.contains("://") && !t.to_lowercase().contains("nostr:"), "{t}");
         }
         assert_eq!(text("{title}", "C# / #1", "", ""), "C＃ / ＃1");
+    }
+
+    #[test]
+    fn a_field_added_to_the_format_stays_out_of_a_hashtag() {
+        for (before, want) in [("", "{album}"), ("♪ (", "{album}"), ("{title} #", "{album}"), ("{title} #np", " {album}"), ("#np ", "{album}")] {
+            assert_eq!(now_playing_field("{album}".into(), before.into()), want, "{before:?}");
+        }
     }
 
     #[test]
