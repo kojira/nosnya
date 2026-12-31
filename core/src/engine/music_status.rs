@@ -220,7 +220,8 @@ async fn sign(b: EventBuilder, signer: &Signer) -> Result<Event, String> {
 impl Engine {
     /// For the account in use.
     pub fn music_status(&self) -> MusicStatus {
-        let me = self.my_pubkey().unwrap_or_default();
+        let Some(signer) = self.keys.lock().unwrap().clone().filter(can_sign) else { return MusicStatus::default() };
+        let me = signer.pubkey().to_hex();
         let st = self.music.state.lock().unwrap();
         MusicStatus { on: st.saved.on.contains(&me), error: st.saved.errors.get(&me).cloned() }
     }
@@ -294,7 +295,7 @@ impl Engine {
 
     /// Do what is due now, or wait for it with one timer.
     fn music_step(&self, now: u64) {
-        let Some(signer) = self.keys.lock().unwrap().clone() else { return };
+        let Some(signer) = self.keys.lock().unwrap().clone().filter(can_sign) else { return };
         let me = signer.pubkey().to_hex();
         let mut st = self.music.state.lock().unwrap();
         st.stop_timer();
@@ -593,19 +594,23 @@ mod tests {
         let (e, me) = engine("music-refused");
         let now = now_secs();
         e.set_music_status_at(true, now);
-        // it signs nothing, like a signer that says no
+        // looking at the account without its key sends nothing and keeps the setting
         *e.keys.lock().unwrap() = Some(Signer::ReadOnly(me.public_key()));
         e.music_playing_at(song("A"), Some(200), now);
         e.music_step(now + SETTLE);
-        until("the reason", || e.music_status().error.is_some());
-        assert!(!e.music_status().on);
+        assert_eq!(e.music_status(), MusicStatus::default());
+        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
+        assert!(e.music_status().on);
+        // the signer says no
+        let turn = e.music.state.lock().unwrap().turn;
+        e.music_signed(Err("no".into()), turn, &me.public_key().to_hex(), "A - Band".into(), Some(now + 200), now + SETTLE);
+        assert_eq!(e.music_status(), MusicStatus { on: false, error: Some("no".into()) });
         e.music_playing_at(song("B"), Some(200), now + 100);
         e.music_step(now + 200);
         assert!(!e.music.state.lock().unwrap().flow.sending, "not asked again");
         // the reason is there after a restart, and goes when it is turned on again
         let saved: Saved = serde_json::from_slice(&std::fs::read(&e.music.path).unwrap()).unwrap();
         assert!(saved.on.is_empty() && saved.errors.len() == 1);
-        *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
         e.set_music_status_at(true, now + 300);
         assert_eq!(e.music_status(), MusicStatus { on: true, error: None });
         // every relay said no to the first song: the next one is not sent
