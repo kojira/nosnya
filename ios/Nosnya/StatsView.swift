@@ -85,7 +85,10 @@ struct StatsView: View {
             try? await Task.sleep(for: .milliseconds(50))
         }
         await step { $0.people = new.people }
-        await step { $0.bars = new.bars; $0.countedFrom = new.countedFrom }
+        await step {
+            $0.bars = new.bars; $0.countedFrom = new.countedFrom
+            $0.characters = new.characters; $0.textPosts = new.textPosts; $0.charactersPerPost = new.charactersPerPost
+        }
         await step { $0.hours = new.hours }
         await step { $0.posts = new.posts }
         await step { $0.reactionsUsed = new.reactionsUsed; $0.reactionsReceived = new.reactionsReceived }
@@ -136,7 +139,10 @@ struct StatsView: View {
 
     @ViewBuilder private func cards(_ s: OwnStats) -> some View {
         if !s.people.isEmpty { StatsCard(title: L("よく絡む人"), icon: "person.2.fill", shows: [s.people, allPeople, typeSize]) { people(s.people) } }
-        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", note: s.from.map { L("%@ からの分", $0) }, shows: [s.bars, period]) { StatsBars(bars: s.bars, period: period) } }
+        if !s.bars.isEmpty { StatsCard(title: L("投稿数の推移"), icon: "chart.bar.fill", note: s.from.map { L("%@ からの分", $0) }, shows: [s.bars, period, s.characters, s.charactersPerPost]) {
+            totals(s)
+            StatsBars(bars: s.bars, period: period)
+        } }
         if !s.hours.isEmpty { StatsCard(title: L("活動時間帯"), icon: "clock.fill", shows: [s.hours]) { StatsHours(hours: s.hours) } }
         if !s.posts.isEmpty { StatsCard(title: L("人気だった投稿"), icon: "star.fill", shows: [s.posts]) { posts(s.posts) } }
         if !s.reactionsUsed.isEmpty || !s.reactionsReceived.isEmpty {
@@ -148,6 +154,25 @@ struct StatsView: View {
             }
         }
         if !s.channels.isEmpty { StatsCard(title: L("よくいるチャンネル"), icon: "number", shows: [s.channels]) { channels(s.channels) } }
+    }
+
+    /// What the bars add up to, and how much was written.
+    private func totals(_ s: OwnStats) -> some View {
+        FlowLayout(spacing: 20) {
+            total(L("投稿の数"), s.bars.reduce(0) { $0 + UInt64($1.count) }, spoken: "投稿 %@ 件")
+            total(L("文字"), s.characters, spoken: "%@ 文字")
+            if let n = s.charactersPerPost { total(L("1投稿あたり"), UInt64(n), spoken: "1投稿あたり %@ 文字") }
+        }
+    }
+
+    private func total(_ name: String, _ n: UInt64, spoken: String) -> some View {
+        let number = n.formatted(.number.locale(AppLanguage.current.locale))
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(number).font(.subheadline.monospacedDigit().weight(.semibold))
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(spoken, number))
     }
 
     private func people(_ all: [StatsPerson]) -> some View {

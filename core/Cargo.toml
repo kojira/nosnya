@@ -36,6 +36,8 @@ simplecss = "0.2"
 filtra_types = { version = "0.1", default-features = false }
 argon2 = "0.5"
 unicode-normalization = "0.1"
+# what a person sees as one character (own statistics); no dependencies of its own
+unicode-segmentation = "1"
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }

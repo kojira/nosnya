@@ -159,6 +159,27 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
     out
 }
 
+/// Nothing to see: spaces, line breaks, and characters without a width.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
+}
+
+/// Characters as a person counts them, a custom emoji being one. Blanks, links,
+/// media and `nostr:` references are none.
+pub fn count_characters(content: &str, tags: &[Vec<String>]) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    let seen = |s: &str| s.graphemes(true).filter(|g| !g.chars().all(is_blank)).count();
+    parse(content, tags)
+        .iter()
+        .map(|s| match s {
+            Segment::Text { text } => seen(text),
+            Segment::Hashtag { tag } => 1 + seen(tag),
+            Segment::Emoji { .. } => 1,
+            _ => 0,
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -230,5 +251,35 @@ mod tests {
         assert_eq!(segs[1], Segment::Image { url: "https://i.example/猫.png".into() });
         assert_eq!(segs[2], Segment::Text { text: "。どう？".into() });
         assert_eq!(parse("a#b", &[]), vec![Segment::Text { text: "a#b".into() }]);
+    }
+
+    #[test]
+    fn characters_are_counted_as_a_person_does() {
+        let tags = vec![t(&["emoji", "kani", "https://e.example/kani.png"])];
+        let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+        let mention = format!("nostr:{npub} やあ");
+        let all = format!("nostr:{npub} 見て:kani:👍🏽 https://x.example/a.jpg\n#猫 です");
+        for (text, want) in [
+            ("", 0),
+            ("こんにちは。", 6),
+            ("Hello, world!", 12),
+            // one each: a dakuten on its own, a family, a skin colour, a flag, a keycap, a heart
+            ("か\u{3099}", 1),
+            ("👨‍👩‍👧‍👦👍🏽🇯🇵1️⃣❤️", 5),
+            (" \n\r\n\t\u{3000}\u{200b}\u{feff}", 0),
+            ("  前 と\u{3000}後\n\n", 3),
+            // links and media; what is around them counts
+            ("https://x.example/a.jpg", 0),
+            ("https://x.example/a.jpg\nhttps://x.example/b.mp4 https://x.example/", 0),
+            ("画像→https://i.example/猫.png。どう？", 7),
+            (&mention, 2),
+            // an emoji without its tag is text
+            (":kani: :kani::nope:", 8),
+            ("#nostr #123", 10),
+            (&all, 8),
+        ] {
+            assert_eq!(count_characters(text, &tags), want, "{text:?}");
+        }
+        assert_eq!(count_characters(":kani:", &[]), 6);
     }
 }
