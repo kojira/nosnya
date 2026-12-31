@@ -34,7 +34,7 @@ description: |
   - 投稿は公開され、だれでも読めます。消すように頼んでも、リレーによっては残ることがあります
   - 秘密鍵はアカウントそのものです。なくすと元に戻せないので、必ず控えてください。鍵は端末の中に暗号化して保存し、外に送りません
   - 広告や、利用状況の収集はありません
-  - Android 版には、今はプッシュ通知がありません。通知はアプリを開いて確認します
+  - プッシュ通知を受け取るには、UnifiedPush に対応したアプリ（ntfy など）が必要です。Google の通知の仕組みは使いません
 
   Android 10 以降、64 ビット（arm64）の端末で使えます。
 
@@ -59,7 +59,7 @@ description: |
   - Posts are public and anyone can read them. You can ask for a post to be deleted, but some relays may keep it
   - Your secret key is your account. It cannot be recovered if you lose it, so keep a copy. It is stored encrypted on your device and never sent anywhere
   - No ads and no usage tracking
-  - The Android version has no push notifications at present. Open the app to see your notifications
+  - Push notifications need an app that supports UnifiedPush, such as ntfy. Google services are not used for them
 
   Requires Android 10 or later on a 64-bit (arm64) device.
 license: MIT
