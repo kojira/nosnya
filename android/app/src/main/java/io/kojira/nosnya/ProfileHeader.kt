@@ -86,6 +86,7 @@ fun ProfileHeader(
             // our petname is shown; their own name stays visible, small
             if (p.petname != null && p.profileName.isNotEmpty() && p.profileName != p.name) Small(p.profileName)
             p.status?.let { Small("💬 $it") }
+            p.music?.let { Small("♪ $it") }
             if (p.followsMe) {
                 Text(
                     stringResource(R.string.follows_you), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = secondary,

@@ -1147,11 +1147,17 @@
     <string name="now_playing_sample_artist">Nosnya Band</string>
     <string name="now_playing_sample_album">Moonlight</string>
     <string name="now_playing_access">Allow reading the song</string>
-    <string name="now_playing_access_text">Android shows the song to apps with “notification access”.\n\nNosnya reads the title, artist, album and cover, only when you tap ♪. It does not read your notifications.\n\nTurn on Nosnya in the settings, then tap ♪ again.</string>
+    <string name="now_playing_access_text">Android shows the song to apps with “notification access”.\n\nNosnya reads only the title, artist, album and cover. It does not read your notifications.\n\nTurn on Nosnya in the settings, then try again.</string>
     <string name="now_playing_access_label">Nosnya: now playing</string>
     <string name="now_playing_open_settings">Open settings</string>
     <string name="now_playing_nothing">Nothing is playing</string>
     <string name="now_playing_nothing_text">Play a song in your music app, then tap ♪.</string>
     <string name="now_playing_unreadable">Cannot read this song</string>
     <string name="now_playing_unreadable_text">The app that is playing does not give the title. Try another music app.</string>
+    <string name="now_playing_profile">Show the song on your profile</string>
+    <string name="now_playing_profile_footer">Anyone can see it. Works only while Nosnya is open.</string>
+    <string name="now_playing_profile_ask">Make your songs public?</string>
+    <string name="now_playing_profile_ask_text">Each time the song changes, its title and artist are published on your profile. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song.</string>
+    <string name="now_playing_profile_on">Turn on</string>
+    <string name="now_playing_profile_stopped">Stopped: %1$s</string>
 </resources>

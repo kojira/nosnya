@@ -84,6 +84,11 @@ class MainActivity : ComponentActivity() {
         if (isFinishing) (application as NosnyaApplication).model.composerTrays.closeAll()
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as NosnyaApplication).model.music.appeared()
+    }
+
     override fun onResume() {
         super.onResume()
         // back in the foreground: retry relays that gave up while we were away
@@ -93,7 +98,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // the app may be ended any time from here on
-        (application as NosnyaApplication).model.engine.saveShownPosts()
+        val model = (application as NosnyaApplication).model
+        model.engine.saveShownPosts()
+        model.music.left()
     }
 
     companion object {

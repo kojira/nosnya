@@ -1127,11 +1127,17 @@
     <string name="now_playing_sample_artist">のすにゃ楽団</string>
     <string name="now_playing_sample_album">月夜</string>
     <string name="now_playing_access">曲を読む許可が必要です</string>
-    <string name="now_playing_access_text">Android では、「通知へのアクセス」を許可したアプリだけが曲名を読めます。\n\nのすにゃが読むのは、♪ を押したときの曲名・アーティスト・アルバム・ジャケットだけです。通知の中身は読みません。\n\n設定で「のすにゃ」をオンにして、もう一度 ♪ を押してください。</string>
+    <string name="now_playing_access_text">Android では、「通知へのアクセス」を許可したアプリだけが曲名を読めます。\n\nのすにゃが読むのは、曲名・アーティスト・アルバム・ジャケットだけです。通知の中身は読みません。\n\n設定で「のすにゃ」をオンにして、もう一度試してください。</string>
     <string name="now_playing_access_label">のすにゃ：なうプレ</string>
     <string name="now_playing_open_settings">設定を開く</string>
     <string name="now_playing_nothing">再生中の曲がありません</string>
     <string name="now_playing_nothing_text">音楽アプリで曲を再生してから、♪ を押してください。</string>
     <string name="now_playing_unreadable">この曲は読めません</string>
     <string name="now_playing_unreadable_text">再生中のアプリが曲名を出していません。ほかの音楽アプリで試してください。</string>
+    <string name="now_playing_profile">聴いている曲をプロフィールに出す</string>
+    <string name="now_playing_profile_footer">だれでも見られます。のすにゃを開いている間だけ動きます。</string>
+    <string name="now_playing_profile_ask">聴いている曲を公開しますか？</string>
+    <string name="now_playing_profile_ask_text">曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。</string>
+    <string name="now_playing_profile_on">オンにする</string>
+    <string name="now_playing_profile_stopped">止まりました：%1$s</string>
 </resources>

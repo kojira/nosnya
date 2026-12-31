@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -18,9 +20,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -29,7 +33,7 @@ import uniffi.nosnya_core.NowPlayingSong
 import uniffi.nosnya_core.nowPlayingField
 import uniffi.nosnya_core.nowPlayingText
 
-/** Settings → なうプレ: the ♪ button, its text and the cover (iOS NowPlayingSettingsView). */
+/** Settings → なうプレ: the ♪ button, its text and the cover, and the songs on the profile (iOS NowPlayingSettingsView). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowPlayingSettingsScreen(model: AppModel, onBack: () -> Unit) {
@@ -48,6 +52,7 @@ fun NowPlayingSettingsScreen(model: AppModel, onBack: () -> Unit) {
                 ToggleRow(stringResource(R.string.now_playing_show), s.nowPlayingButton) { s.nowPlayingButton = it }
                 ToggleRow(stringResource(R.string.now_playing_cover), s.nowPlayingCover) { s.nowPlayingCover = it }
             }
+            MusicStatusSection(model)
             FormSection(header = stringResource(R.string.now_playing_text)) {
                 OutlinedTextField(format, ::change, Modifier.fillMaxWidth(), placeholder = { Text(first) }, maxLines = 5)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,4 +74,40 @@ fun NowPlayingSettingsScreen(model: AppModel, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Whether the profile of this account shows the song being listened to (NIP-38). */
+@Composable
+private fun MusicStatusSection(model: AppModel) {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf(model.engine.musicStatus()) }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    var refused by rememberSaveable { mutableStateOf(false) }
+    OnCoreChange(model, model.npub) { status = model.engine.musicStatus() }
+    fun set(on: Boolean) {
+        model.engine.setMusicStatus(on)
+        status = model.engine.musicStatus()
+        model.music.update()
+    }
+    FormSection(footer = stringResource(R.string.now_playing_profile_footer)) {
+        ToggleRow(stringResource(R.string.now_playing_profile), status.on, enabled = model.canPost) { if (it) asking = true else set(false) }
+        val problem = status.error?.let { stringResource(R.string.now_playing_profile_stopped, it) }
+            ?: if (status.on && !NowPlayingAccess.granted(context)) stringResource(R.string.now_playing_access) else null
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.now_playing_profile_ask)) },
+            text = { Text(stringResource(R.string.now_playing_profile_ask_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    if (NowPlayingAccess.granted(context)) set(true) else refused = true
+                }) { Text(stringResource(R.string.now_playing_profile_on)) }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (refused) NowPlayingProblem(NowPlaying.NoAccess) { refused = false }
 }

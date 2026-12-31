@@ -10,6 +10,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 import android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME
@@ -58,6 +59,12 @@ class NowPlayingAccess : NotificationListenerService() {
         fun sessions(context: Context): List<MediaController> =
             context.getSystemService(MediaSessionManager::class.java).getActiveSessions(component(context))
 
+        fun watch(context: Context, listener: MediaSessionManager.OnActiveSessionsChangedListener, on: Handler) =
+            context.getSystemService(MediaSessionManager::class.java).addOnActiveSessionsChangedListener(listener, component(context), on)
+
+        fun unwatch(context: Context, listener: MediaSessionManager.OnActiveSessionsChangedListener) =
+            context.getSystemService(MediaSessionManager::class.java).removeOnActiveSessionsChangedListener(listener)
+
         /** Our own page of the notification access settings, or the list of apps. */
         fun openSettings(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -92,6 +99,10 @@ sealed interface NowPlaying {
             if (playing.isNotEmpty()) return Unreadable
             return sessions.filter { it.playbackState?.state == PlaybackState.STATE_PAUSED }.firstNotNullOfOrNull(::song) ?: NothingPlaying
         }
+
+        /** The song that plays now (not: paused) and its player. */
+        fun playing(sessions: List<MediaController>): Pair<Song, MediaController>? =
+            sessions.filter { it.playbackState?.state in PLAYING }.firstNotNullOfOrNull { player -> song(player)?.let { it to player } }
 
         private val PLAYING = setOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING)
 
@@ -156,7 +167,7 @@ fun NowPlayingButton(model: AppModel, tray: AttachmentTray, modifier: Modifier =
 
 /** Why there is no song, and what to do about it; for missing access, what it is for. */
 @Composable
-private fun NowPlayingProblem(problem: NowPlaying, close: () -> Unit) {
+fun NowPlayingProblem(problem: NowPlaying, close: () -> Unit) {
     val context = LocalContext.current
     val (title, text) = when (problem) {
         NowPlaying.NoAccess -> R.string.now_playing_access to R.string.now_playing_access_text
