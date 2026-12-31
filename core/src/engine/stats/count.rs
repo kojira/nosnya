@@ -92,7 +92,7 @@ pub(super) struct PopularPost {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Counts {
-    /// (person, from us, from them)
+    /// (person, from us, from them): most from us first, then most from them
     pub people: Vec<(Key, u32, u32)>,
     pub bars: Vec<StatsBar>,
     /// posts by local weekday (Sunday first) and hour; empty without posts
@@ -366,13 +366,13 @@ pub(super) fn count(b: &Book, period: StatsPeriod, now: u64, local: LocalTime, m
         })
         .collect();
 
-    let mut most: Vec<(u32, u64, u32)> = people.places.iter().map(|(name, i)| (*i, *name)).filter_map(|(i, name)| {
+    let mut most: Vec<(u32, u32, u64, u32)> = people.places.iter().map(|(name, i)| (*i, *name)).filter_map(|(i, name)| {
         let p = &people.all[i as usize];
-        (!p.muted && p.from_me + p.from_them > 0).then_some((p.from_me + p.from_them, name, i))
+        (!p.muted && p.from_me + p.from_them > 0).then_some((p.from_me, p.from_them, name, i))
     }).collect();
-    most.sort_unstable_by_key(|p| (std::cmp::Reverse(p.0), p.1));
+    most.sort_unstable_by_key(|p| (std::cmp::Reverse((p.0, p.1)), p.2));
     most.truncate(PEOPLE);
-    let people = most.into_iter().filter_map(|(_, _, i)| {
+    let people = most.into_iter().filter_map(|(_, _, _, i)| {
         let p = &people.all[i as usize];
         Some((b.key(p.at)?, p.from_me, p.from_them))
     }).collect();

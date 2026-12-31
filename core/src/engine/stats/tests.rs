@@ -231,6 +231,39 @@ fn all_kinds_of_contact_add_up_both_ways() {
 }
 
 #[test]
+fn people_we_contact_most_come_first() {
+    let mut s = Sheet::new();
+    let me = hex(&s.me);
+    let post = s.mine(1, "", &[], NOW - 9000);
+    let mut at = NOW - 8000;
+    let mut contact = |s: &mut Sheet, k: &Keys, from_me: u32, from_them: u32| {
+        for _ in 0..from_me {
+            at += 1;
+            s.mine(7, "+", &[&["e", &"1".repeat(64)], &["p", &hex(k)]], at);
+        }
+        for _ in 0..from_them {
+            at += 1;
+            s.add(&event(k, 7, "+", &[&["e", &post], &["p", &me]], at));
+        }
+    };
+    let mut k: Vec<Keys> = (0..6).map(|_| Keys::generate()).collect();
+    k.sort_by_key(hex);
+    for (i, (from_me, from_them)) in [(0, 9), (1, 2), (3, 0), (1, 5), (1, 2), (0, 12)].into_iter().enumerate() {
+        contact(&mut s, &k[i], from_me, from_them);
+    }
+    let want = [(2, 3, 0), (3, 1, 5), (1, 1, 2), (4, 1, 2), (5, 0, 12), (0, 0, 9)];
+    assert_eq!(s.people(), want.map(|(i, a, b)| (hex(&k[i]), a, b)));
+    // the list is cut in this order: one from us stays before many from others
+    for _ in 0..100 {
+        contact(&mut s, &Keys::generate(), 0, 2);
+    }
+    contact(&mut s, &Keys::generate(), 1, 0);
+    let people = s.people();
+    assert_eq!(people.len(), 100);
+    assert_eq!((people[4].1, people[4].2, people[5].2, people[6].2, people[7].2), (1, 0, 12, 9, 2));
+}
+
+#[test]
 fn deleted_and_repeated_events_do_not_count() {
     let mut s = Sheet::new();
     let them = Keys::generate();
@@ -305,7 +338,7 @@ fn only_zaps_that_check_out_count_and_each_invoice_once() {
     let b = hex(&Keys::generate());
     s.add(&zap(&s.me.clone(), &wallet, &b, &"6".repeat(64), 6, NOW - 44));
     let mut want = vec![(hex(&a), 0, 2), (b, 1, 0)];
-    want.sort_by_key(|p| std::cmp::Reverse(p.1 + p.2));
+    want.sort_by_key(|p| std::cmp::Reverse((p.1, p.2)));
     assert_eq!(s.people(), want);
     assert_eq!(s.count(StatsPeriod::Month).popular[0].response.zaps, 2, "one person and one unknown");
 }
@@ -536,7 +569,7 @@ fn plainly(events: &[Event], me: &str, authors: &HashMap<String, String>, from: 
         }
     }
     let mut people: Vec<_> = people.into_iter().map(|(k, v)| (k, v.0, v.1)).collect();
-    people.sort_by_key(|p| (std::cmp::Reverse(p.1 + p.2), p.0.clone()));
+    people.sort_by_key(|p| (std::cmp::Reverse((p.1, p.2)), p.0.clone()));
     let mut popular: Vec<(String, [usize; 4])> = on.into_iter().map(|(k, v)| (k, v.map(|s| s.len()))).collect();
     popular.sort_by_key(|p| std::cmp::Reverse((p.1.iter().sum::<usize>(), unique[&p.0].created_at, p.0.clone())));
     popular.truncate(5);

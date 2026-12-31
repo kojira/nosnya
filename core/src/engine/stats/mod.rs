@@ -93,7 +93,7 @@ pub struct StatsChannel {
 /// Empty lists: nothing to show there.
 #[derive(uniffi::Record, Clone, PartialEq)]
 pub struct OwnStats {
-    /// most contact first
+    /// most from us first, then most from them
     pub people: Vec<StatsPerson>,
     /// oldest first
     pub bars: Vec<StatsBar>,
