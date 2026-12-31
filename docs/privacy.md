@@ -12,6 +12,13 @@
 - キャッシュがいっぱいになったとき、最近見た投稿を残すために、画面に出した投稿の順番を端末に記録します（見た時刻は記録しません）。外には送りません。投稿のキャッシュを消すと、この記録も消えます。
 - 「自分の統計」を開くと、集計のための記録（いつ、だれと、どの投稿か、自分の投稿の文字数。本文は含みません）を端末に保存します。集計は端末の中だけで行い、結果は外に送りません。投稿のキャッシュを消すと、この記録も消えます。
 
+## 聴いている曲（なうプレ）
+- 投稿欄の ♪ を押したときだけ、そのとき聴いている曲の曲名・アーティスト・アルバムを読み、投稿欄に入れます。設定でオンにしたときは、ジャケット画像も読んで付けます。
+- iOS では「ミュージック」アプリの曲だけを読みます。初めて ♪ を押したときに、iOS が許可を確認します。
+- Android では、音楽アプリが端末に知らせている再生中の曲を読みます。Android の決まりで「通知へのアクセス」の許可が必要ですが、通知の中身は読まず、保存も送信もしません。
+- 読んだ曲の情報は、投稿欄に入れること以外に使いません。自動で投稿したり、どこかへ送ったりしません。あなたが投稿すると、その文と画像は、ふつうの投稿と同じように公開されます。
+- 許可しなくても、ほかの機能はすべて使えます。許可は端末の設定でいつでも取り消せます。
+
 ## 外に送るもの
 - 投稿、リアクション、フォロー、投票、リレーのリストなどは、あなたの鍵で署名して、あなたが選んだリレー（Nostr のサーバー）に送ります。これらは公開され、リレーの運営者やほかのアプリが見られます。同期するミュートは自分宛てに暗号化します。
 - 使っているリレーが、投稿の受け付けや読み出しにログイン（NIP-42）を求めたときは、あなたの鍵で署名して応じます。そのリレーに公開鍵が伝わります。「転載を防ぐ」をつけた投稿（NIP-70）も公開され、だれでも読めます。
@@ -57,6 +64,13 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - When you tap the save button on a photo or video, that one file is added to your device's photo library. The button does not read the library. What you added stays after the app is deleted.
 - To keep the posts you looked at lately when the cache gets full, the order in which posts were on your screen is recorded on the device (not the time you viewed them). It is never sent anywhere. Clearing the post cache removes this record too.
 - When you open “My stats”, records for counting (when, with whom, which post and how many characters you wrote, never the text) are kept on the device. Counting happens on the device only and the results are never sent anywhere. Clearing the post cache removes these records too.
+
+## The song you are listening to (Now playing)
+- Only when you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned it on in Settings, it reads and attaches the cover too.
+- On iOS, only songs in the Music app are read. iOS asks for your permission the first time you tap ♪.
+- On Android, the app reads the song that your music app reports to the device. Android requires the “notification access” permission for this, but the app does not read, store or send your notifications.
+- Song information is used only to fill in your text. Nothing is posted or sent anywhere automatically. If you post it, the text and picture become public like any other post.
+- Everything else works without this permission, and you can take it back in your device's settings at any time.
 
 ## Sent off the device
 - Posts, reactions, follows, poll votes, relay lists and the like are signed with your key and sent to the relays (Nostr servers) you choose. They are public; relay operators and other apps can see them. A synced mute list is encrypted to yourself.
