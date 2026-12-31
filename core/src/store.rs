@@ -93,6 +93,29 @@ pub fn normalize_escapes(json: &str) -> std::borrow::Cow<'_, str> {
 
 /// How much of its last message a channel is listed with.
 pub const PREVIEW_CHARS: usize = 120;
+/// references kept in it besides
+const PREVIEW_REFS: usize = 8;
+
+/// The start of a message for the preview line. References (`nostr:…`) stay whole and do
+/// not count: a cut one could not be told from text.
+pub fn preview_start(content: &str) -> String {
+    let (mut out, mut left, mut rest) = (String::new(), PREVIEW_CHARS, content);
+    for _ in 0..PREVIEW_REFS {
+        let Some(at) = rest.find("nostr:") else { break };
+        let before = rest[..at].chars().count();
+        if before >= left {
+            break;
+        }
+        left -= before;
+        let end = rest[at + 6..].find(|c: char| !c.is_ascii_alphanumeric()).map_or(rest.len(), |i| at + 6 + i);
+        out.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    // (past the last one kept, no part of another)
+    let text = rest.find("nostr:").map_or(rest, |at| &rest[..at]);
+    out.extend(text.chars().take(left));
+    out
+}
 /// Notes read at once by `Store::scan_channel_notes`.
 const SCAN_PAGE: i32 = 1000;
 
@@ -840,7 +863,7 @@ impl ChannelNote {
             created_at: n.created_at(),
             is_create: k == KIND_CHANNEL_CREATE,
             pubkey: hex::encode(n.pubkey()),
-            content: if k == KIND_CHANNEL_MESSAGE { n.content().chars().take(PREVIEW_CHARS).collect() } else { String::new() },
+            content: if k == KIND_CHANNEL_MESSAGE { preview_start(n.content()) } else { String::new() },
         })
     }
 }
@@ -1032,6 +1055,17 @@ mod tests {
                 assert!(all.iter().filter(|(t, _)| *t <= last).all(|(_, id)| ids.contains(id)), "limit {limit} after {after}");
             }
         }
+    }
+
+    #[test]
+    fn a_preview_keeps_references_whole() {
+        let r = format!("nostr:nevent1{}", "q".repeat(150));
+        let a = |n| "あ".repeat(n);
+        assert_eq!(preview_start(&a(130)), a(120));
+        assert_eq!(preview_start(&format!("{}{r}{}", a(100), a(30))), format!("{}{r}{}", a(100), a(20)));
+        assert_eq!(preview_start(&format!("{}{r}", a(119))), format!("{}{r}", a(119)));
+        assert_eq!(preview_start(&format!("{}{r}", a(120))), a(120));
+        assert_eq!(preview_start(&format!("{r} ").repeat(50)), format!("{}{r} ", format!("{r} ").repeat(7)));
     }
 
     #[test]

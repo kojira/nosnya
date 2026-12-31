@@ -43,9 +43,9 @@ impl Engine {
     }
 
     /// Profiles wanted while no relay was connected (rows are shown from the store
-    /// at launch): ask once connected. `online`: since when we are, kept by the caller.
-    pub(super) fn send_waiting_profiles(&self, online: &mut Option<Instant>) {
-        if self.waiting_profiles.lock().unwrap().is_empty() {
+    /// at launch), and quotes the channel list waits for: ask once connected. `online`: since when we are, kept by the caller.
+    pub(super) fn send_waiting(&self, online: &mut Option<Instant>) {
+        if self.waiting_profiles.lock().unwrap().is_empty() && self.waiting_quotes.lock().unwrap().is_empty() {
             return;
         }
         let relays = self.pool.statuses();
@@ -59,6 +59,10 @@ impl Engine {
         }
         let want = std::mem::take(&mut *self.waiting_profiles.lock().unwrap());
         self.ask_profiles(&want);
+        let quotes = std::mem::take(&mut *self.waiting_quotes.lock().unwrap());
+        if !quotes.is_empty() {
+            self.pool.request_once("linequotes", &quotes);
+        }
     }
 }
 

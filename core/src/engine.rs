@@ -549,6 +549,8 @@ pub struct Engine {
     asked_profiles: Mutex<std::collections::HashSet<String>>,
     /// those of them wanted while no relay was connected
     waiting_profiles: Mutex<Vec<String>>,
+    /// filters for the quotes the channel list wants to know about, until the next tick with a relay
+    waiting_quotes: Mutex<Vec<String>>,
     asked_notes: Mutex<std::collections::HashSet<String>>,
     /// people on screen whose profile was asked for again lately
     profile_refresh: Arc<Mutex<profile_refresh::ProfileRefresh>>,
@@ -748,6 +750,7 @@ impl Engine {
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
             waiting_profiles: Default::default(),
+            waiting_quotes: Default::default(),
             asked_notes: Mutex::new(Default::default()),
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
@@ -832,7 +835,7 @@ impl Engine {
                 loop {
                     tick.tick().await;
                     let Some(e) = weak.upgrade() else { return };
-                    e.send_waiting_profiles(&mut online);
+                    e.send_waiting(&mut online);
                     let notes = e.store.poll_channel_notes(msg_sub, 1024);
                     let msgs = notes.len();
                     let created = notes.iter().any(|n| n.is_create);
@@ -3454,6 +3457,7 @@ impl Engine {
 
     fn channel_row(&self, mut s: crate::chanindex::Entry) -> ChannelRow {
         self.skip_hidden_preview(&mut s);
+        s.last_content = self.preview_line(s.last_content);
         let info = self.channel_meta(&s.id);
         let labels = self.labels();
         let l = labels.get(&s.id);

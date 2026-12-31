@@ -11,6 +11,8 @@ use std::sync::atomic::Ordering;
 const MAX_NESTED: u8 = 4;
 /// stored notes read at once while looking for ones to show
 const MAX_READ: u32 = 4000;
+/// the preview line of a message that is nothing but quotes
+const QUOTE_ONLY: &str = "❝…❞";
 
 /// The filter `addressable` waits with.
 pub(super) fn address_filter(kind: u32, pubkey: &str, identifier: &str) -> serde_json::Value {
@@ -57,6 +59,21 @@ fn without(segs: Vec<Segment>, hidden: &[bool]) -> Vec<Segment> {
             _ => out.push(Segment::Text { text }),
         }
         out.extend(rest);
+    }
+    out
+}
+
+/// `text` without `nostr:note1…` and the like that name nothing (mistyped or cut).
+fn without_broken_references(text: &str) -> String {
+    let mut parts = text.split("nostr:");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for p in parts {
+        if ["note1", "nevent1", "naddr1", "npub1", "nprofile1"].iter().any(|k| p.starts_with(k)) {
+            out.push_str(p.trim_start_matches(|c: char| c.is_ascii_alphanumeric()));
+        } else {
+            out.push_str("nostr:");
+            out.push_str(p);
+        }
     }
     out
 }
@@ -155,7 +172,73 @@ impl Engine {
             let newest = self.store.feed(&f, limit, None).unwrap_or_default();
             newest.into_iter().rev().find(|n| thread_root(&n.tags).as_deref() == Some(s.id.as_str()) && !self.hides(&mutes, n))
         });
-        (s.last_pubkey, s.last_content) = shown.map_or_else(Default::default, |n| (n.pubkey, n.content.chars().take(crate::store::PREVIEW_CHARS).collect()));
+        if let Some(n) = &shown {
+            let mut unknown = vec![];
+            self.unknown_quotes(n, 0, &mut unknown);
+            self.ask_line_quotes(unknown);
+        }
+        (s.last_pubkey, s.last_content) = shown.map_or_else(Default::default, |n| (n.pubkey, crate::store::preview_start(&n.content)));
+    }
+
+    /// Quotes not here yet that decide whether a post of nothing but quotes is hidden:
+    /// what `awaited` calls them, and the filter to ask with.
+    fn unknown_quotes(&self, n: &FeedNote, depth: u8, out: &mut Vec<(String, String)>) {
+        if depth >= MAX_NESTED || !matches!(n.kind, 1 | 42) {
+            return;
+        }
+        let segs = crate::content::parse(&n.content, &n.tags);
+        if segs.iter().any(|s| match s {
+            Segment::Text { text } => !text.trim().is_empty(),
+            s => !matches!(s, Segment::Quote { .. } | Segment::Addr { .. }),
+        }) {
+            return;
+        }
+        for s in &segs {
+            match s {
+                Segment::Quote { id, .. } => match self.store.note(id) {
+                    Some(q) => self.unknown_quotes(&q, depth + 1, out),
+                    None => out.push((id.clone(), serde_json::json!({"ids": [id]}).to_string())),
+                },
+                Segment::Addr { kind, pubkey, identifier, .. } => {
+                    let f = address_filter(*kind, pubkey, identifier);
+                    if self.store.feed(&f, 1, None).is_ok_and(|v| v.is_empty()) {
+                        out.push((format!("a:{f}"), f.to_string()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Ask our relays for them, each once and all rows of the list together. Relays named
+    /// in the quotes are left for when the channel is opened.
+    fn ask_line_quotes(&self, unknown: Vec<(String, String)>) {
+        for (wait, filter) in unknown {
+            if self.asked_notes.lock().unwrap().insert(format!("line:{wait}")) {
+                self.waiting_quotes.lock().unwrap().push(filter);
+            }
+        }
+    }
+
+    /// The preview line as it is shown: names for the people mentioned, no references.
+    pub(super) fn preview_line(&self, content: String) -> String {
+        if !content.contains("nostr:") {
+            return content;
+        }
+        let segs = crate::content::parse(&content, &[]);
+        let quotes: Vec<bool> = segs.iter().map(|s| matches!(s, Segment::Quote { .. } | Segment::Addr { .. })).collect();
+        let mut line = String::new();
+        for s in without(segs, &quotes) {
+            match s {
+                Segment::Text { text } => line.push_str(&without_broken_references(&text)),
+                Segment::Mention { pubkey, .. } => line.extend(["@", &self.name_of(&pubkey)]),
+                Segment::Hashtag { tag } => line.extend(["#", &tag]),
+                Segment::Link { url } | Segment::Image { url } | Segment::Video { url } => line.push_str(&url),
+                // not made from a text without tags, or taken out above
+                Segment::Emoji { .. } | Segment::Quote { .. } | Segment::Addr { .. } | Segment::Song { .. } => {}
+            }
+        }
+        if line.trim().is_empty() { QUOTE_ONLY.to_owned() } else { line.trim_end().to_owned() }
     }
 
     /// Rows of the newest notes before `before` (exclusive) and not before `floor`,
@@ -249,6 +332,10 @@ impl Engine {
                 a.remove(&w);
             }
         }
+        // a preview line in the channel list waited for it, or now for what it quotes
+        if got.iter().any(|(w, _)| self.asked_notes.lock().unwrap().contains(&format!("line:{w}"))) {
+            self.index_gen.fetch_add(1, Ordering::AcqRel);
+        }
         // rows with a hidden one go: lists are built anew, like after muting
         let mutes = self.mutes();
         if got.iter().any(|(_, n)| self.hides(&mutes, n)) {
@@ -262,7 +349,7 @@ impl Engine {
 mod tests {
     use super::super::badges::tests::{engine, hex_of, t};
     use super::super::conversation::ConversationPost;
-    use super::super::profile_refresh::tests::until;
+    use super::super::profile_refresh::tests::{relay, until};
     use super::*;
 
     fn say(k: &Keys, kind: u16, text: &str, at: u64, tags: &[Vec<String>]) -> Event {
@@ -582,6 +669,111 @@ mod tests {
         assert_eq!(last(), "");
         en.set_muted_local(hex_of(&hidden), false).unwrap();
         assert_eq!(last(), "muted");
+    }
+
+    fn last_line(e: &Engine, room: &Event) -> String {
+        e.channels(0, 100).into_iter().find(|c| c.id == id(room)).map(|c| c.last_content).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_channel_list_never_shows_a_raw_reference() {
+        let en = engine("hide-channel-raw");
+        login(&en);
+        let friend = Keys::generate();
+        put(&en, &say(&friend, 0, r#"{"name":"mina"}"#, 80, &[]));
+        until("profile", || en.store.display_name(&hex_of(&friend)).is_some());
+        let away = say(&friend, 1, "not here", 90, &[]);
+        let quote = link(&away);
+        let npub = format!("nostr:{}", friend.public_key().to_bech32().unwrap());
+        let address = {
+            let c = nostr::nips::nip01::Coordinate::new(Kind::from(30023), friend.public_key()).identifier("a");
+            format!("nostr:{}", Nip19Coordinate::new(c, Vec::<RelayUrl>::new()).to_bech32().unwrap())
+        };
+        let long = "あ".repeat(110);
+        let cases = [
+            (quote.clone(), QUOTE_ONLY.to_owned()),
+            (format!(" {quote}\n{address}"), QUOTE_ONLY.to_owned()),
+            (format!("look\n{quote}"), "look".to_owned()),
+            (format!("{quote}\nlook"), "look".to_owned()),
+            (format!("{quote}これ見て"), "これ見て".to_owned()),
+            (format!("{npub} hi"), "@mina hi".to_owned()),
+            (format!("{npub}さん、{quote}"), "@minaさん、".to_owned()),
+            // where the line is cut
+            (format!("{long} {quote} end"), format!("{long} end")),
+            (format!("{long} {npub}"), format!("{long} @mina")),
+            // no such note
+            ("see nostr:note1qqqq".to_owned(), "see".to_owned()),
+            // all else stays as it is
+            (":kani: #cat https://example.com/a.png nostr:".to_owned(), ":kani: #cat https://example.com/a.png nostr:".to_owned()),
+        ];
+        let rooms: Vec<Event> = (0..cases.len()).map(|i| say(&friend, 40, &format!(r#"{{"name":"room {i}"}}"#), 90, &[])).collect();
+        for (room, (text, _)) in rooms.iter().zip(&cases) {
+            put(&en, room);
+            put(&en, &say(&friend, 42, text, 100, &[t(&["e", &id(room), "", "root"])]));
+        }
+        until("listed", || rooms.iter().all(|r| !last_line(&en, r).is_empty()));
+        let check = || {
+            for (room, (text, want)) in rooms.iter().zip(&cases) {
+                assert_eq!(&last_line(&en, room), want, "{text}");
+            }
+        };
+        check();
+        // the line is read from the store then
+        en.set_muted_word_local("spoiler".into(), true).unwrap();
+        check();
+    }
+
+    #[test]
+    fn the_channel_list_asks_once_for_quotes_that_may_be_muted() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let en = engine("hide-channel-ask");
+        login(&en);
+        let (hidden, friend) = (Keys::generate(), Keys::generate());
+        let bad = [say(&hidden, 1, "muted", 80, &[]), say(&hidden, 1, "muted too", 81, &[])];
+        // a quote of a quote
+        let outer = say(&friend, 1, &link(&bad[1]), 82, &[]);
+        let good = say(&friend, 1, "good", 83, &[]);
+        let beside_text = say(&friend, 1, "beside text", 84, &[]);
+        let last = [link(&bad[0]), link(&outer), link(&good), format!("see {}", link(&beside_text))];
+        let rooms: Vec<Event> = (0..last.len()).map(|i| say(&friend, 40, &format!(r#"{{"name":"room {i}"}}"#), 90, &[])).collect();
+        for (room, text) in rooms.iter().zip(&last) {
+            let place = t(&["e", &id(room), "", "root"]);
+            put(&en, room);
+            put(&en, &say(&friend, 42, "fine", 100, std::slice::from_ref(&place)));
+            put(&en, &say(&friend, 42, text, 101, &[place]));
+        }
+        let lines = || rooms.iter().map(|r| last_line(&en, r)).collect::<Vec<_>>();
+        until("listed", || lines() == [QUOTE_ONLY, QUOTE_ONLY, QUOTE_ONLY, "see"]);
+        assert!(en.waiting_quotes.lock().unwrap().is_empty(), "nobody is muted: nothing to find out");
+        en.set_muted_local(hex_of(&hidden), true).unwrap();
+        // before any relay is connected
+        lines();
+        let (url, log) = relay(&rt, Arc::new(Mutex::new(vec![bad[0].clone(), bad[1].clone(), outer.clone(), good.clone(), beside_text.clone()])));
+        en.set_fallback_relays(vec![url]);
+        en.clone().start();
+        // redrawn as the apps do: when the version changes
+        let shown = Mutex::new((0, vec![]));
+        until("the message before", || {
+            let mut s = shown.lock().unwrap();
+            let version = en.channels_version();
+            if s.0 != version {
+                *s = (version, lines());
+            }
+            s.1 == ["fine", "fine", QUOTE_ONLY, "see"]
+        });
+        lines();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let asked = |ev: &Event| {
+            let wanted = serde_json::json!(id(ev));
+            log.lock().unwrap().iter().enumerate().filter(|(_, v)| v[0] == "REQ" && v.as_array().unwrap()[2..].iter().any(|f| f["ids"].as_array().is_some_and(|a| a.contains(&wanted)))).map(|(i, _)| i).collect::<Vec<_>>()
+        };
+        assert_eq!(asked(&bad[0]).len(), 1);
+        assert_eq!(asked(&bad[0]), asked(&outer), "in one request");
+        assert_eq!(asked(&bad[0]), asked(&good), "in one request");
+        assert_eq!(asked(&bad[1]).len(), 1);
+        assert!(asked(&beside_text).is_empty(), "it does not change the line");
+        en.set_muted_local(hex_of(&hidden), false).unwrap();
+        assert_eq!(lines(), [QUOTE_ONLY, QUOTE_ONLY, QUOTE_ONLY, "see"]);
     }
 
     #[test]
