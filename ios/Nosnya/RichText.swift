@@ -1066,6 +1066,8 @@ struct QuoteStrip: View {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(Array(quotes.enumerated()), id: \.offset) { i, q in
                     QuoteCard(id: q.0, relays: q.1, depth: depth, height: Self.cardHeight)
+                        // (a card takes the place of one hidden by muting: not with what that one had loaded)
+                        .id(q.0)
                         .containerRelativeFrame(.horizontal) { w, _ in w * 0.86 }
                         .overlay(alignment: .topTrailing) {
                             Text("\(i + 1)/\(quotes.count)")
