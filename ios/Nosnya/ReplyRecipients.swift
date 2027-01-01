@@ -32,7 +32,8 @@ final class ReplyChoice: ObservableObject {
 
     func isOn(_ p: ReplyRecipient) -> Bool { picked[p.pubkey] ?? p.initial }
     func toggle(_ p: ReplyRecipient) { picked[p.pubkey] = !isOn(p) }
-    var all: Bool { people?.allSatisfy(isOn) ?? false }
+    /// Nobody but who wrote the post (whether or not they are on).
+    var onlyAuthor: Bool { people?.allSatisfy { $0.author || !isOn($0) } ?? true }
     /// Everyone, or only who wrote the post.
     func set(all: Bool) {
         for p in people ?? [] { picked[p.pubkey] = all || p.author }
@@ -72,7 +73,7 @@ struct RecipientPicker: View {
                     if people.count > 1 {
                         // our own post has nobody else who wrote it
                         let fewer = people.contains(where: \.author) ? L("書いた人だけ") : L("全員を外す")
-                        Button(choice.all ? fewer : L("全員に通知")) { choice.set(all: !choice.all) }
+                        Button(choice.onlyAuthor ? L("全員に通知") : fewer) { choice.set(all: choice.onlyAuthor) }
                             .font(.caption.bold()).buttonStyle(.borderless).foregroundStyle(Theme.accent)
                             .padding(.vertical, 6).contentShape(Rectangle())
                     }
