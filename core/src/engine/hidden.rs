@@ -391,6 +391,17 @@ mod tests {
         segs.iter().filter_map(|s| if let Segment::Quote { id, .. } = s { Some(id.clone()) } else { None }).collect()
     }
 
+    /// Waits until the engine has taken note of everything put so far, so that only what
+    /// comes next can wake it. (The second label is seen a round after the first.)
+    fn settle(e: &Engine) {
+        let seen = || e.cat_gen.load(Ordering::Acquire);
+        for i in 0..2 {
+            let before = seen();
+            put(e, &say(&Keys::generate(), 1985, "", 50 + i, &[]));
+            until("settled", || seen() != before);
+        }
+    }
+
     /// The last field of a version: the apps rebuild their rows when it changes.
     fn rebuild(version: String) -> String {
         version.rsplit(':').next().unwrap().to_owned()
@@ -523,10 +534,25 @@ mod tests {
         en.set_muted_local(hex_of(&hidden), true).unwrap();
         en.set_muted_word_local("spoiler".into(), true).unwrap();
         assert_eq!(ids(&en, "global"), [id(&posts[1])]);
+        settle(&en);
         let before = rebuild(en.feed_version("global".into()));
         put(&en, &by_word);
         until("rebuilt", || rebuild(en.feed_version("global".into())) != before);
         assert!(ids(&en, "global").is_empty());
+    }
+
+    #[test]
+    fn the_card_of_an_article_is_drawn_when_only_the_article_arrives() {
+        let en = engine("article-card");
+        let friend = Keys::generate();
+        let card = || en.addressable(30023, hex_of(&friend), "a".into(), vec![]);
+        assert!(card().is_none());
+        settle(&en);
+        let redraws = || en.card_gen.load(Ordering::Acquire);
+        let before = redraws();
+        put(&en, &say(&friend, 30023, "body", 100, &[t(&["d", "a"]), t(&["title", "One"])]));
+        until("redrawn", || redraws() != before);
+        assert_eq!(card().unwrap().title, "One");
     }
 
     #[test]
