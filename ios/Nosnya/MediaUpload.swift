@@ -158,6 +158,9 @@ final class AttachmentTray: ObservableObject {
 
     @Published private(set) var sending = false
     @Published var uploadError: String?
+    /// why the song put in gets no cover; shown for a moment
+    @Published private(set) var coverMissing: CoverMissing?
+    private var coverSearch: Task<Void, Never>?
     /// the submission under way
     private var job: (owner: String?, engine: Engine, settings: Settings, post: () -> Void)?
     var uploading: Bool { sending || items.contains { $0.uploading } }
@@ -172,7 +175,36 @@ final class AttachmentTray: ObservableObject {
         guard sending else { return }
         if items.isEmpty { job = nil; sending = false } else { advance() }
     }
-    func clear() { items = []; uploadError = nil }
+    func clear() { items = []; uploadError = nil; forgetCover() }
+
+    /// Puts the address of a song's cover at the end of the text when it is found; `piece` is
+    /// the text put in for the song. Posting, clearing or closing the composer, taking the
+    /// song out, another account or another song put in stops it.
+    func findCover(of song: NowPlayingSong, from source: SongSource, put piece: String, at cursor: TextCursor, engine: Engine) {
+        forgetCover()
+        let owner = engine.myPubkey()
+        coverSearch = Task { [weak self, weak cursor] in
+            let found = await Task.detached(priority: .userInitiated) { nowPlayingPostCover(source: source, song: song) }.value
+            // changing the text would end a kana conversion under way
+            while cursor?.isConverting == true, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, let cursor, !Task.isCancelled, !self.sending, engine.myPubkey() == owner else { return }
+            switch found {
+            case .found(let url):
+                cursor.append { nowPlayingCoverEnd(text: $0, piece: piece, url: url) }
+            case .missing(let why):
+                guard cursor.holds(piece) else { return }
+                self.coverMissing = why
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { self.coverMissing = nil }
+            }
+        }
+    }
+
+    func forgetCover() {
+        coverSearch?.cancel()
+        coverSearch = nil
+        if coverMissing != nil { coverMissing = nil }
+    }
 
     /// Text to post: the typed text followed by the image URLs.
     func compose(_ text: String) -> String {
@@ -352,6 +384,7 @@ final class AttachmentTray: ObservableObject {
     /// fails the others still finish, and nothing is posted.
     func submit(engine: Engine, settings: Settings, post: @escaping () -> Void) {
         guard !uploading, !hasFailed else { return }
+        forgetCover()
         sending = true
         uploadError = nil
         for a in items { a.error = nil }
@@ -499,6 +532,10 @@ struct AttachmentStrip: View {
                 if UserDefaults.standard.bool(forKey: "testAttachOpen"), viewing == nil { viewing = tray.items.first }
             }
             if let error = tray.uploadError { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
+        }
+        if let why = tray.coverMissing {
+            Text(why == .notFound ? L("ジャケットを付けられない曲でした") : L("Apple から答えがなく、ジャケットを付けられませんでした"))
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
         }
     }
 }

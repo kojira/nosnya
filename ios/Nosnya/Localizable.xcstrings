@@ -8518,6 +8518,23 @@
         }
       }
     },
+    "投稿した人のステータスを出す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show authors' statuses"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投稿した人のステータスを出す"
+          }
+        }
+      }
+    },
     "タイムラインにリアクションを表示": {
       "extractionState": "manual",
       "localizations": {
@@ -10048,19 +10065,19 @@
         }
       }
     },
-    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。": {
+    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previews fetch the title and image from the linked page. Via uses the client tag (NIP-89). Posts with a content warning stay hidden until tapped. Long-press the send button to send with a content warning."
+            "value": "Previews fetch the title and image from the linked page. A status is the song or short note the author shares, shown in timelines and opened posts (separate from sharing your own songs). Via uses the client tag (NIP-89). Posts with a content warning stay hidden until tapped. Long-press the send button to send with a content warning."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。"
+            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。"
           }
         }
       }
@@ -20125,6 +20142,873 @@
           "stringUnit": {
             "state": "translated",
             "value": "投稿"
+          }
+        }
+      }
+    },
+    "なうプレ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now playing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "なうプレ"
+          }
+        }
+      }
+    },
+    "聴いている曲を入れる": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert the song you are listening to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲を入れる"
+          }
+        }
+      }
+    },
+    "♪ {title} / {artist} #なうぷれ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ {title} / {artist} #nowplaying"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ {title} / {artist} #なうぷれ"
+          }
+        }
+      }
+    },
+    "♪ ボタンを出す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the ♪ button"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ ボタンを出す"
+          }
+        }
+      }
+    },
+    "ジャケット画像を付ける": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach the cover"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ジャケット画像を付ける"
+          }
+        }
+      }
+    },
+    "ジャケットを付けられない曲でした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No cover can be added for this song"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ジャケットを付けられない曲でした"
+          }
+        }
+      }
+    },
+    "Apple から答えがなく、ジャケットを付けられませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No answer from Apple, so no cover was added"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple から答えがなく、ジャケットを付けられませんでした"
+          }
+        }
+      }
+    },
+    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nWhen you turn the cover on, the web address of the picture at Apple is added to the end of your text. No picture is uploaded. To find the address, the song's number, or its title and artist, are sent to Apple.\n\nPeople who see the post download the picture from Apple, which then sees their IP address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。"
+          }
+        }
+      }
+    },
+    "文の形": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文の形"
+          }
+        }
+      }
+    },
+    "アーティスト": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artist"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーティスト"
+          }
+        }
+      }
+    },
+    "アルバム": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Album"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アルバム"
+          }
+        }
+      }
+    },
+    "初期値に戻す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore default"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初期値に戻す"
+          }
+        }
+      }
+    },
+    "ねこのワルツ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cat Waltz"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ねこのワルツ"
+          }
+        }
+      }
+    },
+    "のすにゃ楽団": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nosnya Band"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "のすにゃ楽団"
+          }
+        }
+      }
+    },
+    "月夜": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moonlight"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月夜"
+          }
+        }
+      }
+    },
+    "曲を読む許可が必要です": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow reading the song"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲を読む許可が必要です"
+          }
+        }
+      }
+    },
+    "設定で「メディアと Apple Music」をオンにして、もう一度試してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on “Media & Apple Music” in Settings, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定で「メディアと Apple Music」をオンにして、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "再生中の曲がありません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is playing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生中の曲がありません"
+          }
+        }
+      }
+    },
+    "「ミュージック」アプリで曲を再生してから、♪ を押してください。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play a song in the Music app, then tap ♪."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ミュージック」アプリで曲を再生してから、♪ を押してください。"
+          }
+        }
+      }
+    },
+    "聴いている曲をプロフィールに出す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the song on your profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲をプロフィールに出す"
+          }
+        }
+      }
+    },
+    "止まりました：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "止まりました：%@"
+          }
+        }
+      }
+    },
+    "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号か、曲名とアーティストを Apple に送って調べます。のすにゃを開いている間だけ動きます。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the title and artist, and the cover when it is known. Anyone can see it.\n\nTo find the cover, the song's number, or its title and artist, are sent to Apple. Works only while Nosnya is open."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号か、曲名とアーティストを Apple に送って調べます。のすにゃを開いている間だけ動きます。"
+          }
+        }
+      }
+    },
+    "聴いている曲：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening to: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲：%@"
+          }
+        }
+      }
+    },
+    "曲の詳細を開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open song details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲の詳細を開く"
+          }
+        }
+      }
+    },
+    "Apple Music で見つかりませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found on Apple Music"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music で見つかりませんでした"
+          }
+        }
+      }
+    },
+    "Apple に問い合わせできませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not ask Apple"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple に問い合わせできませんでした"
+          }
+        }
+      }
+    },
+    "Apple Music で開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Apple Music"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music で開く"
+          }
+        }
+      }
+    },
+    "曲のページを開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the song's page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲のページを開く"
+          }
+        }
+      }
+    },
+    "聴いている曲を公開しますか？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make your songs public?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聴いている曲を公開しますか？"
+          }
+        }
+      }
+    },
+    "オンにする": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにする"
+          }
+        }
+      }
+    },
+    "リレーに受け付けられませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relays did not accept it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リレーに受け付けられませんでした"
+          }
+        }
+      }
+    },
+    "曲が変わるたびに、曲名とアーティスト、分かるときはジャケットと曲のページを、プロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each time the song changes, its title and artist are published on your profile, with its cover and page when they are known. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲が変わるたびに、曲名とアーティスト、分かるときはジャケットと曲のページを、プロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。"
+          }
+        }
+      }
+    },
+    "この曲は読めません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read this song"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この曲は読めません"
+          }
+        }
+      }
+    },
+    "iOS で読めるのは「ミュージック」アプリの曲だけです。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS only lets Nosnya read songs played in the Music app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS で読めるのは「ミュージック」アプリの曲だけです。"
+          }
+        }
+      }
+    },
+    "ステータス": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステータス"
+          }
+        }
+      }
+    },
+    "ステータスを書く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステータスを書く"
+          }
+        }
+      }
+    },
+    "ステータスを編集": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステータスを編集"
+          }
+        }
+      }
+    },
+    "ステータスを消す": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステータスを消す"
+          }
+        }
+      }
+    },
+    "いつ消すか": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear after"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いつ消すか"
+          }
+        }
+      }
+    },
+    "消さない": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't clear"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消さない"
+          }
+        }
+      }
+    },
+    "30 分": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 minutes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 分"
+          }
+        }
+      }
+    },
+    "4 時間": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4 hours"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4 時間"
+          }
+        }
+      }
+    },
+    "今日いっぱい": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日いっぱい"
+          }
+        }
+      }
+    },
+    "そのまま（%@ まで）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep (until %@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "そのまま（%@ まで）"
+          }
+        }
+      }
+    },
+    "公開され、だれでも見られます。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public. Anyone can see it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開され、だれでも見られます。"
+          }
+        }
+      }
+    },
+    "今のステータスをリレーで確かめられませんでした。まだ保存していません。もう一度試してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not check your current status on the relays. Nothing was saved. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今のステータスをリレーで確かめられませんでした。まだ保存していません。もう一度試してください"
+          }
+        }
+      }
+    },
+    "保存している間に、別の端末でステータスが変わりました。もう一度保存してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your status was changed on another device meanwhile. Save again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存している間に、別の端末でステータスが変わりました。もう一度保存してください"
+          }
+        }
+      }
+    },
+    "ステータスが長すぎて保存できません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The status is too long to save."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ステータスが長すぎて保存できません"
+          }
+        }
+      }
+    },
+    "期限が過ぎています。選び直してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That time has passed. Choose again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限が過ぎています。選び直してください"
+          }
+        }
+      }
+    },
+    "前の保存がまだ終わっていません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous save has not finished yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の保存がまだ終わっていません"
+          }
+        }
+      }
+    },
+    "アカウントが変わったため、保存していません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account changed, so nothing was saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウントが変わったため、保存していません"
           }
         }
       }

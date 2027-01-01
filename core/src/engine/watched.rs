@@ -126,8 +126,9 @@ impl Engine {
 
     pub(super) fn render_feed(&self, name: &str, notes: Vec<FeedNote>) -> Vec<FeedRow> {
         if name != "notifications" {
-            let rows = self.feed_rows(notes);
+            let mut rows = self.feed_rows(notes);
             self.fetch_mentioned_in(&rows);
+            self.add_statuses(name, &mut rows, Timestamp::now().as_secs());
             return rows;
         }
         let watches = self.watches.lock().unwrap().clone();

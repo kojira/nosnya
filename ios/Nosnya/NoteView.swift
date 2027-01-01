@@ -45,6 +45,7 @@ struct NoteView: View {
     @ProtectedChoice private var protected
     @State private var error: String?
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
@@ -86,6 +87,7 @@ struct NoteView: View {
             Self.reader.async { engine.closeConversation(id: id) }
         }
         .onCoreChange { reload() }
+        .songSheet()
     }
 
     private func reload() {
@@ -125,12 +127,12 @@ struct NoteView: View {
 
     /// What the opened post is drawn from.
     private struct MainKey: Equatable {
-        let note: FeedRow?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
+        let note: FeedRow?, status: String?, statusSong: String?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
         let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
     }
 
     private var mainKey: MainKey {
-        MainKey(note: note, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
+        MainKey(note: note, status: talk?.status, statusSong: talk?.statusSong, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
                 waited: waited, via: settings.showVia, clock24: settings.use24h)
     }
 
@@ -168,7 +170,13 @@ struct NoteView: View {
                 .clipShape(Circle())
                 .onTapGesture { openProfile(n.pubkey) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                            .songAction(n.pubkey, event: talk?.statusSong, line: talk?.status)
+                        if let s = talk?.status {
+                            StatusLine(text: s, song: talk?.statusSong, pubkey: n.pubkey, nameSize: settings.bodySize, above: 10, below: settings.showVia && n.client != nil ? 1 : 10)
+                        }
+                    }
                     if settings.showVia, let c = n.client { Text("via \(c)").font(.caption2).foregroundStyle(.tertiary) }
                 }
             }
@@ -293,11 +301,14 @@ struct NoteView: View {
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
-                PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
-                              text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.tertiarySystemFill)))
-                    .disabled(model.npub == nil)
+                HStack(alignment: .bottom, spacing: 0) {
+                    PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
+                                  text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                    NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
+                }
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
                            send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected)
             }

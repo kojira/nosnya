@@ -59,6 +59,8 @@ class Settings(context: Context) {
     var chatComposer by pref("chatComposer", true)
     /** show reaction counts under posts in timelines */
     var feedReactions by pref("feedReactions", true)
+    /** show the status (song or general) of who wrote a post in timelines */
+    var feedStatuses by pref("feedStatuses", false)
     /** hide replies / mentions with links from people we do not follow (spam) */
     var hideStrangerLinks by pref("hideStrangerLinks", true)
     /** timelines: newest posts at the top instead of the bottom */
@@ -77,6 +79,12 @@ class Settings(context: Context) {
     var drawAnimated by pref("drawAnimated", true)
     /** photo compression preset: 0 low, 1 medium, 2 high, 3 original size (Compression) */
     var imageCompression by pref("imageCompression", 1)
+    /** the ♪ button of the composers */
+    var nowPlayingButton by pref("nowPlayingButton", true)
+    /** its text with {title}, {artist} and {album}; "" = the first one, in the display language */
+    var nowPlayingFormat by pref("nowPlayingFormat", "")
+    /** it also attaches the cover */
+    var nowPlayingCover by pref("nowPlayingCover", false)
 
     /** body text size in sp, as Settings.sizes on iOS */
     val bodySize: Float get() = SIZES[fontStep.coerceIn(0, 4)]

@@ -13,6 +13,7 @@ struct ProfileEditView: View {
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
+    @State private var editingStatus = false
     @StateObject private var iconTray = AttachmentTray()
     @StateObject private var bannerTray = AttachmentTray()
 
@@ -77,6 +78,9 @@ struct ProfileEditView: View {
                     Section("自己紹介") {
                         TextField("自己紹介", text: $p.about, axis: .vertical).lineLimit(3...12)
                     }
+                    Section {
+                        Button { editingStatus = true } label: { Label("ステータス", systemImage: "text.bubble") }
+                    }
                     Section("リンク") {
                         TextField("ウェブサイト", text: $p.website).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         Nip05Field(engine: engine, address: $p.nip05)
@@ -109,6 +113,7 @@ struct ProfileEditView: View {
                     if busy { ProgressView() } else { Button("保存", action: save).disabled(!loaded || uploading) }
                 }
             }
+            .sheet(isPresented: $editingStatus) { StatusEditView(engine: engine) { editingStatus = false } }
             .task {
                 let engine = engine
                 let r = await Task.detached { Result { try engine.myProfileFields() } }.value

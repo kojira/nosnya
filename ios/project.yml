@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.58.1"
+    MARKETING_VERSION: "0.59.7"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Nosnya:
@@ -41,6 +41,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: 投稿する画像や動画を選ぶために使います
         NSPhotoLibraryAddUsageDescription: 写真や動画を保存するために使います
+        NSAppleMusicUsageDescription: ♪ を押したときと、聴いている曲をプロフィールに出すときに、曲の名前やジャケットを読むために使います
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         LSApplicationQueriesSchemes: [lightning, strike, squarecash, muun, bluewallet, walletofsatoshi, zebedee, zeusln, phoenix, breez, bitcoinbeach, alby, coinos]

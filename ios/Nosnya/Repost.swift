@@ -46,6 +46,7 @@ struct QuoteSheet: View {
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var text = ""
     /// the next post is protected (NIP-70); as the setting says again after each one
     @ProtectedChoice private var protected
@@ -67,9 +68,12 @@ struct QuoteSheet: View {
                                 .font(.caption).foregroundStyle(.red)
                         }
                         HStack(alignment: .bottom) {
-                            AttachButton(tray: tray)
-                                .accessibilityLabel("写真・動画を添付")
-                            PostTextField(placeholder: L("ひとこと"), text: $text, focused: $focused, tray: tray, lines: 3...10)
+                            VStack(spacing: 0) {
+                                NowPlayingButton(cursor: cursor, tray: tray)
+                                AttachButton(tray: tray)
+                                    .accessibilityLabel("写真・動画を添付")
+                            }
+                            PostTextField(placeholder: L("ひとこと"), text: $text, focused: $focused, tray: tray, lines: 3...10, cursor: cursor)
                         }
                         MentionSuggestions(text: $text)
                         ProtectedChip(isOn: $protected)

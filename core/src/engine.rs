@@ -7,6 +7,7 @@ mod badges;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod feed_status;
 mod conversation;
 mod follows;
 mod hidden;
@@ -16,9 +17,11 @@ mod polls;
 mod watched;
 mod history;
 mod stats;
+mod status_edit;
 mod store_limit;
 mod live_reactions;
 mod mentions;
+mod music_status;
 mod nip05;
 mod people_pick;
 mod pins;
@@ -31,6 +34,7 @@ pub mod studio;
 pub use followers::{Follower, FollowerPage};
 pub use people_pick::PeoplePick;
 pub use stats::{OwnStats, StatsBar, StatsChannel, StatsPeriod, StatsPerson, StatsPost};
+pub use music_status::MusicStatus;
 pub use polls::{Poll, PollOption};
 pub use zaps::{zap_sum_sats, ZapInfo, Zapper};
 pub use follows::{FollowEdit, FollowEditResult, FollowList, FollowUndo, Followee, PetnameChange};
@@ -187,6 +191,13 @@ pub struct Profile {
     pub event_id: Option<String>,
     /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
     pub status: Option<String>,
+    /// the same with d = "music": the song being listened to
+    pub music: Option<String>,
+    /// https page of that song, and https address of its cover, if its author gave them
+    pub music_page: Option<String>,
+    pub music_cover: Option<String>,
+    /// why this device could not add a cover to our own song
+    pub music_cover_missing: Option<crate::cover::CoverMissing>,
     /// kind 0 `birthday` ({year?, month?, day?}) as text, e.g. "8月25日" / "1990年8月25日"
     pub birthday: Option<String>,
     /// today is the birthday
@@ -401,6 +412,13 @@ pub struct FeedRow {
     /// the sender's and `content` is their comment (plain text, no segments)
     #[uniffi(default = None)]
     pub zap: Option<ZapInfo>,
+    /// home and global timelines, opened conversations: what whoever wrote the post is listening
+    /// to ("♪ …"), else their general status, on one line (filled only when the setting is on)
+    #[uniffi(default = None)]
+    pub status: Option<String>,
+    /// `status` is a song: the id of its event, for `song_of_status`
+    #[uniffi(default = None)]
+    pub status_song: Option<String>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -554,6 +572,7 @@ pub struct Engine {
     asked_notes: Mutex<std::collections::HashSet<String>>,
     /// people on screen whose profile was asked for again lately
     profile_refresh: Arc<Mutex<profile_refresh::ProfileRefresh>>,
+    feed_statuses: feed_status::FeedStatuses,
     /// posts shown lately, whose reactions we keep receiving
     live_reactions: Arc<Mutex<live_reactions::LiveReactions>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
@@ -603,6 +622,8 @@ pub struct Engine {
     local_mutes: Mutex<LocalMutes>,
     local_mutes_path: String,
     private_mutes: private_mutes::PrivateMutes,
+    music: music_status::Music,
+    status_edit: status_edit::StatusEdit,
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
     stats: Arc<stats::StatsState>,
@@ -754,6 +775,7 @@ impl Engine {
             asked_notes: Mutex::new(Default::default()),
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
+            feed_statuses: Default::default(),
             pending_connect: Mutex::new(None),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
@@ -783,6 +805,8 @@ impl Engine {
             zap_receipts: Mutex::default(),
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
+            music: music_status::Music::open(&data_dir),
+            status_edit: Default::default(),
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
             stats: Default::default(),
@@ -825,6 +849,7 @@ impl Engine {
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
+            let status_sub = engine.store.subscribe_kinds(&[music_status::KIND_STATUS as u64])?;
             let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
             let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             let weak = Arc::downgrade(&engine);
@@ -910,6 +935,8 @@ impl Engine {
                     if e.store.poll_new(rx_sub, 1024) > 0 {
                         e.rx_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
+                    e.poll_statuses(status_sub, Timestamp::now().as_secs());
+                    e.poll_status_end(Timestamp::now().as_secs());
                     if e.store.poll_new(badge_sub, 1024) > 0 {
                         e.badges.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -1622,12 +1649,13 @@ impl Engine {
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         // reaction counts on rows: redraw when reactions arrive (only when shown)
         let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
+        let s = self.feed_statuses_version(&name);
         let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
         let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
         let w = if name == "notifications" { self.watch_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         // a late note among the newest 50 changes the digest, not the time or count
         let ids = head.iter().fold(0u64, |acc, n| acc ^ u64::from_str_radix(n.id.get(..16).unwrap_or("0"), 16).unwrap_or(0));
-        format!("{}:{}:{ids:x}:{g}:{d}:{r}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        format!("{}:{}:{ids:x}:{g}:{d}:{r}:{s}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -2206,6 +2234,12 @@ impl Engine {
         self.mutes().pubkeys.contains(&pk)
     }
 
+    /// Whether a mute covers this song of a profile: of the person, or of a word in it.
+    /// An open song closes then, but not when it merely ended.
+    pub fn is_song_muted(&self, pubkey: String, song: String) -> bool {
+        self.is_muted(pubkey) || crate::mute_rules::has_muted_word(&self.mutes().words, &song)
+    }
+
     /// Muted people (pubkey, name) and words, for the settings screen.
     pub fn mute_list(&self) -> MuteList {
         let tags = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();
@@ -2542,6 +2576,7 @@ impl Engine {
         let p = self.profile_info(pubkey);
         self.fetch_mentioned(std::iter::once(&p.about_segments[..]));
         self.nip05_profile_read(&p);
+        self.status_shown(&p);
         p
     }
 }
@@ -2592,18 +2627,9 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
-        // NIP-38 general status
         let now = Timestamp::now().as_secs();
-        let status = self
-            .store
-            .feed(&serde_json::json!({"kinds": [30315], "authors": [pk], "#d": ["general"]}), 1, None)
-            .ok()
-            .and_then(|v| v.into_iter().last())
-            .filter(|n| {
-                !n.tags.iter().any(|t| t.first().map(String::as_str) == Some("expiration") && t.get(1).and_then(|x| x.parse::<u64>().ok()).is_some_and(|x| x <= now))
-            })
-            .map(|n| n.content.trim().to_string())
-            .filter(|c| !c.is_empty());
+        let (music, song) = self.user_song(&pk, now).unzip();
+        let song = song.unwrap_or_default();
         let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
             let (tm, td) = local_month_day();
             Some(tm) == *m && Some(td) == *d
@@ -2611,7 +2637,11 @@ impl Engine {
         Profile {
             birthday: birthday.map(|(_, _, s)| s),
             birthday_today,
-            status,
+            status: self.user_status(&pk, "general", now),
+            music,
+            music_page: song.page,
+            music_cover: song.picture,
+            music_cover_missing: song.missing,
             extra,
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),
@@ -2646,7 +2676,7 @@ impl Engine {
             &key,
             &[
                 serde_json::json!({"kinds": [0, 3], "authors": [pubkey]}).to_string(),
-                serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general"]}).to_string(),
+                serde_json::json!({"kinds": [30315], "authors": [pubkey], "#d": ["general", "music"]}).to_string(),
                 self.with_since(serde_json::json!({"kinds": [1, 6, 1068], "authors": [pubkey], "limit": 100})),
                 self.with_since(serde_json::json!({"kinds": [5], "authors": [pubkey], "limit": 100})),
             ],
@@ -3799,6 +3829,8 @@ impl Engine {
                     content_warning: content_warning_of(&n.tags),
                     protected: is_protected(&n.tags),
                     watched: false,
+                    status: None,
+                    status_song: None,
                     card_ready: false,
                     embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],

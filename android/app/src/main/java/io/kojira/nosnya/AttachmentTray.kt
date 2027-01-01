@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
@@ -112,6 +113,11 @@ class AttachmentTray {
     var sending by mutableStateOf(false)
         private set
     var uploadError by mutableStateOf<String?>(null)
+    /** the song put in has no cover for a post; shown for a moment */
+    var coverMissing by mutableStateOf(false)
+        private set
+    private var coverNotice: Job? = null
+    private val own = MainScope()
     /** something could not be read (a failed upload is simply tried again by sending) */
     val hasFailed: Boolean get() = items.any { it.error != null && !it.ready }
     /** pasted pictures whose kind is being asked for: they are about to appear in [items] */
@@ -134,6 +140,7 @@ class AttachmentTray {
         items.forEach { it.drop() }
         items.clear()
         uploadError = null
+        forgetCoverMissing()
     }
 
     /** The text to post: what was typed, then the photo URLs, one per line. */
@@ -169,6 +176,21 @@ class AttachmentTray {
         }
         if (added.isEmpty()) release?.invoke()
         for (a in added) a.job = launch { read(a, context) }
+    }
+
+    fun tellCoverMissing() {
+        forgetCoverMissing()
+        coverMissing = true
+        coverNotice = own.launch {
+            delay(5_000)
+            coverMissing = false
+        }
+    }
+
+    fun forgetCoverMissing() {
+        coverNotice?.cancel()
+        coverNotice = null
+        coverMissing = false
     }
 
     /** After a rotation: what was being read when the old screen went is read again. */
@@ -249,6 +271,7 @@ class AttachmentTray {
         if (busy || hasFailed) return
         val owner = model.engine.myPubkey()
         val hadItems = items.isNotEmpty()
+        forgetCoverMissing()
         sending = true
         uploadError = null
         items.forEach { it.error = null }

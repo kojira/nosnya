@@ -73,6 +73,7 @@ fun DisplaySettingsScreen(model: AppModel, onBack: () -> Unit) {
             FormSection(header = stringResource(R.string.post_display), footer = stringResource(R.string.post_display_footer)) {
                 ToggleRow(stringResource(R.string.show_link_previews), s.linkPreviews) { s.linkPreviews = it; model.engine.setLinkPreviews(it) }
                 ToggleRow(stringResource(R.string.show_feed_reactions), s.feedReactions) { s.feedReactions = it; model.engine.setFeedReactions(it) }
+                ToggleRow(stringResource(R.string.show_feed_statuses), s.feedStatuses) { s.feedStatuses = it; model.engine.setFeedStatuses(it) }
                 ToggleRow(stringResource(R.string.show_via), s.showVia) { s.showVia = it }
                 ToggleRow(stringResource(R.string.send_via), s.sendVia) { s.sendVia = it; model.engine.setSendClientTag(it) }
                 ToggleRow(stringResource(R.string.show_cw_posts), s.showContentWarnings) { s.showContentWarnings = it }

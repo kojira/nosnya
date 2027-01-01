@@ -21,7 +21,7 @@ scripts/shown-posts-test-android.sh
 echo "== revocation lists (scripts/revocation-list-test-android.sh)"
 scripts/revocation-list-test-android.sh
 echo "== clippy for Android (no warnings)"
-(cd core && cargo ndk -t arm64-v8a -P 29 clippy --lib --quiet -- -D warnings)
+(cd core && ndk_cargo clippy --lib --quiet -- -D warnings)
 echo "== core for Android (debug) + Kotlin bindings"
 scripts/build-android-core.sh debug >/dev/null
 echo "== assembleDebug + lint"

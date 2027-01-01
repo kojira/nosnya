@@ -192,6 +192,10 @@ struct ProfileView: View {
     @State private var celebrating = false
     @State private var celebrated = false
     @State private var editing = false
+    @State private var editingStatus = false
+    @State private var openedSong: SongDetail?
+    /// the person was muted already when the song was opened: no reason to close it
+    @State private var openedSongMuted = false
     @State private var viewer: ImageViewerTarget?
     @State private var naming: PetnameTarget?
     @State private var showingFollows = false
@@ -273,6 +277,8 @@ struct ProfileView: View {
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
         .sheet(isPresented: $editing) { ProfileEditView(engine: model.engine, close: { editing = false }) { reload() } }
+        .sheet(isPresented: $editingStatus) { StatusEditView(engine: model.engine) { editingStatus = false } }
+        .sheet(item: $openedSong) { SongSheet(detail: $0) }
         .navigationDestination(isPresented: $showingFollows) {
             FollowListView(pubkey: pubkey).environment(\.openProfile, openProfile)
         }
@@ -310,6 +316,8 @@ struct ProfileView: View {
         if n != p { p = n }
         let ms = model.engine.muteState(pubkey: n.pubkey)
         if ms != muteState { muteState = ms }
+        // the sheet keeps the song it was opened with, also when that ends or another one starts
+        if let song = openedSong?.song, !openedSongMuted, model.engine.isSongMuted(pubkey: n.pubkey, song: song) { openedSong = nil }
         let rc = model.engine.profileRelays(pubkey: pubkey)?.count
         if rc != relayCount { relayCount = rc }
         let bs = model.engine.profileBadges(pubkey: pubkey, px: UInt32(BadgeRow.size * displayScale))
@@ -365,9 +373,26 @@ struct ProfileView: View {
                         // our petname is shown; their own name stays visible, small
                         Text(p.profileName).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if let st = p.status {
+                    if p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                        Button { editingStatus = true } label: {
+                            Label(p.status ?? L("ステータスを書く"), systemImage: "text.bubble").font(.footnote)
+                                .foregroundStyle(p.status == nil ? .tertiary : .secondary).lineLimit(2)
+                                .padding(.vertical, 4)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .bottomLeading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        // as high as a finger needs, or it also takes taps on the song below; the room is under the name
+                        .padding(.top, -18)
+                        .accessibilityHint(p.status == nil ? "" : L("ステータスを編集"))
+                    } else if let st = p.status {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if let song = p.music {
+                        ProfileSong(detail: SongDetail(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
+                            openedSongMuted = model.engine.isSongMuted(pubkey: p.pubkey, song: $0.song)
+                            openedSong = $0
+                        }
                     }
                     if p.followsMe {
                         Text("フォローされています").font(.caption2.bold()).foregroundStyle(.secondary)

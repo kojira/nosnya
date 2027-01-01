@@ -281,7 +281,7 @@ private fun CompactNote(r: FeedRow, answers: String?, settings: Settings) {
             .drawBehind { drawCircle(ground, ICON.toPx() / 2, Offset(34.dp.toPx(), 10.dp.toPx() + ICON.toPx() / 2)) }
             .padding(horizontal = 4.dp, vertical = 10.dp),
     ) {
-        NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, null, settings, avatar = ICON) {
+        NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, null, settings, avatar = ICON, status = statusOf(r.status, r.statusSong, r.pubkey)) {
             answers?.let {
                 val description = stringResource(R.string.reply_to_name, it)
                 Text(

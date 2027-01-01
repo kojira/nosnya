@@ -21,8 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,7 +99,7 @@ private fun RepostLine(r: FeedRow, settings: Settings, missing: Boolean = false)
 private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         RepostLine(r, settings)
-        NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings) {
+        NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings, status = statusOf(r.status, r.statusSong, o.pubkey), aboveStatus = 2.dp) {
             o.replyToContent?.takeIf { it.isNotEmpty() }?.let { TargetBox(it, settings, 3) }
             ContentWarningCover(o.id, o.contentWarning, settings) {
                 RichContent(o.segments, settings.bodySize, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = settings, foldId = o.id)
@@ -111,7 +114,7 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
 @Composable
 private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, r.client, settings, badge = { Badge(r) }) {
+    NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, r.client, settings, status = statusOf(r.status, r.statusSong, r.pubkey), badge = { Badge(r) }) {
         action(r)?.let { Text(it, fontSize = (settings.bodySize - 2).sp, color = secondary) }
         if (r.segments.isNotEmpty()) {
             ContentWarningCover(r.id, if (r.kind == 1u || r.kind == 42u) r.contentWarning else null, settings) {
@@ -128,11 +131,14 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
     }
 }
 
-/** Icon, then name / time / via over the body (feed rows, reposted originals, thread rows). */
+/**
+ * Icon, then name / time / via over the body (feed rows, reposted originals, thread rows).
+ * `aboveStatus`: how far a song can be pressed above the line; what is there keeps its own tap.
+ */
 @Composable
 fun NoteLayout(
     pubkey: String, author: String, picture: String?, createdAt: ULong, protected: Boolean, client: String?, settings: Settings,
-    avatar: Dp = 40.dp, badge: @Composable () -> Unit = {}, body: @Composable () -> Unit,
+    avatar: Dp = 40.dp, status: StatusOf? = null, aboveStatus: Dp = 7.dp, badge: @Composable () -> Unit = {}, body: @Composable () -> Unit,
 ) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -142,12 +148,37 @@ fun NoteLayout(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 badge()
-                Text(author, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                NameAndStatus(Modifier.weight(1f), status, settings.bodySize - 1, above = aboveStatus) {
+                    Text(author, fontSize = (settings.bodySize - 1).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = if (status == null) TextOverflow.Clip else TextOverflow.Ellipsis)
+                }
                 ProtectedMark(protected)
                 Text(TimeFormat.string(createdAt, settings), fontSize = 12.sp, color = secondary)
             }
             if (settings.showVia) client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }
             body()
+        }
+    }
+}
+
+/**
+ * The name, then the status (a song or the general one) in what is left of the line: at
+ * least half of it if needed. On the same line, so a row stays as high when it comes or goes.
+ * `nameSize`, `above`, `below`: see [StatusLine].
+ */
+@Composable
+fun NameAndStatus(modifier: Modifier, status: StatusOf?, nameSize: Float, above: Dp = 7.dp, below: Dp = 1.dp, name: @Composable () -> Unit) {
+    Layout({
+        name()
+        if (status != null) StatusLine(status, nameSize = nameSize, above = above, below = below)
+    }, modifier) { parts, limits ->
+        val width = limits.maxWidth
+        val gap = 6.dp.roundToPx()
+        val wanted = parts.getOrNull(1)?.let { it.maxIntrinsicWidth(limits.maxHeight) + gap } ?: 0
+        val first = parts[0].measure(Constraints(maxWidth = maxOf(width - wanted, width / 2)))
+        val second = parts.getOrNull(1)?.measure(Constraints(maxWidth = maxOf(0, width - first.width - gap)))
+        layout(width, first.height) {
+            first.placeRelative(0, 0)
+            second?.placeRelative(first.width + gap, (first.height - second.height) / 2)
         }
     }
 }

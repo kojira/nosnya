@@ -606,6 +606,21 @@ impl RelayPool {
         self.given_up.lock().unwrap().contains(id) && self.accepted_by(id).is_empty()
     }
 
+    /// Every relay this event of ours went to said no.
+    pub(crate) fn refused(&self, id: &str) -> bool {
+        self.accepted.lock().unwrap().get(id).is_some_and(Vec::is_empty)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_refused(&self, id: &str) {
+        self.accepted.lock().unwrap().insert(id.into(), vec![]);
+    }
+
+    /// Do not send this event of ours any more: a newer one replaces it.
+    pub(crate) fn forget(&self, id: &str) {
+        self.outbox.lock().unwrap().remove(id);
+    }
+
     /// Relays that answered OK (accepted / duplicate) for one of our events.
     pub fn accepted_by(&self, id: &str) -> Vec<String> {
         self.accepted.lock().unwrap().get(id).cloned().unwrap_or_default()
@@ -1078,10 +1093,16 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
             if refused && protected {
                 deliveries.refused(id);
             }
+            let ours = ob.contains_key(id);
             if delivered || refused {
                 answered(&mut ob, url, id, delivered);
             }
+            let done = ours && !ob.contains_key(id);
             drop(ob);
+            if done && refused {
+                // see `refused`; stays empty unless a relay took it
+                accepted_by.lock().unwrap().entry(id.to_string()).or_default();
+            }
             // refusing protected posts says nothing about the next ordinary one
             if !accepted && (limited || (reason.starts_with("blocked:") && !protected)) {
                 let mut s = status.lock().unwrap();
@@ -1096,6 +1117,27 @@ fn handle_message(text: &str, url: &str, store: &Store, status: &Mutex<RelayStat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_is_refused_when_every_relay_said_no() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("nosnya-refused-{}", std::process::id()));
+        let store = Arc::new(Store::open(&dir.to_string_lossy(), 64 << 20).unwrap());
+        let pool = RelayPool::new(rt.handle().clone(), store.clone(), Arc::new(|| {}));
+        let status = Mutex::new(RelayStatus { connection: 0, url: String::new(), state: ConnState::Connected, connect_ms: None, backoff_until: None, last_error: None });
+        let say = |url: &str, id: &str, ok: bool| {
+            let reply = format!(r#"["OK","{id}",{ok},"{}"]"#, if ok { "" } else { "blocked: no" });
+            handle_message(&reply, url, &store, &status, &pool.pending, &pool.outbox, &pool.accepted, &pool.deliveries);
+        };
+        for id in ["aa", "bb"] {
+            pool.publish_to(&format!(r#"{{"id":"{id}","pubkey":"cc","tags":[]}}"#), &["a".to_string(), "b".to_string()].into(), None, false);
+            say("a", id, id == "bb");
+            assert!(!pool.refused(id), "one relay is left");
+            say("b", id, false);
+        }
+        assert!(pool.refused("aa") && !pool.refused("bb"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn parses_sub_id_and_created_at() {

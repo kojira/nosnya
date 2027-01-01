@@ -45,8 +45,16 @@ class AppModel(private val context: Context) {
     var relaysVersion by mutableStateOf(0uL)
         private set
 
-    var npub by mutableStateOf<String?>(null)
-        private set
+    private val account = mutableStateOf<String?>(null)
+    var npub: String?
+        get() = account.value
+        private set(v) {
+            account.value = v
+            music.update()
+        }
+
+    /** the songs on the profile */
+    val music by lazy { MusicWatcher(context, engine) }
 
     /** the reselected tab and a counter, so the same tab reselected twice is seen twice */
     var tabReselect by mutableStateOf(-1 to 0)
@@ -133,6 +141,7 @@ class AppModel(private val context: Context) {
         engine.setSendClientTag(settings.sendVia)
         engine.setLinkPreviews(settings.linkPreviews)
         engine.setFeedReactions(settings.feedReactions)
+        engine.setFeedStatuses(settings.feedStatuses)
         engine.setHideStrangerLinks(settings.hideStrangerLinks)
         engine.configureCluster(settings.useCluster)
     }

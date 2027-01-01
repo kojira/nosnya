@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "のすにゃ";
 "NSPhotoLibraryUsageDescription" = "投稿する画像や動画を選ぶために使います";
 "NSPhotoLibraryAddUsageDescription" = "写真や動画を保存するために使います";
+"NSAppleMusicUsageDescription" = "♪ を押したときと、聴いている曲をプロフィールに出すときに、曲の名前やジャケットを読むために使います";

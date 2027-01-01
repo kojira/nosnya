@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -62,7 +63,7 @@ import uniffi.nosnya_core.ProfileBadge
 @Composable
 fun ProfileHeader(
     model: AppModel, p: Profile, badges: List<ProfileBadge>, busy: Boolean, error: String?, relayCount: Int?, onBadge: (ProfileBadge) -> Unit, onChooseBadges: () -> Unit,
-    onFollow: () -> Unit, onStats: () -> Unit, onEdit: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit, onPushSettings: () -> Unit,
+    onFollow: () -> Unit, onStats: () -> Unit, onEdit: () -> Unit, onStatus: () -> Unit, onSong: (SongDetail) -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit, onPushSettings: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -85,7 +86,8 @@ fun ProfileHeader(
             Text(p.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // our petname is shown; their own name stays visible, small
             if (p.petname != null && p.profileName.isNotEmpty() && p.profileName != p.name) Small(p.profileName)
-            p.status?.let { Small("💬 $it") }
+            if (p.isMe && model.canPost) OwnStatus(p.status, onStatus) else p.status?.let { Small("💬 $it") }
+            p.music?.let { ProfileSong(SongDetail(it, p.musicPage, p.musicCover), onSong) }
             if (p.followsMe) {
                 Text(
                     stringResource(R.string.follows_you), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = secondary,
@@ -112,8 +114,19 @@ fun ProfileHeader(
 }
 
 @Composable
-private fun Small(text: String) {
+fun Small(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+/** Our status, or a faint invitation to write one; tap opens the edit sheet. */
+@Composable
+private fun OwnStatus(status: String?, onClick: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        "💬 " + (status ?: stringResource(R.string.status_write)),
+        Modifier.clickable(onClickLabel = stringResource(R.string.status_edit), role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+        style = MaterialTheme.typography.bodySmall, color = if (status == null) color.copy(alpha = 0.6f) else color, maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** npub1abc…xyz; tap copies (with a short "Copied"). */

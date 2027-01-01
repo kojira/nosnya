@@ -63,10 +63,13 @@ impl Engine {
         if let Some(s) = &signer {
             self.remember_account(&s.pubkey().to_hex());
         }
-        *keys = signer;
+        let new = signer.clone();
+        let old = std::mem::replace(&mut *keys, signer);
         self.private_mutes.session.fetch_add(1, Ordering::AcqRel);
         *self.private_mutes.decoded.lock().unwrap() = None;
         self.mutes_changed();
+        drop(keys);
+        self.music_session_changed(old, new.as_ref());
     }
 
     fn latest_mutes(&self, me: &str) -> Result<Option<FeedNote>, NosnyaError> {

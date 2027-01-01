@@ -29,6 +29,7 @@ struct FeedView: View {
     @State private var replyTo: FeedRow?
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
+    @State private var cursor = TextCursor()
     @State private var error: String?
     /// bumped to make the list scroll to its bottom (latest / end of a jump)
     @State private var scrollToken = 0
@@ -40,6 +41,7 @@ struct FeedView: View {
     @State private var filling: Task<Void, Never>?
     /// asking for the current profiles of the people on screen
     @State private var renaming: Task<Void, Never>?
+    @State private var statusing: Task<Void, Never>?
     /// older rows were loaded since the list was opened
     @State private var paged = false
     @State private var paging = Paging()
@@ -114,6 +116,7 @@ struct FeedView: View {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
             if composer, let p = UserDefaults.standard.string(forKey: "testAttachPhoto"), tray.items.isEmpty { tray.addTestPhoto(path: p, engine: model.engine, settings: settings) }
+            refreshStatuses()
             if let moment {
                 if atLatest, !rows.isEmpty { subscribe() }
                 // back from a screen opened from here: the place read is kept
@@ -139,7 +142,7 @@ struct FeedView: View {
             fill()
             refreshNames()
         }
-        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
+        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; statusing?.cancel(); statusing = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
         // posts from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill(); refreshNames() }
         .onChange(of: settings.tabReselect) { _, mode in
@@ -169,6 +172,7 @@ struct FeedView: View {
             if let moment { openMoment(moment); return }
             rows = []; version = ""; paged = false; olderState = .idle; subscribe(); reload(); fill()
         }
+        .songSheet()
     }
 
     private func subscribe() { FeedSubscriptions.open(feed, by: subscriber, model.engine) }
@@ -191,11 +195,14 @@ struct FeedView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
-                PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")),
-                              text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Capsule().fill(Color(.tertiarySystemFill)))
-                    .disabled(model.npub == nil)
+                HStack(alignment: .bottom, spacing: 0) {
+                    PostTextField(placeholder: model.npub == nil ? L("投稿するには「自分」で鍵を設定") : (replyTo == nil ? L("いまどうしてる？") : L("返信を書く")),
+                                  text: $text, focused: $composerFocused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                    NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
+                }
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .disabled(model.npub == nil)
                 SendButton(disabled: (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || model.npub == nil,
                            send: { send() }, sendWarned: { send(warning: $0) }, protected: $protected,
                            // a poll is a new post: not offered while replying or without a key
@@ -414,6 +421,23 @@ struct FeedView: View {
         }
     }
 
+    /// The statuses of the people on screen, also of those scrolled to. The core asks
+    /// about nobody twice in ten minutes, and about nobody while the setting is off.
+    private func refreshStatuses() {
+        guard feed == "home" || feed == "global" else { return }
+        statusing?.cancel()
+        statusing = Task {
+            var tries = 0
+            while true {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                guard settings.feedStatuses, let people = paging.visibleAuthors?(), !people.isEmpty else { continue }
+                _ = model.engine.refreshStatuses(pubkeys: people, waitForAll: tries < 5)
+                tries += 1
+            }
+        }
+    }
+
     /// Stored rows just above the oldest one, only as far as there are no holes.
     private func showOlder(than first: FeedRow, floor: UInt64) async -> Bool {
         let engine = model.engine, feed = feed
@@ -611,6 +635,7 @@ struct FeedList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openSearch) private var openSearch
     @Environment(\.openNote) private var openNote
+    @Environment(\.openSong) private var openSong
     let rows: [FeedRow]
     let settings: Settings
     let bubbles: Bool
@@ -707,6 +732,7 @@ struct FeedList: UIViewRepresentable {
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
+                    .environment(\.openSong, co.openSong)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
                     .environment(\.locale, Settings.shared.language.locale)
@@ -765,6 +791,7 @@ struct FeedList: UIViewRepresentable {
         co.openProfile = openProfile
         co.openSearch = openSearch
         co.openNote = openNote
+        co.openSong = openSong
         co.followsLatest = followsLatest
         co.paging = paging
         paging?.visibleAuthors = { [weak co] in co?.visibleAuthors() ?? [] }
@@ -908,6 +935,7 @@ struct FeedList: UIViewRepresentable {
         var openProfile = OpenProfileAction { _ in }
         var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
+        var openSong = OpenSongAction { _, _, _ in }
 
         func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
             cv.deselectItem(at: ip, animated: true)
@@ -1171,6 +1199,7 @@ struct FeedRowView: View {
                     if !outgoing {
                         Text(author).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.color(for: pk))
                             .lineLimit(1).onTapGesture { openProfile(pk) }
+                            .songAction(pk, event: r.statusSong, line: r.status)
                     }
                     if let preview, !preview.isEmpty {
                         Text(preview).font(.system(size: settings.bodySize - 3)).lineLimit(3)
@@ -1191,8 +1220,9 @@ struct FeedRowView: View {
             }
             HStack(spacing: 5) {
                 ProtectedMark(shown: original?.protected ?? r.protected)
-                Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit()
+                Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit().fixedSize()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
+                if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: pk, above: 3) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
             if settings.feedReactions {
                 ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
@@ -1238,6 +1268,9 @@ struct FeedRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                        .songAction(o.pubkey, event: r.statusSong, line: r.status)
+                    // the line above opens the profile of who reposted
+                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1285,6 +1318,8 @@ struct FeedRowView: View {
                         Image(systemName: sym.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(sym.1)
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                        .songAction(r.pubkey, event: r.statusSong, line: r.status)
+                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1491,6 +1526,7 @@ struct ComposeSheet: View {
     @Binding var protected: Bool
     /// with the NIP-36 reason when sent with a content warning
     let onSend: (String?) -> Void
+    @State private var cursor = TextCursor()
     @State private var askingWarning = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
@@ -1508,7 +1544,7 @@ struct ComposeSheet: View {
                 }
                 .frame(height: 34)
             }
-            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20)
+            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             AttachmentStrip(tray: tray)
             Spacer(minLength: 0)
@@ -1516,6 +1552,7 @@ struct ComposeSheet: View {
             HStack {
                 AttachButton(tray: tray)
                 EmojiPaletteButton(text: $text)
+                NowPlayingButton(cursor: cursor, tray: tray)
                 Spacer()
                 SigningBanner()
             }
@@ -1547,6 +1584,8 @@ struct ComposeSheet: View {
                 .presentationDetents([.medium])
         }
         .onAppear { focused = true }
+        // the text stays as a draft, the search for a song's cover does not
+        .onDisappear { tray.forgetCover() }
     }
 }
 

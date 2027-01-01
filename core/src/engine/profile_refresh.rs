@@ -7,7 +7,7 @@ use super::*;
 
 /// Seconds before the same person is asked about again.
 const EVERY: u64 = 600;
-const MAX_PEOPLE: usize = 100;
+pub(super) const MAX_PEOPLE: usize = 100;
 
 /// Who was asked about, and when (unix seconds; keeps counting while the app sleeps).
 #[derive(Default)]
@@ -15,7 +15,7 @@ pub(crate) struct ProfileRefresh(HashMap<String, u64>);
 
 impl ProfileRefresh {
     /// Those to ask about now; they count as asked from here on.
-    fn take(&mut self, people: Vec<String>, now: u64) -> Vec<String> {
+    pub(super) fn take(&mut self, people: Vec<String>, now: u64) -> Vec<String> {
         self.0.retain(|_, at| now.abs_diff(*at) < EVERY);
         let mut seen = HashSet::new();
         let due: Vec<String> = people
@@ -25,6 +25,13 @@ impl ProfileRefresh {
             .collect();
         self.0.extend(due.iter().map(|p| (p.clone(), now)));
         due
+    }
+
+    /// They were not answered about: due at once.
+    pub(super) fn forget(&mut self, people: &[String]) {
+        for p in people {
+            self.0.remove(p);
+        }
     }
 }
 
@@ -36,22 +43,26 @@ impl Engine {
     /// with `wait_for_all` some are still connecting (the fastest one alone may
     /// have an old profile).
     pub fn refresh_profiles(&self, pubkeys: Vec<String>, wait_for_all: bool) -> bool {
+        self.ask_about_people(&self.profile_refresh, pubkeys, wait_for_all, true, |people| serde_json::json!({"kinds": [0], "authors": people}))
+    }
+}
+
+impl Engine {
+    /// One request to the relays in use about those of `pubkeys` that are due.
+    /// `again`: when no relay answers they are due at once.
+    pub(super) fn ask_about_people(&self, asked: &Arc<Mutex<ProfileRefresh>>, pubkeys: Vec<String>, wait_for_all: bool, again: bool, filter: impl Fn(&[String]) -> serde_json::Value) -> bool {
         if self.connected_relays() == 0 || (wait_for_all && self.pool.statuses().iter().any(|s| s.state == ConnState::Connecting)) {
             return false;
         }
-        let due = self.profile_refresh.lock().unwrap().take(pubkeys, Timestamp::now().as_secs());
+        let due = asked.lock().unwrap().take(pubkeys, Timestamp::now().as_secs());
         if due.is_empty() {
             return true;
         }
-        let (pool, asked) = (self.pool.clone(), self.profile_refresh.clone());
+        let (pool, asked, f) = (self.pool.clone(), asked.clone(), filter(&due).to_string());
         self.rt.spawn(async move {
-            let f = serde_json::json!({"kinds": [0], "authors": due}).to_string();
             let (_, _, answered) = pool.query_eose(&[f], Duration::from_secs(10)).await;
-            if answered == 0 {
-                let mut asked = asked.lock().unwrap();
-                for p in &due {
-                    asked.0.remove(p);
-                }
+            if again && answered == 0 {
+                asked.lock().unwrap().forget(&due);
             }
         });
         true

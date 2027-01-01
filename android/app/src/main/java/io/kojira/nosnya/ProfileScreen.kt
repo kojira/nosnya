@@ -42,6 +42,10 @@ import uniffi.nosnya_core.ProfileBadge
 fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null) {
     val engine = model.engine
     var p by remember(pubkey) { mutableStateOf<Profile?>(null) }
+    var editingStatus by rememberSaveable(pubkey) { mutableStateOf(false) }
+    var openedSong by rememberSaveable(pubkey, stateSaver = SongDetail.Saver) { mutableStateOf(null) }
+    // the person was muted already when the song was opened: no reason to close it
+    var openedSongMuted by rememberSaveable(pubkey) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showJson by rememberSaveable { mutableStateOf<String?>(null) }
@@ -66,6 +70,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     OnCoreChange(model, pubkey) {
         val n = model.read { it.profile(pubkey) }
         if (n != p) p = n
+        // the sheet keeps the song it was opened with, also when that ends or another one starts
+        openedSong?.let { s -> if (!openedSongMuted && model.read { it.isSongMuted(pubkey, s.song) }) openedSong = null }
         val rc = model.read { it.profileRelays(pubkey)?.size }
         if (rc != relayCount) relayCount = rc
         val bs = model.read { it.profileBadges(pubkey, badgePx) }
@@ -117,6 +123,11 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                         onFollow = { toggleFollow(profile) },
                         onStats = { stack.push(PostRoute.Stats()) },
                         onEdit = { stack.push(PostRoute.EditProfile) },
+                        onStatus = { editingStatus = true },
+                        onSong = {
+                            openedSongMuted = engine.isSongMuted(pubkey, it.song)
+                            openedSong = it
+                        },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },
                         onFollowers = { stack.push(PostRoute.Followers(pubkey)) },
                         onRelays = { stack.push(PostRoute.Relays(pubkey, profile.isMe)) },
@@ -132,6 +143,8 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     LaunchedEffect(p?.birthdayToday) { if (p?.birthdayToday == true && !celebrated) { celebrated = true; celebration += 1 } }
     LaunchedEffect(celebration) { if (celebration > 0) { delay(6000); celebration = 0 } }
     badges.find { it.id == openedBadge && it.ready }?.let { b -> BadgeSheet(b, actions.openProfile) { openedBadge = null } }
+    openedSong?.let { SongSheet(it) { openedSong = null } }
+    if (editingStatus) StatusEditSheet(model) { editingStatus = false }
     showJson?.let { id -> EventJsonSheet(model, id) { showJson = null } }
 }
 

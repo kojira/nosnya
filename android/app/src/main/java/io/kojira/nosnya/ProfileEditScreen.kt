@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var editingStatus by rememberSaveable { mutableStateOf(false) }
     val icon = rememberAttachmentTray()
     val banner = rememberAttachmentTray()
     val uploading = (icon.items + banner.items).any { it.url == null && it.error == null }
@@ -120,6 +123,12 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
             FormSection(header = stringResource(R.string.about)) {
                 OutlinedTextField(p.about, { p = p.copy(about = it) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 12, placeholder = { Text(stringResource(R.string.about)) })
             }
+            FormSection {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { editingStatus = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.status), Modifier.weight(1f))
+                    Icon(Ph.CaretRight, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             FormSection(header = stringResource(R.string.links)) {
                 Field(p.website, stringResource(R.string.website), KeyboardType.Uri) { p = p.copy(website = it) }
                 Nip05Field(model, p.nip05) { p = p.copy(nip05 = it) }
@@ -128,6 +137,7 @@ fun ProfileEditScreen(model: AppModel, close: () -> Unit) {
             BirthdaySection(p) { p = it }
         }
     }
+    if (editingStatus) StatusEditSheet(model) { editingStatus = false }
 }
 
 @Composable

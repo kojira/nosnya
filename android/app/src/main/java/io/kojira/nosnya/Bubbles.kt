@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.nosnya_core.FeedRow
@@ -123,7 +124,10 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
             val via = if (settings.showVia) client?.let { "  via $it" }.orEmpty() else ""
             Row(Modifier.padding(start = inset + 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ProtectedMark(o?.protected ?: r.protected)
-                Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, fontSize = 11.sp, color = secondary, maxLines = 1)
+                Row {
+                    Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, Modifier.alignByBaseline(), fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    statusOf(r.status, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false).alignByBaseline(), lead = "  ", above = 3.dp) }
+                }
             }
             if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)
             Box(Modifier.padding(start = inset, end = 12.dp)) {

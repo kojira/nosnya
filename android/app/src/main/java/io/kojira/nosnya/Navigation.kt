@@ -86,6 +86,7 @@ sealed interface MeRoute {
     data object Terms : MeRoute
     data object Licenses : MeRoute
     data object Media : MeRoute
+    data object NowPlaying : MeRoute
     data object Relays : MeRoute
     data object Cache : MeRoute
     data object Mute : MeRoute

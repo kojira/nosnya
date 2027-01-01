@@ -43,7 +43,8 @@ final class AppModel: ObservableObject {
     private var relaysVersion: UInt64 = 0
     /// a tab's button was tapped while that tab was already selected
     let tabReselected = PassthroughSubject<Int, Never>()
-    @Published var npub: String?
+    @Published var npub: String? { didSet { music.update() } }
+    private(set) lazy var music = MusicWatcher(engine: engine)
     /// emoji picker request (presented from the app root, see ReactionPickerHost)
     @Published var reactionTarget: ReactionTarget?
     /// "who reacted" sheet
@@ -83,6 +84,7 @@ final class AppModel: ObservableObject {
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
         engine.setFeedReactions(on: Settings.shared.feedReactions)
+        engine.setFeedStatuses(on: Settings.shared.feedStatuses)
         engine.setHideStrangerLinks(on: Settings.shared.hideStrangerLinks)
         engine.configureCluster(enabled: Settings.shared.useCluster)
         // UI test hook: -testDefaultEmoji 🍣
@@ -216,6 +218,8 @@ final class Settings: ObservableObject {
     @AppStorage("linkPreviews") var linkPreviews = true
     /// show reaction counts under posts in timelines
     @AppStorage("feedReactions") var feedReactions = true
+    /// show the status (song or general) of who wrote a post in timelines
+    @AppStorage("feedStatuses") var feedStatuses = false
     /// NIP-36: show posts with a content warning without the cover
     @AppStorage("showContentWarnings") var showContentWarnings = false
     /// Blossom server for image uploads
@@ -224,6 +228,12 @@ final class Settings: ObservableObject {
     @AppStorage("animServer") var animServer = "https://blossom.primal.net"
     /// Compression.rawValue
     @AppStorage("imageCompression") var imageCompression = 1
+    /// the ♪ button of the composers
+    @AppStorage("nowPlayingButton") var nowPlayingButton = true
+    /// its text with {title}, {artist} and {album}; "" = the first one, in the display language
+    @AppStorage("nowPlayingFormat") var nowPlayingFormat = ""
+    /// it also attaches the cover
+    @AppStorage("nowPlayingCover") var nowPlayingCover = false
     /// hide replies / mentions with links from people we do not follow (spam)
     @AppStorage("hideStrangerLinks") var hideStrangerLinks = true
     /// quote: tag the original author (p) so it reaches them; remembered

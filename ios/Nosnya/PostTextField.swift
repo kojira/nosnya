@@ -11,12 +11,47 @@ struct PostTextField: View {
     /// nil: the body text style, following Dynamic Type
     var fontSize: CGFloat?
     let lines: ClosedRange<Int>
+    var cursor: TextCursor?
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
 
     var body: some View {
         ImagePasteField(placeholder: placeholder, text: $text, focused: $focused, fontSize: fontSize, lines: lines, tint: UIColor(Theme.accent),
-                        takesImages: tray.canAdd(as: model)) { tray.add(pasted: $0, engine: model.engine, settings: settings) }
+                        takesImages: tray.canAdd(as: model), cursor: cursor) { tray.add(pasted: $0, engine: model.engine, settings: settings) }
+    }
+}
+
+/// Where the cursor of a post's text field is, for the buttons next to the field.
+@MainActor
+final class TextCursor {
+    fileprivate(set) weak var view: ImagePasteTextView?
+    /// a kana conversion is under way
+    var isConverting: Bool { view?.markedTextRange != nil }
+    func holds(_ piece: String) -> Bool { view?.text.contains(piece) ?? false }
+
+    /// Adds what `piece` makes of the text to its end; the cursor and a selection stay.
+    func append(_ piece: (String) -> String) {
+        guard let v = view else { return }
+        let new = piece(v.text)
+        guard !new.isEmpty else { return }
+        let selected = v.selectedRange
+        v.text += new
+        v.selectedRange = selected
+        v.delegate?.textViewDidChange?(v)
+    }
+
+    /// Puts in what `piece` makes of the text before and after the cursor. A selection
+    /// stays and the piece goes after it, unless it is to be replaced.
+    func insert(replacing: Bool = false, _ piece: (String, String) -> String) {
+        guard let v = view else { return }
+        v.unmarkText()   // a kana conversion under way ends as it is
+        let text = v.text as NSString
+        let end = NSMaxRange(v.selectedRange)
+        let start = replacing ? v.selectedRange.location : end
+        let new = piece(text.substring(to: start), text.substring(from: end))
+        v.text = text.replacingCharacters(in: NSRange(location: start, length: end - start), with: new)
+        v.selectedRange = NSRange(location: start + (new as NSString).length, length: 0)
+        v.delegate?.textViewDidChange?(v)
     }
 }
 
@@ -31,6 +66,7 @@ struct ImagePasteField: UIViewRepresentable {
     let tint: UIColor
     /// images can be attached now (otherwise only text is pasted)
     let takesImages: Bool
+    var cursor: TextCursor?
     let onImages: ([NSItemProvider]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -45,6 +81,7 @@ struct ImagePasteField: UIViewRepresentable {
     func updateUIView(_ v: ImagePasteTextView, context: Context) {
         let c = context.coordinator
         c.field = self
+        cursor?.view = v
         v.tintColor = tint
         v.setFont(size: fontSize)
         v.placeholder.text = placeholder

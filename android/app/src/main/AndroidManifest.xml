@@ -6,6 +6,10 @@
 
     <!-- wallet apps that take a Zap invoice (WalletApp.installed) -->
     <queries>
+        <!-- music apps: to read a cover they name by a content: address (なうプレ) -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="lightning" />
@@ -115,6 +119,22 @@
             <intent-filter>
                 <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
             </intent-filter>
+        </service>
+        <!-- the song being listened to (♪ button): needs notification access, takes no notifications -->
+        <service
+            android:name=".NowPlayingAccess"
+            android:exported="false"
+            android:label="@string/now_playing_access_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_autobind_listenerservice"
+                android:value="false" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|ongoing|silent" />
         </service>
         <!-- shared drawing images (DrawShare): files under cache/share only -->
         <provider
