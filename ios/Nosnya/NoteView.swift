@@ -126,12 +126,12 @@ struct NoteView: View {
 
     /// What the opened post is drawn from.
     private struct MainKey: Equatable {
-        let note: FeedRow?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
+        let note: FeedRow?, status: String?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
         let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
     }
 
     private var mainKey: MainKey {
-        MainKey(note: note, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
+        MainKey(note: note, status: talk?.status, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
                 waited: waited, via: settings.showVia, clock24: settings.use24h)
     }
 
@@ -169,7 +169,10 @@ struct NoteView: View {
                 .clipShape(Circle())
                 .onTapGesture { openProfile(n.pubkey) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
+                        if let s = talk?.status { StatusLine(text: s) }
+                    }
                     if settings.showVia, let c = n.client { Text("via \(c)").font(.caption2).foregroundStyle(.tertiary) }
                 }
             }

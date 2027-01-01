@@ -248,14 +248,14 @@ struct DisplaySettingsView: View {
             Section {
                 Toggle("リンクのプレビュー（OG 画像）を表示", isOn: $settings.linkPreviews)
                 Toggle("タイムラインにリアクションを表示", isOn: $settings.feedReactions)
-                Toggle("タイムラインにもステータスを出す", isOn: $settings.feedStatuses)
+                Toggle("投稿した人のステータスを出す", isOn: $settings.feedStatuses)
                 Toggle("via（クライアント名）を表示", isOn: $settings.showVia)
                 Toggle("自分の投稿に via nosnya を付ける", isOn: $settings.sendVia)
                 Toggle("注意書きのある投稿を最初から表示する", isOn: $settings.showContentWarnings)
             } header: {
                 Text("投稿の表示")
             } footer: {
-                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことです（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。")
+                Text("リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。")
             }
             Section("時刻の表示") {
                 Picker("", selection: $settings.relativeTime) {

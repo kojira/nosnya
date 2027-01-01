@@ -1127,7 +1127,7 @@ private struct PinsEnd: View {
 
 /// What whoever wrote a post is listening to, or their general status. On a line that
 /// is there anyway, so a row stays as high when it comes or goes.
-private struct StatusLine: View {
+struct StatusLine: View {
     let text: String
     var body: some View {
         Text(verbatim: text).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1)

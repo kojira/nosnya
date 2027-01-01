@@ -283,9 +283,11 @@ struct ThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    if let s = r.status { StatusLine(text: s) }
                     Spacer()
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize()
                 }
                 if isReply, post.depth > Self.levels, let to = post.parentAuthor {
                     Text(verbatim: "@" + to).font(.caption).foregroundStyle(.secondary).lineLimit(1)

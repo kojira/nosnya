@@ -8518,19 +8518,19 @@
         }
       }
     },
-    "タイムラインにもステータスを出す": {
+    "投稿した人のステータスを出す": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show statuses in timelines too"
+            "value": "Show authors' statuses"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "タイムラインにもステータスを出す"
+            "value": "投稿した人のステータスを出す"
           }
         }
       }
@@ -10065,19 +10065,19 @@
         }
       }
     },
-    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことです（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。": {
+    "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previews fetch the title and image from the linked page. A status is the song or short note the author shares (separate from sharing your own songs). Via uses the client tag (NIP-89). Posts with a content warning stay hidden until tapped. Long-press the send button to send with a content warning."
+            "value": "Previews fetch the title and image from the linked page. A status is the song or short note the author shares, shown in timelines and opened posts (separate from sharing your own songs). Via uses the client tag (NIP-89). Posts with a content warning stay hidden until tapped. Long-press the send button to send with a content warning."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことです（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。"
+            "value": "リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。"
           }
         }
       }
