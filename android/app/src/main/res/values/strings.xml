@@ -1157,9 +1157,11 @@
     <string name="now_playing_unreadable">Cannot read this song</string>
     <string name="now_playing_unreadable_text">The app that is playing does not give the title. Try another music app.</string>
     <string name="now_playing_profile">Show the song on your profile</string>
-    <string name="now_playing_profile_footer">Anyone can see it. Works only while Nosnya is open.</string>
+    <string name="now_playing_profile_footer">Shows the title and artist, and the cover if your music app gives its web address. Anyone can see it.\n\nWorks only while Nosnya is open.</string>
     <string name="now_playing_profile_ask">Make your songs public?</string>
-    <string name="now_playing_profile_ask_text">Each time the song changes, its title and artist are published on your profile. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song.</string>
+    <string name="now_playing_profile_ask_text">Each time the song changes, its title and artist are published on your profile, with its cover when it is known. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song.</string>
+    <string name="profile_song">Listening to: %1$s</string>
+    <string name="profile_song_open">Open the song\'s page</string>
     <string name="now_playing_profile_on">Turn on</string>
     <string name="now_playing_profile_stopped">Stopped: %1$s</string>
     <string name="status">Status</string>
