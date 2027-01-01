@@ -159,10 +159,10 @@ pub fn nip05_public_agent(resolver: impl ureq::unversioned::resolver::Resolver) 
     AGENT.get_or_init(|| agent(ureq::Agent::config_builder().max_redirects(0).proxy(None).build(), resolver)).clone()
 }
 
-/// Covers of songs: https only, no redirects, and no proxy, as above. The caller sets the time limit.
-pub fn cover_agent(resolver: impl ureq::unversioned::resolver::Resolver) -> ureq::Agent {
+/// What Apple says about a song: https only, no redirects, and no proxy. The caller sets the time limit.
+pub fn cover_agent() -> ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| agent(ureq::Agent::config_builder().https_only(true).max_redirects(0).proxy(None).build(), resolver)).clone()
+    shared_agent(&AGENT, |b| b.https_only(true).max_redirects(0).proxy(None))
 }
 
 /// Relay NIP-11 documents: 6 s.

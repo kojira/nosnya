@@ -52,6 +52,17 @@ pub fn now_playing_insertion(piece: String, before: String, after: String) -> St
     format!("{lead}{piece}{trail}")
 }
 
+/// What to add to the end of `text` for the cover of the song put in as `piece`: its address
+/// on a line of its own, with a line break so that what is added later stays apart from it.
+/// Empty when the song was taken out meanwhile, or the address is there already.
+#[uniffi::export]
+pub fn now_playing_cover_end(text: String, piece: String, url: String) -> String {
+    if piece.is_empty() || !text.contains(&piece) || text.contains(&url) {
+        return String::new();
+    }
+    format!("{}{url}\n", if text.ends_with('\n') { "" } else { "\n" })
+}
+
 /// `title - artist`, the content of a NIP-38 music status; empty without a title.
 pub(crate) fn status_text(song: &NowPlayingSong) -> String {
     let (title, artist) = (plain(&song.title), plain(&song.artist));
@@ -280,5 +291,18 @@ mod tests {
         assert_eq!(put("いま", "すき"), "いま ♪ T #np すき");
         assert_eq!(put("a ", " b"), "a ♪ T #np b");
         assert_eq!(put("a\n", "\nb"), "a\n♪ T #np\nb");
+    }
+    #[test]
+    fn the_cover_goes_to_the_end_once() {
+        let url = "https://x.example/a.jpg";
+        let add = |text: &str| now_playing_cover_end(text.into(), "♪ T #np".into(), url.into());
+        assert_eq!(add("いま ♪ T #np すき"), format!("\n{url}\n"));
+        assert_eq!(add("♪ T #np \n"), format!("{url}\n"));
+        let text = format!("♪ T #np {}", add("♪ T #np "));
+        assert_eq!(parse(&text, &[])[2..4], [Segment::Text { text: " \n".into() }, Segment::Image { url: url.into() }]);
+        for gone in [&text, "", "\n", "another post", "♪ U #np "] {
+            assert_eq!(add(gone), "", "{gone:?}");
+        }
+        assert_eq!(now_playing_cover_end("a".into(), String::new(), url.into()), "");
     }
 }

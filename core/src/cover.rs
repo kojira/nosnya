@@ -1,26 +1,22 @@
-//! The cover of the song being listened to, when the device itself cannot give it:
-//! from Apple by the song's number in its store, else by its title and artist (both must
-//! be the same), or from the address a music app on Android names.
-//! Also the addresses of cover and page that go out with a music status.
+//! The addresses of the cover and page of the song being listened to, for a music status
+//! or a post: from Apple by the song's number in its store, else by its title and artist
+//! (both must be the same), or the address a music app on Android names. The picture
+//! itself is never fetched or uploaded here.
 
 use std::time::{Duration, Instant};
 
 use unicode_normalization::UnicodeNormalization;
-use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::NextTimeout;
 
+use crate::content::{parse, Segment};
 use crate::now_playing::NowPlayingSong;
 
 const LOOKUP: &str = "https://itunes.apple.com/lookup";
 const SEARCH: &str = "https://itunes.apple.com/search";
-/// for everything together: the picture is added to a post being written
-const TIMEOUT: Duration = Duration::from_secs(15);
-/// for the addresses in a music status, all questions together: the song is sent without them rather than late
+/// for all questions together: the song goes without the addresses rather than late
 const LINKS_TIMEOUT: Duration = Duration::from_secs(10);
 /// for one question to the store: one that hangs leaves time for the others
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ANSWER: u64 = 256 * 1024;
-const MAX_IMAGE: u64 = 5 * 1024 * 1024;
 const MAX_URL: usize = 2048;
 
 /// What the device knows about where the cover of a song is.
@@ -61,10 +57,32 @@ pub(crate) fn song_links(source: &SongSource, song: &NowPlayingSong) -> Option<S
     match source {
         SongSource::Store { id, country } => {
             let end = Instant::now() + LINKS_TIMEOUT;
-            store_links(id, country, song, |url, max| fetch(url, max, if max == MAX_ANSWER { end.min(Instant::now() + ANSWER_TIMEOUT) } else { end }))
+            store_links(id, country, song, |url| fetch(url, end.min(Instant::now() + ANSWER_TIMEOUT)))
         }
         SongSource::Pictures { urls } => Some(SongLinks { picture: urls.iter().find_map(|u| shareable(u)), ..Default::default() }),
     }
+}
+
+/// The cover of a song for a post.
+#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+pub enum PostCover {
+    /// its address, which apps show as a picture
+    Found { url: String },
+    Missing { why: CoverMissing },
+}
+
+/// The address of the cover to put into a post. Blocks for the store.
+#[uniffi::export]
+pub fn now_playing_post_cover(source: SongSource, song: NowPlayingSong) -> PostCover {
+    post_cover(song_links(&source, &song))
+}
+
+fn post_cover(links: Option<SongLinks>) -> PostCover {
+    let Some(links) = links else { return PostCover::Missing { why: CoverMissing::NoAnswer } };
+    // apps tell a picture from a link by the end of its address. The type in an `imeta` tag
+    // would not do: it is unknown without a download, and not every app (nor ours) reads it.
+    let picture = links.picture.map(song_cover_large).filter(|url| parse(url, &[]) == [Segment::Image { url: url.clone() }]);
+    picture.map_or(PostCover::Missing { why: CoverMissing::NotFound }, |url| PostCover::Found { url })
 }
 
 /// An https address on the internet, as it may come from anyone: no user name or
@@ -106,30 +124,10 @@ fn larger(small: &str) -> Option<String> {
     Some(format!("{folder}/600x600bb.{}", file.strip_prefix("200x200bb.")?))
 }
 
-/// The cover (600 px) of the song from Apple: by its number in the store, else by its title
-/// and artist. `country` is the region of the device. None when Apple does not know it. Blocks.
-#[uniffi::export]
-pub fn now_playing_store_cover(store_id: String, country: String, song: NowPlayingSong) -> Option<Vec<u8>> {
-    let end = Instant::now() + TIMEOUT;
-    store_cover(&store_id, &country, &song, |url, max| fetch(url, max, if max == MAX_ANSWER { end.min(Instant::now() + ANSWER_TIMEOUT) } else { end }))
-}
-
-/// The picture at an https address on the public internet. Blocks.
-#[uniffi::export]
-pub fn now_playing_cover_at(url: String) -> Option<Vec<u8>> {
-    let at = url::Url::parse(&url).ok().filter(|u| u.scheme() == "https" && u.username().is_empty() && u.password().is_none())?;
-    fetch(at.as_str(), MAX_IMAGE, Instant::now() + TIMEOUT)
-}
-
-fn store_cover(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str, u64) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
-    let picture = picture_in(&store_song(id, country, song, &get).ok()??, 600)?;
-    get(&picture, MAX_IMAGE)
-}
-
 /// None when a question was not answered and no other answer has the song.
-fn store_links(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str, u64) -> Option<Vec<u8>>) -> Option<SongLinks> {
+fn store_links(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str) -> Option<Vec<u8>>) -> Option<SongLinks> {
     Some(match store_song(id, country, song, get).ok()? {
-        Some(found) => SongLinks { page: page_in(&found), picture: picture_in(&found, 200), missing: None },
+        Some(found) => SongLinks { page: page_in(&found), picture: picture_in(&found), missing: None },
         None => SongLinks::none(CoverMissing::NotFound),
     })
 }
@@ -137,10 +135,10 @@ fn store_links(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str
 struct Unanswered;
 
 /// What Apple says about the song: by its number, then by its title and artist.
-fn store_song(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str, u64) -> Option<Vec<u8>>) -> Result<Option<serde_json::Value>, Unanswered> {
+fn store_song(id: &str, country: &str, song: &NowPlayingSong, get: impl Fn(&str) -> Option<Vec<u8>>) -> Result<Option<serde_json::Value>, Unanswered> {
     let mut answered = true;
     let mut ask = |url: &str| {
-        let answer = get(url, MAX_ANSWER).and_then(|a| serde_json::from_slice::<serde_json::Value>(&a).ok());
+        let answer = get(url).and_then(|a| serde_json::from_slice::<serde_json::Value>(&a).ok());
         answered &= answer.is_some();
         answer
     };
@@ -195,10 +193,10 @@ fn same(found: &serde_json::Value, field: &str, ours: &str) -> bool {
     found[field].as_str().is_some_and(|theirs| !letters(ours).is_empty() && letters(theirs) == letters(ours))
 }
 
-/// The address of the cover, `px` wide.
-fn picture_in(found: &serde_json::Value, px: u32) -> Option<String> {
+/// The address of the small cover (200 px).
+fn picture_in(found: &serde_json::Value) -> Option<String> {
     let small = apple_url(&found["artworkUrl100"], picture_host)?;
-    Some(small.replace("/100x100bb.", &format!("/{px}x{px}bb.")))
+    Some(small.replace("/100x100bb.", "/200x200bb."))
 }
 
 fn page_in(found: &serde_json::Value) -> Option<String> {
@@ -215,38 +213,19 @@ fn picture_host(host: &str) -> bool {
     host == "mzstatic.com" || host.ends_with(".mzstatic.com")
 }
 
-/// Apple's own hosts are looked up as usual: a VPN or filter on the device may answer with an
-/// address of its own (198.18.0.0/15) that leads there, and the certificate says whether it
-/// does. Any other host must be on the public internet.
-#[derive(Debug, Default)]
-struct CoverResolver {
-    any: DefaultResolver,
-    public: crate::nip05::PublicResolver,
-}
-
-impl Resolver for CoverResolver {
-    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        if uri.host().is_some_and(fixed_host) { self.any.resolve(uri, config, timeout) } else { self.public.resolve(uri, config, timeout) }
-    }
-}
-
-fn fixed_host(host: &str) -> bool {
-    host == "itunes.apple.com" || picture_host(host)
-}
-
 /// A name without what is written differently here and there: case, width, spaces, signs.
 fn letters(name: &str) -> String {
     name.nfkc().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// https only, no redirects, no cookies, no addresses of the local network (see the resolver).
-fn fetch(url: &str, max: u64, end: Instant) -> Option<Vec<u8>> {
+/// What Apple answers: https only, no redirects, no cookies.
+fn fetch(url: &str, end: Instant) -> Option<Vec<u8>> {
     let left = end.checked_duration_since(Instant::now()).filter(|l| !l.is_zero())?;
-    let mut resp = crate::tls::cover_agent(CoverResolver::default()).get(url).config().timeout_global(Some(left)).build().call().ok()?;
+    let mut resp = crate::tls::cover_agent().get(url).config().timeout_global(Some(left)).build().call().ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    resp.body_mut().with_config().limit(max).read_to_vec().ok().filter(|b| !b.is_empty())
+    resp.body_mut().with_config().limit(MAX_ANSWER).read_to_vec().ok().filter(|b| !b.is_empty())
 }
 
 #[cfg(test)]
@@ -276,26 +255,24 @@ mod tests {
     #[test]
     fn the_countries_are_asked_in_turn_until_one_has_the_song() {
         let asked = RefCell::new(vec![]);
-        let get = |url: &str, _| {
+        let get = |url: &str| {
             asked.borrow_mut().push(url.to_string());
             match url {
-                u if u.contains("mzstatic") => Some(b"jpeg".to_vec()),
                 u if u.ends_with("country=us") => Some(answer(7, "Better Together", PICTURE)),
                 _ => Some(NOTHING.to_vec()),
             }
         };
-        assert_eq!(store_cover("7", "DE", &song("Better Together", ""), get).unwrap(), b"jpeg");
+        assert!(store_links("7", "DE", &song("Better Together", ""), get).unwrap().picture.is_some());
         assert_eq!(
             *asked.borrow(),
             [
                 "https://itunes.apple.com/lookup?id=7&country=de",
                 "https://itunes.apple.com/lookup?id=7&country=jp",
                 "https://itunes.apple.com/lookup?id=7&country=us",
-                "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/a.rgb.jpg/600x600bb.jpg",
             ]
         );
         asked.borrow_mut().clear();
-        assert!(store_cover("7", "JP", &song("Another", ""), get).is_none());
+        assert_eq!(store_links("7", "JP", &song("Another", ""), get), Some(SongLinks::none(CoverMissing::NotFound)));
         assert_eq!(
             *asked.borrow(),
             [
@@ -303,10 +280,10 @@ mod tests {
                 "https://itunes.apple.com/lookup?id=7&country=us",
                 "https://itunes.apple.com/search?term=Another+Jack+Johnson&entity=song&limit=50&country=jp",
             ],
-            "each country once, then by name, and no picture"
+            "each country once, then by name"
         );
         asked.borrow_mut().clear();
-        assert!(store_cover("7", "x&y", &song("Another", ""), get).is_none());
+        assert_eq!(store_links("7", "x&y", &song("Another", ""), get), Some(SongLinks::none(CoverMissing::NotFound)));
         assert_eq!(asked.borrow().len(), 3);
     }
 
@@ -314,7 +291,7 @@ mod tests {
     fn a_song_without_a_store_number_is_asked_by_name() {
         for id in ["", "0", "-1", "i.abc", "7&country=us"] {
             let asked = RefCell::new(vec![]);
-            let links = store_links(id, "de", &song("T & Ü", ""), |url, _| {
+            let links = store_links(id, "de", &song("T & Ü", ""), |url| {
                 asked.borrow_mut().push(url.to_string());
                 Some(NOTHING.to_vec())
             });
@@ -324,7 +301,7 @@ mod tests {
         }
         for (title, artist) in [("♪", "Ado"), ("T", ""), ("T", "♪")] {
             let s = NowPlayingSong { title: title.into(), artist: artist.into(), album: "A".into() };
-            assert_eq!(store_links("0", "jp", &s, |_, _| panic!("asked")), Some(SongLinks::none(CoverMissing::NotFound)));
+            assert_eq!(store_links("0", "jp", &s, |_| panic!("asked")), Some(SongLinks::none(CoverMissing::NotFound)));
         }
     }
 
@@ -351,7 +328,7 @@ mod tests {
     fn a_name_must_be_the_same_in_title_and_artist() {
         let page = |title: &str, artist: &str, album: &str, country: &str| {
             let s = NowPlayingSong { title: title.into(), artist: artist.into(), album: album.into() };
-            store_links("", country, &s, |url, _| Some(named(url.ends_with("country=us")))).unwrap().page.map(|p| p.rsplit_once('=').unwrap().1.to_string())
+            store_links("", country, &s, |url| Some(named(url.ends_with("country=us")))).unwrap().page.map(|p| p.rsplit_once('=').unwrap().1.to_string())
         };
         assert_eq!(page("私は最強", "Ado", "", "jp").as_deref(), Some("3"), "the first of this name");
         assert_eq!(page("私は最強", "ＡＤＯ", "adoのベストアドバム", "jp").as_deref(), Some("4"), "rather the same album");
@@ -367,18 +344,8 @@ mod tests {
     fn the_name_is_asked_when_the_number_did_not_help() {
         let s = NowPlayingSong { title: "私は最強".into(), artist: "Ado".into(), album: String::new() };
         for lookup in [None, Some(NOTHING.to_vec()), Some(b"<html>".to_vec())] {
-            let links = store_links("9", "jp", &s, |url, _| if url.starts_with(LOOKUP) { lookup.clone() } else { Some(named(false)) }).unwrap();
+            let links = store_links("9", "jp", &s, |url| if url.starts_with(LOOKUP) { lookup.clone() } else { Some(named(false)) }).unwrap();
             assert!(links.picture.is_some() && links.page.is_some() && links.missing.is_none());
-        }
-    }
-
-    #[test]
-    fn only_the_hosts_of_apple_are_looked_up_as_usual() {
-        for host in ["itunes.apple.com", "is1-ssl.mzstatic.com"] {
-            assert!(fixed_host(host), "{host}");
-        }
-        for host in ["apple.com", "a.itunes.apple.com", "itunes.apple.com.evil.example", "evilmzstatic.com", "localhost", "198.18.0.1"] {
-            assert!(!fixed_host(host), "{host}");
         }
     }
 
@@ -397,7 +364,7 @@ mod tests {
     #[test]
     fn only_pictures_of_apple() {
         for bad in ["http://is1-ssl.mzstatic.com/a/100x100bb.jpg", "https://mzstatic.com.evil.example/a.jpg", "https://evilmzstatic.com/a.jpg", "https://a@is1.mzstatic.com/a.jpg", "https://is1.mzstatic.com:8443/a.jpg", ""] {
-            assert!(picture_in(&serde_json::json!({"artworkUrl100": bad}), 600).is_none(), "{bad}");
+            assert!(picture_in(&serde_json::json!({"artworkUrl100": bad})).is_none(), "{bad}");
         }
         for bad in ["http://music.apple.com/a", "https://apple.com/a", "https://music.apple.com.evil.example/a", "https://a.music.apple.com/a", "https://music.apple.com:8443/a", "https://u:p@music.apple.com/a", "javascript:alert(1)"] {
             assert_eq!(page_in(&serde_json::json!({"trackViewUrl": bad})), None, "{bad}");
@@ -405,33 +372,26 @@ mod tests {
     }
 
     #[test]
-    fn addresses_must_be_https_and_public() {
-        for bad in ["http://example.com/a.jpg", "file:///etc/hosts", "https://user:pw@example.com/a.jpg", "https://127.0.0.1/a.jpg", "https://localhost/a.jpg", "a"] {
-            assert!(now_playing_cover_at(bad.into()).is_none(), "{bad}");
-        }
-    }
-
-    #[test]
     fn the_links_are_a_small_cover_and_the_page() {
-        let links = store_links("7", "us", &song("Better Together", ""), |url, _| {
+        let links = store_links("7", "us", &song("Better Together", ""), |url| {
             assert!(url.starts_with(LOOKUP), "the picture itself is not fetched");
             Some(answer(7, "Better Together", PICTURE))
         });
         let small = PICTURE.replace("100x100", "200x200");
         assert_eq!(links, Some(SongLinks { page: Some(PAGE.into()), picture: Some(small), missing: None }));
-        let only_page = store_links("7", "us", &song("Better Together", ""), |_, _| Some(answer(7, "Better Together", "http://a.example/a.jpg")));
+        let only_page = store_links("7", "us", &song("Better Together", ""), |_| Some(answer(7, "Better Together", "http://a.example/a.jpg")));
         assert_eq!(only_page, Some(SongLinks { page: Some(PAGE.into()), picture: None, missing: None }));
     }
 
     #[test]
     fn an_unknown_song_is_told_from_no_answer() {
         let unknown = Some(SongLinks::none(CoverMissing::NotFound));
-        assert_eq!(store_links("7", "us", &song("T", ""), |_, _| Some(NOTHING.to_vec())), unknown);
-        assert_eq!(store_links("7", "us", &song("T", ""), |_, _| None), None);
-        assert_eq!(store_links("7", "us", &song("T", ""), |_, _| Some(b"<html>".to_vec())), None);
-        assert_eq!(store_links("7", "us", &song("T", ""), |u, _| (!u.ends_with("country=us")).then(|| NOTHING.to_vec())), None);
-        assert_eq!(store_links("0", "us", &song("T", ""), |_, _| None), None);
-        assert!(fetch(LOOKUP, MAX_ANSWER, Instant::now()).is_none(), "no time left: nobody is asked");
+        assert_eq!(store_links("7", "us", &song("T", ""), |_| Some(NOTHING.to_vec())), unknown);
+        assert_eq!(store_links("7", "us", &song("T", ""), |_| None), None);
+        assert_eq!(store_links("7", "us", &song("T", ""), |_| Some(b"<html>".to_vec())), None);
+        assert_eq!(store_links("7", "us", &song("T", ""), |u| (!u.ends_with("country=us")).then(|| NOTHING.to_vec())), None);
+        assert_eq!(store_links("0", "us", &song("T", ""), |_| None), None);
+        assert!(fetch(LOOKUP, Instant::now()).is_none(), "no time left: nobody is asked");
     }
 
     #[test]
@@ -455,6 +415,23 @@ mod tests {
         let good = "https://i.scdn.co/image/ab";
         assert_eq!(links(&["content://media/1", "https://music.example.com/cover?u=me&t=token", good]), SongLinks { page: None, picture: Some(good.into()), missing: None });
         assert_eq!(links(&["http://i.scdn.co/image/ab", "https://192.168.1.2/a.jpg"]), SongLinks::default());
+    }
+
+    #[test]
+    fn a_post_gets_only_an_address_that_shows_as_a_picture() {
+        let missing = |why| PostCover::Missing { why };
+        let apple = store_links("7", "us", &song("Better Together", ""), |_| Some(answer(7, "Better Together", PICTURE)));
+        assert_eq!(post_cover(apple), PostCover::Found { url: PICTURE.replace("100x100", "600x600") });
+        assert_eq!(post_cover(None), missing(CoverMissing::NoAnswer));
+        assert_eq!(post_cover(Some(SongLinks::none(CoverMissing::NotFound))), missing(CoverMissing::NotFound));
+        let named = |url: &str| now_playing_post_cover(SongSource::Pictures { urls: vec![url.into()] }, song("T", ""));
+        for good in ["https://music.example.com/a/cover.jpg", "https://music.example.com/a.PNG"] {
+            assert_eq!(named(good), PostCover::Found { url: good.into() });
+        }
+        for bad in ["content://media/1.jpg", "https://music.example.com/a.jpg?t=token", "https://music.example.com/a.jpg#1", "https://192.168.1.2/a.jpg", "https://music.example.com/image/ab", "https://music.example.com/a.jpg)"] {
+            assert_eq!(named(bad), missing(CoverMissing::NotFound), "{bad}");
+        }
+        assert_eq!(now_playing_post_cover(SongSource::Pictures { urls: vec![] }, song("T", "")), missing(CoverMissing::NotFound));
     }
 
     #[test]

@@ -107,7 +107,7 @@ fn parse(body: &str, name: &str) -> Lookup {
 /// Looks names up as usual and keeps only public addresses. The connection
 /// goes to the addresses checked here, so a second lookup cannot swap them.
 #[derive(Debug, Default)]
-pub(crate) struct PublicResolver(DefaultResolver);
+struct PublicResolver(DefaultResolver);
 
 impl Resolver for PublicResolver {
     fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
