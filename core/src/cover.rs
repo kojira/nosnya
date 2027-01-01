@@ -63,26 +63,43 @@ pub(crate) fn song_links(source: &SongSource, song: &NowPlayingSong) -> Option<S
     }
 }
 
-/// The cover of a song for a post.
-#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
-pub enum PostCover {
-    /// its address, which apps show as a picture
-    Found { url: String },
-    Missing { why: CoverMissing },
+/// The addresses a post may carry for its song.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct PostLinks {
+    /// its page at Apple Music
+    pub page: Option<String>,
+    /// its cover, which apps show as a picture
+    pub cover: Option<String>,
+    /// false when Apple could not be asked, or did not answer in time
+    pub answered: bool,
 }
 
-/// The address of the cover to put into a post. Blocks for the store.
+/// The addresses to put into a post, both from one search. Blocks for the store.
 #[uniffi::export]
-pub fn now_playing_post_cover(source: SongSource, song: NowPlayingSong) -> PostCover {
-    post_cover(song_links(&source, &song))
+pub fn now_playing_post_links(source: SongSource, song: NowPlayingSong) -> PostLinks {
+    post_links(song_links(&source, &song))
 }
 
-fn post_cover(links: Option<SongLinks>) -> PostCover {
-    let Some(links) = links else { return PostCover::Missing { why: CoverMissing::NoAnswer } };
+fn post_links(links: Option<SongLinks>) -> PostLinks {
+    let Some(links) = links else { return PostLinks { page: None, cover: None, answered: false } };
     // apps tell a picture from a link by the end of its address. The type in an `imeta` tag
     // would not do: it is unknown without a download, and not every app (nor ours) reads it.
-    let picture = links.picture.map(song_cover_large).filter(|url| parse(url, &[]) == [Segment::Image { url: url.clone() }]);
-    picture.map_or(PostCover::Missing { why: CoverMissing::NotFound }, |url| PostCover::Found { url })
+    let cover = links.picture.map(song_cover_large).filter(|url| parse(url, &[]) == [Segment::Image { url: url.clone() }]);
+    let page = links.page.and_then(|url| song_page(&url)).filter(|url| parse(url, &[]) == [Segment::Link { url: url.clone() }]);
+    PostLinks { page, cover, answered: true }
+}
+
+/// The address of a page without what only says where the reader came from (`uo=4`):
+/// `i` stays, it names the song on the page of its album.
+fn song_page(page: &str) -> Option<String> {
+    let mut u = url::Url::parse(page).ok()?;
+    let song = u.query_pairs().find(|(name, _)| name == "i").map(|(_, id)| id.into_owned());
+    u.set_fragment(None);
+    u.set_query(None);
+    if let Some(id) = song {
+        u.query_pairs_mut().append_pair("i", &id);
+    }
+    Some(u.into())
 }
 
 /// An https address on the internet, as it may come from anyone: no user name or
@@ -418,20 +435,42 @@ mod tests {
     }
 
     #[test]
-    fn a_post_gets_only_an_address_that_shows_as_a_picture() {
-        let missing = |why| PostCover::Missing { why };
-        let apple = store_links("7", "us", &song("Better Together", ""), |_| Some(answer(7, "Better Together", PICTURE)));
-        assert_eq!(post_cover(apple), PostCover::Found { url: PICTURE.replace("100x100", "600x600") });
-        assert_eq!(post_cover(None), missing(CoverMissing::NoAnswer));
-        assert_eq!(post_cover(Some(SongLinks::none(CoverMissing::NotFound))), missing(CoverMissing::NotFound));
-        let named = |url: &str| now_playing_post_cover(SongSource::Pictures { urls: vec![url.into()] }, song("T", ""));
+    fn a_post_gets_the_page_and_an_address_that_shows_as_a_picture() {
+        let of = |answer: Vec<u8>| post_links(store_links("7", "us", &song("Better Together", ""), |_| Some(answer.clone())));
+        let page = Some("https://music.apple.com/us/album/better-together/1?i=7".to_string());
+        let cover = Some(PICTURE.replace("100x100", "600x600"));
+        assert_eq!(of(answer(7, "Better Together", PICTURE)), PostLinks { page: page.clone(), cover: cover.clone(), answered: true });
+        assert_eq!(of(answer(7, "Better Together", "http://a.example/a.jpg")), PostLinks { page, cover: None, answered: true });
+        let other_page = String::from_utf8(answer(7, "Better Together", PICTURE)).unwrap().replace("music.apple.com", "a.example");
+        assert_eq!(of(other_page.into_bytes()), PostLinks { page: None, cover, answered: true });
+        for nothing in [NOTHING.to_vec(), answer(8, "Another", PICTURE)] {
+            assert_eq!(of(nothing), PostLinks { page: None, cover: None, answered: true });
+        }
+        assert_eq!(post_links(None), PostLinks { page: None, cover: None, answered: false });
+    }
+
+    #[test]
+    fn the_page_in_a_post_has_only_the_number_of_the_song() {
+        for (page, want) in [
+            ("https://music.apple.com/us/album/a/1?i=7&uo=4", "https://music.apple.com/us/album/a/1?i=7"),
+            ("https://music.apple.com/jp/album/%E6%AD%8C/1?uo=4&at=x&i=7&ct=y#z", "https://music.apple.com/jp/album/%E6%AD%8C/1?i=7"),
+            ("https://music.apple.com/us/song/a/7?uo=4", "https://music.apple.com/us/song/a/7"),
+        ] {
+            assert_eq!(song_page(page).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn a_music_apps_cover_goes_into_a_post_only_when_it_shows_as_a_picture() {
+        let named = |urls: &[&str]| now_playing_post_links(SongSource::Pictures { urls: urls.iter().map(|u| u.to_string()).collect() }, song("T", ""));
+        let links = |cover: Option<&str>| PostLinks { page: None, cover: cover.map(String::from), answered: true };
         for good in ["https://music.example.com/a/cover.jpg", "https://music.example.com/a.PNG"] {
-            assert_eq!(named(good), PostCover::Found { url: good.into() });
+            assert_eq!(named(&[good]), links(Some(good)));
         }
         for bad in ["content://media/1.jpg", "https://music.example.com/a.jpg?t=token", "https://music.example.com/a.jpg#1", "https://192.168.1.2/a.jpg", "https://music.example.com/image/ab", "https://music.example.com/a.jpg)"] {
-            assert_eq!(named(bad), missing(CoverMissing::NotFound), "{bad}");
+            assert_eq!(named(&[bad]), links(None), "{bad}");
         }
-        assert_eq!(now_playing_post_cover(SongSource::Pictures { urls: vec![] }, song("T", "")), missing(CoverMissing::NotFound));
+        assert_eq!(named(&[]), links(None));
     }
 
     #[test]
