@@ -192,6 +192,7 @@ struct ProfileView: View {
     @State private var celebrating = false
     @State private var celebrated = false
     @State private var editing = false
+    @State private var editingStatus = false
     @State private var viewer: ImageViewerTarget?
     @State private var naming: PetnameTarget?
     @State private var showingFollows = false
@@ -273,6 +274,7 @@ struct ProfileView: View {
         .onDisappear { model.engine.closeProfile(pubkey: pubkey) }
         .sheet(item: $jsonFor) { t in NavigationStack { EventJSONView(id: t.id) } }
         .sheet(isPresented: $editing) { ProfileEditView(engine: model.engine, close: { editing = false }) { reload() } }
+        .sheet(isPresented: $editingStatus) { StatusEditView(engine: model.engine) { editingStatus = false } }
         .navigationDestination(isPresented: $showingFollows) {
             FollowListView(pubkey: pubkey).environment(\.openProfile, openProfile)
         }
@@ -365,7 +367,15 @@ struct ProfileView: View {
                         // our petname is shown; their own name stays visible, small
                         Text(p.profileName).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if let st = p.status {
+                    if p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
+                        Button { editingStatus = true } label: {
+                            Label(p.status ?? L("ステータスを書く"), systemImage: "text.bubble").font(.footnote)
+                                .foregroundStyle(p.status == nil ? .tertiary : .secondary).lineLimit(2)
+                                .padding(.vertical, 4).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(p.status == nil ? "" : L("ステータスを編集"))
+                    } else if let st = p.status {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
