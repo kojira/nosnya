@@ -2229,6 +2229,12 @@ impl Engine {
         self.mutes().pubkeys.contains(&pk)
     }
 
+    /// Whether a mute covers this song of a profile: of the person, or of a word in it.
+    /// An open song closes then, but not when it merely ended.
+    pub fn is_song_muted(&self, pubkey: String, song: String) -> bool {
+        self.is_muted(pubkey) || crate::mute_rules::has_muted_word(&self.mutes().words, &song)
+    }
+
     /// Muted people (pubkey, name) and words, for the settings screen.
     pub fn mute_list(&self) -> MuteList {
         let tags = self.my_pubkey().map(|me| self.current_mute_list(&me).0).unwrap_or_default();

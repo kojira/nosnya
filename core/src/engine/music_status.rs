@@ -917,4 +917,19 @@ mod tests {
         let good = (Some("https://open.spotify.com/track/1".to_string()), Some("https://example.com/a.jpg".to_string()));
         assert_eq!(read(&[&["r", "spotify:track:1"], &["r", "https://open.spotify.com/track/1"], &["image", "https://example.com/a.jpg"]]), good);
     }
+
+    #[test]
+    fn an_open_song_is_told_when_a_mute_covers_it() {
+        let (e, _) = engine("music-muted");
+        let pk = Keys::generate().public_key().to_hex();
+        let muted = || e.is_song_muted(pk.clone(), "Blue Sky - Band".into());
+        assert!(!muted(), "there is no status any more: that alone is not a mute");
+        e.set_muted_word_local("SKY".into(), true).unwrap();
+        assert!(muted());
+        e.set_muted_word_local("SKY".into(), false).unwrap();
+        e.set_muted_local(pk.clone(), true).unwrap();
+        assert!(muted());
+        e.set_muted_local(pk.clone(), false).unwrap();
+        assert!(!muted());
+    }
 }

@@ -67,6 +67,23 @@ fn shareable(s: &str) -> Option<String> {
     (!clean.contains(['?', '#'])).then_some(clean)
 }
 
+/// The address of a larger picture (600 px) of a cover someone else's music status names.
+/// Only Apple's are known to have one; any other address comes back as it is.
+#[uniffi::export]
+pub fn song_cover_large(url: String) -> String {
+    larger(&url).unwrap_or(url)
+}
+
+fn larger(small: &str) -> Option<String> {
+    let u = url::Url::parse(small).ok()?;
+    let plain = u.scheme() == "https" && u.port().is_none() && u.username().is_empty() && u.password().is_none() && u.query().is_none() && u.fragment().is_none();
+    if !plain || !u.host_str()?.ends_with(".mzstatic.com") {
+        return None;
+    }
+    let (folder, file) = u.as_str().rsplit_once('/')?;
+    Some(format!("{folder}/600x600bb.{}", file.strip_prefix("200x200bb.")?))
+}
+
 /// The cover (600 px) of the song with this number in Apple's store; `country` is the
 /// region of the device. None when Apple does not know it or it is another song. Blocks.
 #[uniffi::export]
@@ -287,5 +304,20 @@ mod tests {
         let good = "https://i.scdn.co/image/ab";
         assert_eq!(links(&["content://media/1", "https://music.example.com/cover?u=me&t=token", good]), SongLinks { page: None, picture: Some(good.into()) });
         assert_eq!(links(&["http://i.scdn.co/image/ab", "https://192.168.1.2/a.jpg"]), SongLinks::default());
+    }
+
+    #[test]
+    fn only_the_small_covers_of_apple_have_a_larger_one() {
+        let small = PICTURE.replace("100x100", "200x200");
+        assert_eq!(song_cover_large(small.clone()), PICTURE.replace("100x100", "600x600"));
+        // the folders stay as they are, also when they look like the size or are escaped
+        assert_eq!(song_cover_large("https://is1.mzstatic.com/200x200bb./a%2Fb%20c/200x200bb.webp".into()), "https://is1.mzstatic.com/200x200bb./a%2Fb%20c/600x600bb.webp");
+        for same in [
+            PICTURE, "https://example.com/a/200x200bb.jpg", "https://mzstatic.com.evil.example/a/200x200bb.jpg", "https://evilmzstatic.com/a/200x200bb.jpg", "http://is1.mzstatic.com/a/200x200bb.jpg",
+            "https://is1.mzstatic.com:8443/a/200x200bb.jpg", "https://u:p@is1.mzstatic.com/a/200x200bb.jpg", "https://is1.mzstatic.com/a/200x200bb.jpg?w=1", "https://is1.mzstatic.com/200x200bb.jpg/a.jpg",
+            "https://is1.mzstatic.com/a/1200x200bb.jpg", "https://is1.mzstatic.com/", "", "a",
+        ] {
+            assert_eq!(song_cover_large(same.into()), same);
+        }
     }
 }
