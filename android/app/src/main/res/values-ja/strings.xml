@@ -1141,7 +1141,9 @@
     <string name="now_playing_profile_ask">聴いている曲を公開しますか？</string>
     <string name="now_playing_profile_ask_text">曲が変わるたびに、曲名とアーティスト、分かるときはジャケットを、プロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。</string>
     <string name="profile_song">聴いている曲：%1$s</string>
-    <string name="profile_song_open">曲のページを開く</string>
+    <string name="profile_song_open">曲の詳細を開く</string>
+    <string name="song_page_apple_music">Apple Music で開く</string>
+    <string name="song_page">曲のページを開く</string>
     <string name="now_playing_profile_on">オンにする</string>
     <string name="now_playing_profile_stopped">止まりました：%1$s</string>
     <string name="status">ステータス</string>

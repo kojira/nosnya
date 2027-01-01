@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +63,7 @@ import uniffi.nosnya_core.ProfileBadge
 @Composable
 fun ProfileHeader(
     model: AppModel, p: Profile, badges: List<ProfileBadge>, busy: Boolean, error: String?, relayCount: Int?, onBadge: (ProfileBadge) -> Unit, onChooseBadges: () -> Unit,
-    onFollow: () -> Unit, onStats: () -> Unit, onEdit: () -> Unit, onStatus: () -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit, onPushSettings: () -> Unit,
+    onFollow: () -> Unit, onStats: () -> Unit, onEdit: () -> Unit, onStatus: () -> Unit, onSong: (SongDetail) -> Unit, onFollows: () -> Unit, onFollowers: () -> Unit, onRelays: () -> Unit, onBirthday: () -> Unit, onPushSettings: () -> Unit,
 ) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -88,7 +87,7 @@ fun ProfileHeader(
             // our petname is shown; their own name stays visible, small
             if (p.petname != null && p.profileName.isNotEmpty() && p.profileName != p.name) Small(p.profileName)
             if (p.isMe && model.canPost) OwnStatus(p.status, onStatus) else p.status?.let { Small("💬 $it") }
-            p.music?.let { ProfileSong(it, p.musicPage, p.musicCover) }
+            p.music?.let { ProfileSong(SongDetail(it, p.musicPage, p.musicCover), onSong) }
             if (p.followsMe) {
                 Text(
                     stringResource(R.string.follows_you), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = secondary,
@@ -115,7 +114,7 @@ fun ProfileHeader(
 }
 
 @Composable
-private fun Small(text: String) {
+fun Small(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
@@ -128,30 +127,6 @@ private fun OwnStatus(status: String?, onClick: () -> Unit) {
         Modifier.clickable(onClickLabel = stringResource(R.string.status_edit), role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
         style = MaterialTheme.typography.bodySmall, color = if (status == null) color.copy(alpha = 0.6f) else color, maxLines = 2, overflow = TextOverflow.Ellipsis,
     )
-}
-
-/**
- * The song on a profile (NIP-38), with its cover in the place of ♪ when there is one (iOS ProfileSong).
- * The place is taken before the cover is there. A tap opens the page of the song, if known.
- */
-@Composable
-private fun ProfileSong(song: String, page: String?, cover: String?) {
-    val uri = LocalUriHandler.current
-    val label = stringResource(R.string.profile_song, song)
-    val opens = if (page == null) Modifier else Modifier
-        .clickable(onClickLabel = stringResource(R.string.profile_song_open), role = Role.Button) { runCatching { uri.openUri(page) } }.padding(vertical = 6.dp)
-    Row(
-        opens.semantics(mergeDescendants = true) { contentDescription = label },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (cover == null) return@Row Small("♪ $song")
-        RemoteImage(cover, 32.dp, RoundedCornerShape(5.dp)) {
-            Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                Icon(Ph.MusicNote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Small(song)
-    }
 }
 
 /** npub1abc…xyz; tap copies (with a short "Copied"). */
