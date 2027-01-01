@@ -1584,8 +1584,8 @@ struct ComposeSheet: View {
                 .presentationDetents([.medium])
         }
         .onAppear { focused = true }
-        // the text stays as a draft, the search for a song's cover does not
-        .onDisappear { tray.forgetCover() }
+        // the text stays as a draft, the search for a song's links does not
+        .onDisappear { tray.forgetLinks() }
     }
 }
 
