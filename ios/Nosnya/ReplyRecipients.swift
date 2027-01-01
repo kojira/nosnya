@@ -77,6 +77,9 @@ struct RecipientPicker: View {
                             .padding(.vertical, 6).contentShape(Rectangle())
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                // larger, the two do not fit side by side and push the text field away
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 if !people.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 8) {
