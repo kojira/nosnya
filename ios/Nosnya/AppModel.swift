@@ -84,6 +84,7 @@ final class AppModel: ObservableObject {
         engine.setSendClientTag(on: Settings.shared.sendVia)
         engine.setLinkPreviews(on: Settings.shared.linkPreviews)
         engine.setFeedReactions(on: Settings.shared.feedReactions)
+        engine.setFeedStatuses(on: Settings.shared.feedStatuses)
         engine.setHideStrangerLinks(on: Settings.shared.hideStrangerLinks)
         engine.configureCluster(enabled: Settings.shared.useCluster)
         // UI test hook: -testDefaultEmoji 🍣
@@ -217,6 +218,8 @@ final class Settings: ObservableObject {
     @AppStorage("linkPreviews") var linkPreviews = true
     /// show reaction counts under posts in timelines
     @AppStorage("feedReactions") var feedReactions = true
+    /// show the status (song or general) of who wrote a post in timelines
+    @AppStorage("feedStatuses") var feedStatuses = false
     /// NIP-36: show posts with a content warning without the cover
     @AppStorage("showContentWarnings") var showContentWarnings = false
     /// Blossom server for image uploads

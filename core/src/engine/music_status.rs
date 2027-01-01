@@ -198,7 +198,7 @@ fn can_sign(s: &Signer) -> bool {
     !matches!(s, Signer::ReadOnly(_))
 }
 
-fn now_secs() -> u64 {
+pub(super) fn now_secs() -> u64 {
     Timestamp::now().as_secs()
 }
 

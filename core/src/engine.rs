@@ -7,6 +7,7 @@ mod badges;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod feed_status;
 mod conversation;
 mod follows;
 mod hidden;
@@ -405,6 +406,10 @@ pub struct FeedRow {
     /// the sender's and `content` is their comment (plain text, no segments)
     #[uniffi(default = None)]
     pub zap: Option<ZapInfo>,
+    /// home and global timelines: what whoever wrote the post is listening to ("♪ …"),
+    /// else their general status, on one line (filled only when the timelines show it)
+    #[uniffi(default = None)]
+    pub status: Option<String>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -558,6 +563,7 @@ pub struct Engine {
     asked_notes: Mutex<std::collections::HashSet<String>>,
     /// people on screen whose profile was asked for again lately
     profile_refresh: Arc<Mutex<profile_refresh::ProfileRefresh>>,
+    feed_statuses: feed_status::FeedStatuses,
     /// posts shown lately, whose reactions we keep receiving
     live_reactions: Arc<Mutex<live_reactions::LiveReactions>>,
     pending_connect: Mutex<Option<tokio::task::JoinHandle<Result<crate::nip46::RemoteSigner, String>>>>,
@@ -759,6 +765,7 @@ impl Engine {
             asked_notes: Mutex::new(Default::default()),
             live_reactions: Default::default(),
             profile_refresh: Default::default(),
+            feed_statuses: Default::default(),
             pending_connect: Mutex::new(None),
             sign_error_arc: Arc::new(Mutex::new(None)),
             send_client_tag: std::sync::atomic::AtomicBool::new(true),
@@ -831,6 +838,7 @@ impl Engine {
             let palette_sub = engine.store.subscribe_kinds(&[31899])?;
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
+            let status_sub = engine.store.subscribe_kinds(&[music_status::KIND_STATUS as u64])?;
             let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
             let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             let weak = Arc::downgrade(&engine);
@@ -916,6 +924,7 @@ impl Engine {
                     if e.store.poll_new(rx_sub, 1024) > 0 {
                         e.rx_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
+                    e.poll_statuses(status_sub, Timestamp::now().as_secs());
                     if e.store.poll_new(badge_sub, 1024) > 0 {
                         e.badges.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -1628,12 +1637,13 @@ impl Engine {
         let d = self.del_gen.load(std::sync::atomic::Ordering::Acquire);
         // reaction counts on rows: redraw when reactions arrive (only when shown)
         let r = if self.feed_reactions.load(std::sync::atomic::Ordering::Acquire) { self.rx_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
+        let s = self.feed_statuses_version(&name);
         let c = self.card_gen.load(std::sync::atomic::Ordering::Acquire);
         let m = self.mute_gen.load(std::sync::atomic::Ordering::Acquire);
         let w = if name == "notifications" { self.watch_gen.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         // a late note among the newest 50 changes the digest, not the time or count
         let ids = head.iter().fold(0u64, |acc, n| acc ^ u64::from_str_radix(n.id.get(..16).unwrap_or("0"), 16).unwrap_or(0));
-        format!("{}:{}:{ids:x}:{g}:{d}:{r}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
+        format!("{}:{}:{ids:x}:{g}:{d}:{r}:{s}:{c}:{m}-{w}", head.last().map(|n| n.created_at).unwrap_or(0), head.len())
     }
 
     /// Notifications newer than `since` (unix seconds) from others, for the tab badge (capped at 99+).
@@ -3795,6 +3805,7 @@ impl Engine {
                     content_warning: content_warning_of(&n.tags),
                     protected: is_protected(&n.tags),
                     watched: false,
+                    status: None,
                     card_ready: false,
                     embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],

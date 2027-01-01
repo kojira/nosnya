@@ -25,6 +25,7 @@ struct NosnyaApp: App {
                 .onChange(of: settings.sendVia) { _, on in model.engine.setSendClientTag(on: on) }
                 .onChange(of: settings.linkPreviews) { _, on in model.engine.setLinkPreviews(on: on) }
                 .onChange(of: settings.feedReactions) { _, on in model.engine.setFeedReactions(on: on) }
+                .onChange(of: settings.feedStatuses) { _, on in model.engine.setFeedStatuses(on: on) }
                 .environment(\.locale, settings.language.locale)
                 .dynamicTypeSize(settings.followSystemFont ? .large ... .accessibility2 : .large ... .large)
         }

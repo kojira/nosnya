@@ -41,6 +41,7 @@ struct FeedView: View {
     @State private var filling: Task<Void, Never>?
     /// asking for the current profiles of the people on screen
     @State private var renaming: Task<Void, Never>?
+    @State private var statusing: Task<Void, Never>?
     /// older rows were loaded since the list was opened
     @State private var paged = false
     @State private var paging = Paging()
@@ -115,6 +116,7 @@ struct FeedView: View {
             MemLog.shared.mark("feed:\(feed.hasPrefix("user:") ? "profile" : feed)")
             if composer, let p = UserDefaults.standard.string(forKey: "testAttach"), tray.items.isEmpty { tray.addTest(path: p) }
             if composer, let p = UserDefaults.standard.string(forKey: "testAttachPhoto"), tray.items.isEmpty { tray.addTestPhoto(path: p, engine: model.engine, settings: settings) }
+            refreshStatuses()
             if let moment {
                 if atLatest, !rows.isEmpty { subscribe() }
                 // back from a screen opened from here: the place read is kept
@@ -140,7 +142,7 @@ struct FeedView: View {
             fill()
             refreshNames()
         }
-        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
+        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; statusing?.cancel(); statusing = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
         // posts from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill(); refreshNames() }
         .onChange(of: settings.tabReselect) { _, mode in
@@ -414,6 +416,23 @@ struct FeedView: View {
                 guard !Task.isCancelled else { return }
                 let people = paging.visibleAuthors?() ?? []
                 if !people.isEmpty, model.engine.refreshProfiles(pubkeys: people, waitForAll: i < 5) { return }
+            }
+        }
+    }
+
+    /// The statuses of the people on screen, also of those scrolled to. The core asks
+    /// about nobody twice in ten minutes, and about nobody while the setting is off.
+    private func refreshStatuses() {
+        guard feed == "home" || feed == "global" else { return }
+        statusing?.cancel()
+        statusing = Task {
+            var tries = 0
+            while true {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                guard settings.feedStatuses, let people = paging.visibleAuthors?(), !people.isEmpty else { continue }
+                _ = model.engine.refreshStatuses(pubkeys: people, waitForAll: tries < 5)
+                tries += 1
             }
         }
     }
@@ -1106,6 +1125,15 @@ private struct PinsEnd: View {
     }
 }
 
+/// What whoever wrote a post is listening to, or their general status. On a line that
+/// is there anyway, so a row stays as high when it comes or goes.
+private struct StatusLine: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1)
+    }
+}
+
 struct FeedRowView: View {
     let r: FeedRow
     let bubbles: Bool
@@ -1195,8 +1223,9 @@ struct FeedRowView: View {
             }
             HStack(spacing: 5) {
                 ProtectedMark(shown: original?.protected ?? r.protected)
-                Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit()
+                Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit().fixedSize()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
+                if let s = r.status { StatusLine(text: s) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
             if settings.feedReactions {
                 ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
@@ -1242,6 +1271,7 @@ struct FeedRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    if let s = r.status { StatusLine(text: s) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1289,6 +1319,7 @@ struct FeedRowView: View {
                         Image(systemName: sym.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(sym.1)
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
+                    if let s = r.status { StatusLine(text: s) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)

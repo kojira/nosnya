@@ -36,18 +36,25 @@ impl Engine {
     /// with `wait_for_all` some are still connecting (the fastest one alone may
     /// have an old profile).
     pub fn refresh_profiles(&self, pubkeys: Vec<String>, wait_for_all: bool) -> bool {
+        self.ask_about_people(&self.profile_refresh, pubkeys, wait_for_all, true, |people| serde_json::json!({"kinds": [0], "authors": people}))
+    }
+}
+
+impl Engine {
+    /// One request to the relays in use about those of `pubkeys` that are due.
+    /// `again`: when no relay answers they are due at once.
+    pub(super) fn ask_about_people(&self, asked: &Arc<Mutex<ProfileRefresh>>, pubkeys: Vec<String>, wait_for_all: bool, again: bool, filter: impl Fn(&[String]) -> serde_json::Value) -> bool {
         if self.connected_relays() == 0 || (wait_for_all && self.pool.statuses().iter().any(|s| s.state == ConnState::Connecting)) {
             return false;
         }
-        let due = self.profile_refresh.lock().unwrap().take(pubkeys, Timestamp::now().as_secs());
+        let due = asked.lock().unwrap().take(pubkeys, Timestamp::now().as_secs());
         if due.is_empty() {
             return true;
         }
-        let (pool, asked) = (self.pool.clone(), self.profile_refresh.clone());
+        let (pool, asked, f) = (self.pool.clone(), asked.clone(), filter(&due).to_string());
         self.rt.spawn(async move {
-            let f = serde_json::json!({"kinds": [0], "authors": due}).to_string();
             let (_, _, answered) = pool.query_eose(&[f], Duration::from_secs(10)).await;
-            if answered == 0 {
+            if again && answered == 0 {
                 let mut asked = asked.lock().unwrap();
                 for p in &due {
                     asked.0.remove(p);

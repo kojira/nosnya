@@ -32,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -79,6 +82,10 @@ fun FeedScreen(
     OnAppReturn { window.fill(); returns++ }
     OnRelaysReplaced(model) { window.askNewRelays() }
     if (tabTag == TAB_TIMELINE) LaunchedEffect(window, returns) { refreshNames(engine, window, listState) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    if ((feed == "home" || feed == "global") && settings.feedStatuses) LaunchedEffect(window, listState, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { refreshStatuses(engine, window, listState) }
+    }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
     fun send(text: String, warning: String?, protected: Boolean): Boolean {
@@ -163,10 +170,29 @@ fun FeedScreen(
 private suspend fun refreshNames(engine: Engine, window: FeedWindow, list: LazyListState) {
     repeat(20) { i ->
         delay(1_000)
-        val shown = list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
-        val people = window.rows.filter { it.id in shown && it.zap?.anonymous != true }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
+        val people = peopleOnScreen(window, list)
         if (people.isNotEmpty() && withContext(Dispatchers.IO) { engine.refreshProfiles(people, waitForAll = i < 5) }) return
     }
+}
+
+/**
+ * The statuses of the people on screen, also of those scrolled to (iOS FeedView.refreshStatuses).
+ * The core asks about nobody twice in ten minutes.
+ */
+private suspend fun refreshStatuses(engine: Engine, window: FeedWindow, list: LazyListState) {
+    var tries = 0
+    while (true) {
+        delay(2_000)
+        val people = peopleOnScreen(window, list)
+        if (people.isEmpty()) continue
+        withContext(Dispatchers.IO) { engine.refreshStatuses(people, waitForAll = tries < 5) }
+        tries++
+    }
+}
+
+private fun peopleOnScreen(window: FeedWindow, list: LazyListState): List<String> {
+    val shown = list.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key }
+    return window.rows.filter { it.id in shown && it.zap?.anonymous != true }.flatMap { listOfNotNull(it.pubkey, it.reposted?.pubkey) }
 }
 
 /** "🕘 12:00 ごろ" over the list while time-travelling; tap returns to the latest. */

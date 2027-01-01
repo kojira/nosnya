@@ -59,6 +59,8 @@ class Settings(context: Context) {
     var chatComposer by pref("chatComposer", true)
     /** show reaction counts under posts in timelines */
     var feedReactions by pref("feedReactions", true)
+    /** show the status (song or general) of who wrote a post in timelines */
+    var feedStatuses by pref("feedStatuses", false)
     /** hide replies / mentions with links from people we do not follow (spam) */
     var hideStrangerLinks by pref("hideStrangerLinks", true)
     /** timelines: newest posts at the top instead of the bottom */

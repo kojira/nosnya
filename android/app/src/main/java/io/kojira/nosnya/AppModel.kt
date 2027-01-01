@@ -141,6 +141,7 @@ class AppModel(private val context: Context) {
         engine.setSendClientTag(settings.sendVia)
         engine.setLinkPreviews(settings.linkPreviews)
         engine.setFeedReactions(settings.feedReactions)
+        engine.setFeedStatuses(settings.feedStatuses)
         engine.setHideStrangerLinks(settings.hideStrangerLinks)
         engine.configureCluster(settings.useCluster)
     }
