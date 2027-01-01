@@ -13,8 +13,9 @@
 - 「自分の統計」を開くと、集計のための記録（いつ、だれと、どの投稿か、自分の投稿の文字数。本文は含みません）を端末に保存します。集計は端末の中だけで行い、結果は外に送りません。投稿のキャッシュを消すと、この記録も消えます。
 
 ## 聴いている曲（なうプレ）
-- 投稿欄の ♪ を押したとき、そのとき聴いている曲の曲名・アーティスト・アルバムを読み、投稿欄に入れます。設定でオンにしたときは、ジャケット画像も読んで付けます。
-- ジャケット画像をオンにしていて、端末に画像がないとき、iOS では、画像を取得するために Apple のストアでの曲の番号と端末の地域を Apple に送ります。番号がないときや、番号で見つからないときは、曲名とアーティストを Apple に送って探します。Android では、音楽アプリが知らせる URL から画像を取得します。どちらも、相手に端末の IP アドレスが伝わります。あなたの情報や Nostr のアカウントは付けません。オフのときは何も送りません。
+- 投稿欄の ♪ を押したとき、そのとき聴いている曲の曲名・アーティスト・アルバムを読み、投稿欄に入れます。「ジャケット画像を付ける」をオンにしたとき（最初はオフ）は、ジャケット画像の URL も文の最後に入れます。画像はアップロードしません。
+- その URL は、iOS では、Apple のストアでの曲の番号と端末の地域を Apple に送って調べます。番号がないときや、番号で見つからないときは、曲名とアーティストを Apple に送って探します。Apple に端末の IP アドレスが伝わります。Nostr のアカウントは付けません。オフのときは何も送りません。Android では、音楽アプリが知らせる画像の URL をそのまま使い、問い合わせはしません。「?」以降のある URL は、個人用の鍵を含むことがあるため入れません。URL が分からない曲は、曲名だけを入れます。
+- 画像の URL が入った投稿を見ると、見る人の端末が画像の置き場所（Apple など）から画像を取得します。置き場所に、見る人の端末の IP アドレスが伝わります。置き場所で画像が消えると、投稿でも見えなくなります。
 - iOS では「ミュージック」アプリの曲だけを読みます。初めて使うときに、iOS が許可を確認します。
 - Android では、音楽アプリが端末に知らせている再生中の曲を読みます。Android の決まりで「通知へのアクセス」の許可が必要ですが、通知の中身は読まず、保存も送信もしません。
 - ♪ で読んだ曲の情報は、投稿欄に入れること以外に使いません。自動では投稿しません。あなたが投稿すると、その文と画像は、ふつうの投稿と同じように公開されます。
@@ -72,8 +73,9 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - When you open “My stats”, records for counting (when, with whom, which post and how many characters you wrote, never the text) are kept on the device. Counting happens on the device only and the results are never sent anywhere. Clearing the post cache removes these records too.
 
 ## The song you are listening to (Now playing)
-- When you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned it on in Settings, it reads and attaches the cover too.
-- If you turned the cover on and your device does not have it: on iOS, the song's number in Apple's store and your device's region are sent to Apple to get the picture; without a number, or when it finds nothing, the title and artist are sent to search for it. On Android, the picture is downloaded from the web address your music app gives. As with any download, the server sees your IP address. Nothing about you or your Nostr account is added. With the cover off, nothing is sent.
+- When you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned on “Attach the cover” (off at first), the web address of the cover is added to the end of your text too. No picture is uploaded.
+- To find that address, on iOS the song's number in Apple's store and your device's region are sent to Apple; without a number, or when it finds nothing, the title and artist are sent to search for it. Apple sees your IP address. Your Nostr account is not added. With the cover off, nothing is sent. On Android, the picture address your music app gives is used as it is and nobody is asked. An address with a “?” part is not used, because it may contain a personal key. When no address is known, only the song's text is added.
+- When someone sees a post with the address of a picture, their device downloads the picture from where it is hosted (such as Apple). That host sees the viewer's IP address. If the picture is removed there, it is no longer shown in the post either.
 - On iOS, only songs in the Music app are read. iOS asks for your permission the first time you use this.
 - On Android, the app reads the song that your music app reports to the device. Android requires the “notification access” permission for this, but the app does not read, store or send your notifications.
 - What ♪ reads is used only to fill in your text. It is never posted automatically. If you post it, the text and picture become public like any other post.
