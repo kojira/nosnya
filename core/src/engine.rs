@@ -13,6 +13,7 @@ mod follows;
 mod hidden;
 mod private_mutes;
 mod push;
+mod reply_to;
 mod polls;
 mod watched;
 mod history;
@@ -1595,16 +1596,20 @@ impl Engine {
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// Returns the relays it was sent to.
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
         tags.extend(self.imeta_tags(&content));
         if let Some(r) = reply_to.as_deref() {
             tags.push(Tag::parse(["e", r, relay_hint.as_str(), "reply"])?);
-            // the author of the message we answer gets it in their notifications
-            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
+            let parent = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next());
+            if let Some(chosen) = &recipients {
+                tags.extend(self.chosen_tags(parent.as_ref(), chosen)?);
+            } else if let Some(n) = parent {
+                // the author of the message we answer gets it in their notifications
                 if self.my_pubkey().as_deref() != Some(n.pubkey.as_str()) {
                     tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
                 }
@@ -1710,8 +1715,9 @@ impl Engine {
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
@@ -1726,15 +1732,11 @@ impl Engine {
                 }
                 _ => tags.push(Tag::parse(["e", r, "", "root"])?),
             }
-            if let Some(n) = parent {
-                let mut ps = vec![n.pubkey.clone()];
-                for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("p")) {
-                    if let Some(p) = t.get(1).filter(|p| p.len() == 64 && !ps.contains(p)) {
-                        ps.push(p.clone());
-                    }
-                }
+            if let Some(chosen) = &recipients {
+                tags.extend(self.chosen_tags(parent.as_ref(), chosen)?);
+            } else if let Some(n) = parent {
                 let me = self.my_pubkey();
-                for p in ps.into_iter().filter(|p| Some(p) != me.as_ref()) {
+                for p in reply_to::people(&n).into_iter().filter(|p| Some(p) != me.as_ref()) {
                     tags.push(Tag::parse(["p", p.as_str()])?);
                 }
             }
@@ -2335,12 +2337,13 @@ impl Engine {
     /// Reply to any event from a notification: a channel message (kind 42) is
     /// answered in its channel (kind 42 reply), everything else with a kind 1 reply.
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         if let Some(channel) = self.channel_of(event_id.clone()) {
-            return self.post_message(channel, content, Some(event_id), content_warning, protected);
+            return self.post_message(channel, content, Some(event_id), content_warning, protected, recipients);
         }
-        self.post_note(content, Some(event_id), content_warning, protected)
+        self.post_note(content, Some(event_id), content_warning, protected, recipients)
     }
 
     /// Repost (kind 6 / 16): content is always empty. The original note is
@@ -3037,8 +3040,12 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
         .filter(|t| t.as_slice().first().map(String::as_str) == Some("p"))
         .filter_map(|t| t.as_slice().get(1).cloned())
         .collect();
-    let mut out = vec![];
-    let mut seen = std::collections::HashSet::new();
+    mentioned_people(content).into_iter().filter(|p| !have.contains(p)).filter_map(|p| Tag::parse(["p", p.as_str()]).ok()).collect()
+}
+
+/// The people `content` mentions, each once, in the order written.
+fn mentioned_people(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
     for word in content.split(|c: char| c.is_whitespace() || "()[]<>「」、。,".contains(c)) {
         let Some(b) = word.strip_prefix("nostr:") else { continue };
         let b: String = b.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
@@ -3047,10 +3054,8 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
             Ok(Nip19::Profile(p)) => p.public_key.to_hex(),
             _ => continue,
         };
-        if !have.contains(&pk) && seen.insert(pk.clone()) {
-            if let Ok(t) = Tag::parse(["p", pk.as_str()]) {
-                out.push(t);
-            }
+        if !out.contains(&pk) {
+            out.push(pk);
         }
     }
     out
@@ -4593,7 +4598,7 @@ impl Engine {
                 text.push('\n');
             }
             text.push_str(&format!("nostr:{naddr}"));
-            self.post_note(text, None, None, p.protected)?;
+            self.post_note(text, None, None, p.protected, None)?;
         }
         Ok(naddr)
     }
@@ -5640,10 +5645,10 @@ mod protected_tests {
         e.store.ingest_own_event(&orig.as_json()).unwrap();
         let id = orig.id.to_hex();
         for on in [true, false] {
-            e.post_note(format!("post {on}"), None, None, on).unwrap();
-            e.post_note(format!("reply {on}"), Some(id.clone()), Some("cw".into()), on).unwrap();
-            e.reply_to_event(id.clone(), format!("answer {on}"), None, on).unwrap();
-            e.post_message(id.clone(), format!("chat {on}"), None, None, on).unwrap();
+            e.post_note(format!("post {on}"), None, None, on, None).unwrap();
+            e.post_note(format!("reply {on}"), Some(id.clone()), Some("cw".into()), on, None).unwrap();
+            e.reply_to_event(id.clone(), format!("answer {on}"), None, on, None).unwrap();
+            e.post_message(id.clone(), format!("chat {on}"), None, None, on, None).unwrap();
             e.quote_note(id.clone(), format!("quote {on}"), false, on).unwrap();
             e.quote_message(id.clone(), id.clone(), format!("chat quote {on}"), false, on).unwrap();
         }
