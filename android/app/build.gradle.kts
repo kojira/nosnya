@@ -27,8 +27,8 @@ android {
         applicationId = "io.kojira.nosnya"
         minSdk = 29
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.14.1"
+        versionCode = 26
+        versionName = "0.14.2"
         // the core is built for arm64 only (scripts/build-android-core.sh)
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "PUSH_SERVICE", pushKey("NOSNYA_PUSH_PUBKEY", "[0-9a-f]{64}"))
