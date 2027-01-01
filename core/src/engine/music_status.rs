@@ -208,6 +208,11 @@ fn status_event(content: &str, expires: Option<u64>, at: u64) -> EventBuilder {
     EventBuilder::new(Kind::from(KIND_STATUS), content).tags(tags.into_iter().flatten()).custom_created_at(Timestamp::from(at))
 }
 
+/// When a status ends by itself (NIP-40, unix seconds).
+pub(super) fn expires_at(n: &crate::store::FeedNote) -> Option<u64> {
+    n.tags.iter().filter(|t| t.first().is_some_and(|k| k == "expiration")).filter_map(|t| t.get(1)?.parse().ok()).min()
+}
+
 async fn sign(b: EventBuilder, signer: &Signer) -> Result<Event, String> {
     match signer {
         Signer::Local(keys) => b.finalize(keys).map_err(|e| e.to_string()),
@@ -393,14 +398,14 @@ impl Engine {
         st.last_at
     }
 
-    fn newest_status(&self, pubkey: &str, d: &str) -> Option<crate::store::FeedNote> {
+    pub(super) fn newest_status(&self, pubkey: &str, d: &str) -> Option<crate::store::FeedNote> {
         self.store.feed(&serde_json::json!({"kinds": [KIND_STATUS], "authors": [pubkey], "#d": [d]}), 1, None).ok()?.pop()
     }
 
     /// The NIP-38 status `d` of a profile: not expired, not empty, without muted words.
     pub(super) fn user_status(&self, pubkey: &str, d: &str, now: u64) -> Option<String> {
         let n = self.newest_status(pubkey, d)?;
-        let expired = n.tags.iter().any(|t| t.first().is_some_and(|k| k == "expiration") && t.get(1).and_then(|x| x.parse::<u64>().ok()).is_some_and(|x| x <= now));
+        let expired = expires_at(&n).is_some_and(|x| x <= now);
         let text = n.content.trim();
         (!expired && !text.is_empty() && !crate::mute_rules::has_muted_word(&self.mutes().words, text)).then(|| text.to_string())
     }

@@ -17,6 +17,7 @@ mod polls;
 mod watched;
 mod history;
 mod stats;
+mod status_edit;
 mod store_limit;
 mod live_reactions;
 mod mentions;
@@ -614,6 +615,7 @@ pub struct Engine {
     local_mutes_path: String,
     private_mutes: private_mutes::PrivateMutes,
     music: music_status::Music,
+    status_edit: status_edit::StatusEdit,
     follows: follows::FollowState,
     followers: followers::FollowerSessions,
     stats: Arc<stats::StatsState>,
@@ -796,6 +798,7 @@ impl Engine {
             me: Mutex::new(std::sync::Weak::new()),
             private_mutes: private_mutes::PrivateMutes::default(),
             music: music_status::Music::open(&data_dir),
+            status_edit: Default::default(),
             follows: follows::FollowState::default(),
             followers: followers::FollowerSessions::default(),
             stats: Default::default(),
@@ -925,6 +928,7 @@ impl Engine {
                         e.rx_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
                     e.poll_statuses(status_sub, Timestamp::now().as_secs());
+                    e.poll_status_end(Timestamp::now().as_secs());
                     if e.store.poll_new(badge_sub, 1024) > 0 {
                         e.badges.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -2558,6 +2562,7 @@ impl Engine {
         let p = self.profile_info(pubkey);
         self.fetch_mentioned(std::iter::once(&p.about_segments[..]));
         self.nip05_profile_read(&p);
+        self.status_shown(&p);
         p
     }
 }
