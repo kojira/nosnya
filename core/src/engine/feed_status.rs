@@ -1,5 +1,5 @@
 //! The NIP-38 status of whoever wrote a post, on its row in the timelines
-//! (setting, off at first). Read from the store once per person and kept; the
+//! and in an opened conversation (setting, off at first). Read from the store once per person and kept; the
 //! relays are asked only about the people on screen, like for their profiles.
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,13 +15,13 @@ const TEXT_MAX: usize = 200;
 
 #[derive(Default)]
 pub(crate) struct FeedStatuses {
-    on: AtomicBool,
+    pub(super) on: Arc<AtomicBool>,
     /// bumped when a row may show something else
     generation: AtomicU64,
     /// when the next status shown ends (unix seconds, 0 = none does)
     ends: AtomicU64,
     people: Mutex<HashMap<String, Person>>,
-    asked: Arc<Mutex<profile_refresh::ProfileRefresh>>,
+    pub(super) asked: Arc<Mutex<profile_refresh::ProfileRefresh>>,
 }
 
 /// The newest status of each sort, also when it is empty or has expired.
@@ -81,7 +81,8 @@ fn next_end(people: &HashMap<String, Person>, now: u64) -> u64 {
 
 #[uniffi::export]
 impl Engine {
-    /// Show the status of who wrote a post in the home and global timelines (setting).
+    /// Show the status of who wrote a post in the home and global timelines and in
+    /// opened conversations (setting).
     pub fn set_feed_statuses(&self, on: bool) {
         let s = &self.feed_statuses;
         if s.on.swap(on, Ordering::AcqRel) == on {
@@ -102,46 +103,62 @@ impl Engine {
         if !self.feed_statuses.on.load(Ordering::Acquire) {
             return false;
         }
-        self.ask_about_people(&self.feed_statuses.asked, pubkeys, wait_for_all, false, |people| {
-            serde_json::json!({"kinds": [KIND_STATUS], "authors": people, "#d": ["general", "music"]})
-        })
+        self.ask_about_people(&self.feed_statuses.asked, pubkeys, wait_for_all, false, filter)
     }
+}
+
+pub(super) fn filter(people: &[String]) -> serde_json::Value {
+    serde_json::json!({"kinds": [KIND_STATUS], "authors": people, "#d": ["general", "music"]})
 }
 
 impl Engine {
     /// Part of `feed_version`.
     pub(super) fn feed_statuses_version(&self, name: &str) -> u64 {
+        if matches!(name, "home" | "global") { self.statuses_version() } else { 0 }
+    }
+
+    /// Changes when a status shown may have changed.
+    pub(super) fn statuses_version(&self) -> u64 {
         let s = &self.feed_statuses;
-        if matches!(name, "home" | "global") && s.on.load(Ordering::Acquire) { s.generation.load(Ordering::Acquire) } else { 0 }
+        if s.on.load(Ordering::Acquire) { s.generation.load(Ordering::Acquire) } else { 0 }
     }
 
     /// Fills in the status of whoever wrote the post of each row (of a repost: the original).
     pub(super) fn add_statuses(&self, name: &str, rows: &mut [FeedRow], now: u64) {
-        let s = &self.feed_statuses;
-        if !matches!(name, "home" | "global") || rows.is_empty() {
+        if !matches!(name, "home" | "global") {
             return;
-        }
-        let mutes = self.mutes();
-        // kept while reading: a status stored meanwhile is heard of afterwards
-        let mut people = s.people.lock().unwrap();
-        if !s.on.load(Ordering::Acquire) {
-            return;
-        }
-        if people.len() > CACHE_MAX {
-            people.clear();
         }
         let author = |r: &FeedRow| match &r.reposted {
             Some(o) => Some(o.pubkey.clone()),
             None => matches!(r.kind, 1 | polls::KIND_POLL).then(|| r.pubkey.clone()),
         };
-        let unread: HashSet<String> = rows.iter().filter_map(author).filter(|p| !people.contains_key(p)).collect();
+        let lines = self.status_lines(rows.iter().filter_map(author).collect(), now);
+        for r in rows {
+            r.status = author(r).and_then(|p| lines.get(&p).cloned());
+        }
+    }
+
+    /// What is shown of each of these people; nothing while the setting is off.
+    pub(super) fn status_lines(&self, authors: HashSet<String>, now: u64) -> HashMap<String, String> {
+        let s = &self.feed_statuses;
+        if authors.is_empty() {
+            return HashMap::new();
+        }
+        let mutes = self.mutes();
+        // kept while reading: a status stored meanwhile is heard of afterwards
+        let mut people = s.people.lock().unwrap();
+        if !s.on.load(Ordering::Acquire) {
+            return HashMap::new();
+        }
+        if people.len() > CACHE_MAX {
+            people.clear();
+        }
+        let unread: HashSet<String> = authors.iter().filter(|p| !people.contains_key(*p)).cloned().collect();
         if !unread.is_empty() {
             self.read_statuses(unread, &mut people);
             s.ends.store(next_end(&people, now), Ordering::Release);
         }
-        for r in rows {
-            r.status = author(r).filter(|p| !mutes.pubkeys.contains(p)).and_then(|p| people.get(&p)?.line(&mutes.words, now));
-        }
+        authors.into_iter().filter(|p| !mutes.pubkeys.contains(p)).filter_map(|p| people.get(&p)?.line(&mutes.words, now).map(|l| (p, l))).collect()
     }
 
     fn read_statuses(&self, unread: HashSet<String>, people: &mut HashMap<String, Person>) {

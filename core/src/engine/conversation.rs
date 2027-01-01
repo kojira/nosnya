@@ -58,6 +58,8 @@ pub struct Conversation {
     pub above: Vec<ConversationPost>,
     /// all replies: each one followed by its own replies, oldest first among siblings
     pub replies: Vec<ConversationPost>,
+    /// of who wrote the opened post, like `FeedRow.status`
+    pub status: Option<String>,
     /// there is more than the limits allow
     pub more_above: bool,
     pub more_replies: bool,
@@ -255,6 +257,8 @@ struct Session {
     /// relays may have more replies than were fetched
     unfetched: AtomicBool,
     drawn: Mutex<Drawn>,
+    /// who wrote the posts shown, while their statuses are shown too
+    writers: Mutex<HashSet<String>>,
     changed: watch::Sender<u64>,
     closed: watch::Sender<bool>,
     opened: Clock,
@@ -272,6 +276,7 @@ impl Session {
             missing: Default::default(),
             unfetched: Default::default(),
             drawn: Default::default(),
+            writers: Default::default(),
             changed: watch::channel(0).0,
             closed: watch::channel(false).0,
             opened: Clock::now(),
@@ -298,6 +303,8 @@ struct Look {
     store: Arc<Store>,
     pool: Arc<RelayPool>,
     dirty: Arc<std::sync::atomic::AtomicBool>,
+    statuses_on: Arc<AtomicBool>,
+    statuses_asked: Arc<Mutex<profile_refresh::ProfileRefresh>>,
 }
 
 impl Look {
@@ -443,6 +450,43 @@ impl Look {
         }
     }
 
+    /// The statuses of who wrote the posts shown: everyone in one request, later only
+    /// those who came since; like in the timelines nobody twice in ten minutes.
+    async fn statuses(&self) {
+        let mut done: HashSet<String> = HashSet::new();
+        // how many were due a moment ago: posts arrive one after the other
+        let (mut before, mut waited) = (0, 0);
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = self.until_closed() => return,
+            }
+            let new: Vec<String> = self.s.writers.lock().unwrap().difference(&done).cloned().collect();
+            let (relays, joining) = self.relays();
+            if new.is_empty() || relays.is_empty() || joining || !self.statuses_on.load(Ordering::Acquire) {
+                continue;
+            }
+            if new.len() != before && waited < 3 {
+                (before, waited) = (new.len(), waited + 1);
+                continue;
+            }
+            (before, waited) = (0, 0);
+            let parts: Vec<Vec<String>> = {
+                let (mut asked, now) = (self.statuses_asked.lock().unwrap(), Timestamp::now().as_secs());
+                new.chunks(profile_refresh::MAX_PEOPLE).map(|c| asked.take(c.to_vec(), now)).filter(|p| !p.is_empty()).collect()
+            };
+            done.extend(new);
+            if parts.is_empty() {
+                continue;
+            }
+            let f: Vec<String> = parts.iter().map(|p| feed_status::filter(p).to_string()).collect();
+            let (_, _, answered) = self.pool.query_until(&f, ASK, Some(SLOW), self.until_closed()).await;
+            if answered == 0 && self.closed() {
+                self.statuses_asked.lock().unwrap().forget(&parts.concat());
+            }
+        }
+    }
+
     /// Replies, level by level: many do not name the first post.
     async fn down(&self) {
         let mut seen = self.s.changed.subscribe();
@@ -520,9 +564,9 @@ impl Engine {
         };
         s.tree.lock().unwrap().read(&self.store, vec![id]);
         s.touch();
-        let look = Look { s, store: self.store.clone(), pool: self.pool.clone(), dirty: self.dirty.clone() };
+        let look = Look { s, store: self.store.clone(), pool: self.pool.clone(), dirty: self.dirty.clone(), statuses_on: self.feed_statuses.on.clone(), statuses_asked: self.feed_statuses.asked.clone() };
         self.rt.spawn(async move {
-            tokio::join!(look.up(), look.down());
+            tokio::join!(look.up(), look.down(), look.statuses());
         });
     }
 
@@ -543,14 +587,14 @@ impl Engine {
     pub fn conversation_version(&self, id: String) -> String {
         let Some(s) = self.conversations.0.lock().unwrap().get(&id).cloned() else { return String::new() };
         let changed = *s.changed.borrow();
-        format!("{}:{changed}:{:?}:{}", s.opening, self.drawn_from(), self.rx_gen.load(Ordering::Acquire))
+        format!("{}:{changed}:{:?}:{}:{}", s.opening, self.drawn_from(), self.rx_gen.load(Ordering::Acquire), self.statuses_version())
     }
 
     /// The posts above and below an open post. Muted ones above, and those with
     /// something to show below them, stay as `Muted`; other muted replies are left out.
     /// Rows are made here: call off the main thread for long conversations.
     pub fn conversation(&self, id: String) -> Conversation {
-        let mut out = Conversation { above: vec![], replies: vec![], more_above: false, more_replies: false };
+        let mut out = Conversation { above: vec![], replies: vec![], status: None, more_above: false, more_replies: false };
         let Some(s) = self.conversations.0.lock().unwrap().get(&id).cloned() else { return out };
         let mut drawn = s.drawn.lock().unwrap();
         // read before the data: something arriving meanwhile draws again
@@ -558,7 +602,7 @@ impl Engine {
         if drawn.0 != from {
             *drawn = (from, HashMap::new());
         }
-        let (above, replies, depth, parents) = {
+        let (above, replies, depth, parents, main) = {
             let t = s.tree.lock().unwrap();
             (out.more_above, out.more_replies) = (t.more_above, t.more_replies || s.unfetched.load(Ordering::Acquire));
             let mut above: Vec<(String, Option<FeedNote>)> = t.above.iter().map(|i| (i.clone(), t.notes.get(i).cloned())).collect();
@@ -567,7 +611,9 @@ impl Engine {
             above.reverse();
             let replies: Vec<FeedNote> = t.replies().into_iter().cloned().collect();
             let parents: HashMap<String, String> = t.notes.values().filter_map(|n| post_parent(n).map(|p| (n.id.clone(), p))).collect();
-            (above, replies, t.depth.clone(), parents)
+            // (a reaction or the like is not shown as a post)
+            let main = t.notes.get(&t.id).filter(|n| matches!(n.kind, 1 | 42 | polls::KIND_POLL | 30023)).map(|n| n.pubkey.clone());
+            (above, replies, t.depth.clone(), parents, main)
         };
         let new = |notes: Vec<&FeedNote>| -> Vec<FeedNote> { notes.into_iter().filter(|n| !drawn.1.contains_key(&n.id)).cloned().collect() };
         let (up, down) = (new(above.iter().filter_map(|(_, n)| n.as_ref()).collect()), new(replies.iter().collect()));
@@ -637,11 +683,28 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        self.add_conversation_statuses(&s, &mut out, main);
         out
     }
 }
 
 impl Engine {
+    fn add_conversation_statuses(&self, s: &Session, c: &mut Conversation, main: Option<String>) {
+        if !self.feed_statuses.on.load(Ordering::Acquire) {
+            s.writers.lock().unwrap().clear();
+            return;
+        }
+        let mutes = self.mutes();
+        let rows = c.above.iter().chain(&c.replies).filter_map(|p| p.row.as_ref()).map(|r| r.pubkey.clone());
+        let writers: HashSet<String> = rows.chain(main.clone()).filter(|p| !mutes.pubkeys.contains(p)).collect();
+        *s.writers.lock().unwrap() = writers.clone();
+        let lines = self.status_lines(writers, Timestamp::now().as_secs());
+        for r in c.above.iter_mut().chain(&mut c.replies).filter_map(|p| p.row.as_mut()) {
+            r.status = lines.get(&r.pubkey).cloned();
+        }
+        c.status = main.and_then(|p| lines.get(&p).cloned());
+    }
+
     /// What rows depend on besides the posts themselves.
     fn drawn_from(&self) -> ([u64; 5], bool, Option<String>) {
         let g = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Acquire);
@@ -990,5 +1053,80 @@ mod tests {
             let c = shown();
             texts(&c.replies) == ["Muted", "under it", "under that"] && texts(&c.above) == ["Missing"]
         });
+    }
+
+    #[test]
+    fn statuses_are_asked_once_for_everyone_and_then_for_who_is_new() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (a, b, c, d) = (Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate());
+        let now = Timestamp::now().as_secs();
+        let top = say(&a, 1, "top", now - 90, &[]);
+        let main = say(&b, 1, "main", now - 80, &[e(&top, "root")]);
+        let answer = |k: &Keys, text: &str, at| say(k, 1, text, at, &[e(&top, "root"), e(&main, "reply")]);
+        let status = |k: &Keys, d: &str, text: &str, more: &[Vec<String>]| say(k, 30315, text, now - 60, &[&[t(&["d", d])], more].concat());
+        let events: Shared<Event> = Arc::new(Mutex::new(vec![
+            top.clone(),
+            main.clone(),
+            answer(&c, "one", now - 70),
+            answer(&c, "two", now - 69),
+            status(&a, "general", "over", &[t(&["expiration", &(now - 10).to_string()])]),
+            status(&b, "general", "at work", &[]),
+            status(&b, "music", "Song - Band", &[t(&["expiration", &(now + 600).to_string()])]),
+            status(&c, "general", "badword here", &[]),
+            status(&d, "general", "new", &[]),
+        ]));
+        let (url, log) = relay(&rt, events.clone());
+        let dir = std::env::temp_dir().join(format!("nosnya-conversation-status-{}", main.id.to_hex()));
+        let en = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        en.configure_cluster(false);
+        en.set_fallback_relays(vec![url]);
+        en.clone().start();
+        until("connected", || en.connected_relays() == 1);
+        let asked = || -> Vec<usize> {
+            let of = |v: &serde_json::Value| (v[0] == "REQ" && v[2]["kinds"] == serde_json::json!([30315])).then(|| v[2]["authors"].as_array().unwrap().len());
+            log.lock().unwrap().iter().filter_map(of).collect()
+        };
+        let id = main.id.to_hex();
+        let all = || {
+            let c = en.conversation(id.clone());
+            let of = |v: &[ConversationPost]| v.iter().map(|p| p.row.as_ref().and_then(|r| r.status.clone())).collect::<Vec<_>>();
+            (of(&c.above), c.status.clone(), of(&c.replies))
+        };
+        let some = |x: &str| Some(x.to_string());
+
+        // off: neither asked nor shown
+        en.open_conversation(id.clone());
+        until("the posts", || all() == (vec![None], None, vec![None, None]));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(asked().is_empty());
+
+        en.set_feed_statuses(true);
+        until("the statuses", || all() == (vec![None], some("♪ Song - Band"), vec![some("badword here"), some("badword here")]));
+        assert_eq!(asked(), [3], "everyone in one request");
+
+        let before = en.conversation_version(id.clone());
+        let late = answer(&d, "late", now - 1);
+        events.lock().unwrap().push(late.clone());
+        en.store.ingest_from(&format!("[\"EVENT\",\"x\",{}]", late.as_json()), "").unwrap();
+        until("the status of who came later", || all().2.last() == Some(&some("new")));
+        assert_ne!(en.conversation_version(id.clone()), before);
+        assert_eq!(asked(), [3, 1], "only who is new");
+
+        en.set_muted_local(hex_of(&b), true).unwrap();
+        assert_eq!(all().1, None, "a muted person");
+        en.set_muted_local(hex_of(&b), false).unwrap();
+
+        // opened again soon: known, not asked
+        en.close_conversation(id.clone());
+        en.open_conversation(id.clone());
+        assert_eq!(all().1, some("♪ Song - Band"));
+        std::thread::sleep(Duration::from_millis(3000));
+        assert_eq!(asked(), [3, 1]);
+
+        en.set_feed_statuses(false);
+        assert_eq!(all(), (vec![None], None, vec![None, None, None]));
+        en.close_conversation(id.clone());
+        drop(en);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

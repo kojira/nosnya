@@ -412,8 +412,8 @@ pub struct FeedRow {
     /// the sender's and `content` is their comment (plain text, no segments)
     #[uniffi(default = None)]
     pub zap: Option<ZapInfo>,
-    /// home and global timelines: what whoever wrote the post is listening to ("♪ …"),
-    /// else their general status, on one line (filled only when the timelines show it)
+    /// home and global timelines, opened conversations: what whoever wrote the post is listening
+    /// to ("♪ …"), else their general status, on one line (filled only when the setting is on)
     #[uniffi(default = None)]
     pub status: Option<String>,
 }

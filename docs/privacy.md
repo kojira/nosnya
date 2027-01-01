@@ -28,7 +28,7 @@
 - 投稿、リアクション、ステータス、フォロー、投票、リレーのリストなどは、あなたの鍵で署名して、あなたが選んだリレー（Nostr のサーバー）に送ります。これらは公開され、リレーの運営者やほかのアプリが見られます。同期するミュートは自分宛てに暗号化します。
 - 使っているリレーが、投稿の受け付けや読み出しにログイン（NIP-42）を求めたときは、あなたの鍵で署名して応じます。そのリレーに公開鍵が伝わります。「転載を防ぐ」をつけた投稿（NIP-70）も公開され、だれでも読めます。
 - 「自分の統計」を開いている間、つながっているリレーに、あなたの過去の投稿とあなたあての反応を問い合わせます。
-- 「タイムラインにもステータスを出す」をオンにしたとき（最初はオフ）は、画面に出ている投稿を書いた人のステータスを、つながっているリレーに問い合わせます。リレーには、だれのステータスを読もうとしているかが伝わります。
+- 「投稿した人のステータスを出す」をオンにしたとき（最初はオフ）は、タイムラインで画面に出ている投稿と、開いた投稿・その上の投稿・返信を書いた人のステータスを、つながっているリレーに問い合わせます。リレーには、だれのステータスを読もうとしているかが伝わります。
 - 画像は、あなたが選んだ Blossom サーバーにアップロードします。
 - リレー、画像の配信元、リンク先のサイト（リンクのプレビュー）につなぐとき、相手に端末の IP アドレスが伝わります。
 - プロフィールを開くと、そこに書かれた NIP-05 アドレス（name@example.com）のドメインに、その名前の公開鍵を問い合わせます。相手に名前と端末の IP アドレスが伝わります。プロフィールの編集で入力したアドレスも同じです。
@@ -87,7 +87,7 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - Posts, reactions, statuses, follows, poll votes, relay lists and the like are signed with your key and sent to the relays (Nostr servers) you choose. They are public; relay operators and other apps can see them. A synced mute list is encrypted to yourself.
 - When a relay you use asks for a login (NIP-42) before it accepts your posts or lets you read, the app answers with a signature from your key, so that relay learns your public key. Posts sent with “Limit re-sharing” (NIP-70) are still public and anyone can read them.
 - While “My stats” is open, the app asks the relays it is connected to for your past posts and the responses addressed to you.
-- If you turn on the setting that shows statuses in the timeline (off at first), the app asks the relays it is connected to for the statuses of the people whose posts are on your screen. Those relays learn whose statuses you are reading.
+- If you turn on “Show authors' statuses” (off at first), the app asks the relays it is connected to for the statuses of the people whose posts are on your screen in a timeline, and of everyone who wrote in a conversation you open. Those relays learn whose statuses you are reading.
 - Pictures are uploaded to the Blossom server you choose.
 - Relays, picture hosts and linked sites (for link previews) see your device's IP address when the app connects to them.
 - When you open a profile, the app asks the domain of its NIP-05 address (name@example.com) which public key that name has. The domain sees the name and your device's IP address. The same goes for an address you type when editing your profile.

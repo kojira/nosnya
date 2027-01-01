@@ -7,7 +7,7 @@ use super::*;
 
 /// Seconds before the same person is asked about again.
 const EVERY: u64 = 600;
-const MAX_PEOPLE: usize = 100;
+pub(super) const MAX_PEOPLE: usize = 100;
 
 /// Who was asked about, and when (unix seconds; keeps counting while the app sleeps).
 #[derive(Default)]
@@ -15,7 +15,7 @@ pub(crate) struct ProfileRefresh(HashMap<String, u64>);
 
 impl ProfileRefresh {
     /// Those to ask about now; they count as asked from here on.
-    fn take(&mut self, people: Vec<String>, now: u64) -> Vec<String> {
+    pub(super) fn take(&mut self, people: Vec<String>, now: u64) -> Vec<String> {
         self.0.retain(|_, at| now.abs_diff(*at) < EVERY);
         let mut seen = HashSet::new();
         let due: Vec<String> = people
@@ -25,6 +25,13 @@ impl ProfileRefresh {
             .collect();
         self.0.extend(due.iter().map(|p| (p.clone(), now)));
         due
+    }
+
+    /// They were not answered about: due at once.
+    pub(super) fn forget(&mut self, people: &[String]) {
+        for p in people {
+            self.0.remove(p);
+        }
     }
 }
 
@@ -55,10 +62,7 @@ impl Engine {
         self.rt.spawn(async move {
             let (_, _, answered) = pool.query_eose(&[f], Duration::from_secs(10)).await;
             if again && answered == 0 {
-                let mut asked = asked.lock().unwrap();
-                for p in &due {
-                    asked.0.remove(p);
-                }
+                asked.lock().unwrap().forget(&due);
             }
         });
         true
