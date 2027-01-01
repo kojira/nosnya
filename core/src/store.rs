@@ -746,6 +746,11 @@ impl Store {
         Ok(self.ndb.subscribe(&[f])?)
     }
 
+    /// The same for new notes of every kind.
+    pub fn subscribe_all(&self) -> Result<nostrdb::Subscription, StoreError> {
+        Ok(self.ndb.subscribe(&[Filter::from_json(r#"{"since":0}"#)?])?)
+    }
+
     /// Number of new notes on a subscription since the last call (keys are dropped).
     pub fn poll_new(&self, sub: nostrdb::Subscription, max: u32) -> usize {
         self.ndb.poll_for_notes(sub, max).len()

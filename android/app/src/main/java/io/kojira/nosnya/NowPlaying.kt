@@ -39,11 +39,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.NowPlayingSong
-import uniffi.nosnya_core.PostCover
 import uniffi.nosnya_core.SongSource
-import uniffi.nosnya_core.nowPlayingCoverEnd
 import uniffi.nosnya_core.nowPlayingInsertion
-import uniffi.nosnya_core.nowPlayingPostCover
+import uniffi.nosnya_core.nowPlayingLinksEnd
+import uniffi.nosnya_core.nowPlayingPostLinks
 import uniffi.nosnya_core.nowPlayingText
 
 /**
@@ -88,7 +87,7 @@ sealed interface NowPlaying {
         val addresses: List<String> get() = ADDRESSES.mapNotNull { data.getString(it)?.takeIf(String::isNotBlank) }.distinct()
 
         /** Of the addresses, the one to put into a post; null when none would show as a picture. Nobody is asked. */
-        val postCover: String? get() = (nowPlayingPostCover(SongSource.Pictures(addresses), song) as? PostCover.Found)?.url
+        val postCover: String? get() = nowPlayingPostLinks(SongSource.Pictures(addresses), song).cover
     }
 
     data object NoAccess : NowPlaying
@@ -141,7 +140,7 @@ fun TextFieldValue.withSong(song: SongInPost): TextFieldValue {
     val at = selection.max
     val put = nowPlayingInsertion(song.text, text.substring(0, at), text.substring(at))
     val all = text.substring(0, at) + put + text.substring(at)
-    val end = song.cover?.let { nowPlayingCoverEnd(all, song.text, it) }.orEmpty()
+    val end = song.cover?.let { nowPlayingLinksEnd(all, song.text, listOf(it)) }.orEmpty()
     return TextFieldValue(all + end, TextRange(at + put.length))
 }
 

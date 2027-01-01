@@ -852,6 +852,8 @@ impl Engine {
             let status_sub = engine.store.subscribe_kinds(&[music_status::KIND_STATUS as u64])?;
             let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
             let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
+            // a quote can be of any kind
+            let any_sub = engine.store.subscribe_all()?;
             let weak = Arc::downgrade(&engine);
             *engine.me.lock().unwrap() = weak.clone();
             engine.rt.spawn(async move {
@@ -925,9 +927,10 @@ impl Engine {
                     if notes_n > 0 {
                         e.note_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     }
-                    // a quoted note / drawing we were waiting for arrived: rows with it grow
-                    if notes_n + meta > 0 && e.embed_arrived() {
+                    // a quoted note / article / drawing we were waiting for arrived: rows with it grow
+                    if e.store.poll_new(any_sub, 1024) > 0 && e.embed_arrived() {
                         e.card_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        dirty.store(true, std::sync::atomic::Ordering::Release);
                     }
                     if e.store.poll_new(del_sub, 1024) > 0 {
                         e.del_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);

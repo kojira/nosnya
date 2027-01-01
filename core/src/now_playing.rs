@@ -52,15 +52,18 @@ pub fn now_playing_insertion(piece: String, before: String, after: String) -> St
     format!("{lead}{piece}{trail}")
 }
 
-/// What to add to the end of `text` for the cover of the song put in as `piece`: its address
-/// on a line of its own, with a line break so that what is added later stays apart from it.
-/// Empty when the song was taken out meanwhile, or the address is there already.
+/// What to add to the end of `text` for the song put in as `piece`: each of its addresses on
+/// a line of its own, with a line break so that what is added later stays apart from them.
+/// Empty when the song was taken out meanwhile; an address that is there already is left out.
 #[uniffi::export]
-pub fn now_playing_cover_end(text: String, piece: String, url: String) -> String {
-    if piece.is_empty() || !text.contains(&piece) || text.contains(&url) {
+pub fn now_playing_links_end(text: String, piece: String, urls: Vec<String>) -> String {
+    if piece.is_empty() || !text.contains(&piece) {
         return String::new();
     }
-    format!("{}{url}\n", if text.ends_with('\n') { "" } else { "\n" })
+    // the page of song 12 is not the one of song 123
+    let there = |url: &str| text.match_indices(url).any(|(at, _)| !text[at + url.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()));
+    let new: String = urls.iter().filter(|url| !there(url)).map(|url| format!("{url}\n")).collect();
+    if new.is_empty() || text.ends_with('\n') { new } else { format!("\n{new}") }
 }
 
 /// `title - artist`, the content of a NIP-38 music status; empty without a title.
@@ -292,17 +295,22 @@ mod tests {
         assert_eq!(put("a ", " b"), "a ♪ T #np b");
         assert_eq!(put("a\n", "\nb"), "a\n♪ T #np\nb");
     }
+
     #[test]
-    fn the_cover_goes_to_the_end_once() {
-        let url = "https://x.example/a.jpg";
-        let add = |text: &str| now_playing_cover_end(text.into(), "♪ T #np".into(), url.into());
-        assert_eq!(add("いま ♪ T #np すき"), format!("\n{url}\n"));
-        assert_eq!(add("♪ T #np \n"), format!("{url}\n"));
-        let text = format!("♪ T #np {}", add("♪ T #np "));
-        assert_eq!(parse(&text, &[])[2..4], [Segment::Text { text: " \n".into() }, Segment::Image { url: url.into() }]);
+    fn the_addresses_go_to_the_end_once() {
+        let (page, cover) = ("https://x.example/a?i=12", "https://x.example/a.jpg");
+        let add = |text: &str, urls: &[&str]| now_playing_links_end(text.into(), "♪ T #np".into(), urls.iter().map(|u| u.to_string()).collect());
+        assert_eq!(add("いま ♪ T #np すき", &[cover]), format!("\n{cover}\n"));
+        assert_eq!(add("♪ T #np \n", &[page]), format!("{page}\n"));
+        let text = format!("♪ T #np {}", add("♪ T #np ", &[page, cover]));
+        assert_eq!(text, format!("♪ T #np \n{page}\n{cover}\n"));
+        assert_eq!(parse(&text, &[])[3..6], [Segment::Link { url: page.into() }, Segment::Text { text: "\n".into() }, Segment::Image { url: cover.into() }]);
         for gone in [&text, "", "\n", "another post", "♪ U #np "] {
-            assert_eq!(add(gone), "", "{gone:?}");
+            assert_eq!(add(gone, &[page, cover]), "", "{gone:?}");
         }
-        assert_eq!(now_playing_cover_end("a".into(), String::new(), url.into()), "");
+        assert_eq!(add(&format!("♪ T #np\n{page}"), &[page, cover]), format!("\n{cover}\n"), "only the one not there");
+        assert_eq!(add(&format!("♪ T #np\n{page}3\n"), &[page]), format!("{page}\n"), "the page of another song");
+        assert_eq!(add("♪ T #np", &[]), "");
+        assert_eq!(now_playing_links_end("a".into(), String::new(), vec![page.into()]), "");
     }
 }

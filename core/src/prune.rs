@@ -308,12 +308,13 @@ pub fn run(store: &Store, shown: &Shown, own: impl Fn() -> Option<HashSet<[u8; 3
 }
 
 impl Pruner {
-    /// Delete events until there are few enough, or until `end`. `own`: public keys
-    /// of our accounts, asked again before each step; None stops. Returns how many
-    /// events were deleted. Blocks: not for a thread that has other work.
+    /// Delete events until there are few enough, or until `end`, which is looked at
+    /// after each step: one is always done. `own`: public keys of our accounts, asked
+    /// again before each step; None stops. Returns how many events were deleted.
+    /// Blocks: not for a thread that has other work.
     pub fn run(&mut self, store: &Store, shown: &Shown, own: impl Fn() -> Option<HashSet<[u8; 32]>>, end: Option<Instant>) -> usize {
         let mut total = 0;
-        while !is_done(store) && end.is_none_or(|t| Instant::now() < t) {
+        while !is_done(store) {
             let Some(mine) = own() else { break };
             if mine != self.own {
                 // logged in to another account meanwhile
@@ -333,6 +334,9 @@ impl Pruner {
             store.ndb().release_pages();
             let Some(keys) = keys else { break };
             total += self.delete(store, shown, &own, last, &keys);
+            if end.is_some_and(|t| Instant::now() >= t) {
+                break;
+            }
         }
         total
     }

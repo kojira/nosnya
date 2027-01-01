@@ -421,7 +421,8 @@ fn short_turns_delete_in_the_order_of_use() {
     while !prune::is_done(&s) {
         turns += 1;
         assert!(turns < 10_000, "it does not get on");
-        pruner.run(&s, &record, || own(&me), Some(std::time::Instant::now() + Duration::from_millis(20)));
+        // over already: one step each, however fast that is
+        pruner.run(&s, &record, || own(&me), Some(std::time::Instant::now()));
         // a reaction never stays behind without its post
         assert!(s.has_note(&liked.id.to_hex()) || !s.has_note(&like.id.to_hex()));
     }

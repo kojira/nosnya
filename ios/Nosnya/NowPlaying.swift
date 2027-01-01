@@ -49,8 +49,8 @@ extension Settings {
 }
 
 /// ♪: puts the song being listened to into the post being written, at the cursor.
-/// Music is asked only when it is tapped. The address of the cover follows at the end
-/// of the text, if the user wants it; the picture itself is never uploaded.
+/// Music is asked only when it is tapped. The addresses of its page and cover follow at the
+/// end of the text, if the user wants them; the picture itself is never uploaded.
 struct NowPlayingButton: View {
     let cursor: TextCursor
     @ObservedObject var tray: AttachmentTray
@@ -68,7 +68,7 @@ struct NowPlayingButton: View {
             }
             .disabled(reading || tray.sending)
             .accessibilityLabel(L("聴いている曲を入れる"))
-            .onChange(of: model.npub) { _, _ in tray.forgetCover() }   // also when it comes back to this account
+            .onChange(of: model.npub) { _, _ in tray.forgetLinks() }   // also when it comes back to this account
             .alert(problem?.problem?.title ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { p in
                 if case .noAccess = p {
                     Button("設定を開く") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
@@ -89,14 +89,15 @@ struct NowPlayingButton: View {
             guard !tray.sending else { return }   // the post went on its way meanwhile
             let piece = nowPlayingText(format: settings.shownNowPlayingFormat, song: song)
             cursor.insert { nowPlayingInsertion(piece: piece, before: $0, after: $1) }
-            tray.forgetCover()   // of the song before
-            guard settings.nowPlayingCover, !piece.isEmpty else { return }
-            tray.findCover(of: song, from: SongSource(item), put: piece, at: cursor, engine: model.engine)
+            tray.forgetLinks()   // of the song before
+            let (page, cover) = (settings.nowPlayingLink, settings.nowPlayingCover)
+            guard page || cover, !piece.isEmpty else { return }
+            tray.findLinks(page: page, cover: cover, of: song, from: SongSource(item), put: piece, at: cursor, engine: model.engine)
         }
     }
 }
 
-/// Settings → なうプレ: the ♪ button, its text and the cover, and the songs on the profile.
+/// Settings → なうプレ: the ♪ button, its text, link and cover, and the songs on the profile.
 struct NowPlayingSettingsView: View {
     @EnvironmentObject var settings: Settings
     @State private var format = ""
@@ -107,9 +108,10 @@ struct NowPlayingSettingsView: View {
         List {
             Section {
                 Toggle("♪ ボタンを出す", isOn: $settings.nowPlayingButton)
+                Toggle("再生リンクを付ける", isOn: $settings.nowPlayingLink)
                 Toggle("ジャケット画像を付ける", isOn: $settings.nowPlayingCover)
             } footer: {
-                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。")
+                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\n再生リンクは Apple Music の曲のページ、ジャケット画像は Apple にある画像の URL です。オンにすると、文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像やリンクのプレビューを Apple から取得します。そのとき、IP アドレスが Apple に伝わります。")
             }
             MusicStatusSection()
             Section("文の形") {

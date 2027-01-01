@@ -834,11 +834,12 @@ fn until(what: &str, f: impl Fn() -> bool) {
     panic!("{what}");
 }
 
-fn connect(e: &Engine, relays: &[&Mock]) {
+fn connect(e: &Arc<Engine>, relays: &[&Mock]) {
     let urls: Vec<String> = relays.iter().map(|m| m.url.clone()).collect();
-    // a refresh of the relays leads here too
+    // not straight into the pool: the refresh after the login may still be about to put
+    // the relays from before there, and only a newer refresh stops it
     e.set_fallback_relays(urls.clone());
-    e.pool.set_relays(&urls);
+    e.clone().refresh_cluster();
     until("connected", || {
         let s = e.pool.statuses();
         s.len() == urls.len() && s.iter().all(|s| s.state == ConnState::Connected)
