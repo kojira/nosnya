@@ -35,6 +35,7 @@ description: |
   - 秘密鍵はアカウントそのものです。なくすと元に戻せないので、必ず控えてください。鍵は端末の中に暗号化して保存し、外に送りません
   - 広告や、利用状況の収集はありません
   - プッシュ通知を受け取るには、UnifiedPush に対応したアプリ（ntfy など）が必要です。Google の通知の仕組みは使いません
+  - 聴いている曲を投稿やプロフィールに出す機能には、「通知へのアクセス」の許可が必要です。再生中の曲を知るためだけに使い、通知の中身は読みません。使わなければ許可は要りません
 
   Android 10 以降、64 ビット（arm64）の端末で使えます。
 
@@ -60,6 +61,7 @@ description: |
   - Your secret key is your account. It cannot be recovered if you lose it, so keep a copy. It is stored encrypted on your device and never sent anywhere
   - No ads and no usage tracking
   - Push notifications need an app that supports UnifiedPush, such as ntfy. Google services are not used for them
+  - Showing the song you are listening to needs the “notification access” permission. It is used only to learn what is playing; your notifications are not read. Nothing needs to be allowed if you do not use it
 
   Requires Android 10 or later on a 64-bit (arm64) device.
 license: MIT
