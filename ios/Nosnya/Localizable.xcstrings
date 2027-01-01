@@ -20248,19 +20248,19 @@
         }
       }
     },
-    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。": {
+    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on. If it is not on your device, the song's number is sent to Apple to find it."
+            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on. If it is not on your device, the song's number, or its title and artist, are sent to Apple to find it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。"
+            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。"
           }
         }
       }
@@ -20486,19 +20486,19 @@
         }
       }
     },
-    "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号を Apple に送って調べます。のすにゃを開いている間だけ動きます。": {
+    "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号か、曲名とアーティストを Apple に送って調べます。のすにゃを開いている間だけ動きます。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shows the title and artist, and the cover when it is known. Anyone can see it.\n\nTo find the cover, the song's number is sent to Apple. Works only while Nosnya is open."
+            "value": "Shows the title and artist, and the cover when it is known. Anyone can see it.\n\nTo find the cover, the song's number, or its title and artist, are sent to Apple. Works only while Nosnya is open."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号を Apple に送って調べます。のすにゃを開いている間だけ動きます。"
+            "value": "曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号か、曲名とアーティストを Apple に送って調べます。のすにゃを開いている間だけ動きます。"
           }
         }
       }
@@ -20533,6 +20533,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "曲の詳細を開く"
+          }
+        }
+      }
+    },
+    "Apple Music で見つかりませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found on Apple Music"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music で見つかりませんでした"
+          }
+        }
+      }
+    },
+    "Apple に問い合わせできませんでした": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not ask Apple"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple に問い合わせできませんでした"
           }
         }
       }

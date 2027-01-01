@@ -377,16 +377,19 @@ struct ProfileView: View {
                         Button { editingStatus = true } label: {
                             Label(p.status ?? L("ステータスを書く"), systemImage: "text.bubble").font(.footnote)
                                 .foregroundStyle(p.status == nil ? .tertiary : .secondary).lineLimit(2)
-                                .padding(.vertical, 4).contentShape(Rectangle())
+                                .padding(.vertical, 4)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .bottomLeading).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        // as high as a finger needs, or it also takes taps on the song below; the room is under the name
+                        .padding(.top, -18)
                         .accessibilityHint(p.status == nil ? "" : L("ステータスを編集"))
                     } else if let st = p.status {
                         // NIP-38 user status
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
                     if let song = p.music {
-                        ProfileSong(detail: SongDetail(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover)) {
+                        ProfileSong(detail: SongDetail(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
                             openedSongMuted = model.engine.isSongMuted(pubkey: p.pubkey, song: $0.song)
                             openedSong = $0
                         }

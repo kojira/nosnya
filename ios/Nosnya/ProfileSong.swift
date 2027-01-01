@@ -6,23 +6,24 @@ struct SongDetail: Identifiable {
     let song: String
     let page: URL?
     let cover: String?
+    /// why this device found no cover for our own song
+    var missing: CoverMissing?
 }
 
 /// The song on a profile, with its cover in the place of ♪ when there is one.
-/// The place is taken before the cover is there. A tap opens its sheet, if that has more to show.
+/// The place is taken before the cover is there. A tap opens its sheet.
 struct ProfileSong: View {
     let detail: SongDetail
     let open: (SongDetail) -> Void
 
     var body: some View {
-        if detail.page != nil || detail.cover != nil {
-            Button { open(detail) } label: { row.padding(.vertical, 6).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("聴いている曲：%@", detail.song))
-                .accessibilityHint(L("曲の詳細を開く"))
-        } else {
-            row.accessibilityElement(children: .ignore).accessibilityLabel(L("聴いている曲：%@", detail.song))
+        Button { open(detail) } label: {
+            row.padding(.vertical, detail.cover == nil ? 4 : 6)
+                .frame(minWidth: 44, minHeight: 36, alignment: .topLeading).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("聴いている曲：%@", detail.song))
+        .accessibilityHint(L("曲の詳細を開く"))
     }
 
     @ViewBuilder private var row: some View {
@@ -55,6 +56,10 @@ struct SongSheet: View {
                     VStack(spacing: 20) {
                         // smaller on a low screen, so that the text below is seen too
                         SongCover(url: detail.cover, side: max(0, min(g.size.width - 48, g.size.height * 0.66)))
+                        if let missing = detail.missing {
+                            Text(missing == .notFound ? L("Apple Music で見つかりませんでした") : L("Apple に問い合わせできませんでした"))
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
                         SelectableTitle(text: detail.song)
                         if let page = detail.page { pageButton(page) }
                     }
