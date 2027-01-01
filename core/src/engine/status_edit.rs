@@ -369,15 +369,22 @@ mod tests {
     }
 
     #[test]
-    fn an_open_profile_is_told_when_the_status_ends() {
+    fn shown_in_the_timeline_and_on_an_open_profile_until_it_ends() {
         let w = World::new(|_| vec![]);
-        let end = now_secs() + 2;
+        w.e.set_feed_statuses(true);
+        let post = EventBuilder::new(Kind::TextNote, "hi").finalize(&w.me).unwrap();
+        w.e.store.ingest_own_event(&post.as_json()).unwrap();
+        let line = || w.e.feed("global".into(), 10, None).first().map(|r| r.status.clone());
+        until("the post", || line() == Some(None));
+        let end = now_secs() + 3;
         w.save("soon over", StatusExpiry::Keep { at: end }).unwrap();
+        until("in the timeline", || line() == Some(Some("soon over".into())));
         let p = w.e.profile(w.hex.clone());
         assert_eq!(p.status.as_deref(), Some("soon over"));
         assert_eq!(w.e.status_edit.ends.load(Ordering::Acquire), end);
         until("told", || w.e.status_edit.ends.load(Ordering::Acquire) == u64::MAX);
         assert_eq!(w.e.profile(w.hex.clone()).status, None);
         assert_eq!(w.e.my_status().unwrap().text, "");
+        until("gone from the timeline", || line() == Some(None));
     }
 }
