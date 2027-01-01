@@ -1054,38 +1054,6 @@ private struct OGImage: View {
     }
 }
 
-/// A quoted / reposted note from a muted author (or with a muted word): folded
-/// until tapped. Showing it is for this view only; the mute list is unchanged.
-struct MutedFold<Content: View>: View {
-    let muted: Bool
-    /// leading inset of the folded line, to line up with the row
-    var inset: CGFloat = 0
-    @ViewBuilder let content: () -> Content
-    @State private var shown = false
-
-    var body: some View {
-        if muted && !shown {
-            Button { withAnimation { shown = true } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "eye.slash")
-                    Text("ミュートしています")
-                    Spacer(minLength: 0)
-                    Image(systemName: "eye")
-                }
-                .font(.footnote).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                .padding(.leading, inset)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(Text("ミュートしています"))
-            .accessibilityHint(Text("タップで表示"))
-        } else {
-            content()
-        }
-    }
-}
-
 /// Several quoted notes side by side: swipe sideways to see every one.
 struct QuoteStrip: View {
     let quotes: [(String, [String])]
@@ -1098,6 +1066,8 @@ struct QuoteStrip: View {
             HStack(alignment: .top, spacing: 8) {
                 ForEach(Array(quotes.enumerated()), id: \.offset) { i, q in
                     QuoteCard(id: q.0, relays: q.1, depth: depth, height: Self.cardHeight)
+                        // (a card takes the place of one hidden by muting: not with what that one had loaded)
+                        .id(q.0)
                         .containerRelativeFrame(.horizontal) { w, _ in w * 0.86 }
                         .overlay(alignment: .topTrailing) {
                             Text("\(i + 1)/\(quotes.count)")
@@ -1137,8 +1107,10 @@ struct QuoteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let n = note {
-                MutedFold(muted: n.muted) { quoted(n) }.id(n.id)
+            // from the first frame when it is stored: a row measured before the note
+            // was read could keep that height
+            if let n = note ?? model.engine.quotedNote(id: id, relays: relays) {
+                quoted(n).id(n.id)
             } else {
                 HStack(spacing: 6) {
                     if waited {
@@ -1160,7 +1132,7 @@ struct QuoteCard: View {
         .onTapGesture { openNote(id) }
         .onAppear(perform: load)
         // a name (the author's, or one in the text) may arrive after the note
-        .onCoreChange { if note == nil || note?.muted == true || names != model.engine.namesVersion() { load() } }
+        .onCoreChange { if note == nil || names != model.engine.namesVersion() { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
     }
 

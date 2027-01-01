@@ -31,6 +31,7 @@ struct ChannelView: View {
     @State private var filling: Task<Void, Never>?
     /// older messages were loaded since the channel was opened
     @State private var paged = false
+    @State private var paging = Paging()
     private var history: String { "ch:\(channelId)" }
     @State private var version = ""
     @State private var showInfo = false
@@ -55,6 +56,7 @@ struct ChannelView: View {
                 },
                 onPickReaction: { m in model.reactionTarget = ReactionTarget(noteId: m.id, author: m.pubkey) },
                 scrollToken: scrollToken,
+                paging: paging,
                 onTop: loadOlder,
                 onBottom: loadNewer,
                 onJumpLatest: jumpToLatest
@@ -252,10 +254,24 @@ struct ChannelView: View {
         if messages.isEmpty || mutesChanged {
             let before = atLatest ? nil : messages.last.map { $0.createdAt + 1 }
             if let first = messages.first {
-                messages = model.engine.messagesPage(channelId: channelId, limit: max(Self.pageSize, UInt32(messages.count)), before: before ?? History.now, floor: first.createdAt)
-            } else {
-                messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before)
+                // messages that come back are not to push out the ones being read
+                var next = model.engine.messagesPage(channelId: channelId, limit: UInt32(Self.window), before: before ?? History.now, floor: first.createdAt)
+                if next.count >= Self.window {
+                    if olderState == .none { olderState = .idle }
+                    // more came back than the window holds: keep the part around the message being read
+                    if let id = paging.readingRow?(), let read = messages.first(where: { $0.id == id }), !next.contains(where: { $0.id == id }) {
+                        let half = UInt32(Self.window / 2)
+                        next = model.engine.messagesPage(channelId: channelId, limit: half, before: read.createdAt + 1, floor: first.createdAt)
+                            + model.engine.messagesAfter(channelId: channelId, after: read.createdAt, limit: half)
+                        atLatest = false
+                    }
+                }
+                messages = next
             }
+            // (all of them may have been hidden)
+            if messages.isEmpty { messages = model.engine.messages(channelId: channelId, limit: Self.pageSize, before: before) }
+            // too few to scroll, which is what loads older ones
+            if mutesChanged, messages.count < 30 { loadOlder() }
             return
         }
         if atLatest {
@@ -364,7 +380,8 @@ struct ChannelView: View {
             .filter { $0.createdAt == last.createdAt }
         var seen = Set(messages.map(\.id))
         let add = (same + newer).filter { seen.insert($0.id).inserted }
-        if add.isEmpty || newer.count < Int(Self.pageSize) { atLatest = true }
+        // a short page is not the end: the core returns fewer when it cannot tell which come first
+        if add.isEmpty || (newer.count < Int(Self.pageSize) && model.engine.messagesAfter(channelId: channelId, after: newer.last?.createdAt ?? last.createdAt, limit: Self.pageSize).isEmpty) { atLatest = true }
         var next = messages + add
         if next.count > Self.window {
             next.removeFirst(next.count - Self.window)
@@ -433,6 +450,7 @@ struct MessageList: UIViewRepresentable {
     var onPickReaction: (Message42) -> Void = { _ in }
     /// bump to force a scroll to the bottom (after posting / jump to latest)
     var scrollToken = 0
+    var paging: Paging?
     let onTop: () -> Void
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
@@ -538,6 +556,7 @@ struct MessageList: UIViewRepresentable {
         co.openNote = openNote.quoting(to: .channel(channelId))
         co.blurImages = blurImages
         co.followsLatest = followsLatest
+        paging?.readingRow = { [weak co] in co.flatMap { co in co.cv?.rowToHold(of: co.ids, kept: Set(co.ids))?.id } }
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {
@@ -578,11 +597,8 @@ struct MessageList: UIViewRepresentable {
         let first = co.ids.isEmpty || forceBottom
         let changedLayout = co.fontStep != style
         // anchor: keep the first visible message at the same screen position
-        let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.min(), ip.item < co.ids.count,
-                  let attr = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], attr.frame.minY)
-        }()
+        let anchor = first ? nil : cv.rowToHold(of: co.ids, kept: Set(ids))
+        let offsetY = cv.contentOffset.y
         let prepended = !first && co.ids.first != ids.first && ids.contains(co.ids.first ?? "")
         co.rows = rows
         co.ids = ids
@@ -591,10 +607,12 @@ struct MessageList: UIViewRepresentable {
         snap.appendSections([0])
         snap.appendItems(ids)
         if changedLayout { snap.reconfigureItems(ids) } else if !changedRows.isEmpty { snap.reconfigureItems(changedRows) }
+        let toLatest = !ids.isEmpty && (first || (atBottom && followsLatest && !prepended))
+        var held = false
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if !ids.isEmpty, first || (atBottom && followsLatest && !prepended) {
+            if toLatest {
                 let last = IndexPath(item: ids.count - 1, section: 0)
                 cv.layoutIfNeeded()
                 cv.safeScrollToItem(at: last, at: .bottom, animated: false)
@@ -603,12 +621,21 @@ struct MessageList: UIViewRepresentable {
                     cv.safeScrollToItem(at: last, at: .bottom, animated: false)
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
-                cv.layoutIfNeeded()
-                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
-                    cv.keepAnchor(movedBy: attr.frame.minY - a.minY)
+                if cv.userScrolling {
+                    cv.layoutIfNeeded()
+                    if !held, let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) {
+                        cv.keepAnchor(movedBy: attr.frame.minY - (a.y + offsetY))
+                    }
+                } else {
+                    cv.holdRow(i, at: a.y)
                 }
             }
             co.updateJump()
+        }
+        // the completion can come a frame or two later: no frame may show the rows moved
+        if !toLatest, !cv.userScrolling, let a = anchor, let i = ids.firstIndex(of: a.id) {
+            cv.holdRow(i, at: a.y)
+            held = true
         }
         if !changedRows.isEmpty { cv.layoutVisibleCellsAgain() }
     }

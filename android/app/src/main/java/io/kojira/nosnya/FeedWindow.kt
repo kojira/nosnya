@@ -167,8 +167,11 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             val before = if (atLatest) null else (rows.lastOrNull()?.createdAt ?: travelUntil)?.plus(1u)
             val first = rows.firstOrNull()
             val last = rows.lastOrNull()?.createdAt
-            rows = if (first == null) page(PAGE_SIZE, before)
-            else withOrigin(pageDownTo(first.createdAt, maxOf(PAGE_SIZE, rows.size.toUInt()), before ?: History.now), first.createdAt, last)
+            // rows that come back after unmuting are not to push out the ones being read
+            val limit = if (mutesChanged) WINDOW.toUInt() else maxOf(PAGE_SIZE, rows.size.toUInt())
+            val again = if (first == null) emptyList() else withOrigin(pageDownTo(first.createdAt, limit, before ?: History.now), first.createdAt, last)
+            // (all of them may have been hidden)
+            rows = again.ifEmpty { page(PAGE_SIZE, before) }
             return
         }
         val last = rows.lastOrNull()

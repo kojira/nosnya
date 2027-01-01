@@ -119,6 +119,35 @@ extension UICollectionView {
         scrollToItem(at: ip, at: pos, animated: animated)
     }
 
+    /// The row to hold still while the rows of `ids` change to those `kept`, and how far
+    /// below the top edge it is: the first one on screen that stays, or when none of
+    /// them does (all muted) the nearest one, in place of the first.
+    func rowToHold(of ids: [String], kept: Set<String>) -> (id: String, y: CGFloat)? {
+        let top = contentOffset.y + adjustedContentInset.top
+        let shown = indexPathsForVisibleItems.sorted().filter {
+            $0.item < ids.count && (layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > top
+        }
+        guard let first = shown.first, let start = layoutAttributesForItem(at: first)?.frame.minY else { return nil }
+        if let ip = shown.first(where: { kept.contains(ids[$0.item]) }), let a = layoutAttributesForItem(at: ip) {
+            return (ids[ip.item], a.frame.minY - contentOffset.y)
+        }
+        guard let near = ids[first.item...].first(where: kept.contains) ?? ids[..<first.item].last(where: kept.contains) else { return nil }
+        return (near, max(start, top) - contentOffset.y)
+    }
+
+    /// Put row `i` back at `y` below the top edge. The list may have shifted itself, and
+    /// rows get their real heights only once laid out: settles in a few rounds.
+    func holdRow(_ i: Int, at y: CGFloat) {
+        for _ in 0..<6 {
+            layoutIfNeeded()
+            guard i < numberOfItems(inSection: 0), let a = layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
+            let end = contentSize.height - bounds.height + adjustedContentInset.bottom
+            let wanted = max(-adjustedContentInset.top, min(a.frame.minY - y, end))
+            guard abs(wanted - contentOffset.y) > 0.25 else { return }
+            contentOffset.y = wanted
+        }
+    }
+
     /// After reconfiguring rows: a hosted cell whose height changed gets its new
     /// size, but SwiftUI may leave the added part (reaction chips) undrawn until
     /// something else updates the cell. Lay the visible cells out once more.

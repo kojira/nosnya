@@ -267,10 +267,26 @@ struct FeedView: View {
         if rows.isEmpty || mutesChanged || (feed == "notifications" && atLatest && metaChanged) {
             let before = atLatest ? nil : (rows.last?.createdAt ?? travelUntil).map { $0 + 1 }
             if let first = rows.first {
-                rows = withMoment(model.engine.feedPage(name: feed, limit: max(Self.pageSize, UInt32(rows.count)), before: before ?? History.now, floor: first.createdAt), shown: rows)
-            } else {
-                rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before)
+                // rows that come back are not to push out the ones being read
+                let limit = mutesChanged ? UInt32(Self.window) : max(Self.pageSize, UInt32(rows.count))
+                var next = model.engine.feedPage(name: feed, limit: limit, before: before ?? History.now, floor: first.createdAt)
+                if mutesChanged, next.count >= Self.window {
+                    if olderState == .none { olderState = .idle }
+                    // more came back than the window holds: keep the part around the row being read
+                    if let id = paging.readingRow?(), let read = rows.first(where: { $0.id == id }), !next.contains(where: { $0.id == id }) {
+                        let half = UInt32(Self.window / 2)
+                        next = model.engine.feedPage(name: feed, limit: half, before: read.createdAt + 1, floor: first.createdAt)
+                            + model.engine.feedPageAfter(name: feed, limit: half, after: read.createdAt, ceil: before ?? History.now)
+                        atLatest = false
+                        paging.solid = nil
+                    }
+                }
+                rows = withMoment(next, shown: rows)
             }
+            // (all of them may have been hidden)
+            if rows.isEmpty { rows = model.engine.feed(name: feed, limit: Self.pageSize, before: before) }
+            // too few to scroll, which is what loads older ones
+            if mutesChanged, !rows.isEmpty, rows.count < 30 { loadOlder() }
             return
         }
         if atLatest, let last = rows.last {
@@ -752,6 +768,7 @@ struct FeedList: UIViewRepresentable {
         co.followsLatest = followsLatest
         co.paging = paging
         paging?.visibleAuthors = { [weak co] in co?.visibleAuthors() ?? [] }
+        paging?.readingRow = { [weak co] in co.flatMap { co in co.cv?.rowToHold(of: co.ids, kept: Set(co.byId.keys))?.id } }
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
         let locale = settings.language.locale
         if co.olderState != olderState {
@@ -805,15 +822,17 @@ struct FeedList: UIViewRepresentable {
         let pinsOnly = !first && pinIds != co.pinIds && ids.dropFirst(1 + pinIds.count).elementsEqual(co.ids.dropFirst(1 + co.pinIds.count))
         let pinsToggled = co.pinsOpen != pinsOpen
         co.pinsOpen = pinsOpen
-        let anchor: (id: String, minY: CGFloat)? = {
-            guard !first, let ip = cv.indexPathsForVisibleItems.sorted().first(where: {
+        let offsetY = cv.contentOffset.y
+        let anchor: (id: String, y: CGFloat)? = {
+            guard !first else { return nil }
+            guard pinsOnly else { return cv.rowToHold(of: co.ids, kept: Set(ids)) }
+            guard let ip = cv.indexPathsForVisibleItems.sorted().first(where: {
                 // a pinned row may be the one that went: hold on to a post of the list
-                !pinsOnly || pinsToggled || ($0.item < co.ids.count && !co.pinIds.contains(co.ids[$0.item]))
-            }), ip.item < co.ids.count, let a = cv.layoutAttributesForItem(at: ip) else { return nil }
-            return (co.ids[ip.item], a.frame.minY)
+                $0.item < co.ids.count && (pinsToggled || !co.pinIds.contains(co.ids[$0.item]))
+            }), let a = cv.layoutAttributesForItem(at: ip) else { return nil }
+            return (co.ids[ip.item], a.frame.minY - offsetY)
         }()
         // older history arrived at the far end from the latest edge
-        let offsetY = cv.contentOffset.y
         let prepended = top ? false : (!first && co.ids.first != ids.first && ids.contains(co.ids.first ?? ""))
         co.pinIds = pinIds
         co.byId = byId; co.ids = ids; co.fontStep = settings.fontStep
@@ -822,12 +841,15 @@ struct FeedList: UIViewRepresentable {
         if relayout { snap.reconfigureItems(ids) } else if !changed.isEmpty { snap.reconfigureItems(changed) }
         // newer rows added below the travel point: stay, do not follow them down
         if !first || marked != nil, !followsLatest, !top { (view as? KeepBottomContainer)?.unpin() }
+        let toMarked = co.holdsMarked || (first && !followsLatest && marked.map(ids.contains) == true)
+        let toLatest = !ids.isEmpty && (first || (atBottom && followsLatest && !prepended && !pinsOnly))
+        var held = false
         co.applying = true
         co.dataSource?.apply(snap, animatingDifferences: false) {
             defer { co.applying = false }
-            if co.holdsMarked || (first && !followsLatest && marked.map(ids.contains) == true) {
+            if toMarked {
                 co.placeMarked()
-            } else if !ids.isEmpty, first || (atBottom && followsLatest && !prepended && !pinsOnly) {
+            } else if toLatest {
                 if top {
                     // newest first: stay at the top
                     let firstIP = IndexPath(item: 0, section: 0)
@@ -838,22 +860,22 @@ struct FeedList: UIViewRepresentable {
                     DispatchQueue.main.async { cv.layoutIfNeeded(); cv.safeScrollToItem(at: last, at: .bottom, animated: false) }
                 }
             } else if let a = anchor, let i = ids.firstIndex(of: a.id) {
-                cv.layoutIfNeeded()
-                if let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - a.minY) }
-                // the list may have shifted itself, and rows put in above get
-                // their real heights only once laid out: settle on the place it had
-                if pinsOnly, !cv.userScrolling {
-                    for _ in 0..<3 {
-                        cv.layoutIfNeeded()
-                        guard let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { break }
-                        cv.keepAnchor(movedBy: (attr.frame.minY - cv.contentOffset.y) - (a.minY - offsetY))
-                    }
+                if cv.userScrolling {
+                    cv.layoutIfNeeded()
+                    if !held, let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) { cv.keepAnchor(movedBy: attr.frame.minY - (a.y + offsetY)) }
+                } else {
+                    cv.holdRow(i, at: a.y)
                 }
             } else if pinsOnly, let i = ids.firstIndex(of: Self.pinsId) {
                 // closed from further down: back to the pinned post
                 cv.layoutIfNeeded(); cv.safeScrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
             }
             co.updateJump()
+        }
+        // the completion can come a frame or two later: no frame may show the rows moved
+        if !toMarked, !toLatest, !cv.userScrolling, let a = anchor, let i = ids.firstIndex(of: a.id) {
+            cv.holdRow(i, at: a.y)
+            held = true
         }
         if !changed.isEmpty { cv.layoutVisibleCellsAgain() }
     }
@@ -1122,10 +1144,8 @@ struct FeedRowView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .onTapGesture { openProfile(r.pubkey) }
             }
-            MutedFold(muted: original?.muted == true, inset: 38) {
-                bubbleBody(r: r, original: original, target: target, outgoing: outgoing)
-            }
-            .id(original?.id ?? r.id)
+            bubbleBody(r: r, original: original, target: target, outgoing: outgoing)
+                .id(original?.id ?? r.id)
         }
     }
 
@@ -1201,7 +1221,7 @@ struct FeedRowView: View {
             .padding(.leading, 26)
             .contentShape(Rectangle())
             .onTapGesture { openProfile(r.pubkey) }
-            MutedFold(muted: o.muted, inset: 26) { repostBody(o) }
+            repostBody(o)
                 .id(o.id)
         }
         .padding(.horizontal, 4)

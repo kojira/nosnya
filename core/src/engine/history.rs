@@ -196,43 +196,32 @@ impl Engine {
     }
 
     /// Stored rows of a feed from `floor` up to `before` (exclusive), oldest
-    /// first: the newest page of them that has anything to show.
+    /// first: the newest `limit` that can be shown.
     pub fn feed_page(&self, name: String, limit: u32, before: u64, floor: u64) -> Vec<FeedRow> {
-        let mut before = before;
-        while before > floor {
-            let raw = match self.feed_filter(&name) {
-                Some(base) if name == "notifications" => self.notification_notes(&base, limit, Some(before), None),
-                Some(base) => self.store.feed(&base, limit, Some(before)).unwrap_or_default(),
-                None => vec![],
-            };
-            let Some(oldest) = raw.iter().map(|n| n.created_at).min() else { break };
-            let rows = self.render_feed(&name, raw.into_iter().filter(|n| n.created_at >= floor && n.created_at < before).collect());
-            if !rows.is_empty() {
-                return rows;
-            }
-            // all of them hidden (muted, deleted): look further back
-            before = oldest.min(before - 1);
-        }
-        vec![]
+        self.feed_before(&name, limit, Some(before), floor)
     }
 
     /// The same for the messages of a channel.
     pub fn messages_page(&self, channel_id: String, limit: u32, before: u64, floor: u64) -> Vec<Message42> {
-        let mut before = before;
-        while before > floor {
-            let raw = self.store.channel_messages(&channel_id, limit, Some(before)).unwrap_or_default();
-            let Some(oldest) = raw.iter().map(|n| n.created_at).min() else { break };
-            let rows = self.to_rows(raw.into_iter().filter(|n| n.created_at >= floor && n.created_at < before).collect());
-            if !rows.is_empty() {
-                return rows;
-            }
-            before = oldest.min(before - 1);
-        }
-        vec![]
+        self.messages_before(&channel_id, limit, Some(before), floor)
     }
 }
 
 impl Engine {
+    pub(super) fn feed_before(&self, name: &str, limit: u32, before: Option<u64>, floor: u64) -> Vec<FeedRow> {
+        let Some(base) = self.feed_filter(name) else { return vec![] };
+        let read = |limit, before| match name {
+            "notifications" => self.notification_notes(&base, limit, before, None),
+            _ => self.store.feed(&base, limit, before).unwrap_or_default(),
+        };
+        Self::page_of(limit, before, floor, read, |n| (&n.id, n.created_at), |raw| self.render_feed(name, raw))
+    }
+
+    pub(super) fn messages_before(&self, channel_id: &str, limit: u32, before: Option<u64>, floor: u64) -> Vec<Message42> {
+        let read = |limit, before| self.store.channel_messages(channel_id, limit, before).unwrap_or_default();
+        Self::page_of(limit, before, floor, read, |m| (&m.id, m.created_at), |raw| self.to_rows(raw))
+    }
+
     /// Following someone else changes what the timeline should hold.
     fn history_key(&self, name: &str) -> String {
         if name.starts_with("ch:") || name.starts_with("user:") {

@@ -107,29 +107,27 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
                 Text(stringResource(R.string.reposted_by, r.author), Modifier.padding(start = 4.dp), fontSize = 12.sp, color = secondary, maxLines = 1)
             }
         }
-        MutedFold(o?.muted == true, inset = 50.dp) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BubbleFrame(outgoing, ref.pubkey, ref.author, if (o == null) r.picture else o.picture, showAvatar = true) {
-                    if (!outgoing) {
-                        Text(ref.author, Modifier.clickable { actions.openProfile(ref.pubkey) }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Theme.colorFor(ref.pubkey, dark), maxLines = 1)
-                    }
-                    (if (o == null) r.targetContent else o.replyToContent)?.takeIf { it.isNotEmpty() }?.let { ReplyPreviewBar(it, settings, outgoing, 3) }
-                    ContentWarningCover(ref.id, if (o == null) r.contentWarning else o.contentWarning, settings, onAccent = outgoing) {
-                        val fg = if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface
-                        RichContent(o?.segments ?: r.segments, settings.bodySize, fg, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings, foldId = ref.id)
-                    }
-                    if (o == null && r.kind == 1068u) PollCard(r.id, settings, Modifier.widthIn(min = 200.dp))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            BubbleFrame(outgoing, ref.pubkey, ref.author, if (o == null) r.picture else o.picture, showAvatar = true) {
+                if (!outgoing) {
+                    Text(ref.author, Modifier.clickable { actions.openProfile(ref.pubkey) }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Theme.colorFor(ref.pubkey, dark), maxLines = 1)
                 }
-                val client = if (o == null) r.client else o.client
-                val via = if (settings.showVia) client?.let { "  via $it" }.orEmpty() else ""
-                Row(Modifier.padding(start = inset + 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ProtectedMark(o?.protected ?: r.protected)
-                    Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, fontSize = 11.sp, color = secondary, maxLines = 1)
+                (if (o == null) r.targetContent else o.replyToContent)?.takeIf { it.isNotEmpty() }?.let { ReplyPreviewBar(it, settings, outgoing, 3) }
+                ContentWarningCover(ref.id, if (o == null) r.contentWarning else o.contentWarning, settings, onAccent = outgoing) {
+                    val fg = if (outgoing) Color.White else MaterialTheme.colorScheme.onSurface
+                    RichContent(o?.segments ?: r.segments, settings.bodySize, fg, if (outgoing) Color.White else MaterialTheme.colorScheme.primary, settings = settings, foldId = ref.id)
                 }
-                if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)
-                Box(Modifier.padding(start = inset, end = 12.dp)) {
-                    NoteButtons(ref.id, ref.pubkey, ref.author, ref.text, r.reactions.any { it.mine }, !outgoing && (o?.zappable ?: r.zappable), settings, { onReply(ref) }, { onQuote(ref) })
-                }
+                if (o == null && r.kind == 1068u) PollCard(r.id, settings, Modifier.widthIn(min = 200.dp))
+            }
+            val client = if (o == null) r.client else o.client
+            val via = if (settings.showVia) client?.let { "  via $it" }.orEmpty() else ""
+            Row(Modifier.padding(start = inset + 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ProtectedMark(o?.protected ?: r.protected)
+                Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, fontSize = 11.sp, color = secondary, maxLines = 1)
+            }
+            if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)
+            Box(Modifier.padding(start = inset, end = 12.dp)) {
+                NoteButtons(ref.id, ref.pubkey, ref.author, ref.text, r.reactions.any { it.mine }, !outgoing && (o?.zappable ?: r.zappable), settings, { onReply(ref) }, { onQuote(ref) })
             }
         }
     }

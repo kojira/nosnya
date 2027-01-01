@@ -47,4 +47,6 @@ final class Paging {
     var solid: UInt64?
     /// the authors on screen now, set by the list
     var visibleAuthors: (() -> [String])?
+    /// the row being read (the first on screen), set by the list
+    var readingRow: (() -> String?)?
 }

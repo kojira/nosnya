@@ -64,7 +64,7 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
         // once shown, read again when names or pictures may have changed (people named in the text too)
         model.read { e ->
             val version = e.namesVersion()
-            if (note == null || note?.muted == true || version != names.version) e.quotedNote(id, relays)?.also { names.version = version } else null
+            if (note == null || version != names.version) e.quotedNote(id, relays)?.also { names.version = version } else null
         }?.let { note = it }
     }
     LaunchedEffect(id) { delay(10_000); if (note == null) waited = true }
@@ -73,7 +73,6 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
         val inner = if (height != null) Modifier.height(height - 20.dp).clipToBounds().fadeBottom() else Modifier
         Column(inner, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
-                n != null && n.muted -> Text(stringResource(R.string.muted), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 n != null -> Quoted(n, depth, settings)
                 waited -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Ph.Question, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
