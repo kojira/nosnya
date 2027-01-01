@@ -20231,36 +20231,53 @@
         }
       }
     },
-    "ジャケット画像が見つかりませんでした": {
+    "ジャケットを付けられない曲でした": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No cover found"
+            "value": "No cover can be added for this song"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ジャケット画像が見つかりませんでした"
+            "value": "ジャケットを付けられない曲でした"
           }
         }
       }
     },
-    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。": {
+    "Apple から答えがなく、ジャケットを付けられませんでした": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on. If it is not on your device, the song's number, or its title and artist, are sent to Apple to find it."
+            "value": "No answer from Apple, so no cover was added"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。"
+            "value": "Apple から答えがなく、ジャケットを付けられませんでした"
+          }
+        }
+      }
+    },
+    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nWhen you turn the cover on, the web address of the picture at Apple is added to the end of your text. No picture is uploaded. To find the address, the song's number, or its title and artist, are sent to Apple.\n\nPeople who see the post download the picture from Apple, which then sees their IP address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。"
           }
         }
       }

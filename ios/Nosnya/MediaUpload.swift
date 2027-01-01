@@ -158,8 +158,8 @@ final class AttachmentTray: ObservableObject {
 
     @Published private(set) var sending = false
     @Published var uploadError: String?
-    /// no cover was found for the song put in; shown for a moment
-    @Published private(set) var coverMissing = false
+    /// why the song put in gets no cover; shown for a moment
+    @Published private(set) var coverMissing: CoverMissing?
     private var coverSearch: Task<Void, Never>?
     /// the submission under way
     private var job: (owner: String?, engine: Engine, settings: Settings, post: () -> Void)?
@@ -177,30 +177,33 @@ final class AttachmentTray: ObservableObject {
     }
     func clear() { items = []; uploadError = nil; forgetCover() }
 
-    /// The cover of a song, added when it is found. Posting, clearing or closing the
-    /// composer, another account or another song put in stops it.
-    func findCover(engine: Engine, settings: Settings, wanted: @escaping () -> Bool, _ find: @escaping () async -> Data?) {
+    /// Puts the address of a song's cover at the end of the text when it is found; `piece` is
+    /// the text put in for the song. Posting, clearing or closing the composer, taking the
+    /// song out, another account or another song put in stops it.
+    func findCover(of song: NowPlayingSong, from source: SongSource, put piece: String, at cursor: TextCursor, engine: Engine) {
         forgetCover()
         let owner = engine.myPubkey()
-        coverSearch = Task { [weak self] in
-            let found = await find()
-            guard let self, !Task.isCancelled, !self.sending, wanted(), engine.myPubkey() == owner else { return }
-            guard let found, let type = CGImageSourceCreateWithData(found as CFData, nil).flatMap(CGImageSourceGetType) as String? else {
-                self.coverMissing = true
+        coverSearch = Task { [weak self, weak cursor] in
+            let found = await Task.detached(priority: .userInitiated) { nowPlayingPostCover(source: source, song: song) }.value
+            // changing the text would end a kana conversion under way
+            while cursor?.isConverting == true, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let self, let cursor, !Task.isCancelled, !self.sending, engine.myPubkey() == owner else { return }
+            switch found {
+            case .found(let url):
+                cursor.append { nowPlayingCoverEnd(text: $0, piece: piece, url: url) }
+            case .missing(let why):
+                guard cursor.holds(piece) else { return }
+                self.coverMissing = why
                 try? await Task.sleep(for: .seconds(5))
-                if !Task.isCancelled { self.coverMissing = false }
-                return
+                if !Task.isCancelled { self.coverMissing = nil }
             }
-            let picture = NSItemProvider()
-            picture.registerDataRepresentation(forTypeIdentifier: type, visibility: .ownProcess) { done in done(found, nil); return nil }
-            self.add(pasted: [picture], engine: engine, settings: settings)
         }
     }
 
-    private func forgetCover() {
+    func forgetCover() {
         coverSearch?.cancel()
         coverSearch = nil
-        if coverMissing { coverMissing = false }
+        if coverMissing != nil { coverMissing = nil }
     }
 
     /// Text to post: the typed text followed by the image URLs.
@@ -530,7 +533,10 @@ struct AttachmentStrip: View {
             }
             if let error = tray.uploadError { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
         }
-        if tray.coverMissing { Text("ジャケット画像が見つかりませんでした").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14) }
+        if let why = tray.coverMissing {
+            Text(why == .notFound ? L("ジャケットを付けられない曲でした") : L("Apple から答えがなく、ジャケットを付けられませんでした"))
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+        }
     }
 }
 

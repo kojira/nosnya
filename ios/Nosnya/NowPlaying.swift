@@ -23,21 +23,6 @@ enum NowPlaying {
         return .song(song, item)
     }
 
-    /// The cover: from the device, else from Apple by its number in the store, or its title and artist.
-    /// Songs that are streamed often have none on the device, or only at some sizes.
-    @MainActor
-    static func cover(of item: MPMediaItem, song: NowPlayingSong) async -> Data? {
-        if let artwork = item.artwork {
-            let own = artwork.bounds.size
-            for size in [own, CGSize(width: 600, height: 600), CGSize(width: 300, height: 300)] where size.width >= 1 && size.height >= 1 && max(size.width, size.height) <= 3000 {
-                guard let image = artwork.image(at: size), image.size.width >= 1 else { continue }
-                if let png = await Task.detached(priority: .userInitiated, operation: { image.pngData() }).value { return png }
-            }
-        }
-        let id = item.playbackStoreID, country = Locale.current.region?.identifier ?? ""
-        return await Task.detached(priority: .userInitiated) { nowPlayingStoreCover(storeId: id, country: country, song: song) }.value
-    }
-
     nonisolated static func allowed() async -> Bool {
         guard MPMediaLibrary.authorizationStatus() == .notDetermined else { return MPMediaLibrary.authorizationStatus() == .authorized }
         return await withCheckedContinuation { done in
@@ -64,8 +49,8 @@ extension Settings {
 }
 
 /// ♪: puts the song being listened to into the post being written, at the cursor.
-/// Music is asked only when it is tapped. The cover goes into the tray like a
-/// pasted picture, if the user wants it.
+/// Music is asked only when it is tapped. The address of the cover follows at the end
+/// of the text, if the user wants it; the picture itself is never uploaded.
 struct NowPlayingButton: View {
     let cursor: TextCursor
     @ObservedObject var tray: AttachmentTray
@@ -83,6 +68,7 @@ struct NowPlayingButton: View {
             }
             .disabled(reading || tray.sending)
             .accessibilityLabel(L("聴いている曲を入れる"))
+            .onChange(of: model.npub) { _, _ in tray.forgetCover() }   // also when it comes back to this account
             .alert(problem?.problem?.title ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { p in
                 if case .noAccess = p {
                     Button("設定を開く") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
@@ -103,9 +89,9 @@ struct NowPlayingButton: View {
             guard !tray.sending else { return }   // the post went on its way meanwhile
             let piece = nowPlayingText(format: settings.shownNowPlayingFormat, song: song)
             cursor.insert { nowPlayingInsertion(piece: piece, before: $0, after: $1) }
-            guard settings.nowPlayingCover, tray.canAdd(as: model) else { return }
-            // the text is there already; a post emptied or closed meanwhile gets no picture
-            tray.findCover(engine: model.engine, settings: settings, wanted: { [weak cursor] in cursor?.isBlank == false }) { await NowPlaying.cover(of: item, song: song) }
+            tray.forgetCover()   // of the song before
+            guard settings.nowPlayingCover, !piece.isEmpty else { return }
+            tray.findCover(of: song, from: SongSource(item), put: piece, at: cursor, engine: model.engine)
         }
     }
 }
@@ -123,7 +109,7 @@ struct NowPlayingSettingsView: View {
                 Toggle("♪ ボタンを出す", isOn: $settings.nowPlayingButton)
                 Toggle("ジャケット画像を付ける", isOn: $settings.nowPlayingCover)
             } footer: {
-                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。")
+                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、Apple にある画像の URL を文の最後に入れます。画像はアップロードしません。URL は、曲の番号か、曲名とアーティストを Apple に送って探します。\n\n投稿を見る人の端末は、画像を Apple から取得します。そのとき、IP アドレスが Apple に伝わります。")
             }
             MusicStatusSection()
             Section("文の形") {

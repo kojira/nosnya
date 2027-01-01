@@ -44,8 +44,7 @@ final class MusicWatcher {
         }
         let left = item.playbackDuration - music.currentPlaybackTime
         // the core asks Apple about the number, and only for a song it sends
-        let source = SongSource.store(id: item.playbackStoreID, country: Locale.current.region?.identifier ?? "")
-        engine.musicPlaying(song: song, source: source, left: item.playbackDuration > 0 && left.isFinite ? UInt32(min(max(left, 0), 86_400)) : nil)
+        engine.musicPlaying(song: song, source: SongSource(item), left: item.playbackDuration > 0 && left.isFinite ? UInt32(min(max(left, 0), 86_400)) : nil)
     }
 
     private func stop() {
@@ -55,6 +54,10 @@ final class MusicWatcher {
         MPMusicPlayerController.systemMusicPlayer.endGeneratingPlaybackNotifications()
         engine.musicAway()
     }
+}
+
+extension SongSource {
+    init(_ item: MPMediaItem) { self = .store(id: item.playbackStoreID, country: Locale.current.region?.identifier ?? "") }
 }
 
 extension NowPlayingSong {

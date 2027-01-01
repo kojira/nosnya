@@ -25,8 +25,20 @@ struct PostTextField: View {
 @MainActor
 final class TextCursor {
     fileprivate(set) weak var view: ImagePasteTextView?
-    /// nothing written, or the field is gone
-    var isBlank: Bool { view?.text.allSatisfy(\.isWhitespace) ?? true }
+    /// a kana conversion is under way
+    var isConverting: Bool { view?.markedTextRange != nil }
+    func holds(_ piece: String) -> Bool { view?.text.contains(piece) ?? false }
+
+    /// Adds what `piece` makes of the text to its end; the cursor and a selection stay.
+    func append(_ piece: (String) -> String) {
+        guard let v = view else { return }
+        let new = piece(v.text)
+        guard !new.isEmpty else { return }
+        let selected = v.selectedRange
+        v.text += new
+        v.selectedRange = selected
+        v.delegate?.textViewDidChange?(v)
+    }
 
     /// Puts in what `piece` makes of the text before and after the cursor. A selection
     /// stays and the piece goes after it, unless it is to be replaced.
