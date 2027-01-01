@@ -172,7 +172,7 @@ private struct MusicStatusSection: View {
                 Label("曲を読む許可が必要です", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
             }
         } footer: {
-            Text("だれでも見られます。のすにゃを開いている間だけ動きます。")
+            Text("曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号を Apple に送って調べます。のすにゃを開いている間だけ動きます。")
         }
         .onAppear { status = model.engine.musicStatus() }
         .onCoreChange { status = model.engine.musicStatus() }
@@ -180,7 +180,7 @@ private struct MusicStatusSection: View {
             Button("オンにする") { turnOn() }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text("曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。")
+            Text("曲が変わるたびに、曲名とアーティスト、分かるときはジャケットと曲のページを、プロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。")
         }
         .alert(NowPlaying.noAccess.problem?.title ?? "", isPresented: $refused) {
             Button("設定を開く") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }

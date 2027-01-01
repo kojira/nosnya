@@ -380,7 +380,7 @@ struct ProfileView: View {
                         Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
                     if let song = p.music {
-                        Label(song, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        ProfileSong(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover)
                     }
                     if p.followsMe {
                         Text("フォローされています").font(.caption2.bold()).foregroundStyle(.secondary)
@@ -576,6 +576,42 @@ struct ProfileView: View {
 
     private func shortNpub(_ s: String) -> String {
         s.count > 20 ? "\(s.prefix(12))…\(s.suffix(6))" : s
+    }
+}
+
+/// The song on a profile (NIP-38), with its cover in the place of ♪ when there is one.
+/// The place is taken before the cover is there. A tap opens the page of the song, if known.
+private struct ProfileSong: View {
+    let song: String
+    let page: URL?
+    let cover: String?
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let page {
+            Button { openURL(page) } label: { row.padding(.vertical, 6).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("聴いている曲：%@", song))
+                .accessibilityHint(L("曲のページを開く"))
+                .accessibilityAddTraits(.isLink)
+        } else {
+            row.accessibilityElement(children: .ignore).accessibilityLabel(L("聴いている曲：%@", song))
+        }
+    }
+
+    @ViewBuilder private var row: some View {
+        if let cover {
+            HStack(spacing: 8) {
+                RemoteImage(url: cover, size: 32) {
+                    Image(systemName: "music.note").font(.system(size: 14)).foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32).background(Color(.tertiarySystemFill))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                Text(song).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+        } else {
+            Label(song, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+        }
     }
 }
 
