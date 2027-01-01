@@ -20520,6 +20520,40 @@
         }
       }
     },
+    "曲の詳細を開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open song details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲の詳細を開く"
+          }
+        }
+      }
+    },
+    "Apple Music で開く": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Apple Music"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music で開く"
+          }
+        }
+      }
+    },
     "曲のページを開く": {
       "extractionState": "manual",
       "localizations": {
