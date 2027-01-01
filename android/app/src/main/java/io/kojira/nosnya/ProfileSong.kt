@@ -59,15 +59,14 @@ data class SongDetail(val song: String, val page: String?, val cover: String?) {
 
 /**
  * The song on a profile, with its cover in the place of ♪ when there is one (iOS ProfileSong).
- * The place is taken before the cover is there. A tap opens its sheet, if that has more to show.
+ * The place is taken before the cover is there. A tap opens its sheet.
  */
 @Composable
 fun ProfileSong(detail: SongDetail, open: (SongDetail) -> Unit) {
     val label = stringResource(R.string.profile_song, detail.song)
-    val opens = if (detail.page == null && detail.cover == null) Modifier else Modifier
-        .clickable(onClickLabel = stringResource(R.string.profile_song_open), role = Role.Button) { open(detail) }.padding(vertical = 6.dp)
     Row(
-        opens.semantics(mergeDescendants = true) { contentDescription = label },
+        Modifier.clickable(onClickLabel = stringResource(R.string.profile_song_open), role = Role.Button) { open(detail) }.padding(vertical = 6.dp)
+            .semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (detail.cover == null) return@Row Small("♪ ${detail.song}")
