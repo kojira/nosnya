@@ -20,6 +20,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openSearch) private var openSearch
     @Environment(\.openNote) private var openNote
+    @Environment(\.openSong) private var openSong
 
     func makeCoordinator() -> ThreadListCoordinator { ThreadListCoordinator() }
 
@@ -39,12 +40,13 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
 
     func updateUIView(_ cv: ThreadCollectionView, context: Context) {
         let co = context.coordinator
-        let main = main, locale = locale, openProfile = openProfile, openSearch = openSearch, openNote = openNote
+        let main = main, locale = locale, openProfile = openProfile, openSearch = openSearch, openNote = openNote, openSong = openSong
         co.wrap = { view in
             AnyView(view
                 .environment(\.openProfile, openProfile)
                 .environment(\.openSearch, openSearch)
                 .environment(\.openNote, openNote)
+                .environment(\.openSong, openSong)
                 .environment(\.locale, locale)
                 .environmentObject(AppModel.shared!)
                 .environmentObject(Settings.shared))
@@ -253,6 +255,7 @@ struct ThreadRow: View, Equatable {
     @ViewBuilder private var content: some View {
         if let r = post.row {
             Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
+                .songAction(r.pubkey, event: r.statusSong, line: r.status)
         } else if post.state == .muted {
             // between posts that are shown: says that one is missing, not whose or what
             Label("ミュートしています", systemImage: "eye.slash")
@@ -283,7 +286,7 @@ struct ThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let s = r.status { StatusLine(text: s) }
+                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1, below: 1, spoken: false) }
                     Spacer()
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

@@ -172,6 +172,7 @@ struct FeedView: View {
             if let moment { openMoment(moment); return }
             rows = []; version = ""; paged = false; olderState = .idle; subscribe(); reload(); fill()
         }
+        .songSheet()
     }
 
     private func subscribe() { FeedSubscriptions.open(feed, by: subscriber, model.engine) }
@@ -634,6 +635,7 @@ struct FeedList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openSearch) private var openSearch
     @Environment(\.openNote) private var openNote
+    @Environment(\.openSong) private var openSong
     let rows: [FeedRow]
     let settings: Settings
     let bubbles: Bool
@@ -730,6 +732,7 @@ struct FeedList: UIViewRepresentable {
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
+                    .environment(\.openSong, co.openSong)
                     .environmentObject(AppModel.shared!)
                     .environmentObject(Settings.shared)
                     .environment(\.locale, Settings.shared.language.locale)
@@ -788,6 +791,7 @@ struct FeedList: UIViewRepresentable {
         co.openProfile = openProfile
         co.openSearch = openSearch
         co.openNote = openNote
+        co.openSong = openSong
         co.followsLatest = followsLatest
         co.paging = paging
         paging?.visibleAuthors = { [weak co] in co?.visibleAuthors() ?? [] }
@@ -931,6 +935,7 @@ struct FeedList: UIViewRepresentable {
         var openProfile = OpenProfileAction { _ in }
         var openSearch = OpenSearchAction { _ in }
         var openNote = OpenNoteAction { _, _ in }
+        var openSong = OpenSongAction { _, _, _ in }
 
         func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
             cv.deselectItem(at: ip, animated: true)
@@ -1125,15 +1130,6 @@ private struct PinsEnd: View {
     }
 }
 
-/// What whoever wrote a post is listening to, or their general status. On a line that
-/// is there anyway, so a row stays as high when it comes or goes.
-struct StatusLine: View {
-    let text: String
-    var body: some View {
-        Text(verbatim: text).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1)
-    }
-}
-
 struct FeedRowView: View {
     let r: FeedRow
     let bubbles: Bool
@@ -1203,6 +1199,7 @@ struct FeedRowView: View {
                     if !outgoing {
                         Text(author).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.color(for: pk))
                             .lineLimit(1).onTapGesture { openProfile(pk) }
+                            .songAction(pk, event: r.statusSong, line: r.status)
                     }
                     if let preview, !preview.isEmpty {
                         Text(preview).font(.system(size: settings.bodySize - 3)).lineLimit(3)
@@ -1225,7 +1222,7 @@ struct FeedRowView: View {
                 ProtectedMark(shown: original?.protected ?? r.protected)
                 Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit().fixedSize()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
-                if let s = r.status { StatusLine(text: s) }
+                if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: pk, above: 3) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
             if settings.feedReactions {
                 ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
@@ -1271,7 +1268,9 @@ struct FeedRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let s = r.status { StatusLine(text: s) }
+                        .songAction(o.pubkey, event: r.statusSong, line: r.status)
+                    // the line above opens the profile of who reposted
+                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1319,7 +1318,8 @@ struct FeedRowView: View {
                         Image(systemName: sym.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(sym.1)
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let s = r.status { StatusLine(text: s) }
+                        .songAction(r.pubkey, event: r.statusSong, line: r.status)
+                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
