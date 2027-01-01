@@ -353,11 +353,11 @@
     <string name="post_display">投稿の表示</string>
     <string name="show_link_previews">リンクのプレビュー（OG 画像）を表示</string>
     <string name="show_feed_reactions">タイムラインにリアクションを表示</string>
-    <string name="show_feed_statuses">タイムラインにもステータスを出す</string>
+    <string name="show_feed_statuses">投稿した人のステータスを出す</string>
     <string name="show_via">via（クライアント名）を表示</string>
     <string name="send_via">自分の投稿に via nosnya を付ける</string>
     <string name="show_cw_posts">注意書きのある投稿を最初から表示する</string>
-    <string name="post_display_footer">リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことです（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。</string>
+    <string name="post_display_footer">リンクのプレビューは、そのページを開いてタイトルと画像を取得します。ステータスは、投稿した人が公開している曲やひとことで、タイムラインと投稿の詳細に出ます（自分の曲の公開とは別の設定です）。via は投稿の client タグ（NIP-89）です。注意書きのある投稿は、ふだんはタップするまで隠します。送信ボタンを長押しすると、注意書きをつけて送れます。</string>
     <string name="time_display">時刻の表示</string>
     <string name="time_absolute">絶対時刻（21:02:15）</string>
     <string name="time_relative">相対時刻（3分前）</string>

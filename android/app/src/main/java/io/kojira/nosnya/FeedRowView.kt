@@ -162,7 +162,7 @@ fun NoteLayout(
  * least half of it if needed. On the same line, so a row stays as high when it comes or goes.
  */
 @Composable
-private fun NameAndStatus(modifier: Modifier, status: String?, name: @Composable () -> Unit) {
+fun NameAndStatus(modifier: Modifier, status: String?, name: @Composable () -> Unit) {
     Layout({
         name()
         if (status != null) Text(status, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
