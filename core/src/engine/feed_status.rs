@@ -31,6 +31,33 @@ struct Person {
     general: Option<Kept>,
 }
 
+/// What a row shows of somebody.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Line {
+    text: String,
+    /// the event, when it is a song
+    song: Option<String>,
+}
+
+impl Line {
+    /// `FeedRow.status` and `FeedRow.status_song`
+    pub(super) fn parts(line: Option<&Line>) -> (Option<String>, Option<String>) {
+        line.cloned().map_or((None, None), |l| (Some(l.text), l.song))
+    }
+}
+
+/// A song shown next to the name of whoever wrote a post, with what its sheet needs.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct StatusSong {
+    pub song: String,
+    /// like `Profile.music_page`, `music_cover` and `music_cover_missing`
+    pub page: Option<String>,
+    pub cover: Option<String>,
+    pub cover_missing: Option<crate::cover::CoverMissing>,
+}
+
+const SONG_MARK: &str = "♪ ";
+
 struct Kept {
     id: String,
     created_at: u64,
@@ -67,10 +94,10 @@ impl Person {
     }
 
     /// The song while it lasts, else the general status; never one with a muted word.
-    fn line(&self, muted_words: &[String], now: u64) -> Option<String> {
+    fn line(&self, muted_words: &[String], now: u64) -> Option<Line> {
         let shown = |k: &&Kept| k.live(now) && !crate::mute_rules::has_muted_word(muted_words, &k.text);
-        let music = self.music.as_ref().filter(shown).map(|k| format!("♪ {}", k.text));
-        music.or_else(|| self.general.as_ref().filter(shown).map(|k| k.text.clone()))
+        let music = self.music.as_ref().filter(shown).map(|k| Line { text: format!("{SONG_MARK}{}", k.text), song: Some(k.id.clone()) });
+        music.or_else(|| self.general.as_ref().filter(shown).map(|k| Line { text: k.text.clone(), song: None }))
     }
 }
 
@@ -105,6 +132,17 @@ impl Engine {
         }
         self.ask_about_people(&self.feed_statuses.asked, pubkeys, wait_for_all, false, filter)
     }
+
+    /// The song a row showed: `event` is its `status_song` and `line` its `status`. Also when
+    /// the song has ended or another one started since. Read from the store only.
+    pub fn song_of_status(&self, event: String, line: String) -> StatusSong {
+        let Some(n) = self.store.note(&event).filter(|n| n.kind == u32::from(KIND_STATUS)) else {
+            let song = line.strip_prefix(SONG_MARK).unwrap_or(&line).to_string();
+            return StatusSong { song, page: None, cover: None, cover_missing: None };
+        };
+        let links = self.links_of_song(&n);
+        StatusSong { song: n.content.trim().to_string(), page: links.page, cover: links.picture, cover_missing: links.missing }
+    }
 }
 
 pub(super) fn filter(people: &[String]) -> serde_json::Value {
@@ -134,12 +172,12 @@ impl Engine {
         };
         let lines = self.status_lines(rows.iter().filter_map(author).collect(), now);
         for r in rows {
-            r.status = author(r).and_then(|p| lines.get(&p).cloned());
+            (r.status, r.status_song) = Line::parts(author(r).and_then(|p| lines.get(&p)));
         }
     }
 
     /// What is shown of each of these people; nothing while the setting is off.
-    pub(super) fn status_lines(&self, authors: HashSet<String>, now: u64) -> HashMap<String, String> {
+    pub(super) fn status_lines(&self, authors: HashSet<String>, now: u64) -> HashMap<String, Line> {
         let s = &self.feed_statuses;
         if authors.is_empty() {
             return HashMap::new();
@@ -225,6 +263,10 @@ mod tests {
         }
     }
 
+    fn line(p: &Person, muted_words: &[String], now: u64) -> Option<String> {
+        p.line(muted_words, now).map(|l| l.text)
+    }
+
     #[test]
     fn the_song_while_it_lasts_then_the_general_status() {
         let k = Keys::generate();
@@ -234,15 +276,15 @@ mod tests {
         assert!(hear("music", "Song - Band", 20, Some(200)));
         assert!(!hear("music", "Older", 19, Some(900)));
         assert!(!hear("other", "x", 30, None));
-        assert_eq!(p.line(&[], 199).as_deref(), Some("♪ Song - Band"));
-        assert_eq!(p.line(&[], 200).as_deref(), Some("at work"), "the song ended");
-        assert_eq!(p.line(&["band".into()], 100).as_deref(), Some("at work"), "a muted word");
-        assert_eq!(p.line(&["band".into(), "work".into()], 100), None);
+        assert_eq!(line(&p, &[], 199).as_deref(), Some("♪ Song - Band"));
+        assert_eq!(line(&p, &[], 200).as_deref(), Some("at work"), "the song ended");
+        assert_eq!(line(&p, &["band".into()], 100).as_deref(), Some("at work"), "a muted word");
+        assert_eq!(line(&p, &["band".into(), "work".into()], 100), None);
         // stopped: an empty one replaces the song
         assert!(p.hear(&note_of(&status(&k, "music", "", 21, None))));
-        assert_eq!(p.line(&[], 100).as_deref(), Some("at work"));
+        assert_eq!(line(&p, &[], 100).as_deref(), Some("at work"));
         p.hear(&note_of(&status(&k, "general", &"あ".repeat(500), 11, None)));
-        assert_eq!(p.line(&[], 100).unwrap().chars().count(), TEXT_MAX + 1);
+        assert_eq!(line(&p, &[], 100).unwrap().chars().count(), TEXT_MAX + 1);
     }
 
     #[test]
@@ -296,6 +338,10 @@ mod tests {
         assert_eq!(reqs.len(), 1, "one request, not again right away");
         assert_eq!(reqs[0][2]["authors"].as_array().unwrap().len(), 2);
 
+        let shown = e.feed("global".into(), 10, None).remove(0);
+        let opened = |r: &FeedRow| e.song_of_status(r.status_song.clone().unwrap(), r.status.clone().unwrap());
+        assert_eq!(opened(&shown), StatusSong { song: "Song - Band".into(), page: None, cover: None, cover_missing: None });
+
         // it ends by itself
         let ending = status(&a, "music", "Last - Band", now, Some(now_secs() + 2));
         e.store.ingest_from(&format!("[\"EVENT\",\"x\",{}]", ending.as_json()), "").unwrap();
@@ -303,6 +349,7 @@ mod tests {
         let playing = e.feed_version("global".into());
         until("told that it ended", || e.feed_version("global".into()) != playing);
         assert_eq!(lines("global"), vec![Some("at work".to_string()); 2]);
+        assert_eq!(opened(&shown).song, "Song - Band", "the one that was on screen");
 
         // muted: also where the post itself is still opened
         let status_of_a = || {
@@ -317,6 +364,54 @@ mod tests {
 
         e.set_feed_statuses(false);
         assert_eq!(lines("global"), [None, None]);
+        drop(e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_song_of_a_row_with_its_links() {
+        let k = Keys::generate();
+        let hex = k.public_key().to_hex();
+        let dir = std::env::temp_dir().join(format!("nosnya-status-song-{hex}"));
+        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        e.set_feed_statuses(true);
+        let now = now_secs();
+        let store = |ev: &Event| {
+            e.store.ingest_from(&format!("[\"EVENT\",\"x\",{}]", ev.as_json()), "").unwrap();
+            until("stored", || e.store.has_note(&ev.id.to_hex()));
+        };
+        let line = || Line::parts(e.status_lines(HashSet::from([hex.clone()]), now).get(&hex));
+        let long = format!("{} - Band", "あ".repeat(300));
+        let tags = [
+            Tag::identifier("music"),
+            Tag::parse(["r", "http://example.com/plain"]).unwrap(),
+            Tag::parse(["r", "https://music.example.com/song"]).unwrap(),
+            Tag::parse(["image", "https://img.example.com/a.jpg"]).unwrap(),
+            Tag::parse(["expiration", &(now + 60).to_string()]).unwrap(),
+        ];
+        store(&status(&k, "general", "♪ only words", now - 20, None));
+        assert_eq!(line(), (Some("♪ only words".into()), None), "the mark alone makes no song");
+
+        let song = EventBuilder::new(Kind::from(KIND_STATUS), &long).tags(tags).custom_created_at(Timestamp::from(now - 10)).finalize(&k).unwrap();
+        store(&song);
+        e.feed_statuses.people.lock().unwrap().clear();
+        let (text, id) = line();
+        assert_eq!(id, Some(song.id.to_hex()));
+        let (text, id) = (text.unwrap(), id.unwrap());
+        assert!(text.ends_with('…'));
+        let whole = StatusSong {
+            song: long,
+            page: Some("https://music.example.com/song".into()),
+            cover: Some("https://img.example.com/a.jpg".into()),
+            cover_missing: None,
+        };
+        assert_eq!(e.song_of_status(id.clone(), text.clone()), whole);
+
+        // another one started meanwhile
+        store(&status(&k, "music", "Next - Band", now - 5, Some(now + 60)));
+        assert_eq!(e.song_of_status(id, text), whole);
+        // no longer stored: what was on screen
+        assert_eq!(e.song_of_status("0".repeat(64), "♪ Gone - Band".into()).song, "Gone - Band");
         drop(e);
         let _ = std::fs::remove_dir_all(&dir);
     }

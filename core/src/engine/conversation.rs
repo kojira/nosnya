@@ -58,8 +58,9 @@ pub struct Conversation {
     pub above: Vec<ConversationPost>,
     /// all replies: each one followed by its own replies, oldest first among siblings
     pub replies: Vec<ConversationPost>,
-    /// of who wrote the opened post, like `FeedRow.status`
+    /// of who wrote the opened post, like `FeedRow.status` and `FeedRow.status_song`
     pub status: Option<String>,
+    pub status_song: Option<String>,
     /// there is more than the limits allow
     pub more_above: bool,
     pub more_replies: bool,
@@ -594,7 +595,7 @@ impl Engine {
     /// something to show below them, stay as `Muted`; other muted replies are left out.
     /// Rows are made here: call off the main thread for long conversations.
     pub fn conversation(&self, id: String) -> Conversation {
-        let mut out = Conversation { above: vec![], replies: vec![], status: None, more_above: false, more_replies: false };
+        let mut out = Conversation { above: vec![], replies: vec![], status: None, status_song: None, more_above: false, more_replies: false };
         let Some(s) = self.conversations.0.lock().unwrap().get(&id).cloned() else { return out };
         let mut drawn = s.drawn.lock().unwrap();
         // read before the data: something arriving meanwhile draws again
@@ -700,9 +701,9 @@ impl Engine {
         *s.writers.lock().unwrap() = writers.clone();
         let lines = self.status_lines(writers, Timestamp::now().as_secs());
         for r in c.above.iter_mut().chain(&mut c.replies).filter_map(|p| p.row.as_mut()) {
-            r.status = lines.get(&r.pubkey).cloned();
+            (r.status, r.status_song) = feed_status::Line::parts(lines.get(&r.pubkey));
         }
-        c.status = main.and_then(|p| lines.get(&p).cloned());
+        (c.status, c.status_song) = feed_status::Line::parts(main.and_then(|p| lines.get(&p)));
     }
 
     /// What rows depend on besides the posts themselves.
@@ -1103,6 +1104,9 @@ mod tests {
         en.set_feed_statuses(true);
         until("the statuses", || all() == (vec![None], some("♪ Song - Band"), vec![some("badword here"), some("badword here")]));
         assert_eq!(asked(), [3], "everyone in one request");
+        let c = en.conversation(id.clone());
+        assert_eq!(en.song_of_status(c.status_song.unwrap(), c.status.unwrap()).song, "Song - Band");
+        assert!(c.replies.iter().all(|p| p.row.as_ref().unwrap().status_song.is_none()), "no songs");
 
         let before = en.conversation_version(id.clone());
         let late = answer(&d, "late", now - 1);

@@ -416,6 +416,9 @@ pub struct FeedRow {
     /// to ("♪ …"), else their general status, on one line (filled only when the setting is on)
     #[uniffi(default = None)]
     pub status: Option<String>,
+    /// `status` is a song: the id of its event, for `song_of_status`
+    #[uniffi(default = None)]
+    pub status_song: Option<String>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -3827,6 +3830,7 @@ impl Engine {
                     protected: is_protected(&n.tags),
                     watched: false,
                     status: None,
+                    status_song: None,
                     card_ready: false,
                     embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],

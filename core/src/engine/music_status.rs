@@ -499,11 +499,15 @@ impl Engine {
     /// The song of a profile, with those of its links that are fit to be opened.
     pub(super) fn user_song(&self, pubkey: &str, now: u64) -> Option<(String, SongLinks)> {
         let (text, n) = self.shown_status(pubkey, MUSIC, now)?;
+        Some((text, self.links_of_song(&n)))
+    }
+
+    pub(super) fn links_of_song(&self, n: &crate::store::FeedNote) -> SongLinks {
         let link = |name: &str| n.tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).find_map(|t| web_url(t.get(1)?));
         let (page, picture) = (link("r"), link("image"));
         // ours: this device knows why there is no cover
         let missing = self.music.state.lock().unwrap().flow.shown.as_ref().filter(|s| s.event == n.id).and_then(|s| s.links.missing);
-        Some((text, SongLinks { page, picture, missing }))
+        SongLinks { page, picture, missing }
     }
 
     fn shown_status(&self, pubkey: &str, d: &str, now: u64) -> Option<(String, crate::store::FeedNote)> {
@@ -910,6 +914,7 @@ mod tests {
             let n = play(&e, &me, "A", source, now);
             assert!(links_of(&n).is_empty(), "nothing of it in the event");
             assert_eq!(e.profile(hex.clone()).music_cover_missing, Some(why));
+            assert_eq!(e.song_of_status(n.id.clone(), String::new()).cover_missing, Some(why), "from a row too");
             e.music_step(now + 200 + SETTLE);
             idle(&e);
             assert_ne!(e.newest_status(&hex, "music").unwrap().id, n.id);
