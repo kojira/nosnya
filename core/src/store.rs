@@ -123,7 +123,10 @@ impl Store {
     pub fn open(dir: &str, mapsize: usize) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir).ok();
         let cfg = Config::new().set_mapsize(mapsize).set_ingester_threads(2);
-        Ok(Self { ndb: Ndb::new(dir, &cfg)?, limit: mapsize, follow_set: Mutex::new(None) })
+        let ndb = Ndb::new(dir, &cfg)?;
+        #[cfg(all(test, target_vendor = "apple"))]
+        tests::unname_semaphores(dir);
+        Ok(Self { ndb, limit: mapsize, follow_set: Mutex::new(None) })
     }
 
     pub(crate) fn ndb(&self) -> &Ndb {
@@ -967,6 +970,19 @@ mod escape_tests {
 mod tests {
     use super::*;
     use nostr::prelude::*;
+
+    /// LMDB names two semaphores per database on Apple systems and removes the names when
+    /// it is closed. Tests end with databases open, and the names would stay until the Mac
+    /// restarts (10000 at most). Without a name they work on and go with the process.
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn unname_semaphores(dir: &str) {
+        let lock = std::fs::read(format!("{dir}/lock.mdb")).unwrap();
+        for mark in [b"/MDBr", b"/MDBw"] {
+            let at = lock.windows(mark.len()).position(|w| w == mark).unwrap();
+            let name = std::ffi::CStr::from_bytes_until_nul(&lock[at..]).unwrap();
+            assert_eq!(unsafe { libc::sem_unlink(name.as_ptr()) }, 0);
+        }
+    }
 
     fn tmpdir(name: &str) -> String {
         let d = std::env::temp_dir().join(format!("nosnya-test-{name}-{}", std::process::id()));
