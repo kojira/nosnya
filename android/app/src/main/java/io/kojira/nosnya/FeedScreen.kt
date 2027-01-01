@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ fun FeedScreen(
     var replyTo by rememberSaveable(feed, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var status by remember(feed) { mutableStateOf<String?>(null) }
+    val openSong = rememberSongSheet(model)
     val noRelays = stringResource(R.string.no_relays_will_send)
 
     // new posts are of no use at an earlier time: subscribed once the list is at the latest
@@ -125,13 +127,15 @@ fun FeedScreen(
     Box(modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.weight(1f)) {
-            FeedList(
-                window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
-                onReply = { replyTo = it; status = null },
-                onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
-                header = header, pinned = pinned, grouped = feed == "notifications",
-                bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
-            )
+            CompositionLocalProvider(LocalOpenSong provides openSong) {
+                FeedList(
+                    window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
+                    onReply = { replyTo = it; status = null },
+                    onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
+                    header = header, pinned = pinned, grouped = feed == "notifications",
+                    bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
+                )
+            }
             val t = window.travelUntil
             if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }
         }

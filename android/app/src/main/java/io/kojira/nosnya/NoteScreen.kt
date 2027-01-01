@@ -15,6 +15,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +67,7 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     var error by remember(id) { mutableStateOf<String?>(null) }
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var showJson by rememberSaveable { mutableStateOf(false) }
+    val openSong = rememberSongSheet(model)
     var focusSeq by remember { mutableStateOf(0) }
 
     DisposableEffect(id) {
@@ -95,16 +97,18 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
             talk?.let {
-                ThreadList(it, id, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
-                    when {
-                        note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
-                        note != null -> MainNote(note, it.status, opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
-                            quoting = QuoteTarget(channel, note.id, note.author, note.content)
-                        })
-                        waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
-                        else -> LoadingNote(stringResource(R.string.loading), Modifier.padding(40.dp))
+                CompositionLocalProvider(LocalOpenSong provides openSong) {
+                    ThreadList(it, id, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
+                        when {
+                            note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
+                            note != null -> MainNote(note, statusOf(it.status, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
+                                quoting = QuoteTarget(channel, note.id, note.author, note.content)
+                            })
+                            waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
+                            else -> LoadingNote(stringResource(R.string.loading), Modifier.padding(40.dp))
+                        }
+                        HorizontalDivider(thickness = 0.5.dp)
                     }
-                    HorizontalDivider(thickness = 0.5.dp)
                 }
             } ?: Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 // (stays so for an id that is none)

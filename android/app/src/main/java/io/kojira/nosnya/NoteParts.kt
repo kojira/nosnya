@@ -38,14 +38,15 @@ import uniffi.nosnya_core.ZapTotal
 
 /** The note itself, large, with the full date, the relays it came from and its buttons (iOS NoteView.main). */
 @Composable
-fun MainNote(n: FeedRow, status: String?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
+fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.clickable { actions.openProfile(n.pubkey) }) { Avatar(n.picture, n.pubkey, n.author, 44.dp, LocalDarkTheme.current) }
             Column {
-                NameAndStatus(Modifier, status) {
+                val via = settings.showVia && n.client != null
+                NameAndStatus(Modifier, status, settings.bodySize, above = 10.dp, below = if (via) 1.dp else 10.dp) {
                     Text(n.author, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = if (status == null) TextOverflow.Clip else TextOverflow.Ellipsis)
                 }
                 if (settings.showVia) n.client?.let { Text("via $it", fontSize = 11.sp, color = secondary.copy(alpha = 0.7f), maxLines = 1) }

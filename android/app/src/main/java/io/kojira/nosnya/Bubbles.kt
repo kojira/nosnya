@@ -124,7 +124,10 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
             val via = if (settings.showVia) client?.let { "  via $it" }.orEmpty() else ""
             Row(Modifier.padding(start = inset + 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ProtectedMark(o?.protected ?: r.protected)
-                Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via + r.status?.let { "  $it" }.orEmpty(), fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    statusOf(r.status, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false), lead = "  ", above = 3.dp) }
+                }
             }
             if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)
             Box(Modifier.padding(start = inset, end = 12.dp)) {
