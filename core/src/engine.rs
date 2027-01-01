@@ -196,6 +196,8 @@ pub struct Profile {
     /// https page of that song, and https address of its cover, if its author gave them
     pub music_page: Option<String>,
     pub music_cover: Option<String>,
+    /// why this device could not add a cover to our own song
+    pub music_cover_missing: Option<crate::cover::CoverMissing>,
     /// kind 0 `birthday` ({year?, month?, day?}) as text, e.g. "8月25日" / "1990年8月25日"
     pub birthday: Option<String>,
     /// today is the birthday
@@ -2636,6 +2638,7 @@ impl Engine {
             music,
             music_page: song.page,
             music_cover: song.picture,
+            music_cover_missing: song.missing,
             extra,
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),

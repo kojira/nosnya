@@ -23,7 +23,7 @@ enum NowPlaying {
         return .song(song, item)
     }
 
-    /// The cover: from the device, else from Apple by the song's number in its store.
+    /// The cover: from the device, else from Apple by its number in the store, or its title and artist.
     /// Songs that are streamed often have none on the device, or only at some sizes.
     @MainActor
     static func cover(of item: MPMediaItem, song: NowPlayingSong) async -> Data? {
@@ -123,7 +123,7 @@ struct NowPlayingSettingsView: View {
                 Toggle("♪ ボタンを出す", isOn: $settings.nowPlayingButton)
                 Toggle("ジャケット画像を付ける", isOn: $settings.nowPlayingCover)
             } footer: {
-                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。")
+                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号か、曲名とアーティストを Apple に送って探します。")
             }
             MusicStatusSection()
             Section("文の形") {
@@ -172,7 +172,7 @@ private struct MusicStatusSection: View {
                 Label("曲を読む許可が必要です", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
             }
         } footer: {
-            Text("曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号を Apple に送って調べます。のすにゃを開いている間だけ動きます。")
+            Text("曲名とアーティストが出ます。分かるときは、ジャケットも出ます。だれでも見られます。\n\nジャケットは、曲の番号か、曲名とアーティストを Apple に送って調べます。のすにゃを開いている間だけ動きます。")
         }
         .onAppear { status = model.engine.musicStatus() }
         .onCoreChange { status = model.engine.musicStatus() }

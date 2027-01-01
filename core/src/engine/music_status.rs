@@ -2,7 +2,7 @@
 //! accounts that turned it on. The app tells what plays while it is in front; the
 //! rules here say when something is sent. Any other status is left alone.
 use super::*;
-use crate::cover::{song_links, web_url, SongLinks, SongSource};
+use crate::cover::{song_links, web_url, CoverMissing, SongLinks, SongSource};
 use crate::now_playing::{status_text, NowPlayingSong};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -171,8 +171,8 @@ impl State {
 
     /// The links of what plays now, or what has to be asked first.
     fn links(&self, content: &str) -> Result<SongLinks, Origin> {
-        // sent once more: as it was
-        if let Some(s) = self.flow.shown.as_ref().filter(|s| s.content == content) {
+        // sent once more: as it was, unless Apple did not answer then
+        if let Some(s) = self.flow.shown.as_ref().filter(|s| s.content == content && s.links.missing != Some(CoverMissing::NoAnswer)) {
             return Ok(s.links.clone());
         }
         let Some(origin) = &self.origin else { return Ok(SongLinks::default()) };
@@ -404,7 +404,7 @@ impl Engine {
         }
         st.flow.looking = false;
         // no answer: the song goes out without links, and is asked about again another time
-        let links = found.clone().unwrap_or_default();
+        let links = found.clone().unwrap_or_else(|| SongLinks::none(CoverMissing::NoAnswer));
         let same = st.origin.as_ref() == Some(&origin);
         if let Some(found) = found {
             st.remember(origin, found);
@@ -500,7 +500,10 @@ impl Engine {
     pub(super) fn user_song(&self, pubkey: &str, now: u64) -> Option<(String, SongLinks)> {
         let (text, n) = self.shown_status(pubkey, MUSIC, now)?;
         let link = |name: &str| n.tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).find_map(|t| web_url(t.get(1)?));
-        Some((text, SongLinks { page: link("r"), picture: link("image") }))
+        let (page, picture) = (link("r"), link("image"));
+        // ours: this device knows why there is no cover
+        let missing = self.music.state.lock().unwrap().flow.shown.as_ref().filter(|s| s.event == n.id).and_then(|s| s.links.missing);
+        Some((text, SongLinks { page, picture, missing }))
     }
 
     fn shown_status(&self, pubkey: &str, d: &str, now: u64) -> Option<(String, crate::store::FeedNote)> {
@@ -759,7 +762,7 @@ mod tests {
     const PICTURE: &str = "https://is1-ssl.mzstatic.com/image/thumb/a/200x200bb.jpg";
 
     fn apple() -> SongLinks {
-        SongLinks { page: Some(PAGE.into()), picture: Some(PICTURE.into()) }
+        SongLinks { page: Some(PAGE.into()), picture: Some(PICTURE.into()), missing: None }
     }
 
     fn store(id: &str) -> Option<SongSource> {
@@ -853,6 +856,69 @@ mod tests {
         play(&e, &me, "B", store("8"), now + 200);
         play(&e, &me, "A", store("7"), now + 400);
         assert_eq!(count(&asked), 3, "no answer is not remembered");
+    }
+
+    #[test]
+    fn a_song_that_goes_on_is_asked_about_again_only_without_an_answer() {
+        let now = now_secs();
+        for (i, (first, asks)) in [(None, 2), (Some(SongLinks::none(CoverMissing::NotFound)), 1)].into_iter().enumerate() {
+            let (e, me, asked, _go) = linked(&format!("music-again-{i}"), now, true, None);
+            let count_up = asked.clone();
+            *e.music.look_up.lock().unwrap() = Arc::new(move |_, _| match count_up.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => first.clone(),
+                _ => Some(apple()),
+            });
+            assert!(links_of(&play(&e, &me, "A", store("7"), now)).is_empty());
+            e.music_step(now + 199);
+            assert_eq!(count(&asked), 1, "not before it is sent again");
+            e.music_step(now + 200 + SETTLE);
+            idle(&e);
+            let n = e.newest_status(&me.public_key().to_hex(), "music").unwrap();
+            assert!(e.music.state.lock().unwrap().flow.shown.as_ref().unwrap().extended);
+            assert_eq!(links_of(&n), if asks == 2 { apple_tags() } else { vec![] });
+            assert_eq!(count(&asked), asks);
+            // no further event for it
+            e.music_step(now + 5000);
+            idle(&e);
+            assert_eq!((e.newest_status(&me.public_key().to_hex(), "music").unwrap().id, count(&asked)), (n.id, asks));
+        }
+    }
+
+    #[test]
+    fn links_are_not_kept_over_a_restart() {
+        let now = now_secs();
+        let (e, me, _, _go) = linked("music-restart", now, true, None);
+        play(&e, &me, "A", store("7"), now);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&e.music.path).unwrap()).unwrap();
+        assert!(saved.as_object().unwrap().keys().all(|k| k == "on" || k == "errors"));
+        let dir = e.music.path.parent().unwrap().to_str().unwrap().to_string();
+        let again = Music::open(&dir);
+        let st = again.state.lock().unwrap();
+        assert!(st.flow.shown.is_none() && st.known.is_empty(), "the song is asked about anew");
+    }
+
+    #[test]
+    fn why_there_is_no_cover_is_known_here_only() {
+        let now = now_secs();
+        let answers = [
+            (store("7"), None, CoverMissing::NoAnswer),
+            (store("7"), Some(SongLinks::none(CoverMissing::NotFound)), CoverMissing::NotFound),
+        ];
+        for (i, (source, answer, why)) in answers.into_iter().enumerate() {
+            let (e, me, _, _go) = linked(&format!("music-missing-{i}"), now, true, answer);
+            let hex = me.public_key().to_hex();
+            let n = play(&e, &me, "A", source, now);
+            assert!(links_of(&n).is_empty(), "nothing of it in the event");
+            assert_eq!(e.profile(hex.clone()).music_cover_missing, Some(why));
+            e.music_step(now + 200 + SETTLE);
+            idle(&e);
+            assert_ne!(e.newest_status(&hex, "music").unwrap().id, n.id);
+            assert_eq!(e.profile(hex.clone()).music_cover_missing, Some(why), "the song went on");
+            // a status of the same account from another device
+            let ev = EventBuilder::new(Kind::from(KIND_STATUS), "A - Band").tag(Tag::identifier(MUSIC)).custom_created_at(Timestamp::from(now + 900)).finalize(&me).unwrap();
+            e.store.ingest_own_event(&ev.as_json()).unwrap();
+            assert_eq!(e.profile(hex).music_cover_missing, None);
+        }
     }
 
     #[test]
