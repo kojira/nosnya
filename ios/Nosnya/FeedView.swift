@@ -48,6 +48,7 @@ struct FeedView: View {
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
+    @StateObject private var choice = ReplyChoice()
     /// the next post is protected (NIP-70); as the setting says again after each one
     @ProtectedChoice private var protected
     @State private var showPoll = false
@@ -64,7 +65,7 @@ struct FeedView: View {
             } else {
                 ZStack(alignment: .top) {
                 FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, pinned: pinned, pinsOpen: pinsOpen, onPins: { pinsOpen.toggle() }, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging, marked: moment?.id,
-                         onReply: { paging.touched = true; replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
+                         onReply: { paging.touched = true; replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onChooseRecipients: chooseRecipients, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
                     if let t = travelUntil, !atLatest {
@@ -87,7 +88,7 @@ struct FeedView: View {
         }
         // a new reply starts clean (no message left from the last one); watched here
         // because under the notifications the bar itself goes away between replies
-        .onChange(of: replyTo?.id) { _, _ in error = nil }
+        .onChange(of: replyTo?.id) { _, id in error = nil; choice.answer(id, engine: model.engine) }
         // "+ button" mode: a floating button opens a separate compose sheet
         .overlay(alignment: .bottomTrailing) {
             if composer && !settings.chatComposer && model.npub != nil {
@@ -103,11 +104,13 @@ struct FeedView: View {
             }
         }
         // closing the sheet without posting drops the reply target, so the next + is a fresh post
-        .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
+        // (where there is a text field, the reply goes on in it)
+        .sheet(isPresented: $showCompose, onDismiss: { if composer && !settings.chatComposer { replyTo = nil } }) {
             NavigationStack {
-                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, protected: $protected, onSend: { send(warning: $0) })
+                ComposeSheet(tray: tray, text: $text, reply: replyTo.map { .init(pubkey: $0.pubkey, author: $0.author, content: $0.content) }, choice: choice, protected: $protected, error: error,
+                             onCancelReply: cancelReply, onSend: { send(warning: $0) })
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(replyTo == nil ? [.medium, .large] : [.large])
         }
         .sheet(isPresented: $showPoll) {
             PollComposeSheet(question: text, protected: $protected) { pollSent() }
@@ -162,13 +165,14 @@ struct FeedView: View {
             guard t == tabTag else { return }
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
-        .onCoreChange { reload() }
+        .onCoreChange { reload(); if replyTo != nil { choice.refresh(model.engine) } }
         .onReceive(model.relaysReplaced) { _ in
             // the new relays may have more
             if olderState == .none { olderState = .idle }
             fill()
         }
         .onChange(of: model.npub) { _, _ in
+            choice.clear(); choice.answer(replyTo?.id, engine: model.engine)
             if let moment { openMoment(moment); return }
             rows = []; version = ""; paged = false; olderState = .idle; subscribe(); reload(); fill()
         }
@@ -186,10 +190,11 @@ struct FeedView: View {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    Button { cancelReply() } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
+            if replyTo != nil { RecipientCount(choice: choice, text: text) { showCompose = true } }
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
@@ -217,6 +222,15 @@ struct FeedView: View {
         .background(.bar)
     }
 
+    private func chooseRecipients(_ r: FeedRow) {
+        guard model.npub != nil else { model.askToStart = true; return }
+        paging.touched = true
+        replyTo = r.asReplyTarget
+        showCompose = true
+    }
+
+    private func cancelReply() { replyTo = nil; choice.clear() }
+
     /// The poll went out: the composer starts empty and follows our new post.
     private func pollSent() {
         text = ""; tray.clear(); error = nil; _protected.reset()
@@ -228,31 +242,34 @@ struct FeedView: View {
     private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
+        // those shown now, also when the photos take a while
+        let people = recipient.flatMap { choice.chosen(for: $0) }
+        if recipient != nil, people == nil { error = ReplyChoice.notHere; return }
         // let go of the keyboard before the bar is disabled for sending: a disabled
         // field that still holds focus gets it back (and the keyboard reopens) when
         // sending ends
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish(warning: warning)
+            publish(warning: warning, recipients: people)
         }
     }
 
-    private func publish(warning: String?) {
+    private func publish(warning: String?, recipients: [String]?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a reply from the notifications may answer a channel message: the core decides
-            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
+            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected, recipients: recipients) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
             let wasReply = replyTo != nil
-            text = ""; replyTo = nil; tray.clear(); showCompose = false; _protected.reset()
+            text = ""; replyTo = nil; choice.clear(); tray.clear(); showCompose = false; _protected.reset()
             // notifications: the list stays where it was
             if wasReply && !composer { error = nil; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
             awaitingMine = true
-        } catch { self.error = error.message; composerFocused = true }
+        } catch { self.error = error.message; if !showCompose { composerFocused = true } }
     }
 
     private func react(_ r: FeedRow) {
@@ -651,6 +668,7 @@ struct FeedList: UIViewRepresentable {
     /// a row set off from the others, in the middle of the screen until the user scrolls
     var marked: String?
     let onReply: (FeedRow) -> Void
+    let onChooseRecipients: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
     let onBottom: () -> Void
@@ -728,7 +746,7 @@ struct FeedList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
+                FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onChooseRecipients: { [weak co] in co?.onChooseRecipients?(r) }, onReact: { [weak co] in co?.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
@@ -787,7 +805,7 @@ struct FeedList: UIViewRepresentable {
         let co = context.coordinator
         guard let cv = co.cv else { return }
         co.settings = settings
-        co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
+        co.onReply = onReply; co.onChooseRecipients = onChooseRecipients; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
         co.openProfile = openProfile
         co.openSearch = openSearch
         co.openNote = openNote
@@ -927,6 +945,7 @@ struct FeedList: UIViewRepresentable {
         var newestFirst = false
         var header: AnyView?
         var onReply: ((FeedRow) -> Void)?
+        var onChooseRecipients: ((FeedRow) -> Void)?
         var onReact: ((FeedRow) -> Void)?
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
@@ -1057,10 +1076,11 @@ struct FeedList: UIViewRepresentable {
         }
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
+            guard !cv.holdsReplyButton(at: point), let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
+                    UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(r) },
                     UIAction(title: L("いいね"), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
                 ] + BroadcastPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
@@ -1135,6 +1155,7 @@ struct FeedRowView: View {
     let bubbles: Bool
     let settings: Settings
     let onReply: () -> Void
+    let onChooseRecipients: () -> Void
     let onReact: () -> Void
     @Environment(\.openProfile) private var openProfile
 
@@ -1229,7 +1250,7 @@ struct FeedRowView: View {
                     .padding(.leading, outgoing ? 0 : 38)
             }
             HStack(spacing: 24) {
-                Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                ReplyButton(reply: onReply, choose: onChooseRecipients)
                 RepostButton(destination: .timeline, noteId: id, author: author, preview: target.content)
                 ReactionButtons(noteId: id, author: pk)
                 if !outgoing && (original?.zappable ?? r.zappable) { ZapButton(pubkey: pk, noteId: id, name: author) }
@@ -1288,7 +1309,7 @@ struct FeedRowView: View {
                 }
                 if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                 HStack(spacing: 28) {
-                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    ReplyButton(reply: onReply, choose: onChooseRecipients)
                     RepostButton(destination: .timeline, noteId: o.id, author: o.author, preview: plain(o.segments))
                     ReactionButtons(noteId: o.id, author: o.pubkey)
                     if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
@@ -1342,7 +1363,7 @@ struct FeedRowView: View {
                 if r.kind == 1 || r.kind == 1068 {
                     if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
-                        Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        ReplyButton(reply: onReply, choose: onChooseRecipients)
                         RepostButton(destination: .timeline, noteId: r.id, author: r.author, preview: r.content)
                         ReactionButtons(noteId: r.id, author: r.pubkey)
                         if !r.mine && r.zappable { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
@@ -1518,12 +1539,24 @@ struct GroupedNotificationView: View {
     }
 }
 
-/// Compose screen for the "+ button" posting style.
+/// The big composer: the "+ button" posting style, and replies whose people are chosen.
 struct ComposeSheet: View {
+    struct Reply {
+        let pubkey: String
+        let author: String
+        let content: String
+    }
     @ObservedObject var tray: AttachmentTray
     @Binding var text: String
-    @Binding var replyTo: FeedRow?
+    /// the post answered; nil: a new post
+    let reply: Reply?
+    @ObservedObject var choice: ReplyChoice
     @Binding var protected: Bool
+    var error: String?
+    /// people to suggest for mentions, after the one answered
+    var speakers: [String] = []
+    /// nil: this is always a reply
+    let onCancelReply: (() -> Void)?
     /// with the NIP-36 reason when sent with a content warning
     let onSend: (String?) -> Void
     @State private var cursor = TextCursor()
@@ -1535,18 +1568,22 @@ struct ComposeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let r = replyTo {
+            if let r = reply {
                 HStack {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    if let onCancelReply {
+                        Button(action: onCancelReply) { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    }
                 }
                 .frame(height: 34)
+                RecipientPicker(choice: choice, text: text)
             }
-            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
-            MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
+            PostTextField(placeholder: reply == nil ? L("いまどうしてる？") : L("返信を書く"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
+            MentionSuggestions(text: $text, context: (reply.map { [$0.pubkey] } ?? []) + speakers)
             AttachmentStrip(tray: tray)
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
             Spacer(minLength: 0)
             ProtectedChip(isOn: $protected)
             HStack {
@@ -1560,7 +1597,7 @@ struct ComposeSheet: View {
         .padding(16)
         .disabled(tray.sending)
         .interactiveDismissDisabled(tray.sending)
-        .navigationTitle(replyTo == nil ? L("投稿") : L("返信"))
+        .navigationTitle(reply == nil ? L("投稿") : L("返信"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(tray.sending) }
@@ -1573,7 +1610,7 @@ struct ComposeSheet: View {
                 } primaryAction: {
                     onSend(nil)
                 }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || (reply != nil && choice.people == nil))
                 .accessibilityHint("長押しで注意書きをつけて送る")
                 .accessibilityAction(named: Text("注意書きをつけて送る")) { askingWarning = true }
                 .accessibilityAction(named: Text("転載を防ぐ")) { protected.toggle() }
