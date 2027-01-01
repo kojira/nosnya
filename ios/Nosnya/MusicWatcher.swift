@@ -40,10 +40,12 @@ final class MusicWatcher {
     private func tell() {
         let music = MPMusicPlayerController.systemMusicPlayer
         guard music.playbackState == .playing, let item = music.nowPlayingItem, let song = NowPlayingSong(item) else {
-            return engine.musicPlaying(song: nil, left: nil)
+            return engine.musicPlaying(song: nil, source: nil, left: nil)
         }
         let left = item.playbackDuration - music.currentPlaybackTime
-        engine.musicPlaying(song: song, left: item.playbackDuration > 0 && left.isFinite ? UInt32(min(max(left, 0), 86_400)) : nil)
+        // the core asks Apple about the number, and only for a song it sends
+        let source = SongSource.store(id: item.playbackStoreID, country: Locale.current.region?.identifier ?? "")
+        engine.musicPlaying(song: song, source: source, left: item.playbackDuration > 0 && left.isFinite ? UInt32(min(max(left, 0), 86_400)) : nil)
     }
 
     private func stop() {

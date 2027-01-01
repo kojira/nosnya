@@ -2,8 +2,9 @@
 //! accounts that turned it on. The app tells what plays while it is in front; the
 //! rules here say when something is sent. Any other status is left alone.
 use super::*;
+use crate::cover::{song_links, web_url, SongLinks, SongSource};
 use crate::now_playing::{status_text, NowPlayingSong};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 pub(super) const KIND_STATUS: u16 = 30315;
@@ -22,6 +23,8 @@ const UNKNOWN: u64 = 600;
 const LONGEST: u64 = 3600;
 /// With less left of the song it is not worth an event.
 const SHORTEST: u64 = 10;
+/// Songs whose links are remembered.
+const KNOWN: usize = 50;
 const REFUSED: &str = "リレーに受け付けられませんでした";
 
 /// Whether the account shows its songs, and why that stopped by itself.
@@ -56,6 +59,7 @@ struct Playing {
 
 struct Shown {
     content: String,
+    links: SongLinks,
     expires: u64,
     /// sent a second time, because the song went on after it expired
     extended: bool,
@@ -73,6 +77,8 @@ struct Flow {
     last_sent: Option<u64>,
     /// waiting for the signer
     sending: bool,
+    /// waiting for the links of the song, before the signer is asked
+    looking: bool,
 }
 
 impl Flow {
@@ -94,7 +100,7 @@ impl Flow {
     }
 
     fn next(&self, now: u64) -> Step {
-        if self.sending || !self.in_front {
+        if self.sending || self.looking || !self.in_front {
             return Step::Idle;
         }
         let free = self.last_sent.map_or(0, |t| t + GAP);
@@ -130,17 +136,24 @@ impl Flow {
         expires > now && self.playing.as_ref().is_some_and(|p| p.content == content)
     }
 
-    fn sent(&mut self, content: String, expires: u64, event: String) {
+    fn sent(&mut self, content: String, links: SongLinks, expires: u64, event: String) {
         let extended = self.shown.as_ref().is_some_and(|s| s.content == content);
-        self.shown = Some(Shown { content, expires, extended, event });
+        self.shown = Some(Shown { content, links, expires, extended, event });
     }
 }
+
+/// The song as the device told it, and where its cover is.
+type Origin = (NowPlayingSong, SongSource);
 
 #[derive(Default)]
 struct State {
     saved: Saved,
     flow: Flow,
-    /// moves when what waits for a signature must not go out any more
+    /// of what plays now
+    origin: Option<Origin>,
+    /// what Apple said, newest last
+    known: VecDeque<(Origin, SongLinks)>,
+    /// moves when what waits for links or a signature must not go out any more
     turn: u64,
     /// newest `created_at` used: a later event must replace it
     last_at: u64,
@@ -156,6 +169,26 @@ impl State {
         }
     }
 
+    /// The links of what plays now, or what has to be asked first.
+    fn links(&self, content: &str) -> Result<SongLinks, Origin> {
+        // sent once more: as it was
+        if let Some(s) = self.flow.shown.as_ref().filter(|s| s.content == content) {
+            return Ok(s.links.clone());
+        }
+        let Some(origin) = &self.origin else { return Ok(SongLinks::default()) };
+        if let SongSource::Pictures { .. } = origin.1 {
+            return Ok(song_links(&origin.1, &origin.0).unwrap_or_default());
+        }
+        self.known.iter().find(|(o, _)| o == origin).map(|(_, l)| l.clone()).ok_or_else(|| origin.clone())
+    }
+
+    fn remember(&mut self, origin: Origin, links: SongLinks) {
+        if self.known.len() >= KNOWN {
+            self.known.pop_front();
+        }
+        self.known.push_back((origin, links));
+    }
+
     /// Forget the song and what was shown; whether something was still shown.
     fn reset(&mut self, now: u64) -> bool {
         let live = self.flow.live(now);
@@ -166,8 +199,12 @@ impl State {
     }
 }
 
+type LookUp = dyn Fn(&SongSource, &NowPlayingSong) -> Option<SongLinks> + Send + Sync;
+
 pub(super) struct Music {
     path: std::path::PathBuf,
+    /// `song_links`; the tests answer themselves
+    look_up: Mutex<Arc<LookUp>>,
     state: Mutex<State>,
 }
 
@@ -175,7 +212,7 @@ impl Music {
     pub(super) fn open(data_dir: &str) -> Self {
         let path = Path::new(data_dir).join(FILE);
         let saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { path, state: Mutex::new(State { saved, ..Default::default() }) }
+        Self { path, look_up: Mutex::new(Arc::new(song_links)), state: Mutex::new(State { saved, ..Default::default() }) }
     }
 
     fn save(&self, saved: &Saved) {
@@ -203,8 +240,9 @@ pub(super) fn now_secs() -> u64 {
 }
 
 /// The event of `content` (empty: nothing is played), always d = "music".
-fn status_event(content: &str, expires: Option<u64>, at: u64) -> EventBuilder {
-    let tags = [Some(Tag::identifier(MUSIC)), expires.map(|e| Tag::expiration(Timestamp::from(e)))];
+fn status_event(content: &str, links: &SongLinks, expires: Option<u64>, at: u64) -> EventBuilder {
+    let link = |name: &str, url: &Option<String>| url.as_ref().map(|u| Tag::custom(name, [u.as_str()]));
+    let tags = [Some(Tag::identifier(MUSIC)), expires.map(|e| Tag::expiration(Timestamp::from(e))), link("r", &links.page), link("image", &links.picture)];
     EventBuilder::new(Kind::from(KIND_STATUS), content).tags(tags.into_iter().flatten()).custom_created_at(Timestamp::from(at))
 }
 
@@ -238,8 +276,9 @@ impl Engine {
 
     /// The song playing now, None when nothing plays. Tell every change, and once when
     /// the app comes to the front. `left`: seconds to the end of the song, if known.
-    pub fn music_playing(&self, song: Option<NowPlayingSong>, left: Option<u32>) {
-        self.music_playing_at(song, left, now_secs());
+    /// `source`: where its cover is, if the device knows; looked up only for a song that is sent.
+    pub fn music_playing(&self, song: Option<NowPlayingSong>, source: Option<SongSource>, left: Option<u32>) {
+        self.music_playing_at(song, source, left, now_secs());
     }
 
     /// The app is not in front any more. What is shown stays until it expires.
@@ -265,9 +304,13 @@ impl Engine {
         self.music.save(&st.saved);
     }
 
-    fn music_playing_at(&self, song: Option<NowPlayingSong>, left: Option<u32>, now: u64) {
-        let content = song.map(|s| status_text(&s)).filter(|c| !c.is_empty());
-        self.music.state.lock().unwrap().flow.heard(content, left.map(u64::from), now);
+    fn music_playing_at(&self, song: Option<NowPlayingSong>, source: Option<SongSource>, left: Option<u32>, now: u64) {
+        let content = song.as_ref().map(status_text).filter(|c| !c.is_empty());
+        {
+            let mut st = self.music.state.lock().unwrap();
+            st.origin = song.zip(source);
+            st.flow.heard(content, left.map(u64::from), now);
+        }
         self.music_step(now);
     }
 
@@ -276,6 +319,10 @@ impl Engine {
         let mut st = self.music.state.lock().unwrap();
         st.stop_timer();
         st.flow.in_front = false;
+        // nothing is sent behind other apps
+        if std::mem::take(&mut st.flow.looking) {
+            st.turn += 1;
+        }
         // stopped a moment ago: there is no later to clear it
         if st.flow.playing.is_none() && !st.flow.sending && st.flow.live(now) {
             st.flow.shown = None;
@@ -326,23 +373,65 @@ impl Engine {
             self.dirty.store(true, std::sync::atomic::Ordering::Release);
             return;
         }
-        let (content, expires) = match step {
-            Step::Show { content, expires } => (content, Some(expires)),
-            _ => (String::new(), None),
+        let Step::Show { content, expires } = step else {
+            return self.music_sign(&mut st, signer, String::new(), SongLinks::default(), None, now);
         };
-        st.flow.sending = true;
-        st.flow.last_sent = Some(now);
-        let event = status_event(&content, expires, self.music_created_at(&mut st, &me, now));
-        let (turn, weak) = (st.turn, self.me.lock().unwrap().clone());
-        self.rt.spawn(async move {
-            let signed = sign(event, &signer).await;
+        match st.links(&content) {
+            Ok(links) => self.music_sign(&mut st, signer, content, links, Some(expires), now),
+            Err(origin) => self.music_look_up(&mut st, signer, content, expires, origin, now),
+        }
+    }
+
+    /// Ask for the links of a song that is due, then have it signed.
+    fn music_look_up(&self, st: &mut State, signer: Signer, content: String, expires: u64, origin: Origin, now: u64) {
+        st.flow.looking = true;
+        let (turn, weak, look_up) = (st.turn, self.me.lock().unwrap().clone(), self.music.look_up.lock().unwrap().clone());
+        self.rt.spawn_blocking(move || {
+            let found = look_up(&origin.1, &origin.0);
             if let Some(e) = weak.upgrade() {
-                e.music_signed(signed, turn, &me, content, expires, now);
+                e.music_looked_up(found, turn, signer, content, expires, origin, now);
             }
         });
     }
 
-    fn music_signed(&self, signed: Result<Event, String>, turn: u64, me: &str, content: String, expires: Option<u64>, asked: u64) {
+    #[allow(clippy::too_many_arguments)]
+    fn music_looked_up(&self, found: Option<SongLinks>, turn: u64, signer: Signer, content: String, expires: u64, origin: Origin, asked: u64) {
+        let now = now_secs().max(asked);
+        let mut st = self.music.state.lock().unwrap();
+        // turned off, logged out or behind another app meanwhile
+        if st.turn != turn {
+            return;
+        }
+        st.flow.looking = false;
+        // no answer: the song goes out without links, and is asked about again another time
+        let links = found.clone().unwrap_or_default();
+        let same = st.origin.as_ref() == Some(&origin);
+        if let Some(found) = found {
+            st.remember(origin, found);
+        }
+        if same && st.flow.wants(&content, expires, now) {
+            return self.music_sign(&mut st, signer, content, links, Some(expires), now);
+        }
+        drop(st);
+        self.music_step(now);
+    }
+
+    /// Have one event signed and sent; without `expires` it clears what is shown.
+    fn music_sign(&self, st: &mut State, signer: Signer, content: String, links: SongLinks, expires: Option<u64>, now: u64) {
+        let me = signer.pubkey().to_hex();
+        st.flow.sending = true;
+        st.flow.last_sent = Some(now);
+        let event = status_event(&content, &links, expires, self.music_created_at(st, &me, now));
+        let (turn, weak) = (st.turn, self.me.lock().unwrap().clone());
+        self.rt.spawn(async move {
+            let signed = sign(event, &signer).await;
+            if let Some(e) = weak.upgrade() {
+                e.music_signed(signed, turn, &me, (content, links), expires, now);
+            }
+        });
+    }
+
+    fn music_signed(&self, signed: Result<Event, String>, turn: u64, me: &str, (content, links): (String, SongLinks), expires: Option<u64>, asked: u64) {
         let now = now_secs().max(asked);
         let mut st = self.music.state.lock().unwrap();
         // turned off or logged out meanwhile
@@ -355,7 +444,7 @@ impl Engine {
             Ok(ev) => match expires {
                 Some(expires) if st.flow.wants(&content, expires, now) => {
                     self.music_send(&mut st, &ev);
-                    st.flow.sent(content, expires, ev.id.to_hex());
+                    st.flow.sent(content, links, expires, ev.id.to_hex());
                 }
                 Some(_) => {}
                 None => {
@@ -372,7 +461,7 @@ impl Engine {
     /// Clear what is shown, once, whatever happens to the account afterwards.
     fn music_goodbye(&self, st: &mut State, signer: Signer, now: u64) {
         st.flow.last_sent = Some(now);
-        let event = status_event("", None, self.music_created_at(st, &signer.pubkey().to_hex(), now));
+        let event = status_event("", &SongLinks::default(), None, self.music_created_at(st, &signer.pubkey().to_hex(), now));
         let weak = self.me.lock().unwrap().clone();
         self.rt.spawn(async move {
             let signed = sign(event, &signer).await;
@@ -404,10 +493,21 @@ impl Engine {
 
     /// The NIP-38 status `d` of a profile: not expired, not empty, without muted words.
     pub(super) fn user_status(&self, pubkey: &str, d: &str, now: u64) -> Option<String> {
+        self.shown_status(pubkey, d, now).map(|(text, _)| text)
+    }
+
+    /// The song of a profile, with those of its links that are fit to be opened.
+    pub(super) fn user_song(&self, pubkey: &str, now: u64) -> Option<(String, SongLinks)> {
+        let (text, n) = self.shown_status(pubkey, MUSIC, now)?;
+        let link = |name: &str| n.tags.iter().filter(|t| t.first().is_some_and(|k| k == name)).find_map(|t| web_url(t.get(1)?));
+        Some((text, SongLinks { page: link("r"), picture: link("image") }))
+    }
+
+    fn shown_status(&self, pubkey: &str, d: &str, now: u64) -> Option<(String, crate::store::FeedNote)> {
         let n = self.newest_status(pubkey, d)?;
         let expired = expires_at(&n).is_some_and(|x| x <= now);
-        let text = n.content.trim();
-        (!expired && !text.is_empty() && !crate::mute_rules::has_muted_word(&self.mutes().words, text)).then(|| text.to_string())
+        let text = n.content.trim().to_string();
+        (!expired && !text.is_empty() && !crate::mute_rules::has_muted_word(&self.mutes().words, &text)).then_some((text, n))
     }
 }
 
@@ -430,7 +530,7 @@ mod tests {
     fn send(f: &mut Flow, now: u64) {
         let Step::Show { content, expires } = f.next(now) else { panic!("nothing to show at {}", now - T) };
         f.last_sent = Some(now);
-        f.sent(content, expires, "id".into());
+        f.sent(content, SongLinks::default(), expires, "id".into());
     }
 
     #[test]
@@ -533,7 +633,7 @@ mod tests {
     }
 
     fn listen(e: &Engine, k: &Keys, title: &str, now: u64) {
-        e.music_playing_at(song(title), Some(200), now);
+        e.music_playing_at(song(title), None, Some(200), now);
         e.music_step(now + SETTLE);
         until("the song is shown", || e.user_status(&k.public_key().to_hex(), "music", now) == Some(status_text(&song(title).unwrap())));
         until("the event is noted", || !e.music.state.lock().unwrap().flow.sending);
@@ -549,7 +649,7 @@ mod tests {
         let now = now_secs();
         let general = EventBuilder::new(Kind::from(KIND_STATUS), "at work").tag(Tag::identifier("general")).finalize(&me).unwrap();
         e.store.ingest_own_event(&general.as_json()).unwrap();
-        e.music_playing_at(song("off"), None, now);
+        e.music_playing_at(song("off"), None, None, now);
         e.music_step(now + 20);
         assert_eq!(statuses(&e, &me).len(), 1, "off at first");
         e.set_music_status_at(true, now);
@@ -581,7 +681,7 @@ mod tests {
         e.set_mute_session(Some(Signer::Local(other.clone())));
         cleared(&e, &me);
         assert_eq!(e.music_status(), MusicStatus::default());
-        e.music_playing_at(song("B"), None, now + 100);
+        e.music_playing_at(song("B"), None, None, now + 100);
         e.music_step(now + 200);
         std::thread::sleep(Duration::from_millis(100));
         assert!(statuses(&e, &other).is_empty());
@@ -601,16 +701,16 @@ mod tests {
         e.set_music_status_at(true, now);
         // looking at the account without its key sends nothing and keeps the setting
         *e.keys.lock().unwrap() = Some(Signer::ReadOnly(me.public_key()));
-        e.music_playing_at(song("A"), Some(200), now);
+        e.music_playing_at(song("A"), None, Some(200), now);
         e.music_step(now + SETTLE);
         assert_eq!(e.music_status(), MusicStatus::default());
         *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
         assert!(e.music_status().on);
         // the signer says no
         let turn = e.music.state.lock().unwrap().turn;
-        e.music_signed(Err("no".into()), turn, &me.public_key().to_hex(), "A - Band".into(), Some(now + 200), now + SETTLE);
+        e.music_signed(Err("no".into()), turn, &me.public_key().to_hex(), ("A - Band".into(), SongLinks::default()), Some(now + 200), now + SETTLE);
         assert_eq!(e.music_status(), MusicStatus { on: false, error: Some("no".into()) });
-        e.music_playing_at(song("B"), Some(200), now + 100);
+        e.music_playing_at(song("B"), None, Some(200), now + 100);
         e.music_step(now + 200);
         assert!(!e.music.state.lock().unwrap().flow.sending, "not asked again");
         // the reason is there after a restart, and goes when it is turned on again
@@ -622,7 +722,7 @@ mod tests {
         listen(&e, &me, "C", now + 300);
         let id = e.newest_status(&me.public_key().to_hex(), "music").unwrap().id;
         e.pool.note_refused(&id);
-        e.music_playing_at(song("D"), Some(200), now + 400);
+        e.music_playing_at(song("D"), None, Some(200), now + 400);
         e.music_step(now + 415);
         assert_eq!(e.music_status(), MusicStatus { on: false, error: Some(REFUSED.into()) });
         assert_eq!(statuses(&e, &me).last().unwrap().content, "C - Band");
@@ -633,11 +733,11 @@ mod tests {
         let (e, me) = engine("music-late");
         let now = now_secs();
         e.set_music_status_at(true, now);
-        e.music_playing_at(song("A"), Some(200), now);
+        e.music_playing_at(song("A"), None, Some(200), now);
         let turn = e.music.state.lock().unwrap().turn;
         e.set_music_status_at(false, now + 1);
-        let ev = status_event("A - Band", Some(now + 200), now).finalize(&me).unwrap();
-        e.music_signed(Ok(ev), turn, &me.public_key().to_hex(), "A - Band".into(), Some(now + 200), now);
+        let ev = status_event("A - Band", &SongLinks::default(), Some(now + 200), now).finalize(&me).unwrap();
+        e.music_signed(Ok(ev), turn, &me.public_key().to_hex(), ("A - Band".into(), SongLinks::default()), Some(now + 200), now);
         assert!(statuses(&e, &me).is_empty());
     }
 
@@ -650,8 +750,171 @@ mod tests {
         e.music_away_at(now + 20);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(statuses(&e, &me).last().unwrap().content, "A - Band", "it plays on and expires by itself");
-        e.music_playing_at(None, None, now + 25);
+        e.music_playing_at(None, None, None, now + 25);
         e.music_away_at(now + 26);
         cleared(&e, &me);
+    }
+
+    const PAGE: &str = "https://music.apple.com/jp/album/a/1?i=7";
+    const PICTURE: &str = "https://is1-ssl.mzstatic.com/image/thumb/a/200x200bb.jpg";
+
+    fn apple() -> SongLinks {
+        SongLinks { page: Some(PAGE.into()), picture: Some(PICTURE.into()) }
+    }
+
+    fn store(id: &str) -> Option<SongSource> {
+        Some(SongSource::Store { id: id.into(), country: "jp".into() })
+    }
+
+    /// The engine with songs on, a look-up that gives `answer` once `open`, and how often it was asked.
+    type Asked = Arc<std::sync::atomic::AtomicUsize>;
+    fn linked(tag: &str, now: u64, open: bool, answer: Option<SongLinks>) -> (Arc<Engine>, Keys, Asked, std::sync::mpsc::Sender<()>) {
+        let (e, me) = engine(tag);
+        let asked = Asked::default();
+        let (go, gate) = std::sync::mpsc::channel();
+        let (count, gate) = (asked.clone(), Mutex::new(gate));
+        *e.music.look_up.lock().unwrap() = Arc::new(move |_, _| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if !open {
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(5));
+            }
+            answer.clone()
+        });
+        e.set_music_status_at(true, now);
+        (e, me, asked, go)
+    }
+
+    fn count(asked: &Asked) -> usize {
+        asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn idle(e: &Engine) {
+        until("nothing is pending", || {
+            let st = e.music.state.lock().unwrap();
+            !st.flow.looking && !st.flow.sending
+        });
+    }
+
+    /// Plays `title` for fifteen seconds; what is then shown.
+    fn play(e: &Engine, k: &Keys, title: &str, source: Option<SongSource>, now: u64) -> crate::store::FeedNote {
+        e.music_playing_at(song(title), source, Some(200), now);
+        e.music_step(now + SETTLE);
+        idle(e);
+        let n = e.newest_status(&k.public_key().to_hex(), "music").unwrap();
+        assert_eq!(n.content, format!("{title} - Band"));
+        n
+    }
+
+    fn links_of(n: &crate::store::FeedNote) -> Vec<Vec<String>> {
+        n.tags.iter().filter(|t| t[0] != "d" && t[0] != "expiration").cloned().collect()
+    }
+
+    fn apple_tags() -> Vec<Vec<String>> {
+        vec![vec!["r".into(), PAGE.into()], vec!["image".into(), PICTURE.into()]]
+    }
+
+    #[test]
+    fn the_links_go_out_with_the_song_and_stay_when_it_goes_on() {
+        let now = now_secs();
+        let (e, me, asked, _go) = linked("music-links", now, true, Some(apple()));
+        let hex = me.public_key().to_hex();
+        e.music_playing_at(song("A"), store("7"), Some(200), now);
+        assert_eq!(count(&asked), 0, "not before the song is sent");
+        assert_eq!(links_of(&play(&e, &me, "A", store("7"), now)), apple_tags());
+        let p = e.profile(hex.clone());
+        assert_eq!((p.music.as_deref(), p.music_page.as_deref(), p.music_cover.as_deref()), (Some("A - Band"), Some(PAGE), Some(PICTURE)));
+        // it goes on after it expired: one more event, the same links, nobody is asked
+        e.music_step(now + 200 + SETTLE);
+        idle(&e);
+        let n = e.newest_status(&hex, "music").unwrap();
+        assert!(e.music.state.lock().unwrap().flow.shown.as_ref().unwrap().extended);
+        assert_eq!((links_of(&n), count(&asked)), (apple_tags(), 1));
+        // another song, then the first again: remembered
+        play(&e, &me, "B", store("8"), now + 400);
+        assert_eq!(links_of(&play(&e, &me, "A", store("7"), now + 600)), apple_tags());
+        assert_eq!(count(&asked), 2);
+        // without a number nobody is asked; the address of a music app is taken as it is
+        assert!(links_of(&play(&e, &me, "C", None, now + 800)).is_empty());
+        let pictures = Some(SongSource::Pictures { urls: vec!["https://i.scdn.co/image/a".into()] });
+        assert_eq!(links_of(&play(&e, &me, "D", pictures, now + 1000)), [["image", "https://i.scdn.co/image/a"]]);
+        assert_eq!(count(&asked), 2);
+        e.set_music_status_at(false, now + 1020);
+        cleared(&e, &me);
+        assert!(links_of(&e.newest_status(&hex, "music").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn without_an_answer_the_song_goes_out_alone() {
+        let now = now_secs();
+        let (e, me, asked, _go) = linked("music-no-answer", now, true, None);
+        assert!(links_of(&play(&e, &me, "A", store("7"), now)).is_empty());
+        assert_eq!(e.music.state.lock().unwrap().flow.last_sent, Some(now + SETTLE));
+        assert_eq!(e.music_status(), MusicStatus { on: true, error: None });
+        play(&e, &me, "B", store("8"), now + 200);
+        play(&e, &me, "A", store("7"), now + 400);
+        assert_eq!(count(&asked), 3, "no answer is not remembered");
+    }
+
+    #[test]
+    fn what_changed_during_the_look_up_is_not_sent() {
+        let now = now_secs();
+        type Change = fn(&Engine, u64);
+        let changes: [(&str, Change); 5] = [
+            ("song", |e, now| e.music_playing_at(song("B"), None, Some(200), now)),
+            ("stop", |e, now| e.music_playing_at(None, None, None, now)),
+            ("off", |e, now| e.set_music_status_at(false, now)),
+            ("account", |e, _| e.set_mute_session(Some(Signer::Local(Keys::generate())))),
+            ("away", |e, now| e.music_away_at(now)),
+        ];
+        for (name, change) in changes {
+            let (e, me, asked, go) = linked(&format!("music-look-{name}"), now, false, Some(apple()));
+            e.music_playing_at(song("A"), store("7"), Some(200), now);
+            e.music_step(now + SETTLE);
+            until("asked", || count(&asked) == 1);
+            e.music_step(now + SETTLE + 1);
+            change(&e, now + SETTLE + 1);
+            go.send(()).unwrap();
+            idle(&e);
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(statuses(&e, &me).is_empty(), "{name}");
+            let st = e.music.state.lock().unwrap();
+            assert_eq!((st.flow.last_sent, st.turn > 0), (None, !matches!(name, "song" | "stop")), "{name}: the signer was not asked");
+            assert_eq!(count(&asked), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn another_recording_of_the_same_name_gets_its_own_links() {
+        let now = now_secs();
+        let (e, me, asked, go) = linked("music-recording", now, false, Some(apple()));
+        e.music_playing_at(song("A"), store("7"), Some(200), now);
+        e.music_step(now + SETTLE);
+        until("asked", || count(&asked) == 1);
+        e.music_playing_at(song("A"), store("8"), Some(200), now + SETTLE + 1);
+        go.send(()).unwrap();
+        until("asked about the other", || count(&asked) == 2);
+        assert!(statuses(&e, &me).is_empty());
+        go.send(()).unwrap();
+        until("sent once", || statuses(&e, &me).len() == 1);
+    }
+
+    #[test]
+    fn strange_links_of_others_are_left_out() {
+        let (e, _) = engine("music-strange");
+        let read = |tags: &[&[&str]]| {
+            let k = Keys::generate();
+            let tags = tags.iter().map(|t| Tag::parse(t.iter().copied()).unwrap()).chain([Tag::identifier(MUSIC)]);
+            let ev = EventBuilder::new(Kind::from(KIND_STATUS), "A").tags(tags).finalize(&k).unwrap();
+            e.store.ingest_own_event(&ev.as_json()).unwrap();
+            let p = e.profile(k.public_key().to_hex());
+            assert_eq!(p.music.as_deref(), Some("A"));
+            (p.music_page, p.music_cover)
+        };
+        assert_eq!(read(&[]), (None, None));
+        assert_eq!(read(&[&["r"], &["image", ""]]), (None, None));
+        assert_eq!(read(&[&["r", "javascript:alert(1)"], &["image", "http://example.com/a.jpg"]]), (None, None));
+        assert_eq!(read(&[&["r", "spotify:track:1"], &["image", "https://192.168.1.2/a.jpg"]]), (None, None));
+        let good = (Some("https://open.spotify.com/track/1".to_string()), Some("https://example.com/a.jpg".to_string()));
+        assert_eq!(read(&[&["r", "spotify:track:1"], &["r", "https://open.spotify.com/track/1"], &["image", "https://example.com/a.jpg"]]), good);
     }
 }

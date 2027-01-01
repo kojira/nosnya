@@ -193,6 +193,9 @@ pub struct Profile {
     pub status: Option<String>,
     /// the same with d = "music": the song being listened to
     pub music: Option<String>,
+    /// https page of that song, and https address of its cover, if its author gave them
+    pub music_page: Option<String>,
+    pub music_cover: Option<String>,
     /// kind 0 `birthday` ({year?, month?, day?}) as text, e.g. "8月25日" / "1990年8月25日"
     pub birthday: Option<String>,
     /// today is the birthday
@@ -2614,6 +2617,8 @@ impl Engine {
             })
             .unwrap_or_default();
         let now = Timestamp::now().as_secs();
+        let (music, song) = self.user_song(&pk, now).unzip();
+        let song = song.unwrap_or_default();
         let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
             let (tm, td) = local_month_day();
             Some(tm) == *m && Some(td) == *d
@@ -2622,7 +2627,9 @@ impl Engine {
             birthday: birthday.map(|(_, _, s)| s),
             birthday_today,
             status: self.user_status(&pk, "general", now),
-            music: self.user_status(&pk, "music", now),
+            music,
+            music_page: song.page,
+            music_cover: song.picture,
             extra,
             event_id: latest.map(|n| n.id),
             npub: PublicKey::from_hex(&pk).ok().and_then(|p| p.to_bech32().ok()).unwrap_or_default(),

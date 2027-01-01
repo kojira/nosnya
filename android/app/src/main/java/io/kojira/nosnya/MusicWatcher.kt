@@ -8,6 +8,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import uniffi.nosnya_core.Engine
+import uniffi.nosnya_core.SongSource
 
 /**
  * Tells the core what plays, for a profile that shows its songs (iOS MusicWatcher). Only
@@ -55,7 +56,7 @@ class MusicWatcher(private val context: Context, private val engine: Engine) {
         // turned off by itself, see MusicStatus.error
         if (!engine.musicStatus().on) return stop()
         val now = NowPlaying.playing(players)
-        engine.musicPlaying(now?.first?.song, now?.second?.let(::secondsLeft))
+        engine.musicPlaying(now?.first?.song, now?.first?.let { SongSource.Pictures(it.addresses) }, now?.second?.let(::secondsLeft))
     }
 
     private fun stop() {

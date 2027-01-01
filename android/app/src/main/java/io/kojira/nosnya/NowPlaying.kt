@@ -84,13 +84,16 @@ class NowPlayingAccess : NotificationListenerService() {
 /** What the ♪ button found (iOS NowPlaying). */
 sealed interface NowPlaying {
     class Song(val song: NowPlayingSong, private val data: MediaMetadata) : NowPlaying {
+        /** The addresses of the cover the app names, of any kind. */
+        val addresses: List<String> get() = ADDRESSES.mapNotNull { data.getString(it)?.takeIf(String::isNotBlank) }.distinct()
+
         /** The picture the app hands over, else the one at an address it names; null when there is none. Blocks. */
         fun cover(context: Context): ByteArray? {
             PICTURES.firstNotNullOfOrNull(data::getBitmap)?.let { picture ->
                 val png = ByteArrayOutputStream()
                 if (runCatching { picture.compress(Bitmap.CompressFormat.PNG, 100, png) }.getOrDefault(false)) return png.toByteArray()
             }
-            return ADDRESSES.mapNotNull { data.getString(it)?.takeIf(String::isNotBlank) }.distinct().firstNotNullOfOrNull { at ->
+            return addresses.firstNotNullOfOrNull { at ->
                 val uri = Uri.parse(at)
                 when (uri.scheme) {
                     "https" -> nowPlayingCoverAt(at)
