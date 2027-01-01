@@ -18,7 +18,9 @@
 - iOS では「ミュージック」アプリの曲だけを読みます。初めて使うときに、iOS が許可を確認します。
 - Android では、音楽アプリが端末に知らせている再生中の曲を読みます。Android の決まりで「通知へのアクセス」の許可が必要ですが、通知の中身は読まず、保存も送信もしません。
 - ♪ で読んだ曲の情報は、投稿欄に入れること以外に使いません。自動では投稿しません。あなたが投稿すると、その文と画像は、ふつうの投稿と同じように公開されます。
-- 「聴いている曲をプロフィールに出す」をオンにしたとき（最初はオフ、アカウントごと）は、アプリを開いている間、再生中の曲を読み、曲が変わるたびに曲名とアーティストをあなたの鍵で署名してリレーに送ります。これは公開され、だれでも見られます。曲が終わるころに期限が切れます。止めたとき、オフにしたとき、ログアウトしたときは、空の内容で上書きします。ただし、前の内容を残すリレーやアプリがあるかもしれません。
+- 「聴いている曲をプロフィールに出す」をオンにしたとき（最初はオフ、アカウントごと）は、アプリを開いている間、再生中の曲を読み、曲が変わるたびに曲名とアーティスト（分かるときは、曲のページとジャケット画像の URL も）をあなたの鍵で署名してリレーに送ります。これは公開され、だれでも見られます。曲が終わるころに期限が切れます。止めたとき、オフにしたとき、ログアウトしたときは、空の内容で上書きします。ただし、前の内容を残すリレーやアプリがあるかもしれません。
+- プロフィールに出す曲のページとジャケット画像の URL は、iOS では、曲を送るときに Apple のストアでの曲の番号と端末の地域を Apple に送って調べます（「ジャケット画像を付ける」がオフでも同じです）。Apple に端末の IP アドレスが伝わります。Nostr のアカウントは付けません。Android では、音楽アプリが知らせる画像の URL をそのまま使い、問い合わせはしません。「?」以降のある URL は、個人用の鍵を含むことがあるため公開しません。画像はアップロードしません。
+- 曲とジャケットの出ているプロフィールを開くと、見る人の端末が画像の置き場所（Apple など）から画像を取得します。置き場所に、見る人の端末の IP アドレスが伝わります。
 - どちらも使わないときは、曲を読みません。
 - 許可しなくても、ほかの機能はすべて使えます。許可は端末の設定でいつでも取り消せます。
 
@@ -75,7 +77,9 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 - On iOS, only songs in the Music app are read. iOS asks for your permission the first time you use this.
 - On Android, the app reads the song that your music app reports to the device. Android requires the “notification access” permission for this, but the app does not read, store or send your notifications.
 - What ♪ reads is used only to fill in your text. It is never posted automatically. If you post it, the text and picture become public like any other post.
-- If you turn on “Show the song on your profile” (off at first, set for each account), the app reads the song playing while the app is open. Each time the song changes, its title and artist are signed with your key and sent to your relays. This is public and anyone can see it. It expires around the end of the song. When you stop the music, turn this off or log out, it is overwritten with an empty one, but some relays or apps may keep the earlier one.
+- If you turn on “Show the song on your profile” (off at first, set for each account), the app reads the song playing while the app is open. Each time the song changes, its title and artist (and the web addresses of its page and cover, when known) are signed with your key and sent to your relays. This is public and anyone can see it. It expires around the end of the song. When you stop the music, turn this off or log out, it is overwritten with an empty one, but some relays or apps may keep the earlier one.
+- To find the web addresses of the page and cover for your profile, on iOS the song's number in Apple's store and your device's region are sent to Apple when the song is sent (even if attaching the cover to posts is off). Apple sees your IP address. Your Nostr account is not added. On Android, the picture address your music app gives is used as it is and nobody is asked. An address with a “?” part is not published, because it may contain a personal key. No picture is uploaded.
+- When someone opens a profile that shows a song with a cover, their device downloads the picture from where it is hosted (such as Apple). That host sees the viewer's IP address.
 - If you use neither, no song is read.
 - Everything else works without this permission, and you can take it back in your device's settings at any time.
 
