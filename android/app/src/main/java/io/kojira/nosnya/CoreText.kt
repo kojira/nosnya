@@ -33,6 +33,13 @@ object CoreText {
         "空の選択肢があります" to "An option is empty",
         "同じ選択肢があります" to "Two options are the same",
         "締め切りが過ぎています" to "The end time has already passed",
+        "今のステータスをリレーで確かめられませんでした。まだ保存していません。もう一度試してください" to "Could not check your current status on the relays. Nothing was saved. Try again.",
+        "保存している間に、別の端末でステータスが変わりました。もう一度保存してください" to "Your status was changed on another device meanwhile. Save again.",
+        "ステータスが長すぎて保存できません" to "The status is too long to save.",
+        "期限が過ぎています。選び直してください" to "That time has passed. Choose again.",
+        "前の保存がまだ終わっていません" to "The previous save has not finished yet.",
+        "アカウントが変わったため、保存していません" to "The account changed, so nothing was saved.",
+        "署名アプリが内容を変えたため、保存していません" to "The signing app changed the content, so nothing was saved.",
     )
 
     fun localize(value: String): String {

@@ -1142,4 +1142,16 @@
     <string name="now_playing_profile_ask_text">曲が変わるたびに、曲名とアーティストをプロフィールに公開します。だれでも見られます。\n\n動くのは、のすにゃを開いている間だけです。\n\n署名アプリでログインしていると、曲ごとに承認を求められることがあります。</string>
     <string name="now_playing_profile_on">オンにする</string>
     <string name="now_playing_profile_stopped">止まりました：%1$s</string>
+    <string name="status">ステータス</string>
+    <string name="status_write">ステータスを書く</string>
+    <string name="status_edit">ステータスを編集</string>
+    <string name="status_clear">ステータスを消す</string>
+    <string name="status_expiry">いつ消すか</string>
+    <string name="status_never">消さない</string>
+    <string name="status_half_hour">30 分</string>
+    <string name="status_one_hour">1 時間</string>
+    <string name="status_four_hours">4 時間</string>
+    <string name="status_today">今日いっぱい</string>
+    <string name="status_keep">そのまま（%1$s まで）</string>
+    <string name="status_public">公開され、だれでも見られます。</string>
 </resources>

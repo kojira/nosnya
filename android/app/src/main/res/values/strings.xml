@@ -1162,4 +1162,16 @@
     <string name="now_playing_profile_ask_text">Each time the song changes, its title and artist are published on your profile. Anyone can see them.\n\nThis works only while Nosnya is open.\n\nIf you log in with a signer app, it may ask you to approve each song.</string>
     <string name="now_playing_profile_on">Turn on</string>
     <string name="now_playing_profile_stopped">Stopped: %1$s</string>
+    <string name="status">Status</string>
+    <string name="status_write">Write a status</string>
+    <string name="status_edit">Edit status</string>
+    <string name="status_clear">Clear status</string>
+    <string name="status_expiry">Clear after</string>
+    <string name="status_never">Don\'t clear</string>
+    <string name="status_half_hour">30 minutes</string>
+    <string name="status_one_hour">1 hour</string>
+    <string name="status_four_hours">4 hours</string>
+    <string name="status_today">Today</string>
+    <string name="status_keep">Keep (until %1$s)</string>
+    <string name="status_public">Public. Anyone can see it.</string>
 </resources>

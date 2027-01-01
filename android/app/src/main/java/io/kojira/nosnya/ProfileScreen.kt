@@ -42,6 +42,7 @@ import uniffi.nosnya_core.ProfileBadge
 fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null) {
     val engine = model.engine
     var p by remember(pubkey) { mutableStateOf<Profile?>(null) }
+    var editingStatus by rememberSaveable(pubkey) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showJson by rememberSaveable { mutableStateOf<String?>(null) }
@@ -117,6 +118,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                         onFollow = { toggleFollow(profile) },
                         onStats = { stack.push(PostRoute.Stats()) },
                         onEdit = { stack.push(PostRoute.EditProfile) },
+                        onStatus = { editingStatus = true },
                         onFollows = { stack.push(PostRoute.Follows(pubkey)) },
                         onFollowers = { stack.push(PostRoute.Followers(pubkey)) },
                         onRelays = { stack.push(PostRoute.Relays(pubkey, profile.isMe)) },
@@ -132,6 +134,7 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     LaunchedEffect(p?.birthdayToday) { if (p?.birthdayToday == true && !celebrated) { celebrated = true; celebration += 1 } }
     LaunchedEffect(celebration) { if (celebration > 0) { delay(6000); celebration = 0 } }
     badges.find { it.id == openedBadge && it.ready }?.let { b -> BadgeSheet(b, actions.openProfile) { openedBadge = null } }
+    if (editingStatus) StatusEditSheet(model) { editingStatus = false }
     showJson?.let { id -> EventJsonSheet(model, id) { showJson = null } }
 }
 
