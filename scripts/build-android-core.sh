@@ -12,7 +12,7 @@ FLAG=""; [ "$PROFILE" = release ] && FLAG="--release"
 JNI=android/app/src/main/jniLibs
 KT=android/app/src/generated/kotlin
 
-(cd core && cargo ndk -t arm64-v8a -P 29 -o "../$JNI" build $FLAG --lib)
+(cd core && ndk_cargo -o "../$JNI" build $FLAG --lib)
 # bindings come from an unstripped debug host library: release strips the .so (on
 # Linux also the host one), and with it the UniFFI metadata bindgen reads
 (cd core && cargo build -q --lib)
