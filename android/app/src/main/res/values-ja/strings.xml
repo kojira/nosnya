@@ -1118,8 +1118,8 @@
     <string name="now_playing_format">♪ {title} / {artist} #なうぷれ</string>
     <string name="now_playing_show">♪ ボタンを出す</string>
     <string name="now_playing_cover">ジャケット画像を付ける</string>
-    <string name="now_playing_footer">♪ を押すと、聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。</string>
-    <string name="now_playing_cover_missing">ジャケット画像が見つかりませんでした</string>
+    <string name="now_playing_footer">♪ を押すと、聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると、音楽アプリが出している画像の URL を文の最後に入れます。画像はアップロードしません。URL を出さないアプリの曲には付きません。\n\n投稿を見る人の端末は、画像をその置き場所から取得します。そのとき、IP アドレスが置き場所に伝わります。</string>
+    <string name="now_playing_cover_missing">ジャケットを付けられない曲でした</string>
     <string name="now_playing_text">文の形</string>
     <string name="now_playing_title">曲名</string>
     <string name="now_playing_artist">アーティスト</string>

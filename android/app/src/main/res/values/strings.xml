@@ -1138,8 +1138,8 @@
     <string name="now_playing_format">♪ {title} / {artist} #nowplaying</string>
     <string name="now_playing_show">Show the ♪ button</string>
     <string name="now_playing_cover">Attach the cover</string>
-    <string name="now_playing_footer">♪ puts the song you are listening to into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on.</string>
-    <string name="now_playing_cover_missing">No cover found</string>
+    <string name="now_playing_footer">♪ puts the song you are listening to into your post. It never posts by itself.\n\nWhen you turn the cover on, the web address of the picture that your music app gives is added to the end of your text. No picture is uploaded. Songs from apps that give no address get no cover.\n\nPeople who see the post download the picture from where it is hosted, which then sees their IP address.</string>
+    <string name="now_playing_cover_missing">No cover can be added for this song</string>
     <string name="now_playing_text">Text</string>
     <string name="now_playing_title">Title</string>
     <string name="now_playing_artist">Artist</string>

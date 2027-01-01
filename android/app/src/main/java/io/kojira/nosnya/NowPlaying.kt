@@ -4,12 +4,10 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS
@@ -37,13 +35,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.NowPlayingSong
-import uniffi.nosnya_core.nowPlayingCoverAt
+import uniffi.nosnya_core.PostCover
+import uniffi.nosnya_core.SongSource
+import uniffi.nosnya_core.nowPlayingCoverEnd
 import uniffi.nosnya_core.nowPlayingInsertion
+import uniffi.nosnya_core.nowPlayingPostCover
 import uniffi.nosnya_core.nowPlayingText
 
 /**
@@ -87,28 +87,8 @@ sealed interface NowPlaying {
         /** The addresses of the cover the app names, of any kind. */
         val addresses: List<String> get() = ADDRESSES.mapNotNull { data.getString(it)?.takeIf(String::isNotBlank) }.distinct()
 
-        /** The picture the app hands over, else the one at an address it names; null when there is none. Blocks. */
-        fun cover(context: Context): ByteArray? {
-            PICTURES.firstNotNullOfOrNull(data::getBitmap)?.let { picture ->
-                val png = ByteArrayOutputStream()
-                if (runCatching { picture.compress(Bitmap.CompressFormat.PNG, 100, png) }.getOrDefault(false)) return png.toByteArray()
-            }
-            return addresses.firstNotNullOfOrNull { at ->
-                val uri = Uri.parse(at)
-                when (uri.scheme) {
-                    "https" -> nowPlayingCoverAt(at)
-                    // what another app names must not be a file of ours
-                    "content" -> if (uri.authority.orEmpty().substringAfterLast('@').startsWith(context.packageName)) null else read(context, uri)
-                    else -> null
-                }
-            }
-        }
-
-        private fun read(context: Context, uri: Uri): ByteArray? = runCatching {
-            val bytes = ByteArrayOutputStream()
-            val whole = context.contentResolver.openInputStream(uri)?.use { PastedImages.copy(it, bytes, MAX_COVER) { false } }
-            bytes.toByteArray().takeIf { whole == true }
-        }.getOrNull()
+        /** Of the addresses, the one to put into a post; null when none would show as a picture. Nobody is asked. */
+        val postCover: String? get() = (nowPlayingPostCover(SongSource.Pictures(addresses), song) as? PostCover.Found)?.url
     }
 
     data object NoAccess : NowPlaying
@@ -135,9 +115,7 @@ sealed interface NowPlaying {
         fun playing(sessions: List<MediaController>): Pair<Song, MediaController>? =
             sessions.filter { it.playbackState?.state in PLAYING }.firstNotNullOfOrNull { player -> song(player)?.let { it to player } }
 
-        private val PICTURES = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART)
         private val ADDRESSES = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
-        private const val MAX_COVER = 5L * 1024 * 1024
         private val PLAYING = setOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING)
 
         private fun song(from: MediaController): Song? {
@@ -155,20 +133,25 @@ sealed interface NowPlaying {
 @Composable
 fun nowPlayingFormat(settings: Settings): String = settings.nowPlayingFormat.ifBlank { stringResource(R.string.now_playing_format) }
 
-/** With the song's text at the cursor; a selection stays and the text goes after it. */
-fun TextFieldValue.withSong(piece: String): TextFieldValue {
+/** What ♪ puts into a post: the song's text and, if wanted and known, the address of its cover. */
+class SongInPost(val text: String, val cover: String?)
+
+/** With the song's text at the cursor (after a selection) and the address of its cover at the end. */
+fun TextFieldValue.withSong(song: SongInPost): TextFieldValue {
     val at = selection.max
-    val put = nowPlayingInsertion(piece, text.substring(0, at), text.substring(at))
-    return TextFieldValue(text.substring(0, at) + put + text.substring(at), TextRange(at + put.length))
+    val put = nowPlayingInsertion(song.text, text.substring(0, at), text.substring(at))
+    val all = text.substring(0, at) + put + text.substring(at)
+    val end = song.cover?.let { nowPlayingCoverEnd(all, song.text, it) }.orEmpty()
+    return TextFieldValue(all + end, TextRange(at + put.length))
 }
 
 /**
  * ♪: puts the song being listened to into the post being written (iOS NowPlayingButton).
- * The music apps are asked only when it is tapped. `onSong` gets the text for the cursor;
- * the cover goes into the tray like a picked photo, if the user wants it.
+ * The music apps are asked only when it is tapped. The cover is the address the music app
+ * names, known at once (iOS has to ask Apple); the picture itself is never uploaded.
  */
 @Composable
-fun NowPlayingButton(model: AppModel, tray: AttachmentTray, text: String, modifier: Modifier = Modifier, onSong: (String) -> Unit) {
+fun NowPlayingButton(model: AppModel, tray: AttachmentTray, text: String, modifier: Modifier = Modifier, onSong: (SongInPost) -> Unit) {
     val settings = model.settings
     if (!settings.nowPlayingButton || !model.canPost) return
     val context = LocalContext.current
@@ -177,8 +160,7 @@ fun NowPlayingButton(model: AppModel, tray: AttachmentTray, text: String, modifi
     val insert by rememberUpdatedState(onSong)
     var reading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<NowPlaying?>(null) }
-    // a post emptied meanwhile gets no picture
-    LaunchedEffect(text.isBlank()) { if (text.isBlank()) tray.forgetCover() }
+    LaunchedEffect(text.isBlank()) { if (text.isBlank()) tray.forgetCoverMissing() }
     IconButton(
         onClick = {
             reading = true
@@ -189,8 +171,9 @@ fun NowPlayingButton(model: AppModel, tray: AttachmentTray, text: String, modifi
                     // the post went on its way meanwhile
                     tray.sending -> {}
                     else -> {
-                        insert(nowPlayingText(format, found.song))
-                        if (settings.nowPlayingCover && tray.canAdd) tray.findCover(model, context.applicationContext) { found.cover(context.applicationContext) }
+                        val cover = if (settings.nowPlayingCover) found.postCover else null
+                        insert(SongInPost(nowPlayingText(format, found.song), cover))
+                        if (settings.nowPlayingCover && cover == null) tray.tellCoverMissing() else tray.forgetCoverMissing()
                     }
                 }
             }
