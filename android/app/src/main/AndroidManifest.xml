@@ -6,6 +6,10 @@
 
     <!-- wallet apps that take a Zap invoice (WalletApp.installed) -->
     <queries>
+        <!-- music apps: to read a cover they name by a content: address (なうプレ) -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="lightning" />

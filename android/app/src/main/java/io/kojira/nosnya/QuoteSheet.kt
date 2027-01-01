@@ -97,7 +97,7 @@ fun QuoteSheet(model: AppModel, target: QuoteTarget, close: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    NowPlayingButton(model, tray) { field = field.withSong(it) }
+                    NowPlayingButton(model, tray, field.text) { field = field.withSong(it) }
                     AttachButton(model, tray)
                 }
                 TakesPastedImages(model, tray) {

@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
@@ -35,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One photo or video waiting to be posted (iOS Attachment). It stays on the device until the post is sent. */
 class Attachment(private val source: Uri, mime: String?, private val pasted: File? = null, private var release: (() -> Unit)? = null) {
@@ -112,6 +115,11 @@ class AttachmentTray {
     var sending by mutableStateOf(false)
         private set
     var uploadError by mutableStateOf<String?>(null)
+    /** no cover was found for the song put in; shown for a moment */
+    var coverMissing by mutableStateOf(false)
+        private set
+    private var coverSearch: Job? = null
+    private val own = MainScope()
     /** something could not be read (a failed upload is simply tried again by sending) */
     val hasFailed: Boolean get() = items.any { it.error != null && !it.ready }
     /** pasted pictures whose kind is being asked for: they are about to appear in [items] */
@@ -134,6 +142,7 @@ class AttachmentTray {
         items.forEach { it.drop() }
         items.clear()
         uploadError = null
+        forgetCover()
     }
 
     /** The text to post: what was typed, then the photo URLs, one per line. */
@@ -171,14 +180,48 @@ class AttachmentTray {
         for (a in added) a.job = launch { read(a, context) }
     }
 
+    /**
+     * Looks for the cover of a song and adds it when found. Posting, emptying or closing the
+     * composer, another account or another song put in stops it (iOS findCover).
+     */
+    fun findCover(model: AppModel, context: Context, find: () -> ByteArray?) {
+        forgetCover()
+        val owner = model.engine.myPubkey()
+        coverSearch = own.launch {
+            val found = withTimeoutOrNull(COVER_MS) { away { find()?.takeIf(::isPicture) } }
+            if (sending || owner != model.engine.myPubkey()) return@launch
+            if (found != null) {
+                // from here it is a picture of the post like any other
+                coverSearch = null
+                add(found, context)
+                return@launch
+            }
+            coverMissing = true
+            delay(5_000)
+            coverMissing = false
+        }
+    }
+
+    fun forgetCover() {
+        coverSearch?.cancel()
+        coverSearch = null
+        coverMissing = false
+    }
+
+    private fun isPicture(bytes: ByteArray): Boolean {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        return size.outWidth > 0 && size.outHeight > 0
+    }
+
     /** Adds a song's cover like a pasted picture, if there is still room for it. */
-    suspend fun add(cover: Bitmap, context: Context) = coroutineScope {
+    private suspend fun add(cover: ByteArray, context: Context) = coroutineScope {
         arriving++
         val file = File(pastedDir(context), UUID.randomUUID().toString())
         try {
             val written = away {
                 file.parentFile?.mkdirs()
-                runCatching { file.outputStream().use { cover.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false)
+                runCatching { file.writeBytes(cover) }.isSuccess
             }
             if (!written || !canAdd) { file.delete(); return@coroutineScope }
         } finally {
@@ -267,6 +310,7 @@ class AttachmentTray {
         if (busy || hasFailed) return
         val owner = model.engine.myPubkey()
         val hadItems = items.isNotEmpty()
+        forgetCover()
         sending = true
         uploadError = null
         items.forEach { it.error = null }
@@ -335,6 +379,8 @@ class AttachmentTray {
         private val converting = Mutex()
         private val sendingVideo = Mutex()
         private const val THUMB_PX = 240
+        /** a music app that does not answer is not waited for longer */
+        private const val COVER_MS = 20_000L
 
         private fun pastedDir(context: Context) = File(context.cacheDir, "pasted")
 

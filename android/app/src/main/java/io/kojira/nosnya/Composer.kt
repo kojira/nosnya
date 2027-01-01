@@ -140,7 +140,7 @@ fun Composer(
                                     if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
                                     inner()
                                 }
-                                NowPlayingButton(model, tray, Modifier.padding(end = 4.dp)) { field = field.withSong(it) }
+                                NowPlayingButton(model, tray, field.text, Modifier.padding(end = 4.dp)) { field = field.withSong(it) }
                             }
                         },
                     )

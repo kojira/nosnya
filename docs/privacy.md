@@ -69,6 +69,7 @@ Nosnya is an app for reading and writing on Nostr, a decentralized network (iOS 
 
 ## The song you are listening to (Now playing)
 - When you tap ♪ next to the text you are writing, the app reads the title, artist and album of the song playing at that moment and puts them into your text. If you turned it on in Settings, it reads and attaches the cover too.
+- If you turned the cover on and your device does not have it: on iOS, the song's number in Apple's store and your device's region are sent to Apple to get the picture. On Android, the picture is downloaded from the web address your music app gives. As with any download, the server sees your IP address. Nothing about you or your Nostr account is added. With the cover off, nothing is sent.
 - On iOS, only songs in the Music app are read. iOS asks for your permission the first time you use this.
 - On Android, the app reads the song that your music app reports to the device. Android requires the “notification access” permission for this, but the app does not read, store or send your notifications.
 - What ♪ reads is used only to fill in your text. It is never posted automatically. If you post it, the text and picture become public like any other post.

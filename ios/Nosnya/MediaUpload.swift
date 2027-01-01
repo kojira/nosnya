@@ -158,6 +158,9 @@ final class AttachmentTray: ObservableObject {
 
     @Published private(set) var sending = false
     @Published var uploadError: String?
+    /// no cover was found for the song put in; shown for a moment
+    @Published private(set) var coverMissing = false
+    private var coverSearch: Task<Void, Never>?
     /// the submission under way
     private var job: (owner: String?, engine: Engine, settings: Settings, post: () -> Void)?
     var uploading: Bool { sending || items.contains { $0.uploading } }
@@ -172,7 +175,33 @@ final class AttachmentTray: ObservableObject {
         guard sending else { return }
         if items.isEmpty { job = nil; sending = false } else { advance() }
     }
-    func clear() { items = []; uploadError = nil }
+    func clear() { items = []; uploadError = nil; forgetCover() }
+
+    /// The cover of a song, added when it is found. Posting, clearing or closing the
+    /// composer, another account or another song put in stops it.
+    func findCover(engine: Engine, settings: Settings, wanted: @escaping () -> Bool, _ find: @escaping () async -> Data?) {
+        forgetCover()
+        let owner = engine.myPubkey()
+        coverSearch = Task { [weak self] in
+            let found = await find()
+            guard let self, !Task.isCancelled, !self.sending, wanted(), engine.myPubkey() == owner else { return }
+            guard let found, let type = CGImageSourceCreateWithData(found as CFData, nil).flatMap(CGImageSourceGetType) as String? else {
+                self.coverMissing = true
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { self.coverMissing = false }
+                return
+            }
+            let picture = NSItemProvider()
+            picture.registerDataRepresentation(forTypeIdentifier: type, visibility: .ownProcess) { done in done(found, nil); return nil }
+            self.add(pasted: [picture], engine: engine, settings: settings)
+        }
+    }
+
+    private func forgetCover() {
+        coverSearch?.cancel()
+        coverSearch = nil
+        if coverMissing { coverMissing = false }
+    }
 
     /// Text to post: the typed text followed by the image URLs.
     func compose(_ text: String) -> String {
@@ -352,6 +381,7 @@ final class AttachmentTray: ObservableObject {
     /// fails the others still finish, and nothing is posted.
     func submit(engine: Engine, settings: Settings, post: @escaping () -> Void) {
         guard !uploading, !hasFailed else { return }
+        forgetCover()
         sending = true
         uploadError = nil
         for a in items { a.error = nil }
@@ -500,6 +530,7 @@ struct AttachmentStrip: View {
             }
             if let error = tray.uploadError { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
         }
+        if tray.coverMissing { Text("ジャケット画像が見つかりませんでした").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14) }
     }
 }
 

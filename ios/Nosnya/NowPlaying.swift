@@ -4,7 +4,7 @@ import SwiftUI
 
 /// What the ♪ button found. iOS tells apps only about the Music app's songs.
 enum NowPlaying {
-    case song(NowPlayingSong, cover: UIImage?)
+    case song(NowPlayingSong, MPMediaItem)
     case noAccess
     case nothingPlaying
     /// something plays, but not in Music, or Music does not say what
@@ -12,7 +12,7 @@ enum NowPlaying {
 
     /// Asks the Music app once. The first time, iOS asks the user for permission.
     @MainActor
-    static func read(cover: Bool) async -> NowPlaying {
+    static func read() async -> NowPlaying {
         guard await allowed() else { return .noAccess }
         let music = MPMusicPlayerController.systemMusicPlayer
         let playing = music.playbackState == .playing || music.currentPlaybackRate > 0
@@ -20,7 +20,22 @@ enum NowPlaying {
         if !playing, AVAudioSession.sharedInstance().isOtherAudioPlaying { return .unreadable }
         guard playing || music.playbackState == .paused, let item = music.nowPlayingItem else { return playing ? .unreadable : .nothingPlaying }
         guard let song = NowPlayingSong(item) else { return .unreadable }
-        return .song(song, cover: cover ? item.artwork.flatMap { $0.image(at: $0.bounds.isEmpty ? CGSize(width: 600, height: 600) : $0.bounds.size) } : nil)
+        return .song(song, item)
+    }
+
+    /// The cover: from the device, else from Apple by the song's number in its store.
+    /// Songs that are streamed often have none on the device, or only at some sizes.
+    @MainActor
+    static func cover(of item: MPMediaItem, song: NowPlayingSong) async -> Data? {
+        if let artwork = item.artwork {
+            let own = artwork.bounds.size
+            for size in [own, CGSize(width: 600, height: 600), CGSize(width: 300, height: 300)] where size.width >= 1 && size.height >= 1 && max(size.width, size.height) <= 3000 {
+                guard let image = artwork.image(at: size), image.size.width >= 1 else { continue }
+                if let png = await Task.detached(priority: .userInitiated, operation: { image.pngData() }).value { return png }
+            }
+        }
+        let id = item.playbackStoreID, country = Locale.current.region?.identifier ?? ""
+        return await Task.detached(priority: .userInitiated) { nowPlayingStoreCover(storeId: id, country: country, song: song) }.value
     }
 
     nonisolated static func allowed() async -> Bool {
@@ -82,13 +97,15 @@ struct NowPlayingButton: View {
     private func insert() {
         reading = true
         Task {
-            let found = await NowPlaying.read(cover: settings.nowPlayingCover)
+            let found = await NowPlaying.read()
             reading = false
-            guard case let .song(song, cover) = found else { problem = found; return }
+            guard case let .song(song, item) = found else { problem = found; return }
             guard !tray.sending else { return }   // the post went on its way meanwhile
             let piece = nowPlayingText(format: settings.shownNowPlayingFormat, song: song)
             cursor.insert { nowPlayingInsertion(piece: piece, before: $0, after: $1) }
-            if let cover, tray.canAdd(as: model) { tray.add(pasted: [NSItemProvider(object: cover)], engine: model.engine, settings: settings) }
+            guard settings.nowPlayingCover, tray.canAdd(as: model) else { return }
+            // the text is there already; a post emptied or closed meanwhile gets no picture
+            tray.findCover(engine: model.engine, settings: settings, wanted: { [weak cursor] in cursor?.isBlank == false }) { await NowPlaying.cover(of: item, song: song) }
         }
     }
 }
@@ -106,7 +123,7 @@ struct NowPlayingSettingsView: View {
                 Toggle("♪ ボタンを出す", isOn: $settings.nowPlayingButton)
                 Toggle("ジャケット画像を付ける", isOn: $settings.nowPlayingCover)
             } footer: {
-                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。")
+                Text("♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。")
             }
             MusicStatusSection()
             Section("文の形") {

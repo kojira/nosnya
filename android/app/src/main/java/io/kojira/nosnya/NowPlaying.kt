@@ -9,6 +9,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,10 +37,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.NowPlayingSong
+import uniffi.nosnya_core.nowPlayingCoverAt
 import uniffi.nosnya_core.nowPlayingInsertion
 import uniffi.nosnya_core.nowPlayingText
 
@@ -79,7 +83,31 @@ class NowPlayingAccess : NotificationListenerService() {
 
 /** What the ♪ button found (iOS NowPlaying). */
 sealed interface NowPlaying {
-    class Song(val song: NowPlayingSong, val cover: Bitmap?) : NowPlaying
+    class Song(val song: NowPlayingSong, private val data: MediaMetadata) : NowPlaying {
+        /** The picture the app hands over, else the one at an address it names; null when there is none. Blocks. */
+        fun cover(context: Context): ByteArray? {
+            PICTURES.firstNotNullOfOrNull(data::getBitmap)?.let { picture ->
+                val png = ByteArrayOutputStream()
+                if (runCatching { picture.compress(Bitmap.CompressFormat.PNG, 100, png) }.getOrDefault(false)) return png.toByteArray()
+            }
+            return ADDRESSES.mapNotNull { data.getString(it)?.takeIf(String::isNotBlank) }.distinct().firstNotNullOfOrNull { at ->
+                val uri = Uri.parse(at)
+                when (uri.scheme) {
+                    "https" -> nowPlayingCoverAt(at)
+                    // what another app names must not be a file of ours
+                    "content" -> if (uri.authority.orEmpty().substringAfterLast('@').startsWith(context.packageName)) null else read(context, uri)
+                    else -> null
+                }
+            }
+        }
+
+        private fun read(context: Context, uri: Uri): ByteArray? = runCatching {
+            val bytes = ByteArrayOutputStream()
+            val whole = context.contentResolver.openInputStream(uri)?.use { PastedImages.copy(it, bytes, MAX_COVER) { false } }
+            bytes.toByteArray().takeIf { whole == true }
+        }.getOrNull()
+    }
+
     data object NoAccess : NowPlaying
     data object NothingPlaying : NowPlaying
     /** something plays, but its app does not say what */
@@ -104,6 +132,9 @@ sealed interface NowPlaying {
         fun playing(sessions: List<MediaController>): Pair<Song, MediaController>? =
             sessions.filter { it.playbackState?.state in PLAYING }.firstNotNullOfOrNull { player -> song(player)?.let { it to player } }
 
+        private val PICTURES = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART)
+        private val ADDRESSES = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+        private const val MAX_COVER = 5L * 1024 * 1024
         private val PLAYING = setOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING)
 
         private fun song(from: MediaController): Song? {
@@ -112,8 +143,7 @@ sealed interface NowPlaying {
             val title = text(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             if (title.isEmpty()) return null
             val song = NowPlayingSong(title, text(MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST), text(MediaMetadata.METADATA_KEY_ALBUM))
-            // only a picture the app hands over: an address would have to be fetched from somewhere
-            return Song(song, data.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: data.getBitmap(MediaMetadata.METADATA_KEY_ART))
+            return Song(song, data)
         }
     }
 }
@@ -135,7 +165,7 @@ fun TextFieldValue.withSong(piece: String): TextFieldValue {
  * the cover goes into the tray like a picked photo, if the user wants it.
  */
 @Composable
-fun NowPlayingButton(model: AppModel, tray: AttachmentTray, modifier: Modifier = Modifier, onSong: (String) -> Unit) {
+fun NowPlayingButton(model: AppModel, tray: AttachmentTray, text: String, modifier: Modifier = Modifier, onSong: (String) -> Unit) {
     val settings = model.settings
     if (!settings.nowPlayingButton || !model.canPost) return
     val context = LocalContext.current
@@ -144,6 +174,8 @@ fun NowPlayingButton(model: AppModel, tray: AttachmentTray, modifier: Modifier =
     val insert by rememberUpdatedState(onSong)
     var reading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<NowPlaying?>(null) }
+    // a post emptied meanwhile gets no picture
+    LaunchedEffect(text.isBlank()) { if (text.isBlank()) tray.forgetCover() }
     IconButton(
         onClick = {
             reading = true
@@ -155,7 +187,7 @@ fun NowPlayingButton(model: AppModel, tray: AttachmentTray, modifier: Modifier =
                     tray.sending -> {}
                     else -> {
                         insert(nowPlayingText(format, found.song))
-                        if (settings.nowPlayingCover && found.cover != null) tray.add(found.cover, context)
+                        if (settings.nowPlayingCover && tray.canAdd) tray.findCover(model, context.applicationContext) { found.cover(context.applicationContext) }
                     }
                 }
             }

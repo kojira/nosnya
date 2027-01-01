@@ -6,6 +6,7 @@ pub mod blossom;
 pub mod chanindex;
 pub mod cluster;
 pub mod content;
+pub mod cover;
 pub mod draw;
 pub mod curation;
 pub mod disk_cache;

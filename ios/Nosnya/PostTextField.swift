@@ -25,6 +25,8 @@ struct PostTextField: View {
 @MainActor
 final class TextCursor {
     fileprivate(set) weak var view: ImagePasteTextView?
+    /// nothing written, or the field is gone
+    var isBlank: Bool { view?.text.allSatisfy(\.isWhitespace) ?? true }
 
     /// Puts in what `piece` makes of the text before and after the cursor. A selection
     /// stays and the piece goes after it, unless it is to be replaced.

@@ -91,6 +91,9 @@ private val THUMB_GAP = 10.dp
 /** Thumbnails above the text field, scrolling sideways; × removes one, also while sending; tap a failed one to try it again (iOS AttachmentStrip). */
 @Composable
 fun AttachmentStrip(tray: AttachmentTray) {
+    if (tray.coverMissing) {
+        Text(stringResource(R.string.now_playing_cover_missing), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (tray.items.isEmpty()) return
     val model = LocalAppModel.current
     val context = LocalContext.current

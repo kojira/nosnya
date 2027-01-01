@@ -20214,19 +20214,36 @@
         }
       }
     },
-    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。": {
+    "ジャケット画像が見つかりませんでした": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself."
+            "value": "No cover found"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。"
+            "value": "ジャケット画像が見つかりませんでした"
+          }
+        }
+      }
+    },
+    "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ puts the song you are listening to in the Music app into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on. If it is not on your device, the song's number is sent to Apple to find it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "♪ を押すと、「ミュージック」アプリで聴いている曲を投稿欄に入れます。自動では投稿しません。\n\nジャケット画像は、オンにすると付きます。端末にないときは、曲の番号を Apple に送って探します。"
           }
         }
       }

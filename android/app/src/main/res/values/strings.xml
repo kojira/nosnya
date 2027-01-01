@@ -1137,7 +1137,8 @@
     <string name="now_playing_format">♪ {title} / {artist} #nowplaying</string>
     <string name="now_playing_show">Show the ♪ button</string>
     <string name="now_playing_cover">Attach the cover</string>
-    <string name="now_playing_footer">♪ puts the song you are listening to into your post. It never posts by itself.</string>
+    <string name="now_playing_footer">♪ puts the song you are listening to into your post. It never posts by itself.\n\nThe cover is attached only when you turn it on.</string>
+    <string name="now_playing_cover_missing">No cover found</string>
     <string name="now_playing_text">Text</string>
     <string name="now_playing_title">Title</string>
     <string name="now_playing_artist">Artist</string>
