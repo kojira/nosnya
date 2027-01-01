@@ -91,10 +91,11 @@ struct ImagePasteField: UIViewRepresentable {
         if v.text != text { v.text = text }
         v.placeholder.isHidden = !v.text.isEmpty
         let enabled = context.environment.isEnabled
+        c.enabled = enabled
+        // after this update: a field that stops being editable gives up the keyboard, which
+        // changes SwiftUI state; within the update that can start the next one without end
         if v.isEditable != enabled {
-            v.isEditable = enabled
-            v.isSelectable = enabled
-            v.isUserInteractionEnabled = enabled
+            DispatchQueue.main.async { [weak c, weak v] in if let v { c?.applyEnabled(v) } }
         }
         // after this update: taking or leaving focus changes SwiftUI state
         if focused != v.isFirstResponder || (!enabled && v.isFirstResponder) {
@@ -110,7 +111,15 @@ struct ImagePasteField: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var field: ImagePasteField
+        var enabled = true
         init(_ field: ImagePasteField) { self.field = field }
+
+        func applyEnabled(_ v: ImagePasteTextView) {
+            guard v.isEditable != enabled else { return }
+            v.isEditable = enabled
+            v.isSelectable = enabled
+            v.isUserInteractionEnabled = enabled
+        }
 
         func applyFocus(_ v: ImagePasteTextView) {
             guard v.window != nil else { return }   // again once it is on screen
