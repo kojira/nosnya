@@ -262,7 +262,7 @@ impl Engine {
 
     /// nostrdb writes in the background: wait until the page can be read
     /// (not for ever: an event with a bad signature is never stored).
-    fn wait_stored(&self, answers: Vec<PageAnswer>) {
+    pub(super) fn wait_stored(&self, answers: Vec<PageAnswer>) {
         let mut ids: Vec<String> = answers.into_iter().flat_map(|a| a.events).map(|e| e.0).collect();
         ids.sort();
         ids.dedup();
