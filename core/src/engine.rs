@@ -192,8 +192,11 @@ pub struct Profile {
     pub event_id: Option<String>,
     /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
     pub status: Option<String>,
+    /// like `FeedRow.status_segments`
+    pub status_segments: Vec<crate::content::Segment>,
     /// the same with d = "music": the song being listened to
     pub music: Option<String>,
+    pub music_segments: Vec<crate::content::Segment>,
     /// https page of that song, and https address of its cover, if its author gave them
     pub music_page: Option<String>,
     pub music_cover: Option<String>,
@@ -345,7 +348,7 @@ pub struct YoRow {
     pub created_at: u64,
 }
 
-#[derive(uniffi::Record, Clone, PartialEq)]
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct CustomEmoji {
     pub shortcode: String,
     pub url: String,
@@ -420,6 +423,9 @@ pub struct FeedRow {
     /// `status` is a song: the id of its event, for `song_of_status`
     #[uniffi(default = None)]
     pub status_song: Option<String>,
+    /// `status` with its custom emoji (NIP-30), to be drawn in its place; empty when it has none
+    #[uniffi(default = [])]
+    pub status_segments: Vec<crate::content::Segment>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -2634,8 +2640,9 @@ impl Engine {
             })
             .unwrap_or_default();
         let now = Timestamp::now().as_secs();
+        let (status, status_segments) = self.user_status(&pk, "general", now).unzip();
         let (music, song) = self.user_song(&pk, now).unzip();
-        let song = song.unwrap_or_default();
+        let (music_segments, song) = song.unwrap_or_default();
         let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
             let (tm, td) = local_month_day();
             Some(tm) == *m && Some(td) == *d
@@ -2643,8 +2650,10 @@ impl Engine {
         Profile {
             birthday: birthday.map(|(_, _, s)| s),
             birthday_today,
-            status: self.user_status(&pk, "general", now),
+            status,
+            status_segments: status_segments.unwrap_or_default(),
             music,
+            music_segments,
             music_page: song.page,
             music_cover: song.picture,
             music_cover_missing: song.missing,
@@ -3839,6 +3848,7 @@ impl Engine {
                     watched: false,
                     status: None,
                     status_song: None,
+                    status_segments: vec![],
                     card_ready: false,
                     embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],

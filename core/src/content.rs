@@ -58,8 +58,8 @@ fn push_text(out: &mut Vec<Segment>, s: &str) {
     }
 }
 
-/// Split plain text (no URLs / nostr: refs) on `:shortcode:` and `#tag`.
-fn split_inline(out: &mut Vec<Segment>, s: &str, emoji: &HashMap<String, String>) {
+/// Split plain text (no URLs / nostr: refs) on `:shortcode:` and, with `hashtags`, `#tag`.
+fn split_inline(out: &mut Vec<Segment>, s: &str, emoji: &HashMap<String, String>, hashtags: bool) {
     let mut rest = s;
     'outer: while !rest.is_empty() {
         // earliest of ':' (emoji) and '#' (hashtag)
@@ -77,7 +77,7 @@ fn split_inline(out: &mut Vec<Segment>, s: &str, emoji: &HashMap<String, String>
                         continue 'outer;
                     }
                 }
-            } else {
+            } else if hashtags {
                 // hashtag: '#' at start or after whitespace, followed by a word
                 let prev_ok = i == 0 || rest[..i].chars().last().is_some_and(char::is_whitespace);
                 let word: String = rest[i + 1..].chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_').collect();
@@ -122,10 +122,10 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
         let candidates = ["https://", "http://", "nostr:"];
         let next = candidates.iter().filter_map(|p| rest.find(p).map(|i| (i, *p))).min_by_key(|(i, _)| *i);
         let Some((i, prefix)) = next else {
-            split_inline(&mut out, rest, &emoji);
+            split_inline(&mut out, rest, &emoji, true);
             break;
         };
-        split_inline(&mut out, &rest[..i], &emoji);
+        split_inline(&mut out, &rest[..i], &emoji, true);
         let tail = &rest[i..];
         let end = tail.find(|c: char| c.is_whitespace() || "<>\"「」（）、。".contains(c)).unwrap_or(tail.len());
         let mut token = &tail[..end];
@@ -162,6 +162,34 @@ pub fn parse(content: &str, tags: &[Vec<String>]) -> Vec<Segment> {
 }
 
 /// Nothing to see: spaces, line breaks, and characters without a width.
+/// A NIP-38 status as text and custom emoji (https pictures only), at most `max`
+/// characters and emoji. Empty when it has no such emoji: then it is just its text.
+pub fn status_segments(text: &str, tags: &[Vec<String>], max: usize) -> Vec<Segment> {
+    let mut emoji = emoji_map(tags);
+    emoji.retain(|_, url| url.starts_with("https://"));
+    if emoji.is_empty() {
+        return vec![];
+    }
+    let mut all = vec![];
+    split_inline(&mut all, text, &emoji, false);
+    if !all.iter().any(|s| matches!(s, Segment::Emoji { .. })) {
+        return vec![];
+    }
+    let mut out = vec![];
+    let mut left = max;
+    for s in all {
+        let size = if let Segment::Text { text } = &s { text.chars().count() } else { 1 };
+        if size > left {
+            let start: String = if let Segment::Text { text } = &s { text.chars().take(left).collect() } else { String::new() };
+            push_text(&mut out, &(start + "…"));
+            break;
+        }
+        left -= size;
+        out.push(s);
+    }
+    out
+}
+
 fn is_blank(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
 }
@@ -184,6 +212,25 @@ pub fn count_characters(content: &str, tags: &[Vec<String>]) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn emoji_of_a_status() {
+        let text = |s: &str| Segment::Text { text: s.into() };
+        let emoji = |code: &str| Segment::Emoji { shortcode: code.into(), url: format!("https://e.example/{code}.webp") };
+        let tag = |code: &str| t(&["emoji", code, &format!("https://e.example/{code}.webp")]);
+        let tags = [tag("gold_ingot"), tag("yudan_suruna"), tag("hoshii")];
+        let status = "節:gold_ingot:慎🏍️痩:yudan_suruna::hoshii:ｾﾙﾌﾎｽﾄ？ #tag https://a.example/b.png";
+        let all = [text("節"), emoji("gold_ingot"), text("慎🏍️痩"), emoji("yudan_suruna"), emoji("hoshii"), text("ｾﾙﾌﾎｽﾄ？ #tag https://a.example/b.png")];
+        assert_eq!(status_segments(status, &tags, 200), all);
+        // without a tag, or with a picture that is not https, it is text
+        assert_eq!(status_segments(status, &[], 200), []);
+        assert_eq!(status_segments(":cat:", &[t(&["emoji", "cat", "http://e.example/cat.png"])], 200), []);
+        assert_eq!(status_segments(":dog::hoshii:", &tags, 200), [text(":dog:"), emoji("hoshii")]);
+        assert_eq!(status_segments("12:30:hoshii:", &tags, 200), [text("12:30"), emoji("hoshii")]);
+        // an emoji is one, however long its name, and never cut
+        assert_eq!(status_segments(":hoshii::hoshii::hoshii:", &tags, 2), [emoji("hoshii"), emoji("hoshii"), text("…")]);
+        assert_eq!(status_segments(":hoshii:あいう", &tags, 3), [emoji("hoshii"), text("あい…")]);
+    }
 
     #[test]
     fn videos() {
