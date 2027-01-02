@@ -478,7 +478,11 @@ struct ProfileView: View {
                             .foregroundStyle(Color.primary)
                     }
                     // above the posts it is in a list, which would put an arrow after it and stretch it
-                    .navigationLinkIndicatorVisibility(.hidden).fixedSize()
+                    // (Xcode 16 cannot hide the arrow)
+                    #if compiler(>=6.2)
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    #endif
+                    .fixedSize()
                     .accessibilityLabel(L("自分の統計"))
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {
