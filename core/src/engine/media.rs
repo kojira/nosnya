@@ -8,7 +8,7 @@ use super::*;
 use crate::content::Segment;
 use crate::store::FeedNote;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// how often one page asks the relays for older posts
 const MAX_ASKS: u32 = 8;
@@ -25,7 +25,7 @@ const AHEAD: u64 = 60;
 /// reposts remembered whose original did not come
 const MAX_WAITING: usize = 500;
 /// posts checked with other relays at once
-const RECHECK: u32 = 60;
+const RECHECK: u32 = 30;
 const ORIGINALS: Duration = Duration::from_secs(5);
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -90,6 +90,8 @@ struct State {
     /// too much was missed to add it on top: starts again when asked for newer ones
     behind: bool,
     relays: u64,
+    /// whose posts these are: changes with who is followed
+    filter: String,
     version: String,
     mutes: u64,
     deletions: u64,
@@ -114,6 +116,7 @@ pub struct MediaFeed {
     /// one page at a time
     loading: Mutex<()>,
     closed: AtomicBool,
+    changes: AtomicU64,
 }
 
 /// The pictures and videos the post list shows in a post itself (not in what it quotes).
@@ -140,7 +143,7 @@ fn present() -> u64 {
 impl Engine {
     /// The media of a feed: "home", "global" or "user:<pubkey>".
     pub fn media_feed(self: Arc<Self>, name: String) -> Arc<MediaFeed> {
-        let feed = MediaFeed { engine: self, name, state: Default::default(), loading: Default::default(), closed: AtomicBool::new(false) };
+        let feed = MediaFeed { engine: self, name, state: Default::default(), loading: Default::default(), closed: AtomicBool::new(false), changes: AtomicU64::new(0) };
         feed.start_again(&mut feed.state.lock().unwrap());
         Arc::new(feed)
     }
@@ -151,6 +154,11 @@ impl MediaFeed {
     /// What to show, newest first.
     pub fn posts(&self) -> Vec<MediaPost> {
         self.state.lock().unwrap().rows.iter().map(|r| r.post.clone()).collect()
+    }
+
+    /// Another number whenever `posts` or `newer` may have changed.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Acquire)
     }
 
     /// How many newer ones wait for `show_newer` (at least that many).
@@ -193,7 +201,7 @@ impl MediaFeed {
         let present = present();
         let ahead = {
             let mut s = self.state.lock().unwrap();
-            self.check_relays(&mut s);
+            self.check_source(&mut s);
             s.rows.iter().filter(|r| r.at < s.sure).count()
         };
         self.stored(want.saturating_sub(ahead as u32));
@@ -255,6 +263,9 @@ impl MediaFeed {
         s.newer = newer;
         let moved = !place.is_empty();
         put_in(&mut s.rows, place);
+        if moved {
+            self.changed();
+        }
         moved
     }
 
@@ -270,7 +281,7 @@ impl MediaFeed {
         let e = &self.engine;
         let top = {
             let mut s = self.state.lock().unwrap();
-            if self.check_relays(&mut s) {
+            if self.check_source(&mut s) {
                 drop(s);
                 self.load(RECHECK);
                 return true;
@@ -295,6 +306,7 @@ impl MediaFeed {
             }
         }
         self.state.lock().unwrap().behind = true;
+        self.changed();
         true
     }
 
@@ -308,6 +320,7 @@ impl MediaFeed {
         }
         let newer = std::mem::take(&mut s.newer);
         put_in(&mut s.rows, newer);
+        self.changed();
         true
     }
 
@@ -331,6 +344,10 @@ fn put_in(rows: &mut Vec<Row>, more: Vec<Row>) {
 }
 
 impl MediaFeed {
+    fn changed(&self) {
+        self.changes.fetch_add(1, Ordering::AcqRel);
+    }
+
     fn start_again(&self, s: &mut State) {
         let g = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Acquire);
         let e = &self.engine;
@@ -338,16 +355,27 @@ impl MediaFeed {
             cursor: present() + AHEAD,
             sure: present() + AHEAD,
             relays: e.relays_version(),
+            filter: self.filter(),
             mutes: g(&e.mute_gen),
             deletions: g(&e.del_gen),
             names: g(&e.meta_gen),
             run: s.run + 1,
             ..Default::default()
         };
+        self.changed();
+    }
+
+    fn filter(&self) -> String {
+        self.engine.feed_filter(&self.name).map(|f| f.to_string()).unwrap_or_default()
     }
 
     /// Other relays are in use: they may have more anywhere, so all is checked again.
-    fn check_relays(&self, s: &mut State) -> bool {
+    /// Someone else is followed: another list.
+    fn check_source(&self, s: &mut State) -> bool {
+        if s.filter != self.filter() {
+            self.start_again(s);
+            return true;
+        }
         let relays = self.engine.relays_version();
         let other = s.relays != relays;
         if other {
@@ -373,6 +401,7 @@ impl MediaFeed {
         let had = s.rows.len() + s.newer.len();
         put_in(&mut s.rows, place);
         put_in(&mut s.newer, above);
+        self.changed();
         self.engine.dirty.store(true, Ordering::Release);
         s.rows.len() + s.newer.len() - had
     }
@@ -491,7 +520,11 @@ impl MediaFeed {
                 r.post.author = known.entry(r.post.pubkey.clone()).or_insert_with_key(|p| e.name_of(p)).clone();
             }
         }
-        s.newer.len() != newer_before || s.rows.len() != rows_before.len() || s.rows.iter().zip(&rows_before).any(|(r, b)| r.post != *b)
+        let changed = s.newer.len() != newer_before || s.rows.len() != rows_before.len() || s.rows.iter().zip(&rows_before).any(|(r, b)| r.post != *b);
+        if changed {
+            self.changed();
+        }
+        changed
     }
 
     /// Something was muted or is not any more: the stored posts once more, as far as they were read.
@@ -660,7 +693,9 @@ mod tests {
         f.stored(10);
         assert_eq!(names(&f), ["a", "c", "b"]);
         f.refresh();
+        let changes = f.changes();
         assert!(!f.refresh(), "nothing changed");
+        assert_eq!(f.changes(), changes);
         e.set_muted_local(hex_of(&a), true).unwrap();
         e.set_muted_word_local("spoiler".into(), true).unwrap();
         assert!(f.refresh());
@@ -715,6 +750,23 @@ mod tests {
         };
         assert_eq!(sorted(names(&f)), sorted(want));
         assert!(log.lock().unwrap().iter().all(|v| v.to_string().len() < 128 * 1024));
+    }
+
+    #[test]
+    fn following_someone_else_changes_the_list() {
+        let (me, a) = (Keys::generate(), Keys::generate());
+        let list = say(&me, 3, "", PAST, &[t(&["p", &hex_of(&a)])]);
+        let (_rt, e, events, _) = online("media-follow", vec![photo(&a, "a", PAST), photo(&me, "mine", PAST - 1)]);
+        e.login(me.secret_key().to_secret_hex()).unwrap();
+        let f = e.clone().media_feed("home".into());
+        assert_eq!(f.load(5), MediaLoad::End);
+        assert_eq!(names(&f), ["mine"]);
+        assert!(!f.catch_up());
+        events.lock().unwrap().push(list.clone());
+        put(&e, &[&list]);
+        until("followed", || e.store.follows(&hex_of(&me)).len() == 1);
+        assert!(f.catch_up());
+        assert_eq!(names(&f), ["a", "mine"]);
     }
 
     #[test]
