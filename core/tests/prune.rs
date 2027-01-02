@@ -296,7 +296,7 @@ fn profiles_outlive_posts_whatever_their_date() {
             n += 1;
             let e = event(&Keys::generate(), 0, &format!(r#"{{"name":"n{n}","about":"{}"}}"#, "about me ".repeat(80)), &[], NOW);
             put(&s, &e);
-            assert!(n % 50 > 0 || stored(&s, &e));
+            assert!(n % 50 > 0 || stored(&s, &e), "{n}: {} lost writes with {} of {} bytes used", s.write_failures(), s.used_bytes(), s.limit());
         }
     }
     let record = shown(&dir, &s);
@@ -307,6 +307,30 @@ fn profiles_outlive_posts_whatever_their_date() {
     assert!(s.has_note(&profile.id.to_hex()));
     assert!(!s.has_note(&latest.id.to_hex()));
     assert_eq!(s.stray_entries(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Taking in a long backlog must not keep the pages that writing sets free from being
+/// used again: the file would be full, and events lost, with hardly anything stored.
+#[test]
+fn a_backlog_does_not_fill_the_file() {
+    let dir = dir("backlog");
+    let them = Keys::generate();
+    let s = Store::open(&dir, LIMIT).unwrap();
+    // takes as long to check as a good one, but is not written
+    let mut forged = serde_json::to_value(event(&them, 1, "forged", &[], NOW)).unwrap();
+    forged["sig"] = event(&them, 1, "another", &[], NOW).sig.to_string().into();
+    let forged = format!("[\"EVENT\",\"x\",{forged}]");
+    let good: Vec<Event> = (0..400).map(|i| event(&them, 1, &format!("good {i}"), &[], NOW + i)).collect();
+    for e in &good {
+        put(&s, e);
+        // an odd number: both threads that take events in get good ones
+        (0..24).for_each(|_| s.ingest_from(&forged, RELAY).unwrap());
+    }
+    let all = good.iter().all(|e| stored(&s, e));
+    assert!(all && s.write_failures() == 0, "{} lost writes with {} of {} bytes used", s.write_failures(), s.used_bytes(), s.limit());
+    assert!(!prune::is_due(&s));
     drop(s);
     let _ = std::fs::remove_dir_all(dir);
 }

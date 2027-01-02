@@ -12,6 +12,7 @@ Copy of the `nostrdb` 0.9.0 crate (https://github.com/damus-io/nostrdb-rs), with
 - `nostrdb/deps/lmdb/mdb.c`, `lmdb.h`: `mdb_env_set_softlimit` and `mdb_txn_dirty_pages`. The map is a sixteenth (at least 4 MiB) larger than the configured size, but only deleting may use that part: a full database needs free pages to delete anything.
 - `nostrdb/deps/lmdb/mdb.c`, `lmdb.h`: `mdb_env_release_pages` (`ndb_release_pages`) takes the mapped pages of the file out of the memory of the process on Linux and Android, where they count. Deleting does so every few notes.
 - `nostrdb/src/nostrdb.c`: lost write transactions are counted (`ndb_write_failures`); a transaction that cannot begin no longer leaks its notes. `ndb_used_bytes` tells the size without free pages, `ndb_next_note` walks the notes. `nostrdb/src/thread.h`: `pthread_cond_broadcast` for Windows.
+- `nostrdb/src/nostrdb.c`: the threads that take events in look at the database anew for each event. One read transaction for a whole backlog kept the writer from reusing the pages it freed meanwhile: the file grew to its limit and events were lost, although little was stored.
 - `src/ndb.rs` and both `src/bindings_*.rs`: the above for Rust.
 - `build.rs`: rebuilt when any of the C sources change, not only `nostrdb.c`.
 - Files that are not needed for building (tests, samples, documents, libsodium sources) removed.
