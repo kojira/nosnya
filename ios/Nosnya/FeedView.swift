@@ -159,6 +159,15 @@ struct FeedView: View {
                 jumpToLatest()
             }
         }
+        // back from the media: the setting may have changed meanwhile
+        .onChange(of: tabTag) { _, tag in
+            guard tag == 1 else { return }
+            if settings.tabReselect == 1 {
+                if travelUntil == nil { freezeTimeline() }
+            } else if travelUntil != nil {
+                jumpToLatest()
+            }
+        }
         // around a post nothing new is shown until the list has reached the latest
         .onChange(of: atLatest) { _, latest in
             guard moment != nil else { return }

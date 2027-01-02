@@ -130,7 +130,10 @@ fun FeedScreen(
             if (settings.tabReselect == 1) { if (window.travelUntil == null) window.freeze() } else if (window.travelUntil != null) window.jumpToLatest()
         }
     }
+    // (a tap from before this list was there, such as on the media or the other timeline, is not for it)
+    val tappedBefore = remember { model.tabReselect }
     LaunchedEffect(model.tabReselect) {
+        if (model.tabReselect == tappedBefore) return@LaunchedEffect
         if (tabTag < 0 || model.tabReselect.first != tabTag) return@LaunchedEffect
         if (settings.tabReselect == 1 && tabTag == TAB_TIMELINE) window.travelBack(settings.timeTravelMinutes) else window.jumpToLatest()
     }
