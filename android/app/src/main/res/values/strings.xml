@@ -1257,6 +1257,10 @@
     <string name="emoji_set_unuse">Remove from list</string>
     <string name="emoji_set_use">Add to list</string>
     <string name="emoji_make">Make an emoji</string>
+    <string name="emoji_from_drawing">Make a custom emoji</string>
+    <string name="emoji_keep_paper">Keep the paper color</string>
+    <string name="emoji_err_nothing_drawn">Nothing visible is drawn</string>
+    <string name="emoji_picture">Picture of the emoji</string>
     <string name="emoji_make_public">Anyone can see the picture and its name</string>
     <string name="emoji_choose_picture">Choose a picture for the emoji</string>
     <string name="emoji_from_file">From Files</string>

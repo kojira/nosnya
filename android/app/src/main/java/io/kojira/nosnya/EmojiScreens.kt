@@ -32,6 +32,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.CustomEmoji
+import uniffi.nosnya_core.Drawing
 import uniffi.nosnya_core.EmojiChange
 import uniffi.nosnya_core.EmojiDetails
 import uniffi.nosnya_core.EmojiList
@@ -39,6 +40,7 @@ import uniffi.nosnya_core.EmojiSet
 import uniffi.nosnya_core.EmojiSetInfo
 import uniffi.nosnya_core.Engine
 import uniffi.nosnya_core.emojiChanges
+import uniffi.nosnya_core.emojiPicture
 import uniffi.nosnya_core.emojiSetChanges
 
 /** Runs one save at a time, off the main thread. The core refuses it when the account is no longer the one it was meant for. */
@@ -172,8 +174,11 @@ sealed class EmojiScreen(protected val model: AppModel) {
         }
     }
 
-    /** Makes one emoji: a picture, a name, then it goes onto our list or into a set of ours (`set`). */
-    class Make(model: AppModel, context: Context, private val pubkey: String, private val set: String?) : EmojiScreen(model) {
+    /**
+     * Makes one emoji: a picture, a name, then it goes onto our list or into a set of ours (`set`).
+     * The picture is that of `drawing` when given; otherwise one is chosen here.
+     */
+    class Make(model: AppModel, context: Context, private val pubkey: String, private val set: String?, val drawing: Drawing? = null) : EmojiScreen(model) {
         private val resolver = context.applicationContext.contentResolver
         private val scope = MainScope()
         var name by mutableStateOf("")
@@ -189,9 +194,14 @@ sealed class EmojiScreen(protected val model: AppModel) {
         var reading by mutableStateOf(false)
             private set
 
-        /** where it was uploaded; kept when saving fails, so that it is not sent twice */
-        private var uploaded: String? = null
-        override val changed get() = file != null || name.isNotEmpty()
+        /** the paper of the drawing stays under it */
+        var keepPaper by mutableStateOf(false)
+            private set
+
+        /** where pictures were uploaded; kept when saving fails, so that none is sent twice */
+        private val uploaded = mutableListOf<Pair<ByteArray, String>>()
+        // a drawing is not lost with this page
+        override val changed get() = (if (drawing != null) keepPaper else file != null) || name.isNotEmpty()
         val ready get() = file != null && !reading && name.isNotEmpty() && problem == null
 
         fun rename(to: String) {
@@ -199,17 +209,32 @@ sealed class EmojiScreen(protected val model: AppModel) {
             problem = if (to.isEmpty()) null else model.engine.emojiNameProblem(to, set)
         }
 
+        init { takeDrawing() }
+
+        fun keepPaper(keep: Boolean) {
+            if (reading || work.busy) return
+            keepPaper = keep
+            takeDrawing()
+        }
+
+        private fun takeDrawing() {
+            val d = drawing ?: return
+            val paper = keepPaper
+            take { emojiPicture(DrawRender.emoji(d, paper) ?: error(EMOJI_NOTHING_DRAWN)).data to "" }
+        }
+
+        fun take(uri: Uri, named: Boolean) = take { EmojiPictures.read(resolver, uri) to if (named) EmojiPictures.name(resolver, uri) else "" }
+
         /** Reads and prepares a picture; the one before stays when this one cannot be used. */
-        fun take(uri: Uri, named: Boolean) {
+        private fun take(read: () -> Pair<ByteArray, String>) {
             if (reading || work.busy) return
             reading = true
             work.error = null
             scope.launch {
-                val made = withContext(Dispatchers.IO) { runCatching { EmojiPictures.read(resolver, uri) to if (named) EmojiPictures.name(resolver, uri) else "" } }
+                val made = withContext(Dispatchers.IO) { runCatching(read) }
                 reading = false
                 made.onSuccess { (data, suggested) ->
                     file = data
-                    uploaded = null
                     if (name.isEmpty()) rename(suggested)
                 }.onFailure { work.error = coreMessage(it) }
             }
@@ -217,11 +242,11 @@ sealed class EmojiScreen(protected val model: AppModel) {
 
         fun save() {
             val data = file ?: return
-            val url = uploaded
+            val url = uploaded.find { it.first.contentEquals(data) }?.second
             if (url == null) {
                 val server = model.blossomServer
                 return work.run({ it.uploadEmoji(pubkey, data, server) }) {
-                    uploaded = it
+                    uploaded.add(data to it)
                     save()
                 }
             }
@@ -371,6 +396,7 @@ fun emojiMessage(raw: String): String = when (raw) {
     "セットの名前を入れてください" -> stringResource(R.string.emoji_err_set_name)
     "名前に使えるのは半角の英数字と _ だけです（64 文字まで）" -> stringResource(R.string.emoji_err_name)
     EMOJI_UNREADABLE -> stringResource(R.string.emoji_err_unreadable)
+    EMOJI_NOTHING_DRAWN -> stringResource(R.string.emoji_err_nothing_drawn)
     EMOJI_TOO_LARGE -> stringResource(R.string.emoji_err_large)
     "使えるのは PNG・WebP・GIF・JPEG の画像です" -> stringResource(R.string.emoji_err_format)
     "動く画像が大きすぎます（1 MB、1024 px まで）" -> stringResource(R.string.emoji_err_moving_large)
@@ -378,4 +404,5 @@ fun emojiMessage(raw: String): String = when (raw) {
 }
 
 const val EMOJI_UNREADABLE = "この画像は読めません"
+const val EMOJI_NOTHING_DRAWN = "見えるものが描かれていません"
 const val EMOJI_TOO_LARGE = "画像が大きすぎます"
