@@ -36,7 +36,7 @@ struct NoteView: View {
     @State private var talkVersion = ""
     @State private var reactions: [ReactionCount] = []
     @State private var zaps: ZapTotal?
-    @State private var bookmarked = false
+    @State private var bookmarked = Bookmarked.no
     @State private var seenOn: [String] = []
     /// who a reaction / Yo is addressed to, and what an unknown event says
     @State private var target: (String, String)?
@@ -114,7 +114,7 @@ struct NoteView: View {
         if rx != reactions { reactions = rx }
         let z = model.engine.noteZaps(id: id)
         if z != zaps { zaps = z }
-        let bm = model.engine.isBookmarked(id: id)
+        let bm = model.engine.bookmarked(id: id)
         if bm != bookmarked { bookmarked = bm }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
@@ -145,7 +145,7 @@ struct NoteView: View {
 
     /// What the opened post is drawn from.
     private struct MainKey: Equatable {
-        let note: FeedRow?, status: String?, statusSong: String?, statusSegments: [Segment]?, reactions: [ReactionCount], zaps: ZapTotal?, bookmarked: Bool, seenOn: [String]
+        let note: FeedRow?, status: String?, statusSong: String?, statusSegments: [Segment]?, reactions: [ReactionCount], zaps: ZapTotal?, bookmarked: Bookmarked, seenOn: [String]
         let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
     }
 
@@ -205,7 +205,7 @@ struct NoteView: View {
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 ProtectedMark(shown: n.protected)
-                BookmarkMark(shown: bookmarked)
+                BookmarkMark(state: bookmarked)
                 if n.kind == 1 || n.kind == 1068 || n.kind == 30023 {
                     NavigationLink(value: MomentRoute(id: n.id, pubkey: n.pubkey, createdAt: n.createdAt)) {
                         Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
@@ -284,7 +284,7 @@ struct NoteView: View {
             }
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                BookmarkMark(shown: bookmarked)
+                BookmarkMark(state: bookmarked)
             }
             SeenOn(relays: seenOn)
             if n.isYo, n.pubkey != model.engine.myPubkey() {

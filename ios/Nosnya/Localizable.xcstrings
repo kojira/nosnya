@@ -21438,23 +21438,6 @@
         }
       }
     },
-    "ほかに非公開のブックマークがあります": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There are also private bookmarks"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ほかに非公開のブックマークがあります"
-          }
-        }
-      }
-    },
     "まだブックマークはありません": {
       "extractionState": "manual",
       "localizations": {
@@ -21604,6 +21587,329 @@
           "stringUnit": {
             "state": "translated",
             "value": "この投稿はブックマークできません"
+          }
+        }
+      }
+    },
+    "非公開でブックマーク": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmark privately"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開でブックマーク"
+          }
+        }
+      }
+    },
+    "非公開でブックマークしました": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmarked privately"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開でブックマークしました"
+          }
+        }
+      }
+    },
+    "非公開にしました。前に公開した記録がリレーに残ることがあります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now private. Relays may still keep the earlier public record."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開にしました。前に公開した記録がリレーに残ることがあります"
+          }
+        }
+      }
+    },
+    "公開しました": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now public"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開しました"
+          }
+        }
+      }
+    },
+    "非公開でブックマーク済み": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privately bookmarked post"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開でブックマーク済み"
+          }
+        }
+      }
+    },
+    "鍵の印のものは自分だけ、ほかはだれでも見られます": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only you can see those with a lock. Anyone can see the others."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鍵の印のものは自分だけ、ほかはだれでも見られます"
+          }
+        }
+      }
+    },
+    "公開しますか？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make it public?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開しますか？"
+          }
+        }
+      }
+    },
+    "公開する": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make public"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開する"
+          }
+        }
+      }
+    },
+    "だれでも見られるようになります": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone will be able to see it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "だれでも見られるようになります"
+          }
+        }
+      }
+    },
+    "非公開のブックマークを読み込み中": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading your private bookmarks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開のブックマークを読み込み中"
+          }
+        }
+      }
+    },
+    "閲覧専用のため、非公開のブックマークは読めません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private bookmarks cannot be read in a view-only login."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閲覧専用のため、非公開のブックマークは読めません"
+          }
+        }
+      }
+    },
+    "ほかに非公開のブックマークがあります。押すともう一度読みます": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are also private bookmarks. Tap to try reading them again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかに非公開のブックマークがあります。押すともう一度読みます"
+          }
+        }
+      }
+    },
+    "公開にする": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make public"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開にする"
+          }
+        }
+      }
+    },
+    "非公開にする": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make private"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開にする"
+          }
+        }
+      }
+    },
+    "非公開のブックマーク": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private bookmark"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開のブックマーク"
+          }
+        }
+      }
+    },
+    "公開のブックマーク": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public bookmark"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開のブックマーク"
+          }
+        }
+      }
+    },
+    "非公開のブックマークを読めないため、変更は保存していません。もう一度試してください": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your private bookmarks could not be read, so nothing was saved. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開のブックマークを読めないため、変更は保存していません。もう一度試してください"
+          }
+        }
+      }
+    },
+    "公開のブックマークだけ外しました。非公開のブックマークは読めないため、確かめられません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the public bookmark was removed. Your private bookmarks could not be read, so it may still be there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開のブックマークだけ外しました。非公開のブックマークは読めないため、確かめられません"
+          }
+        }
+      }
+    },
+    "非公開のブックマークを暗号化できませんでした。変更は保存していません": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The private bookmarks could not be encrypted. Nothing was saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非公開のブックマークを暗号化できませんでした。変更は保存していません"
           }
         }
       }
