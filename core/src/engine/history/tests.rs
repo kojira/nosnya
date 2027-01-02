@@ -157,6 +157,26 @@ fn after_a_restart_only_the_gap_is_asked_for() {
 }
 
 #[test]
+fn a_page_wanted_twice_at_once_is_asked_for_once() {
+    let k = Keys::generate();
+    let m = mock(posts(&k, 10), Duration::from_millis(500));
+    let dir = temp("history-twice");
+    let e = start(&dir, &[&m]);
+    let before = now() - 1800;
+    // connected first: both ask at the same moment
+    assert!((0..1000).any(|_| e.connected_relays() > 0 || { std::thread::sleep(Duration::from_millis(10)); false }));
+    std::thread::scope(|s| {
+        let both = [(); 2].map(|_| s.spawn(|| e.load_history("global".into(), before)));
+        both.into_iter().for_each(|t| assert!(t.join().unwrap()));
+    });
+    assert_eq!(m.take_asked().len(), 1);
+    assert!(e.asking.lock().unwrap().is_empty());
+    assert_eq!(e.history_covered("global".into(), before), 0);
+    drop(e);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_record_is_written_by_itself() {
     let k = Keys::generate();
     let m = mock(posts(&k, 3), Duration::ZERO);

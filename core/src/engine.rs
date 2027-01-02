@@ -570,6 +570,8 @@ pub struct Engine {
     history: Mutex<HashMap<String, history::Spans>>,
     /// the same for each relay, kept over restarts
     answered: Arc<history::answered::Answered>,
+    /// history pages being asked for
+    asking: Mutex<HashMap<history::Page, history::PageResult>>,
     loading: Mutex<std::collections::HashSet<String>>,
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
@@ -778,6 +780,7 @@ impl Engine {
             list_cursor: Mutex::new(None),
             history: Default::default(),
             answered,
+            asking: Default::default(),
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),

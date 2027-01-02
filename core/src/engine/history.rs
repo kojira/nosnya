@@ -19,6 +19,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// Answers that come in this time are written down together.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 
+/// The list (`history_key`) and the time before which a page is asked for.
+pub(super) type Page = (String, u64);
+/// Held by the one who asks; then whether a relay answered, for who else wants the page.
+pub(super) type PageResult = Arc<Mutex<Option<bool>>>;
+
 /// Stretches [from, to) of time already asked about, newest first, not touching.
 #[derive(Clone, Default)]
 pub(crate) struct Spans(pub(super) Vec<(u64, u64)>);
@@ -128,6 +133,38 @@ impl Engine {
         if before == 0 {
             return true;
         }
+        // filling a hole and going on to older rows can want the same page at once
+        let page = (self.history_key(&name), before);
+        let result = Arc::new(Mutex::new(None));
+        let mut mine = result.lock().unwrap();
+        let other = match self.asking.lock().unwrap().entry(page.clone()) {
+            std::collections::hash_map::Entry::Occupied(o) => Some(o.get().clone()),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(result.clone());
+                None
+            }
+        };
+        if let Some(other) = other {
+            return other.lock().is_ok_and(|r| *r == Some(true));
+        }
+        let _asking = Asking(self, page);
+        let ok = self.ask_for_page(name, known, before);
+        *mine = Some(ok);
+        ok
+    }
+}
+
+/// Takes the page off the list of those being asked for, however it ended.
+struct Asking<'a>(&'a Engine, Page);
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.asking.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl Engine {
+    fn ask_for_page(&self, name: String, known: Spans, before: u64) -> bool {
         // only the hole, when it has an end
         let since = known.next_below(before);
         let asked_at = Timestamp::now().as_secs();
@@ -182,7 +219,10 @@ impl Engine {
         self.fetch_missing_meta();
         true
     }
+}
 
+#[uniffi::export]
+impl Engine {
     /// Up to where (exclusive) the list is known to have no holes, going up from
     /// `after` (exclusive). `after + 1`: not asked yet.
     pub fn history_covered_after(&self, name: String, after: u64) -> u64 {
