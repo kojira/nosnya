@@ -93,13 +93,15 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
     }
 }
 
-/** Long press on a message: reply, react, quote, copy, broadcast, bookmark, delete or mute / report (iOS MessageRow context menu). */
+/** Long press on a message: reply, react, quote, copy, who reacted, broadcast, bookmark, delete or mute / report (iOS MessageRow context menu). */
 @Composable
 private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: () -> Unit, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
     val model = LocalAppModel.current
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    var showReactors by remember { mutableStateOf(false) }
     if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
+    if (showReactors) ReactorsSheet(m.id, null) { showReactors = false }
     DropdownMenu(open, close) {
         DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { close(); onReply() }, leadingIcon = { Icon(Ph.ArrowBendUpLeft, null) })
         DropdownMenuItem({ Text(stringResource(R.string.choose_recipients)) }, { close(); onChooseRecipients() }, leadingIcon = { Icon(Ph.Users, null) })
@@ -112,6 +114,7 @@ private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: 
             DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { close(); onQuote() }, leadingIcon = { Icon(Ph.Quotes, null) })
         }
         DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { close(); copyText(context, m.content) }, leadingIcon = { Icon(Ph.Copy, null) })
+        DropdownMenuItem({ Text(stringResource(R.string.reactors_title)) }, { close(); showReactors = true }, leadingIcon = { Icon(Ph.Users, null) })
         if (model.engine.canBroadcast(m.id)) {
             DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Ph.Broadcast, null) })
         }
