@@ -202,6 +202,7 @@ impl MediaFeed {
         let ahead = {
             let mut s = self.state.lock().unwrap();
             self.check_source(&mut s);
+            self.check_answers(&mut s);
             s.rows.iter().filter(|r| r.at < s.sure).count()
         };
         self.stored(want.saturating_sub(ahead as u32));
@@ -251,6 +252,12 @@ impl MediaFeed {
         }
     }
 
+    /// Whether the list is still known to be complete down to its end. After `catch_up` it
+    /// may not be any more: `load` has to go on then.
+    pub fn ended(&self) -> bool {
+        self.state.lock().unwrap().sure == 0
+    }
+
     /// The last post on screen: what belongs above it waits, so that nothing on screen
     /// moves. None (the screen is not full): everything goes to its place. True when
     /// `posts` or `newer` changed.
@@ -286,6 +293,7 @@ impl MediaFeed {
                 self.load(RECHECK);
                 return true;
             }
+            self.check_answers(&mut s);
             s.top
         };
         // (nothing was loaded yet)
@@ -383,6 +391,19 @@ impl MediaFeed {
             s.run += 1;
         }
         other
+    }
+
+    /// Some answers do not count any more (too old, posts were deleted, a relay is back that
+    /// was not asked): from the first hole down all is checked again.
+    fn check_answers(&self, s: &mut State) {
+        if s.top == 0 {
+            return;
+        }
+        let floor = self.engine.history_covered(self.name.clone(), s.top);
+        if floor > s.sure {
+            s.sure = floor;
+            s.run += 1;
+        }
     }
 
     /// Put in what was read. One that is there already stays where it is.

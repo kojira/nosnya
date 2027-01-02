@@ -56,6 +56,8 @@ final class MediaListModel: ObservableObject {
         let feed = feed
         _ = await History.away { feed.catchUp() }
         await publish()
+        // not the end any more: other relays, or answers that no longer count
+        if status == .end, await !History.away({ feed.ended() }) { status = .idle; loadMore() }
     }
 
     func coreChanged() {

@@ -62,6 +62,8 @@ class MediaListModel(private val engine: Engine, name: String) {
     private suspend fun catchUp() {
         away { feed.catchUp() }
         publish()
+        // not the end any more: other relays, or answers that no longer count
+        if (status == MediaStatus.END && !away { feed.ended() }) { status = MediaStatus.IDLE; loadMore() }
     }
 
     suspend fun coreChanged() {

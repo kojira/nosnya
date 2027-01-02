@@ -415,3 +415,135 @@ fn a_slow_relay_is_not_waited_for_after_a_restart() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `n` pictures an hour apart, the newest an hour ago.
+fn photos(k: &Keys, n: u64) -> Vec<Event> {
+    let now = now();
+    (1..=n).map(|i| EventBuilder::new(Kind::TextNote, format!("https://m.example/{i}.jpg")).custom_created_at(Timestamp::from(now - i * 3600)).finalize(k).unwrap()).collect()
+}
+
+/// Loads the media list to its end.
+fn media_to_end(f: &media::MediaFeed) {
+    for _ in 0..30 {
+        match f.load(100) {
+            media::MediaLoad::End => return,
+            media::MediaLoad::More | media::MediaLoad::Paused => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("does not get to the end");
+}
+
+#[test]
+fn the_media_list_uses_what_was_answered_before_a_restart() {
+    let k = Keys::generate();
+    let m = mock(photos(&k, 450), Duration::ZERO);
+    let dir = temp("history-media-restart");
+    let e = start(&dir, &[&m]);
+    // the posts were read, not the media
+    read_all(&e, "global");
+    assert!(m.take_asked().len() > 1);
+    end(e);
+
+    let e = start(&dir, &[&m]);
+    let f = e.clone().media_feed("global".into());
+    media_to_end(&f);
+    assert_eq!(f.posts().len(), 450);
+    let asked = m.take_asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0]["since"].as_u64().unwrap() > now() - 2 * 600, "only the gap: {}", asked[0]);
+    drop(f);
+    drop(e);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_media_list_is_not_at_its_end_when_answers_no_longer_count() {
+    let k = Keys::generate();
+    let all = photos(&k, 20);
+    let (a, b) = (mock(all[..10].to_vec(), Duration::ZERO), mock(all[10..].to_vec(), Duration::ZERO));
+    let dir = temp("history-media-end");
+    let e = start(&dir, &[&a]);
+    read_all(&e, "global");
+    end(e);
+
+    let e = start(&dir, &[&a]);
+    let f = e.clone().media_feed("global".into());
+    media_to_end(&f);
+    f.catch_up();
+    assert!(f.ended() && f.posts().len() == 10);
+    // a relay that has not answered is in use (again)
+    e.pool.set_relays(&[a.url.clone(), b.url.clone()]);
+    assert!((0..1000).any(|_| e.connected_relays() == 2 || { std::thread::sleep(Duration::from_millis(10)); false }));
+    f.catch_up();
+    assert!(!f.ended());
+    media_to_end(&f);
+    assert!(f.ended() && f.posts().len() == 20);
+    // posts are being deleted
+    assert!(e.answered.start_deleting());
+    e.answered.deleted();
+    e.forget_history();
+    f.catch_up();
+    assert!(!f.ended());
+    assert_eq!(f.posts().len(), 20, "what is shown stays");
+    media_to_end(&f);
+    drop(f);
+    end(e);
+
+    // kept answers that got too old count as little as dropped ones
+    let e = start(&dir, &[&a, &b]);
+    let f = e.clone().media_feed("global".into());
+    media_to_end(&f);
+    a.take_asked();
+    e.answered.forget();
+    f.catch_up();
+    assert!(!f.ended());
+    media_to_end(&f);
+    assert!(f.ended() && !a.take_asked().is_empty());
+    drop(f);
+    drop(e);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn posts_and_media_share_a_page_and_leaving_one_does_not_stop_the_other() {
+    let k = Keys::generate();
+    let m = mock(photos(&k, 10), Duration::from_millis(700));
+    let dir = temp("history-media-twice");
+    let e = start(&dir, &[&m]);
+    assert!((0..1000).any(|_| e.connected_relays() > 0 || { std::thread::sleep(Duration::from_millis(10)); false }));
+    for media_first in [true, false] {
+        e.forget_history();
+        e.answered.forget();
+        // the newest part is known: both want the page below it
+        let before = now() - 1800;
+        e.history.lock().unwrap().entry(e.history_key("global")).or_default().add(before, now() + 1000);
+        m.take_asked();
+        let f = e.clone().media_feed("global".into());
+        let asked = || assert!((0..500).any(|_| !m.asked.lock().unwrap().is_empty() || { std::thread::sleep(Duration::from_millis(10)); false }));
+        std::thread::scope(|s| {
+            let posts = || e.load_history("global".into(), before);
+            let (posts, media) = if media_first {
+                let media = s.spawn(|| f.load(5));
+                asked();
+                (s.spawn(posts), media)
+            } else {
+                let posts = s.spawn(posts);
+                asked();
+                (posts, s.spawn(|| f.load(5)))
+            };
+            std::thread::sleep(Duration::from_millis(100));
+            f.leave();
+            assert!(posts.join().unwrap(), "media first: {media_first}");
+            assert_eq!(media.join().unwrap(), media::MediaLoad::Paused);
+        });
+        assert_eq!(m.take_asked().len(), 1);
+        assert_eq!(e.history_covered("global".into(), before), 0);
+        f.reopen();
+        media_to_end(&f);
+        assert_eq!(f.posts().len(), 10);
+        assert!(m.take_asked().is_empty());
+    }
+    drop(e);
+    let _ = std::fs::remove_dir_all(dir);
+}
