@@ -800,6 +800,7 @@ struct MessageList: UIViewRepresentable {
                     UIAction(title: L("絵文字を選んでリアクション"), image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: L("引用"), image: UIImage(systemName: "quote.bubble")) { _ in AppModel.shared?.quoteTarget = quote },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
+                    ReactedPeople.action(row.message.id),
                 ] + BroadcastPost.actions(row.message.id) + BookmarkPost.actions(row.message.id) + (row.message.mine ? [
                     UIAction(title: L("このメッセージを消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(row.message.id) },
                 ] : [
