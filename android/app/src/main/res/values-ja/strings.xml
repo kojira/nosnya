@@ -1179,7 +1179,9 @@
     <string name="emoji_view_set">セットを見る</string>
     <string name="emoji_set_deleted">このセットは消されています</string>
     <string name="emoji_set_missing">セットが見つかりません</string>
-    <string name="emoji_count">%d 個</string>
+    <plurals name="emoji_count">
+        <item quantity="other">%1$d 個</item>
+    </plurals>
     <string name="emoji_set_unuse">一覧から外す</string>
     <string name="emoji_set_use">一覧に追加</string>
     <string name="emoji_err_not_read">今の絵文字の一覧をリレーで確かめられませんでした。変更は保存していません。もう一度試してください</string>

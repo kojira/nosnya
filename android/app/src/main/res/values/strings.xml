@@ -1199,7 +1199,10 @@
     <string name="emoji_view_set">View set</string>
     <string name="emoji_set_deleted">This set was deleted</string>
     <string name="emoji_set_missing">Set not found</string>
-    <string name="emoji_count">%d emoji</string>
+    <plurals name="emoji_count">
+        <item quantity="one">%1$d emoji</item>
+        <item quantity="other">%1$d emoji</item>
+    </plurals>
     <string name="emoji_set_unuse">Remove from list</string>
     <string name="emoji_set_use">Add to list</string>
     <string name="emoji_err_not_read">Couldn\'t confirm your current emoji list with your relays. Nothing was saved. Try again.</string>
