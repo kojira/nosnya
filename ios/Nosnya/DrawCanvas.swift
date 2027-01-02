@@ -8,9 +8,16 @@ import UIKit
 @MainActor
 final class DrawDocument: ObservableObject {
     @Published var drawing: Drawing
-    @Published var active = 0
+    @Published var active = 0 { didSet { if text != nil { changeText { _ in } } } }
     @Published var ink: InkBrush = .round
-    @Published var tool: DrawTool = .pen
+    /// another tool puts the text in first; when it cannot go in, the text tool stays
+    @Published var tool: DrawTool = .pen { didSet { if oldValue == .text, tool != .text, !finishText() { tool = .text } } }
+    /// the text being placed (DrawText.swift), and whether its letters are being typed
+    @Published var text: DrawTextItem?
+    @Published var typingText = false
+    /// the look of the next text
+    var lastText: DrawTextItem?
+    var textCache = DrawTextCache()
     @Published var color = "#222222"
     @Published var width: Float = 4
     /// 0..1+ share of the 100 KB budget (updated after each stroke)
@@ -105,8 +112,8 @@ final class DrawDocument: ObservableObject {
         return Layer(name: name, visible: true, opacity: 1, author: "", strokes: [], pixels: g)
     }
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canUndo: Bool { !undoStack.isEmpty && text == nil }
+    var canRedo: Bool { !redoStack.isEmpty && text == nil }
     var activeLayer: Layer? { drawing.layers.indices.contains(active) ? drawing.layers[active] : nil }
     func isBase(_ i: Int) -> Bool { i < baseLayers }
     /// what gets posted: only my layers when adding onto a drawing
@@ -136,8 +143,8 @@ final class DrawDocument: ObservableObject {
         redoStack.removeAll()
     }
 
-    func undo() { guard let d = undoStack.popLast() else { return }; redoStack.append(current); restore(d); dropMissingSelection(); refresh() }
-    func redo() { guard let d = redoStack.popLast() else { return }; undoStack.append(current); restore(d); dropMissingSelection(); refresh() }
+    func undo() { guard text == nil, let d = undoStack.popLast() else { return }; redoStack.append(current); restore(d); dropMissingSelection(); refresh() }
+    func redo() { guard text == nil, let d = redoStack.popLast() else { return }; undoStack.append(current); restore(d); dropMissingSelection(); refresh() }
     private func dropMissingSelection() { if let id = selectedStamp, !stamps.contains(where: { $0.id == id }) { selectedStamp = nil } }
 
     // MARK: photo stamps and crop
@@ -253,8 +260,12 @@ final class DrawDocument: ObservableObject {
         guard drawing.layers.indices.contains(active), drawing.layers[active].visible, !isBase(active) else { return }
         snapshot()
         drawing.layers[active].strokes.append(contentsOf: strokes)
-        if !recentColors.contains(stroke.color) { recentColors.insert(stroke.color, at: 0); recentColors = Array(recentColors.prefix(8)) }
+        noteColors([stroke.color])
         refresh()
+    }
+
+    func noteColors(_ colors: [String]) {
+        for c in colors where !recentColors.contains(c) { recentColors.insert(c, at: 0); recentColors = Array(recentColors.prefix(8)) }
     }
 
     /// Eraser: removes whole strokes (on the active layer) that pass within `r` of `p`.
@@ -314,20 +325,39 @@ final class DrawDocument: ObservableObject {
 
     /// palette index (1-based) for the current colour, adding it when new; nil when the palette is full
     private func paletteIndex(_ g: inout PixelGrid) -> UInt8? {
+        let i = DrawDocument.paletteIndex(&g, color, colors: DrawDocument.maxPalette)
+        if i == nil { notice = L("1 枚の絵で使える色は %@ 色までです", DrawDocument.maxPalette) }
+        return i
+    }
+
+    private static func paletteIndex(_ g: inout PixelGrid, _ color: String, colors: Int) -> UInt8? {
         let c = color.lowercased()
         if let i = g.palette.firstIndex(of: c) { return UInt8(i + 1) }
         // reuse a slot whose colour no longer appears on the grid
-        if g.palette.count >= DrawDocument.maxPalette {
+        if g.palette.count >= colors {
             let used = Set(g.cells)
-            guard let free = g.palette.indices.first(where: { !used.contains(UInt8($0 + 1)) }) else {
-                notice = L("1 枚の絵で使える色は %@ 色までです", DrawDocument.maxPalette)
-                return nil
-            }
+            guard let free = g.palette.indices.first(where: { !used.contains(UInt8($0 + 1)) }) else { return nil }
             g.palette[free] = c
             return UInt8(free + 1)
         }
         g.palette.append(c)
         return UInt8(g.palette.count)
+    }
+
+    /// `grid` with the cells of a text painted, the border first; nil when it would need more than `colors` colours
+    func painted(_ cells: LetterCells, on grid: PixelGrid, color: String, border: String, colors: Int) -> PixelGrid? {
+        var g = grid
+        for (list, ink) in [(cells.border, border), (cells.text, color)] where !list.isEmpty {
+            guard let v = DrawDocument.paletteIndex(&g, ink, colors: colors) else { return nil }
+            for i in list { DrawDocument.set(&g, Int(i), v) }
+        }
+        return g
+    }
+
+    func replacePixels(_ g: PixelGrid) {
+        snapshot()
+        drawing.layers[active].pixels = g
+        refresh()
     }
 
     private static func set(_ g: inout PixelGrid, _ i: Int, _ v: UInt8) {
@@ -451,7 +481,7 @@ final class DrawDocument: ObservableObject {
     }
 }
 
-enum DrawTool { case pen, eraser, fill, picker, mosaic, stamp }
+enum DrawTool { case pen, eraser, fill, picker, text, mosaic, stamp }
 
 // MARK: - Drafts (device only, never sent to relays)
 
@@ -463,7 +493,7 @@ enum DrawDrafts {
     }
 
     @MainActor static func save(_ doc: DrawDocument) {
-        let svg = drawSvg(drawing: doc.drawing)
+        let svg = drawSvg(drawing: doc.drawingWithText)
         try? svg.write(to: dir.appendingPathComponent("\(doc.id).svg"), atomically: true, encoding: .utf8)
     }
 
@@ -541,15 +571,16 @@ enum DrawRender {
 
     /// Draws `d` into `ctx` (in drawing coordinates). `upTo`: number of strokes
     /// to draw, counted across layers bottom to top (for the animation); nil = all.
+    /// `extra` paints more onto the layer `over`.
     /// `partial` (0..1): how much of the next stroke to draw after `upTo` (animation)
-    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil, partial: CGFloat = 0) {
+    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil, partial: CGFloat = 0, over: Int? = nil, extra: ((CGContext) -> Void)? = nil) {
         if !d.background.isEmpty {
             ctx.setFillColor(color(d.background).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
         }
         var left = upTo ?? Int.max
         var part = partial
-        for l in d.layers where l.visible {
+        for (i, l) in d.layers.enumerated() where l.visible {
             guard left > 0 || part > 0 else { break }
             ctx.saveGState()
             ctx.setAlpha(CGFloat(l.opacity))
@@ -574,6 +605,7 @@ enum DrawRender {
                     }
                 }
             }
+            if i == over { extra?(ctx) }
             ctx.endTransparencyLayer()
             ctx.restoreGState()
         }
@@ -661,8 +693,15 @@ final class CanvasView: UIView {
     private(set) var pan: CGPoint = .zero
     private var current: [Point] = []
     private var times: [TimeInterval] = []
+    /// the finished drawing as it was painted last (it is the same while a line or a text moves)
     private var cache: UIImage?
-    private var cacheKey = -1
+    private var cacheKey: (drawing: Drawing, zoom: CGFloat, pan: CGPoint, size: CGSize)?
+    /// a finger on the canvas with the text tool, and the gestures that change the text
+    var textDrag: (start: CGPoint, last: CGPoint)?
+    var textMoving = false
+    var textTouches = Set<ObjectIdentifier>()
+    /// how far the drawing is moved up so that the text stays over the keyboard
+    private var lift: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -708,6 +747,7 @@ final class CanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        liftText()
         guard let doc, doc.photo != nil else { if zoom == 1 && pan == .zero { fit() }; return }
         guard bounds.width > 0, bounds.height > 0, bounds.size != placedSize else { return }
         if placedSize == .zero {
@@ -718,6 +758,17 @@ final class CanvasView: UIView {
             setNeedsDisplay()
         }
         placedSize = bounds.size
+    }
+
+    func liftText() {
+        pan.y += lift
+        lift = 0
+        if let doc, doc.typingText, let t = doc.text, bounds.height > 0 {
+            let y = t.center.y * zoom + pan.y
+            lift = y - min(max(y, min(50, bounds.height / 2)), max(bounds.height - 50, bounds.height / 2))
+            pan.y -= lift
+        }
+        setNeedsDisplay()
     }
 
     /// after an undo or a new crop the shown photo changes shape
@@ -774,6 +825,7 @@ final class CanvasView: UIView {
             return
         }
         let c = g.location(in: self)
+        if textGesture(g, at: toDrawing(c), { $0.size *= g.scale }) { g.scale = 1; return }
         let before = toShown(c)
         zoom = max(0.2, min(12, zoom * g.scale)); g.scale = 1
         pan = CGPoint(x: c.x - before.x * zoom, y: c.y - before.y * zoom)
@@ -817,6 +869,7 @@ final class CanvasView: UIView {
     }
 
     @objc private func onRotate(_ g: UIRotationGestureRecognizer) {
+        if textGesture(g, at: toDrawing(g.location(in: self)), { $0.angle += g.rotation }) { g.rotation = 0; return }
         guard let id = stampGesture(g) else { return }
         // the shown photo is only ever turned by quarter turns, which keep angles
         doc?.changeStamp(id) { $0.angle += g.rotation }
@@ -843,7 +896,7 @@ final class CanvasView: UIView {
     @objc private func onUndo() { current = []; Task { @MainActor in doc?.undo(); invalidate() } }
     @objc private func onRedo() { current = []; Task { @MainActor in doc?.redo(); invalidate() } }
 
-    func invalidate() { cacheKey = -1; setNeedsDisplay() }
+    func invalidate() { setNeedsDisplay() }
 
     /// last point of a pixel drag (drawing space); nil when not dragging pixels
     private var pixelLast: CGPoint?
@@ -853,11 +906,13 @@ final class CanvasView: UIView {
             current = []
             if draggedStamp != nil { doc?.endStampEdit(); draggedStamp = nil }
             tapStart = nil
+            textTouchCancelled()
             return
         }
         if closesKeyboard?() == true { return }
         let p = toDrawing(t.location(in: self))
         switch doc.tool {
+        case .text: textTouchBegan(p); return
         case .stamp:
             if let id = doc.stamp(at: p, slop: 22 / unit) {
                 doc.selectedStamp = id
@@ -890,6 +945,7 @@ final class CanvasView: UIView {
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard event?.allTouches?.count == 1, let t = touches.first else { current = []; pixelLast = nil; tapStart = nil; setNeedsDisplay(); return }
+        if textDrag != nil { textTouchMoved(toDrawing(t.location(in: self))); return }
         if let id = draggedStamp, let last = dragLast, let doc {
             let p = toDrawing(t.location(in: self))
             doc.changeStamp(id) { $0.center.x += p.x - last.x; $0.center.y += p.y - last.y }
@@ -920,6 +976,7 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if textDrag != nil { textTouchEnded(); return }
         if pixelLast != nil { pixelLast = nil; doc?.endEdit(); return }
         if draggedStamp != nil { draggedStamp = nil; doc?.endStampEdit(); invalidate(); return }
         if tapStart != nil, let doc, doc.tool == .stamp, let t = touches.first {
@@ -941,6 +998,7 @@ final class CanvasView: UIView {
         invalidate()
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        textTouchCancelled()
         if pixelLast != nil { pixelLast = nil; doc?.endEdit() }
         if draggedStamp != nil { draggedStamp = nil; doc?.endStampEdit() }
         tapStart = nil
@@ -968,14 +1026,41 @@ final class CanvasView: UIView {
             PhotoMarkup(drawing: d, masks: masks, stamps: doc.stamps).paint(photo, in: ctx)
             if doc.tool == .stamp, let id = doc.selectedStamp, let s = doc.stamps.first(where: { $0.id == id }) { drawSelection(s, ctx) }
         } else {
-            DrawRender.draw(d, in: ctx)
+            paintDrawing(ctx)
         }
         if let g = doc.activeLayer?.pixels, doc.activeLayer?.visible == true { drawGrid(g, d, ctx) }
         if !current.isEmpty && doc.tool == .pen {
             let strokes = doc.ink.strokes(current, times: times, color: doc.color, width: doc.width)
             DrawRender.paint(strokes[...], in: ctx)
         }
+        if doc.text != nil { ctx.resetClip(); drawTextFrame(ctx) }
         ctx.restoreGState()
+    }
+
+    /// The drawing with the text being placed. While the text moves over a drawing of lines,
+    /// only its outlines are painted each time.
+    private func paintDrawing(_ ctx: CGContext) {
+        guard let doc else { return }
+        let outlines = textMoving && !doc.activeIsPixel && doc.activeLayer?.visible == true && !doc.isBase(doc.active)
+        if outlines, doc.activeLayer?.opacity != 1 || doc.drawing.layers.lastIndex(where: \.visible) != doc.active {
+            DrawRender.draw(doc.drawing, in: ctx, over: doc.active) { self.paintMovingText($0) }
+            return
+        }
+        let d = outlines ? doc.drawing : doc.drawingWithText
+        if cache == nil || cacheKey?.drawing != d || cacheKey?.zoom != zoom || cacheKey?.pan != pan || cacheKey?.size != bounds.size {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = contentScaleFactor
+            format.preferredRange = .standard
+            cache = UIGraphicsImageRenderer(size: bounds.size, format: format).image { c in
+                c.cgContext.translateBy(x: pan.x, y: pan.y)
+                c.cgContext.scaleBy(x: zoom, y: zoom)
+                c.cgContext.clip(to: CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
+                DrawRender.draw(d, in: c.cgContext)
+            }
+            cacheKey = (d, zoom, pan, bounds.size)
+        }
+        cache?.draw(in: CGRect(x: -pan.x / zoom, y: -pan.y / zoom, width: bounds.width / zoom, height: bounds.height / zoom))
+        if outlines { paintMovingText(ctx) }
     }
 }
 
@@ -985,6 +1070,7 @@ extension CanvasView: UIGestureRecognizerDelegate {
         (g is UIPinchGestureRecognizer && other is UIRotationGestureRecognizer) || (g is UIRotationGestureRecognizer && other is UIPinchGestureRecognizer)
     }
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g is UIRotationGestureRecognizer, doc?.tool == .text { return true }
         if g is UIRotationGestureRecognizer || g is UILongPressGestureRecognizer { return doc?.tool == .stamp }
         return true
     }
@@ -1043,7 +1129,7 @@ struct CanvasRepresentable: UIViewRepresentable {
         if doc.photo != nil { v.contentMode = .redraw }
         return v
     }
-    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.closesKeyboard = closesKeyboard; v.refitIfCropChanged(); v.updateAccessibility(); v.invalidate() }
+    func updateUIView(_ v: CanvasView, context: Context) { v.doc = doc; v.closesKeyboard = closesKeyboard; v.refitIfCropChanged(); v.updateAccessibility(); v.liftText() }
 }
 
 // MARK: - Editor screen
@@ -1051,6 +1137,7 @@ struct CanvasRepresentable: UIViewRepresentable {
 struct DrawEditor: View {
     @StateObject var doc: DrawDocument
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @EnvironmentObject var model: AppModel
     @State private var showLayers = true
     @State private var showColors = false
@@ -1062,8 +1149,10 @@ struct DrawEditor: View {
         VStack(spacing: 0) {
             if let song = doc.song { MixPlayback(art: nil, song: song) }
             CanvasRepresentable(doc: doc)
-            toolbar
-            if showLayers { layerList }
+            if doc.typingText { DrawTextInputBar(doc: doc) } else {
+                toolbar
+                if showLayers { layerList }
+            }
         }
         .overlay(alignment: .top) {
             if let m = doc.notice {
@@ -1076,10 +1165,17 @@ struct DrawEditor: View {
         .navigationTitle(doc.parent.isEmpty ? (doc.pixelArt ? L("ドット絵") : L("ベクター")) : L("描き足し"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .navigationBarBackButtonHidden(doc.text != nil)
         .toolbar {
+            if doc.text != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { if doc.finishText() { dismiss() } } label: { Image(systemName: "chevron.backward") }
+                        .accessibilityLabel("戻る")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("投稿") { showPost = true }
-                    .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || DrawRender.steps(doc.ownDrawing) == 0 || doc.budget > 1)
+                Button("投稿") { if doc.finishText() { showPost = true } }
+                    .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || (DrawRender.steps(doc.ownDrawing) == 0 && doc.text == nil) || doc.budget > 1)
             }
         }
         .sheet(isPresented: $showBrushes) { BrushSheet(doc: doc) }
@@ -1088,6 +1184,8 @@ struct DrawEditor: View {
         .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
         .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh()
         }
+        // the draft has the text too, should the app not come back
+        .onChange(of: phase) { _, now in if now != .active, doc.text != nil { DrawDrafts.save(doc) } }
     }
 
     private var toolbar: some View {
@@ -1101,23 +1199,26 @@ struct DrawEditor: View {
                     .accessibilityLabel("塗りつぶし")
                 toolButton("eyedropper", on: doc.tool == .picker) { doc.tool = .picker }
                     .accessibilityLabel("スポイト")
+                toolButton("textformat", on: doc.tool == .text) { doc.tool = .text }
+                    .accessibilityLabel("文字ツール")
                 Button { showColors = true } label: {
                     Circle().fill(Color(DrawRender.color(doc.color))).frame(width: 26, height: 26)
                         .overlay(Circle().stroke(Color(.separator), lineWidth: 1))
-                        .frame(width: 38, height: 38)
+                        .frame(minWidth: 28, maxWidth: 38).frame(height: 38)
                 }
+                .layoutPriority(1)
                 .accessibilityLabel("色")
                 Spacer(minLength: 0)
                 toolButton("arrow.uturn.backward", on: false) { doc.undo() }.disabled(!doc.canUndo)
                     .accessibilityLabel("取り消す")
                 toolButton("arrow.uturn.forward", on: false) { doc.redo() }.disabled(!doc.canRedo)
                     .accessibilityLabel("やり直す")
-                toolButton("play.fill", on: false) { showPlayer = true }.disabled(DrawRender.steps(doc.drawing) == 0)
+                toolButton("play.fill", on: false) { if doc.finishText() { showPlayer = true } }.disabled(DrawRender.steps(doc.drawing) == 0 && doc.text == nil)
                     .accessibilityLabel("描いた順に見る")
                 toolButton("square.3.layers.3d", on: showLayers) { withAnimation { showLayers.toggle() } }
                     .accessibilityLabel("レイヤー")
             }
-            HStack(spacing: 10) {
+            if doc.tool == .text { DrawTextControls(doc: doc, owner: model.engine.myPubkey() ?? "") } else { HStack(spacing: 10) {
                 if doc.activeIsPixel {
                     Picker("ペンの大きさ", selection: $doc.brush) {
                         ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
@@ -1142,7 +1243,7 @@ struct DrawEditor: View {
                     Text("\(Int(doc.width))").font(.caption.monospacedDigit()).frame(width: 22)
                     Spacer(minLength: 0)
                 }
-            }
+            } }
             // size budget (100 KB)
             HStack(spacing: 6) {
                 ProgressView(value: min(1, Double(doc.budget)))
@@ -1158,11 +1259,12 @@ struct DrawEditor: View {
     private func toolButton(_ sym: String, on: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             Image(systemName: sym).font(.system(size: 17, weight: .semibold))
-                .frame(width: 38, height: 38)
+                .frame(minWidth: 28, maxWidth: 38).frame(height: 38)
                 .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.accent : Color(.tertiarySystemFill)))
                 .foregroundStyle(on ? .white : .primary)
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
     }
 
     private var layerList: some View {
@@ -1215,8 +1317,12 @@ struct ColorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var book: PaletteBook
 
-    init(doc: DrawDocument, owner: String) {
+    /// which colour of the document is chosen
+    private let color: ReferenceWritableKeyPath<DrawDocument, String>
+
+    init(doc: DrawDocument, owner: String, color: ReferenceWritableKeyPath<DrawDocument, String>? = nil) {
         self.doc = doc
+        self.color = color ?? \.color
         _book = StateObject(wrappedValue: PaletteBook(owner: owner))
     }
 
@@ -1230,7 +1336,7 @@ struct ColorSheet: View {
                     Text("最近使った色").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(doc.recentColors)
                     NavigationLink {
-                        PaletteLibrary(book: book, currentColor: doc.color)
+                        PaletteLibrary(book: book, currentColor: doc[keyPath: color])
                             .navigationTitle("パレット").navigationBarTitleDisplayMode(.inline)
                     } label: {
                         HStack {
@@ -1246,8 +1352,8 @@ struct ColorSheet: View {
                     Text("基本色").font(.caption.bold()).foregroundStyle(.secondary)
                     swatches(Self.palette)
                     ColorPicker(L("ほかの色"), selection: Binding(
-                        get: { Color(DrawRender.color(doc.color)) },
-                        set: { doc.color = Self.hex(UIColor($0)) }), supportsOpacity: false)
+                        get: { Color(DrawRender.color(doc[keyPath: color])) },
+                        set: { doc[keyPath: color] = Self.hex(UIColor($0)) }), supportsOpacity: false)
                 }
                 .padding()
             }
@@ -1259,9 +1365,9 @@ struct ColorSheet: View {
     private func swatches(_ cs: [String]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 8)], spacing: 8) {
             ForEach(Array(cs.enumerated()), id: \.offset) { _, c in
-                Button { doc.color = c; dismiss() } label: {
+                Button { doc[keyPath: color] = c; dismiss() } label: {
                     Circle().fill(Color(DrawRender.color(c))).frame(width: 34, height: 34)
-                        .overlay(Circle().stroke(c == doc.color ? Theme.accent : Color(.separator), lineWidth: c == doc.color ? 3 : 1))
+                        .overlay(Circle().stroke(c == doc[keyPath: color] ? Theme.accent : Color(.separator), lineWidth: c == doc[keyPath: color] ? 3 : 1))
                 }
                 .buttonStyle(.plain)
             }
