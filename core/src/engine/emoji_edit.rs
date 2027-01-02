@@ -150,7 +150,7 @@ fn checked_code(code: &str) -> Result<&str, NosnyaError> {
 }
 
 fn taken(code: &str) -> NosnyaError {
-    NosnyaError::Msg(format!(":{code}: という名前の絵文字がもうあります"))
+    NosnyaError::Msg(format!("この名前の絵文字はもうあります（:{code}:）"))
 }
 
 /// `others`: emoji that come with the sets on the list.

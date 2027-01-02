@@ -136,6 +136,8 @@ struct InlineText: View {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openURL) private var openURL
     @Environment(\.openSearch) private var openSearch
+    /// set where a tap on a custom emoji shows it large
+    @Environment(\.openEmoji) private var openEmoji
 
     /// mention links use this scheme; tapping one opens the profile in the app
     static let mentionScheme = "nosnya-profile"
@@ -173,7 +175,26 @@ struct InlineText: View {
         }
     }
 
-    private func styled(_ t: Text) -> some View {
+    @ViewBuilder private func styled(_ t: Text) -> some View {
+        if let openEmoji {
+            let all = Self.customEmoji(segments)
+            selectable(t).modifier(EmojiTaps(emojis: all, open: openEmoji))
+        } else {
+            selectable(t)
+        }
+    }
+
+    /// The custom emoji of a text, each once.
+    static func customEmoji(_ segments: [Segment]) -> [CustomEmoji] {
+        var seen = Set<CustomEmoji>()
+        return segments.compactMap {
+            guard case let .emoji(code, url) = $0 else { return nil }
+            let e = CustomEmoji(shortcode: code, url: url, set: "")
+            return seen.insert(e).inserted ? e : nil
+        }
+    }
+
+    private func selectable(_ t: Text) -> some View {
         t.font(.system(size: fontSize))
             .foregroundStyle(foreground)
             .tint(linkColor)
@@ -201,12 +222,15 @@ struct InlineText: View {
             ForEach(Array(line.enumerated()), id: \.offset) { _, s in
                 switch s {
                 case let .emoji(code, url):
-                    if let img = emoji[url] {
-                        let w = img.size.height > 0 ? h * img.size.width / img.size.height : h
-                        Image(uiImage: img).resizable().interpolation(.high).frame(width: w, height: h)
-                    } else {
-                        Text(":\(code):").font(.system(size: fontSize * 0.8)).foregroundStyle(.secondary).frame(height: h)
+                    Group {
+                        if let img = emoji[url] {
+                            let w = img.size.height > 0 ? h * img.size.width / img.size.height : h
+                            Image(uiImage: img).resizable().interpolation(.high).frame(width: w, height: h)
+                        } else {
+                            Text(":\(code):").font(.system(size: fontSize * 0.8)).foregroundStyle(.secondary).frame(height: h)
+                        }
                     }
+                    .modifier(EmojiTile(emoji: CustomEmoji(shortcode: code, url: url, set: ""), open: openEmoji))
                 case let .text(t):
                     // each emoji in a fixed square, like a custom emoji tile (no font line gap)
                     ForEach(Array(t.filter { !$0.isWhitespace }.enumerated()), id: \.offset) { _, ch in
@@ -324,9 +348,9 @@ struct InlineText: View {
                 if let img = emoji[url] {
                     let h = fontSize * 1.3
                     let w = img.size.height > 0 ? h * img.size.width / img.size.height : h
-                    parts.append(Text(Image(uiImage: resized(img, w: w, h: h))).baselineOffset(-fontSize * 0.25))
+                    parts.append(marked(Text(Image(uiImage: resized(img, w: w, h: h))).baselineOffset(-fontSize * 0.25), code, url))
                 } else {
-                    parts.append(Text(":\(code):").foregroundColor(.secondary))
+                    parts.append(marked(Text(":\(code):").foregroundColor(.secondary), code, url))
                 }
             case let .mention(pubkey, label):
                 var a = AttributedString("@\(label)")
@@ -345,6 +369,12 @@ struct InlineText: View {
             }
         }
         return Self.joined(parts[...])
+    }
+
+    /// Lets `EmojiTaps` find the emoji in the laid out text.
+    private func marked(_ t: Text, _ code: String, _ url: String) -> Text {
+        guard openEmoji != nil, #available(iOS 18, *) else { return t }
+        return t.customAttribute(EmojiMark(emoji: CustomEmoji(shortcode: code, url: url, set: "")))
     }
 
     /// Joins in halves: SwiftUI resolves joined texts recursively, so a chain made one by
@@ -1130,6 +1160,8 @@ struct QuoteCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { openNote(id) }
+        // a tap on an emoji opens the quoted post too
+        .environment(\.openEmoji, nil)
         .onAppear(perform: load)
         // a name (the author's, or one in the text) may arrive after the note
         .onCoreChange { if note == nil || names != model.engine.namesVersion() { load() } }
@@ -1194,6 +1226,7 @@ struct AddrCard: View {
     @Environment(\.openNote) private var openNote
     @Environment(\.openProfile) private var openProfile
     @State private var ev: AddrEvent?
+    @State private var emojiSet: EmojiSetTarget?
     @State private var waited = false
 
     var body: some View {
@@ -1205,6 +1238,8 @@ struct AddrCard: View {
             }
             if let e = ev {
                 Text(e.title).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(2)
+                    // or a tap here goes to the author right below
+                    .onTapGesture(perform: open)
                 if !e.summary.isEmpty {
                     Text(e.summary).font(.system(size: settings.bodySize - 2)).foregroundStyle(.secondary).lineLimit(3)
                 }
@@ -1225,10 +1260,19 @@ struct AddrCard: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground).opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
         .contentShape(RoundedRectangle(cornerRadius: 12))
-        .onTapGesture { if let e = ev { openNote(e.id) } }
+        .onTapGesture(perform: open)
+        .sheet(item: $emojiSet) { EmojiSetSheet(target: $0).environmentObject(model).environmentObject(settings) }
         .onAppear(perform: load)
         .onCoreChange { if ev == nil { load() } }
         .task { try? await Task.sleep(for: .seconds(10)); if ev == nil { waited = true } }
+    }
+
+    private func open() {
+        if kind == 30030 {
+            emojiSet = EmojiSetTarget(address: "\(kind):\(pubkey):\(identifier)", relays: relays)
+        } else if let e = ev {
+            openNote(e.id)
+        }
     }
 
     private func load() {

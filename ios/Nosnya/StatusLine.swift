@@ -84,6 +84,7 @@ struct StatusLine: View {
     /// false inside a button, which is one element for VoiceOver
     var spoken = true
     @Environment(\.openSong) private var openSong
+    @Environment(\.openEmoji) private var openEmoji
 
     private static let size: CGFloat = 11
 
@@ -95,13 +96,25 @@ struct StatusLine: View {
                 .accessibilityAction { openSong(pubkey, event: song, line: text) }
                 .accessibilityHint(spoken ? L("曲の詳細を開く") : "")
                 .overlay {
-                    ExactTap { openSong(pubkey, event: song, line: text) }
+                    ExactTap(action: { openSong(pubkey, event: song, line: text) }, hold: showEmoji)
                         .padding(EdgeInsets(top: -area.top, leading: -area.leading, bottom: -area.bottom, trailing: -area.trailing))
                         .accessibilityHidden(true)
                 }
+                .modifier(ShowEmojiAction(open: showEmoji))
+        } else if let showEmoji {
+            line
+                .overlay { ExactTap(action: showEmoji, hold: showEmoji).accessibilityHidden(true) }
+                .modifier(ShowEmojiAction(open: showEmoji))
         } else {
             line
         }
+    }
+
+    /// Shows the emoji of the status large; nil without any, and in timelines.
+    private var showEmoji: (() -> Void)? {
+        let emojis = InlineText.customEmoji(segments)
+        guard let openEmoji, !emojis.isEmpty else { return nil }
+        return { openEmoji(emojis) }
     }
 
     private var line: some View {
@@ -119,10 +132,14 @@ struct StatusLine: View {
 /// which here are meant for the name, the post above or the text below.
 private struct ExactTap: UIViewRepresentable {
     let action: () -> Void
+    /// for a long press
+    var hold: (() -> Void)?
 
     final class Coordinator: NSObject {
         var action: () -> Void = {}
+        var hold: (() -> Void)?
         @objc func tapped() { action() }
+        @objc func held(_ press: UILongPressGestureRecognizer) { if press.state == .began { hold?() } }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -130,8 +147,12 @@ private struct ExactTap: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        if hold != nil { view.addGestureRecognizer(UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held))) }
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) { context.coordinator.action = action }
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.action = action
+        context.coordinator.hold = hold
+    }
 }
