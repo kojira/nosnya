@@ -166,7 +166,10 @@ struct MediaListView: View {
         MediaSquares(list: list, posts: list.posts, status: list.status, toTop: list.toTop, header: header, headerEdge: headerEdge,
                      covered: settings.showContentWarnings ? nil : revealed.ids, locale: settings.language.locale,
                      onOpen: { post in
-                         if post.contentWarning != nil, !settings.showContentWarnings, !revealed.ids.contains(post.id) { revealed.reveal(post.id) } else { opened = post }
+                         if post.contentWarning != nil, !settings.showContentWarnings, !revealed.ids.contains(post.id) { revealed.reveal(post.id); return }
+                         // room for the large picture: squares off screen come back from disk
+                         Task { await ImageLoader.shared.purge() }
+                         opened = post
                      },
                      onPost: { openNote($0.id) })
             .overlay(alignment: .top) {
