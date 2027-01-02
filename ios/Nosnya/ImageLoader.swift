@@ -97,6 +97,16 @@ actor ImageLoader {
         return img
     }
 
+    /// A file made here (first frames of videos), on disk with the pictures.
+    nonisolated func kept(_ key: String) -> Data? { try? Data(contentsOf: file(key)) }
+    func keep(_ data: Data, _ key: String) {
+        try? data.write(to: file(key), options: .atomic)
+        wrote()
+    }
+    nonisolated private func file(_ key: String) -> URL {
+        diskDir.appendingPathComponent(SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined())
+    }
+
     /// data: URLs can be very long: they are keyed by a hash
     nonisolated static func cacheID(_ url: String) -> String {
         url.hasPrefix("data:") ? "data:" + SHA256.hash(data: Data(url.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() : url
@@ -294,7 +304,7 @@ actor ImageLoader {
 
     /// The middle square of a picture. Its short side is decoded to `px`, so that a
     /// long picture is sharp too; what is cut off does not stay in memory.
-    private static func middle(_ data: Data, px: Int) -> UIImage? {
+    static func middle(_ data: Data, px: Int) -> UIImage? {
         var longSide = px
         if let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
            let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],

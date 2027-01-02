@@ -199,6 +199,9 @@ struct ProfileView: View {
     @State private var openedSongMuted = false
     @State private var viewer: ImageViewerTarget?
     @State private var naming: PetnameTarget?
+    /// pictures and videos only; every profile starts with its posts
+    @State private var media = false
+    @State private var pickerEdge: CGFloat?
     @State private var showingFollows = false
     @State private var showingFollowers = false
     @State private var showingRelays = false
@@ -216,9 +219,13 @@ struct ProfileView: View {
 
     var body: some View {
         // the profile scrolls away with the posts (newest first)
-        FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true,
-                 header: p.map { AnyView(header($0).environmentObject(model).environmentObject(settings)) },
-                 pinned: pinned)
+        ZStack {
+            FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true, header: top, pinned: pinned)
+                .behindMedia(media)
+            if media {
+                MediaListView(feed: "user:\(pubkey)", header: top, headerEdge: pickerEdge, list: MediaLists.list("user:\(pubkey)", model))
+            }
+        }
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
@@ -310,6 +317,17 @@ struct ProfileView: View {
             }
         }
         .onCoreChange { reload() }
+    }
+
+    /// The profile and what to show below it.
+    private var top: AnyView? {
+        p.map { p in
+            AnyView(VStack(spacing: 0) {
+                header(p)
+                ProfileMediaPicker(media: $media) { pickerEdge = $0 }
+            }
+            .environmentObject(model).environmentObject(settings))
+        }
     }
 
     private func reload() {

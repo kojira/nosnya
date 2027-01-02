@@ -106,21 +106,45 @@ final class PlayClock {
 }
 
 /// First frame of a video (from the start of the file only: AVFoundation reads
-/// a few ranges, not the whole video). Kept in memory.
+/// a few ranges, not the whole video). Kept with the pictures on disk.
 actor VideoPoster {
     static let shared = VideoPoster()
-    private let cache = NSCache<NSString, UIImage>()
+    private let cache = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 8 * 1024 * 1024
+        return c
+    }()
+    /// several videos at a time in the media list
+    private let gate = AsyncGate(limit: 3)
 
     func poster(_ url: String) async -> UIImage? {
         if let c = cache.object(forKey: url as NSString) { return c }
-        guard let u = URL(string: url) else { return nil }
+        guard let data = await frame(url), let img = UIImage(data: data)?.preparingForDisplay() else { return nil }
+        cache.setObject(img, forKey: url as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
+        return img
+    }
+
+    /// The middle of it as a square, `px` on each side.
+    func square(_ url: String, px: Int) async -> UIImage? {
+        guard URL(string: url)?.pathExtension.lowercased() != "webm", let data = await frame(url) else { return nil }
+        return await Task.detached(priority: .utility) { ImageLoader.middle(data, px: px) }.value
+    }
+
+    private func frame(_ url: String) async -> Data? {
+        let key = "poster|\(url)"
+        if let kept = ImageLoader.shared.kept(key) { return kept }
+        await gate.wait()
+        defer { Task { await gate.signal() } }
+        // scrolled past while waiting
+        guard !Task.isCancelled, let u = URL(string: url) else { return nil }
+        if let kept = ImageLoader.shared.kept(key) { return kept }
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: u))
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 600, height: 600)
-        guard let cg = try? await gen.image(at: .zero).image else { return nil }
-        let img = UIImage(cgImage: cg)
-        cache.setObject(img, forKey: url as NSString)
-        return img
+        let cg = await withTaskCancellationHandler { try? await gen.image(at: .zero).image } onCancel: { gen.cancelAllCGImageGeneration() }
+        guard let cg, let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85) else { return nil }
+        await ImageLoader.shared.keep(data, key)
+        return data
     }
 }
 
