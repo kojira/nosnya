@@ -126,7 +126,7 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
                 ProtectedMark(o?.protected ?: r.protected)
                 Row {
                     Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, Modifier.alignByBaseline(), fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    statusOf(r.status, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false).alignByBaseline(), lead = "  ", above = 3.dp) }
+                    statusOf(r.status, r.statusSegments, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false).alignByBaseline(), lead = "  ", above = 3.dp) }
                 }
             }
             if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)

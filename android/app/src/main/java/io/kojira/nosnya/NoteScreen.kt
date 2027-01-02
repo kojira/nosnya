@@ -101,7 +101,7 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
                     ThreadList(it, id, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
                         when {
                             note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
-                            note != null -> MainNote(note, statusOf(it.status, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
+                            note != null -> MainNote(note, statusOf(it.status, it.statusSegments, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
                                 quoting = QuoteTarget(channel, note.id, note.author, note.content)
                             })
                             waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))

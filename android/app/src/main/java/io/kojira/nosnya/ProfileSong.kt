@@ -48,12 +48,13 @@ import androidx.core.net.toUri
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import uniffi.nosnya_core.Segment
 import uniffi.nosnya_core.songCoverLarge
 
 /** The song of a profile (NIP-38) as it was when its sheet was opened (iOS SongDetail). */
-data class SongDetail(val song: String, val page: String?, val cover: String?) {
+data class SongDetail(val song: String, val segments: List<Segment>, val page: String?, val cover: String?) {
     companion object {
-        val Saver = listSaver<SongDetail?, String?>({ s -> if (s == null) emptyList() else listOf(s.song, s.page, s.cover) }) { SongDetail(it[0]!!, it[1], it[2]) }
+        val Saver = listSaver<SongDetail?, String?>({ s -> if (s == null) emptyList() else listOf(s.song, s.page, s.cover) + StatusSegments.save(s.segments) }) { SongDetail(it[0]!!, StatusSegments.restore(it.drop(3).map { s -> s!! }), it[1], it[2]) }
     }
 }
 
@@ -69,9 +70,9 @@ fun ProfileSong(detail: SongDetail, open: (SongDetail) -> Unit) {
             .semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (detail.cover == null) return@Row Small("♪ ${detail.song}")
+        if (detail.cover == null) return@Row SmallStatus(detail.song, detail.segments, lead = "♪ ")
         RemoteImage(detail.cover, 32.dp, RoundedCornerShape(5.dp)) { NoteTile(32.dp, 16.dp) }
-        Small(detail.song)
+        SmallStatus(detail.song, detail.segments)
     }
 }
 
@@ -89,7 +90,7 @@ fun SongSheet(detail: SongDetail, close: () -> Unit) {
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SongCover(detail.cover, minOf(maxWidth, highest)) }
             SelectionContainer {
-                Text(detail.song, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                StatusText(detail.song, detail.segments, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center), maxLines = Int.MAX_VALUE)
             }
             detail.page?.let { PageButton(it) }
         }
