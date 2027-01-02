@@ -42,6 +42,8 @@ sealed interface PostRoute {
     class PickPeople(val badge: String, val giving: BadgeGiving, val picking: PeoplePicking) : PostRoute
     class EditBadge(val making: BadgeMaking) : PostRoute
     data object Yo : PostRoute
+    /** my bookmarks; the route holds the rows and the place, so they are there on the way back and after a rotation */
+    class Bookmarks(val visit: BookmarksVisit = BookmarksVisit()) : PostRoute
     /** the push settings, from the bell on a profile */
     data object Push : PostRoute
     /** the timeline around the time of a post; the route holds its rows and place, so they are there on the way back */

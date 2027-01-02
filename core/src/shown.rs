@@ -40,6 +40,8 @@ struct Records {
     /// shown since pruning last chose what to delete
     fresh: HashSet<u64>,
     changed: bool,
+    /// like `at`, but never written down: which posts these are is private
+    private: HashMap<u64, u64>,
 }
 
 pub struct Shown {
@@ -61,6 +63,13 @@ impl Shown {
         let mut w = self.waiting.lock().unwrap();
         let room = MOST_WAITING.saturating_sub(w.posts.len());
         w.posts.extend(ids.into_iter().take(room));
+    }
+
+    /// These events count as just shown until the next call. Only in memory.
+    pub fn keep_private(&self, store: &Store, ids: &[String]) {
+        let now = store.last_note_key().unwrap_or_default();
+        let keys = ids.iter().filter_map(|id| store.note_key(id)).map(|k| (k, now)).collect();
+        self.records.lock().unwrap().private = keys;
     }
 
     /// The name and picture of this person are on screen.
@@ -114,7 +123,8 @@ impl Shown {
 
     /// The newest note key when this note was last shown.
     pub(crate) fn used(&self, key: u64) -> Option<u64> {
-        self.records.lock().unwrap().at.get(&key).copied()
+        let r = self.records.lock().unwrap();
+        r.at.get(&key).max(r.private.get(&key)).copied()
     }
 
     #[cfg(test)]

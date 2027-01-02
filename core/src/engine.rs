@@ -4,6 +4,7 @@
 mod badge_edit;
 mod badge_issue;
 mod badges;
+mod bookmarks;
 mod followers;
 mod cache;
 mod cluster_switch;
@@ -12,6 +13,7 @@ mod feed_status;
 mod conversation;
 mod follows;
 mod hidden;
+mod private_list;
 mod private_mutes;
 mod push;
 mod reply_to;
@@ -644,6 +646,7 @@ pub struct Engine {
     pins: Arc<pins::PinState>,
     /// one save of our emoji at a time
     emoji_saving: Mutex<()>,
+    bookmarks: Arc<bookmarks::BookmarkWork>,
     conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
@@ -831,6 +834,7 @@ impl Engine {
             badges: Default::default(),
             pins: Default::default(),
             emoji_saving: Default::default(),
+            bookmarks: Default::default(),
             conversations: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
@@ -869,7 +873,7 @@ impl Engine {
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let status_sub = engine.store.subscribe_kinds(&[music_status::KIND_STATUS as u64])?;
-            let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
+            let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, bookmarks::KIND_BOOKMARKS as u64, 10008, 30008, 30009])?;
             let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             // a quote can be of any kind
             let any_sub = engine.store.subscribe_all()?;
@@ -3681,7 +3685,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10000, 10001, 10002, 10005, 10030], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10000, 10001, 10002, 10003, 10005, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 1068, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );

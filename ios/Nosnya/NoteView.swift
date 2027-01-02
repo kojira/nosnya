@@ -36,6 +36,7 @@ struct NoteView: View {
     @State private var talkVersion = ""
     @State private var reactions: [ReactionCount] = []
     @State private var zaps: ZapTotal?
+    @State private var bookmarked = Bookmarked.no
     @State private var seenOn: [String] = []
     /// who a reaction / Yo is addressed to, and what an unknown event says
     @State private var target: (String, String)?
@@ -115,6 +116,8 @@ struct NoteView: View {
         if rx != reactions { reactions = rx }
         let z = model.engine.noteZaps(id: id)
         if z != zaps { zaps = z }
+        let bm = model.engine.bookmarked(id: id)
+        if bm != bookmarked { bookmarked = bm }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
         // only the event page (not a post) shows these
@@ -144,12 +147,12 @@ struct NoteView: View {
 
     /// What the opened post is drawn from.
     private struct MainKey: Equatable {
-        let note: FeedRow?, status: String?, statusSong: String?, statusSegments: [Segment]?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
+        let note: FeedRow?, status: String?, statusSong: String?, statusSegments: [Segment]?, reactions: [ReactionCount], zaps: ZapTotal?, bookmarked: Bookmarked, seenOn: [String]
         let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
     }
 
     private var mainKey: MainKey {
-        MainKey(note: note, status: talk?.status, statusSong: talk?.statusSong, statusSegments: talk?.statusSegments, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
+        MainKey(note: note, status: talk?.status, statusSong: talk?.statusSong, statusSegments: talk?.statusSegments, reactions: reactions, zaps: zaps, bookmarked: bookmarked, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
                 waited: waited, via: settings.showVia, clock24: settings.use24h)
     }
 
@@ -205,6 +208,7 @@ struct NoteView: View {
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 ProtectedMark(shown: n.protected)
+                BookmarkMark(state: bookmarked)
                 if n.kind == 1 || n.kind == 1068 || n.kind == 30023 {
                     NavigationLink(value: MomentRoute(id: n.id, pubkey: n.pubkey, createdAt: n.createdAt)) {
                         Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
@@ -284,7 +288,10 @@ struct NoteView: View {
                     Label("リアクションした投稿を開く", systemImage: "arrow.up.forward.square").font(.subheadline)
                 }
             }
-            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                BookmarkMark(state: bookmarked)
+            }
             SeenOn(relays: seenOn)
             if n.isYo, n.pubkey != model.engine.myPubkey() {
                 YoButton(pubkey: n.pubkey, label: L("Yo! を返す"))

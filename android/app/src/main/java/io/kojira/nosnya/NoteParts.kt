@@ -32,13 +32,14 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import uniffi.nosnya_core.AddrSummary
+import uniffi.nosnya_core.Bookmarked
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
 import uniffi.nosnya_core.ZapTotal
 
 /** The note itself, large, with the full date, the relays it came from and its buttons (iOS NoteView.main). */
 @Composable
-fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
+fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, bookmarked: Bookmarked, settings: Settings, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -59,6 +60,7 @@ fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
             ProtectedMark(n.protected)
+            BookmarkMark(bookmarked)
             // (a channel message is in no timeline)
             if (n.kind != 42u) {
                 IconButton(onClick = { actions.openMoment(n) }, Modifier.size(48.dp)) {
@@ -74,7 +76,7 @@ fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps
 
 /** A reaction / Yo / profile event: who, what, to whom (iOS NoteView.eventCard). */
 @Composable
-fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () -> Unit) {
+fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, bookmarked: Bookmarked, showJson: () -> Unit) {
     val actions = LocalRichTextActions.current
     val settings = model.settings
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -124,6 +126,7 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
             }
         }
         Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
+        BookmarkMark(bookmarked)
         SeenOn(seenOn)
         TextButton(onClick = showJson) {
             Icon(Ph.BracketsCurly, null, Modifier.size(16.dp))

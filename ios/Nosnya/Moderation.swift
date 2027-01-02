@@ -195,6 +195,13 @@ private struct ModerationMenuItems: View {
                     Label(BroadcastPost.title, systemImage: BroadcastPost.icon)
                 }
             }
+            if let noteId {
+                ForEach(BookmarkPost.choices(noteId, model: model), id: \.self) { to in
+                    Button { BookmarkPost.run(noteId, to: to, model: model) } label: {
+                        Label(BookmarkPost.title(to), systemImage: BookmarkPost.icon(to))
+                    }
+                }
+            }
             if let noteId, model.engine.canPin(id: noteId) {
                 let pinned = model.engine.isPinned(id: noteId)
                 Button { PinPost.run(noteId, pin: !pinned, model: model) } label: {

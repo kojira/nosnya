@@ -67,6 +67,7 @@ private fun PostRouteScreen(model: AppModel, r: PostRoute, stack: NavStack<PostR
         is PostRoute.PickPeople -> PickBadgePeopleScreen(model, r) { stack.pop() }
         is PostRoute.EditBadge -> BadgeEditorScreen(model, r.making) { stack.pop() }
         PostRoute.Yo -> YoListScreen(model, stack) { stack.pop() }
+        is PostRoute.Bookmarks -> BookmarksScreen(model, r.visit, stack) { stack.pop() }
         is PostRoute.Moment -> MomentScreen(model, r.timeline) { stack.pop() }
         is PostRoute.Stats -> StatsScreen(model, r.visit, stack) { stack.pop() }
         is PostRoute.Channel -> ChannelScreen(model, r.channel) { stack.pop() }

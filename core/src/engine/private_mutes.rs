@@ -1,9 +1,9 @@
 //! Only the encrypted payload of a kind 10000 can contain mute entries on write.
+use super::private_list::{self, Tags};
 use super::*;
 use crate::store::FeedNote;
 use std::sync::atomic::Ordering;
 
-type Tags = Vec<Vec<String>>;
 const SYNC: &str = "ミュートリストの同期を確認できません。リレーへの接続を確認してください。";
 const CRYPTO: &str = "ミュートリストを復号または暗号化できません。変更は送信していません。";
 const SIGN: &str = "ミュートリストに署名できません。変更は送信していません。";
@@ -38,17 +38,9 @@ pub(super) enum MuteRead {
     Complete,
 }
 
-fn decode_json(data: &str) -> Result<Tags, NosnyaError> {
-    let tags: Tags = serde_json::from_str(data).map_err(|_| err(CRYPTO))?;
-    if tags.iter().any(|t| t.is_empty() || (matches!(t[0].as_str(), "word" | "p") && t.len() < 2)) {
-        return Err(err(CRYPTO));
-    }
-    Ok(tags)
-}
-fn decode_local(keys: &Keys, data: &str) -> Result<Tags, NosnyaError> {
-    let me = keys.public_key();
-    let plain = if data.contains("?iv=") { keys.nip04_decrypt(&me, data) } else { keys.nip44_decrypt(&me, data) };
-    decode_json(&plain.map_err(|_| err(CRYPTO))?)
+/// None when an entry has no value.
+fn mute_tags(tags: Option<Tags>) -> Option<Tags> {
+    tags.filter(|tags| !tags.iter().any(|t| matches!(t[0].as_str(), "word" | "p") && t.len() < 2))
 }
 fn has_entries(n: &FeedNote) -> bool {
     n.tags.iter().any(|t| t.first().map(String::as_str) != Some("client"))
@@ -67,6 +59,7 @@ impl Engine {
         let old = std::mem::replace(&mut *keys, signer);
         self.private_mutes.session.fetch_add(1, Ordering::AcqRel);
         *self.private_mutes.decoded.lock().unwrap() = None;
+        self.forget_private_bookmarks();
         self.mutes_changed();
         drop(keys);
         self.music_session_changed(old, new.as_ref());
@@ -119,14 +112,14 @@ impl Engine {
         let mut cached = self.private_mutes.decoded.lock().unwrap();
         if cached.as_ref().is_none_or(|d| d.session != session || d.id != n.id) {
             let plain = match signer {
-                Signer::Local(keys) => decode_local(keys, &n.content).ok(),
+                Signer::Local(keys) => mute_tags(private_list::decrypt_local(keys, &n.content)),
                 Signer::ReadOnly(_) => None,
                 Signer::Remote(remote) => {
                     let weak = self.weak_self();
                     let remote = remote.clone();
                     let id = n.id.clone();
                     self.rt.spawn(async move {
-                        let result = remote.private_list(n.content, false).await.ok().and_then(|s| decode_json(&s).ok());
+                        let result = mute_tags(private_list::decrypt_remote(&remote, n.content).await);
                         if let Some(e) = weak.upgrade() {
                             let mut cache = e.private_mutes.decoded.lock().unwrap();
                             if let Some(d) = cache.as_mut().filter(|d| d.session == session && d.id == id) {
@@ -167,28 +160,19 @@ impl Engine {
         if let Some(n) = &snapshot {
             at = at.max(n.created_at.checked_add(1).ok_or_else(|| err(CHANGED))?);
             if !n.content.is_empty() {
-                tags = match &signer {
-                    Signer::Local(k) => decode_local(k, &n.content)?,
-                    Signer::Remote(r) => decode_json(&self.rt.block_on(r.private_list(n.content.clone(), false)).map_err(|_| err(CRYPTO))?)?,
+                let read = match &signer {
+                    Signer::Local(k) => private_list::decrypt_local(k, &n.content),
+                    Signer::Remote(r) => self.rt.block_on(private_list::decrypt_remote(r, n.content.clone())),
                     Signer::ReadOnly(_) => return Err(err(SIGN)),
                 };
+                tags = mute_tags(read).ok_or_else(|| err(CRYPTO))?;
             }
             // Includes unsupported tag types: move them intact only with consent.
             tags.extend(n.tags.iter().filter(|t| t.first().map(String::as_str) != Some("client")).cloned());
         }
         edit(&mut tags);
         let plain = serde_json::to_string(&tags).map_err(|_| err(CRYPTO))?;
-        let ciphertext = match &signer {
-            Signer::Local(k) => k.nip44_encrypt(&k.public_key(), &plain).map_err(|_| err(CRYPTO))?,
-            Signer::Remote(r) => {
-                let data = self.rt.block_on(r.private_list(plain.clone(), true)).map_err(|_| err(CRYPTO))?;
-                use base64::Engine as _;
-                let bytes = base64::engine::general_purpose::STANDARD.decode(&data).map_err(|_| err(CRYPTO))?;
-                if bytes.len() < 99 || bytes[0] != 2 || self.rt.block_on(r.private_list(data.clone(), false)).map_err(|_| err(CRYPTO))? != plain { return Err(err(CRYPTO)); }
-                data
-            }
-            Signer::ReadOnly(_) => return Err(err(SIGN)),
-        };
+        let ciphertext = self.rt.block_on(private_list::encrypt(&signer, &plain)).ok_or_else(|| err(CRYPTO))?;
         let builder = EventBuilder::new(Kind::MuteList, ciphertext).custom_created_at(Timestamp::from(at));
         let event = match &signer {
             Signer::Local(k) => builder.finalize(k).map_err(|_| err(SIGN))?,

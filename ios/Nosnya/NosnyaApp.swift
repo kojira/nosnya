@@ -202,6 +202,12 @@ struct MyProfileTab: View {
                             .accessibilityLabel("設定")
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.npub != nil {
+                        NavigationLink(value: BookmarksRoute()) { Image(systemName: "bookmark") }
+                            .accessibilityLabel("ブックマーク一覧")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
             .navigationDestination(for: SettingsRoute.self) { _ in MeView(embedded: true) }

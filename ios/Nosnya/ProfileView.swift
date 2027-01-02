@@ -141,6 +141,10 @@ extension View {
                 DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))
             }
+            .navigationDestination(for: BookmarksRoute.self) { _ in
+                BookmarksView().environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
+            }
             .navigationDestination(for: StatsRoute.self) { _ in
                 StatsView().environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))

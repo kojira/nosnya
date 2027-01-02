@@ -117,6 +117,9 @@ impl Engine {
                 let (store, shown, answered, own) = (e.store.clone(), e.shown.clone(), e.answered.clone(), weak.clone());
                 drop(e);
                 let turn = tokio::task::spawn_blocking(move || {
+                    if let Some(e) = own.upgrade() {
+                        e.keep_bookmarks(&e.own_accounts());
+                    }
                     let end = std::time::Instant::now() + if crate::prune::is_crowded(&store) { CROWDED_TURN } else { TURN };
                     // first: ended halfway, nothing may say that the deleted posts are there
                     let ready = answered.start_deleting();

@@ -2,6 +2,7 @@ package io.kojira.nosnya
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -104,7 +105,10 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
             title = { Text(p?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = {
                 when {
-                    onSettings != null -> IconButton(onClick = onSettings) { Icon(Ph.GearSix, stringResource(R.string.settings)) }
+                    onSettings != null -> Row {
+                        IconButton(onClick = onSettings) { Icon(Ph.GearSix, stringResource(R.string.settings)) }
+                        IconButton(onClick = { stack.push(PostRoute.Bookmarks()) }) { Icon(Ph.BookmarkSimple, stringResource(R.string.bookmarks)) }
+                    }
                     onBack != null -> IconButton(onClick = onBack) {
                         Icon(Ph.CaretLeft, stringResource(R.string.back))
                     }
