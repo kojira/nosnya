@@ -1,14 +1,16 @@
 //! Upload to a real Blossom server with a throwaway key. Leaves a ~70 byte
 //! blob behind (share.yabu.me refuses deletes from these keys); run rarely.
 //! cargo test --test blossom -- --ignored --nocapture
-use nosnya_core::engine::Engine;
 use nostr::prelude::*;
+
+mod common;
+use common::open_engine;
 
 #[test]
 #[ignore]
 fn upload_to_share_yabu_me() {
     let dir = std::env::temp_dir().join(format!("nosnya-bl-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     let nsec = e.generate_key().unwrap();
     // a 1x1 PNG with a pixel colour unique to this run, so the blob is new and ours
     let png = {
@@ -80,7 +82,7 @@ fn crc32(data: &[u8]) -> u32 {
 fn upload_file_env() {
     let (Ok(path), Ok(mime)) = (std::env::var("NOSNYA_UPLOAD"), std::env::var("NOSNYA_UPLOAD_MIME")) else { return };
     let dir = std::env::temp_dir().join(format!("nosnya-bl2-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.generate_key().unwrap();
     let data = std::fs::read(path).unwrap();
     let t0 = std::time::Instant::now();
@@ -96,7 +98,7 @@ fn upload_file_env() {
 #[ignore]
 fn x_preview_real() {
     let dir = std::env::temp_dir().join(format!("nosnya-xp-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     let u = "https://x.com/fujiyoucat/status/2131233043797160085".to_string();
     let mut p = None;
     for _ in 0..40 {

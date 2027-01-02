@@ -6,6 +6,9 @@ use std::time::Duration;
 use nosnya_core::engine::{Engine, Observer};
 use nostr::prelude::*;
 
+mod common;
+use common::open_engine;
+
 struct Nop;
 impl Observer for Nop {
     fn changed(&self) {}
@@ -43,7 +46,7 @@ fn post_message_reaches_relay() {
     let cid = create.id.to_hex();
 
     let dir = std::env::temp_dir().join(format!("nosnya-post-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
@@ -119,7 +122,7 @@ fn post_message_reaches_relay() {
 #[ignore]
 fn global_feed_live() {
     let dir = std::env::temp_dir().join(format!("nosnya-feed-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.configure_cluster(false);
     e.clone().start();
@@ -165,7 +168,7 @@ fn follow_keeps_existing_list() {
     c.wait().unwrap();
 
     let dir = std::env::temp_dir().join(format!("nosnya-follow-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -219,7 +222,7 @@ fn quoted_note_uses_local_cache() {
     let dir = std::env::temp_dir().join(format!("nosnya-qc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     {
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -236,7 +239,7 @@ fn quoted_note_uses_local_cache() {
     drop(relay);
     // 2) new app launch, no relay at all: served from nostrdb immediately
     std::thread::sleep(Duration::from_millis(500));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
     e.configure_cluster(false);
     let t = std::time::Instant::now();
@@ -261,7 +264,7 @@ fn thread_reply_tags_and_replies() {
     }
     c.wait().unwrap();
     let dir = std::env::temp_dir().join(format!("nosnya-th-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -319,7 +322,7 @@ fn yo_send_and_receive() {
 
     let mk = |name: &str| {
         let dir = std::env::temp_dir().join(format!("nosra-yo-{name}-{}", std::process::id()));
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -395,7 +398,7 @@ fn cluster_off_uses_nip65() {
     c.wait().unwrap();
 
     let dir = std::env::temp_dir().join(format!("nosra-n65-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![ua.clone()]);
     e.configure_cluster(true);
     e.clone().start();
@@ -429,7 +432,7 @@ fn backoff_give_up_and_late_delivery() {
     let _ra = Relay(Command::new(nak()).args(["serve", "--port", &pa.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_secs(1));
     let dir = std::env::temp_dir().join(format!("nosra-bo-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     // A is up, B is down (nothing listening), C does not resolve
     let uc = "wss://no-such-host.invalid/".to_string();
     e.set_fallback_relays(vec![ua.clone(), ub.clone(), uc.clone()]);
@@ -465,7 +468,7 @@ fn backoff_give_up_and_late_delivery() {
 #[ignore]
 fn event_json_roundtrip() {
     let dir = std::env::temp_dir().join(format!("nosra-ej-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.set_fallback_relays(vec!["ws://localhost:1/".into()]);
     e.generate_key().unwrap();
@@ -504,7 +507,7 @@ fn seen_on_relays() {
         c.wait().unwrap();
     }
     let dir = std::env::temp_dir().join(format!("nosra-so-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![ua.clone(), ub.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -538,7 +541,7 @@ fn create_channel_labels_and_joins() {
     let url = format!("ws://localhost:{port}/");
     let me = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-mkch-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -577,7 +580,7 @@ fn profile_edit_keeps_other_fields() {
     }
     c.wait().unwrap();
     let dir = std::env::temp_dir().join(format!("nosnya-prof-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -645,7 +648,7 @@ fn nwc_pay_with_fake_wallet() {
     });
     std::thread::sleep(Duration::from_millis(500));
     let dir = std::env::temp_dir().join(format!("nosnya-nwc-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     assert_eq!(e.nwc_balance(uri.clone()).unwrap(), 21_000);
     assert_eq!(e.nwc_pay(uri.clone(), "lnbc210n1fake".into()).unwrap(), "00ff");
     assert!(e.nwc_pay("nostr+walletconnect://bad".into(), "x".into()).is_err());
@@ -692,7 +695,7 @@ fn repost_and_quote() {
     c.wait().unwrap();
     let me = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-rq-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -767,7 +770,7 @@ fn deleted_note_hidden_even_when_reposted() {
     send(&note);
     send(&rp);
     let dir = std::env::temp_dir().join(format!("nosnya-del-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -814,7 +817,7 @@ fn mute_and_report() {
     let c = EventBuilder::new(Kind::TextNote, "宣伝です SPAMWORD").finalize(&friend).unwrap();
     for ev in [&a, &b, &c] { send(ev); }
     let dir = std::env::temp_dir().join(format!("nosnya-mute-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -896,7 +899,7 @@ fn stranger_link_replies_hidden() {
     let ok2 = reply(&friend, "これ見て https://example.com/a");
     for ev in [&spam, &spam2, &ok1, &ok2] { send(ev); }
     let dir = std::env::temp_dir().join(format!("nosnya-sl-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -935,7 +938,7 @@ fn local_mute_not_published() {
     }
     let dir = std::env::temp_dir().join(format!("nosnya-lm-{}", std::process::id()));
     let mk = || {
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -981,7 +984,7 @@ fn repost_and_quote_chat_message() {
         c.wait().unwrap();
     }
     let dir = std::env::temp_dir().join(format!("nosnya-rqc-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1018,7 +1021,7 @@ fn repost_and_quote_chat_message() {
     assert!(q.content.contains("チャットの発言"));
     // a fresh engine (original not stored) fetches it by id from relays
     let dir2 = std::env::temp_dir().join(format!("nosnya-rqc2-{}", std::process::id()));
-    let e2 = Engine::new(dir2.to_string_lossy().into_owned()).unwrap();
+    let e2 = open_engine(&dir2);
     e2.set_fallback_relays(vec![url.clone()]);
     e2.configure_cluster(false);
     e2.clone().start();
@@ -1089,7 +1092,7 @@ fn many_follows_req_is_split() {
         c.wait().unwrap();
     }
     let dir = std::env::temp_dir().join(format!("nosnya-mf-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1133,7 +1136,7 @@ fn mentions_and_reply_from_notifications() {
         .unwrap();
     for ev in [&ch, &note, &msg] { send(ev); }
     let dir = std::env::temp_dir().join(format!("nosnya-mention-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1194,7 +1197,7 @@ fn content_warning_on_post_and_rows() {
     c.wait().unwrap();
     let cid = create.id.to_hex();
     let dir = std::env::temp_dir().join(format!("nosnya-cw-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.generate_key().unwrap();
@@ -1244,7 +1247,7 @@ fn custom_emoji_tags_on_post() {
     { use std::io::Write; c.stdin.take().unwrap().write_all(list.as_json().as_bytes()).unwrap(); }
     c.wait().unwrap();
     let dir = std::env::temp_dir().join(format!("nosnya-emo-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1276,7 +1279,7 @@ fn drawing_post_gallery_and_delete() {
     let url = format!("ws://localhost:{port}/");
     let me = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-draw-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1357,7 +1360,7 @@ fn drawing_collab_family() {
     let (ka, kb, kc) = (Keys::generate(), Keys::generate(), Keys::generate());
     let engine = |k: &Keys, n: &str| {
         let dir = std::env::temp_dir().join(format!("nosnya-collab-{n}-{}", std::process::id()));
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -1460,7 +1463,7 @@ fn seed_drawing_family() {
     let mk = |n: &str| {
         let k = Keys::generate();
         let dir = std::env::temp_dir().join(format!("nosnya-seed-{n}-{}", std::process::id()));
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -1524,7 +1527,7 @@ fn relay_list_edit_read_write() {
     }
     c.wait().unwrap();
     let dir = std::env::temp_dir().join(format!("nosnya-relays-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![ua.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1601,7 +1604,7 @@ fn add_and_remove_one_relay() {
     send(&EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", ua.as_str()]).unwrap()).tag(Tag::parse(["x-client", "keep"]).unwrap()).finalize(&me).unwrap());
     send(&EventBuilder::new(Kind::RelayList, "").tag(Tag::parse(["r", ua.as_str()]).unwrap()).tag(Tag::parse(["r", ub.as_str(), "read"]).unwrap()).finalize(&them).unwrap());
     let dir = std::env::temp_dir().join(format!("nosnya-addrelay-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![ua.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1657,7 +1660,7 @@ fn delete_own_note_and_message() {
     let me = Keys::generate();
     let other = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-delown-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1735,7 +1738,7 @@ fn reaction_chips_custom_emoji_and_unreact() {
     send(&rx(&other2, ":sushi:", Some("https://b.example/other-sushi.png")));
     send(&rx(&other, "+", None));
     let dir = std::env::temp_dir().join(format!("nosnya-rxchip-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1783,7 +1786,7 @@ fn own_post_shows_at_once() {
     let url = format!("ws://localhost:{port}/");
     let me = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-own-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);
     e.clone().start();
@@ -1820,7 +1823,7 @@ fn broadcast_preserves_original_on_two_relays() {
     c.stdin.take().unwrap().write_all(n.as_json().as_bytes()).unwrap();
     assert!(c.wait().unwrap().success());
     let dir = std::env::temp_dir().join(format!("nosnya-two-{}", n.id));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(urls.to_vec());
     e.configure_cluster(false);
     e.clone().start();
@@ -1850,7 +1853,7 @@ fn private_mute_failure_keeps_original() {
     let me = Keys::generate();
     let other = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-mute-failure-{}", me.public_key()));
-    let engine = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let engine = open_engine(&dir);
     engine.set_fallback_relays(vec![url.clone()]);
     engine.configure_cluster(false);
     engine.login(me.secret_key().to_bech32().unwrap()).unwrap();
@@ -1894,7 +1897,7 @@ fn palette_roundtrip_on_local_relay() {
     let url = format!("ws://127.0.0.1:{port}/");
     let new_client = |label: &str| {
         let dir = std::env::temp_dir().join(format!("palette-{label}-{}", Keys::generate().public_key()));
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_observer(Arc::new(Nop));
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
@@ -1955,7 +1958,7 @@ fn studio_roundtrip_on_local_relay() {
     let url = format!("ws://127.0.0.1:{port}/");
     let new_client = |label: &str| {
         let dir = std::env::temp_dir().join(format!("studio-{label}-{}", Keys::generate().public_key()));
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_observer(Arc::new(Nop));
         e.set_fallback_relays(vec![url.clone()]);
         e.configure_cluster(false);
@@ -2135,7 +2138,7 @@ fn join_channels_adds_to_the_relay_list() {
     out.wait_with_output().unwrap();
 
     let dir = std::env::temp_dir().join(format!("nosnya-join-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![url.clone()]);
     e.configure_cluster(false);

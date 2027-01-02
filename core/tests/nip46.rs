@@ -8,6 +8,9 @@ use std::time::Duration;
 use nosnya_core::engine::{Engine, Observer};
 use nostr::prelude::*;
 
+mod common;
+use common::open_engine;
+
 struct Nop;
 impl Observer for Nop {
     fn changed(&self) {}
@@ -63,7 +66,7 @@ fn bunker_login_and_post() {
     println!("uri {uri}");
 
     let dir = std::env::temp_dir().join(format!("nosnya-46-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -93,7 +96,7 @@ fn bunker_login_and_post() {
 
     // restore from the saved session in a fresh engine
     let dir2 = std::env::temp_dir().join(format!("nosnya-46b-{}", std::process::id()));
-    let e2 = Engine::new(dir2.to_string_lossy().into_owned()).unwrap();
+    let e2 = open_engine(&dir2);
     e2.set_fallback_relays(vec![format!("{url}/")]);
     e2.configure_cluster(false);
     e2.clone().start();
@@ -119,7 +122,7 @@ fn nostrconnect_login() {
     std::thread::sleep(Duration::from_secs(1));
     let user = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-nc-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.clone().start();
@@ -207,7 +210,7 @@ fn bunker_localhost_ws_reconnects() {
     let uri = if uri.contains("secret=") { uri } else { format!("{uri}&secret=s3cret") };
     assert!(uri.contains("127.0.0.1"), "{uri}");
     let dir = std::env::temp_dir().join(format!("nosnya-46l-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -257,7 +260,7 @@ fn follow_lists(url: &str, pubkey: &str) -> Vec<Event> {
 
 fn engine_logged_in(url: &str, uri: String, tag: &str) -> (Arc<Engine>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("nosnya-46{tag}-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -604,7 +607,7 @@ fn remote_sign_survives_half_open_signer_connection() {
     // the signer sits on the relay directly; the app reaches it through the proxy
     let uri = spawn_scripted_signer(&direct, &user, script).replace(&direct, &format!("ws://127.0.0.1:{}", proxy.port));
     let dir = std::env::temp_dir().join(format!("nosnya-46half-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{direct}/")]);
     e.configure_cluster(false);

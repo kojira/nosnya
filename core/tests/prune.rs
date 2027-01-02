@@ -7,6 +7,9 @@ use nosnya_core::shown::Shown;
 use nosnya_core::store::Store;
 use nostr::prelude::*;
 
+#[path = "common/semaphores.rs"]
+mod semaphores;
+
 const LIMIT: usize = 8 << 20;
 const NOW: u64 = 1_800_000_000;
 const RELAY: &str = "wss://relay.example/";
@@ -315,6 +318,7 @@ fn prune_until_killed() {
     let Ok(dir) = std::env::var("PRUNE_DIR") else { return };
     let me = Keys::parse(&std::env::var("PRUNE_KEY").unwrap()).unwrap();
     let s = Store::open(&dir, LIMIT).unwrap();
+    semaphores::unname_semaphores(&dir);
     let steps = std::cell::Cell::new(0);
     prune::run(&s, &shown(&dir, &s), || {
         steps.set(steps.get() + 1);
