@@ -239,27 +239,32 @@ struct ReactionButtons: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var sent: ReactionChoice?
+    @Environment(\.inPostButtonRow) private var inRow
 
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: inRow ? 0 : 22) {
             // always an outlined ♡ until pressed; after that it shows what was sent
             // (a filled pink ♡ for ❤️ / "+", otherwise that emoji), so it is clear
             // whether this post has been reacted to
             Button { send(settings.defaultReaction) } label: {
-                if let s = sent, s != .like, s.content != "❤️" {
-                    ReactionGlyph(choice: s, size: 18)
-                } else if sent != nil || reacted {
-                    Image(systemName: "heart.fill").foregroundStyle(Color.pink)
-                } else {
-                    Image(systemName: "heart").foregroundStyle(Color.secondary)
+                Group {
+                    if let s = sent, s != .like, s.content != "❤️" {
+                        ReactionGlyph(choice: s, size: 18)
+                    } else if sent != nil || reacted {
+                        Image(systemName: "heart.fill").foregroundStyle(Color.pink)
+                    } else {
+                        Image(systemName: "heart").foregroundStyle(Color.secondary)
+                    }
                 }
+                .postButtonArea()
             }
+            if inRow { Spacer(minLength: 0) }
             // the picker is presented by the app root (ReactionPickerHost): a sheet owned
             // by a list cell is torn down when the keyboard makes the list reconfigure
             Button {
                 model.reactionTarget = ReactionTarget(noteId: noteId, author: author) { c in sent = c }
             } label: {
-                Image(systemName: "face.smiling").foregroundStyle(.secondary)
+                Image(systemName: "face.smiling").foregroundStyle(.secondary).postButtonArea()
             }
         }
         .buttonStyle(.borderless)

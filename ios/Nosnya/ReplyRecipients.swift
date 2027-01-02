@@ -167,10 +167,11 @@ struct RecipientCount: View {
 struct ReplyButton: View {
     let reply: () -> Void
     let choose: () -> Void
+    @Environment(\.inPostButtonRow) private var inRow
 
     var body: some View {
-        Button(action: reply) { Image(systemName: "arrowshape.turn.up.left") }
-            .buttonStyle(TapOrHold(hold: hold))
+        Button(action: reply) { Image(systemName: "arrowshape.turn.up.left").postButtonArea() }
+            .buttonStyle(TapOrHold(hold: hold, extra: inRow ? 0 : 10))
             .accessibilityLabel("返信")
             .accessibilityAction(.default, reply)
             .accessibilityAction(named: Text("宛先を選んで返信"), choose)
@@ -185,17 +186,18 @@ struct ReplyButton: View {
 /// One or the other: lifting the finger after a long press is no tap.
 private struct TapOrHold: PrimitiveButtonStyle {
     let hold: () -> Void
+    /// easier to hold; takes no room in the row
+    let extra: CGFloat
     @State private var pressing = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(pressing ? 0.4 : 1)
-            // easier to hold; takes no room in the row
-            .padding(10).contentShape(Rectangle())
+            .padding(extra).contentShape(Rectangle())
             .background(HoldArea())
             .onTapGesture { configuration.trigger() }
             .onLongPressGesture(minimumDuration: 0.4, perform: hold) { pressing = $0 }
-            .padding(-10)
+            .padding(-extra)
     }
 }
 

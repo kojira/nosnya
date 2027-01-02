@@ -180,7 +180,7 @@ struct ModerationMenu: View {
         Menu {
             ModerationMenuItems(pubkey: pubkey, name: name, noteId: noteId, text: text)
         } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
+            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle()).postButtonArea()
         }
         .accessibilityLabel("その他")
     }

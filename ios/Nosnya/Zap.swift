@@ -324,6 +324,7 @@ struct ZapButton: View {
                 if showsTotal, let t = total, t.sats > 0 { Text(Self.short(t.sats)).font(.system(size: 12).monospacedDigit()) }
             }
             .foregroundStyle(total?.mine == true ? Theme.zap : .secondary)
+            .postButtonArea()
         }
         .accessibilityLabel("Zap")
         .onAppear(perform: load)
