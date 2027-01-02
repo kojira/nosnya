@@ -18,6 +18,8 @@ echo "== paste image (text or images)"
 scripts/paste-image-test.sh
 echo "== media grid (columns of pictures)"
 scripts/media-grid-test.sh
+echo "== history window (rows that come in between)"
+scripts/history-window-test.sh
 echo "== media file (kind and name of saved files)"
 scripts/media-file-test.sh
 echo "== push registration (when it is sent again)"
