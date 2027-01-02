@@ -325,7 +325,7 @@ impl MediaFeed {
     }
 
     /// The list left the screen: a page being loaded ends soon.
-    pub fn close(&self) {
+    pub fn leave(&self) {
         self.closed.store(true, Ordering::Release);
     }
 
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(names(&f), ["old"]);
         // closed: asks nothing
         let f = e.clone().media_feed("global".into());
-        f.close();
+        f.leave();
         let asked = pages_asked(&log);
         assert_eq!(f.load(5), MediaLoad::Paused);
         assert_eq!(pages_asked(&log), asked);

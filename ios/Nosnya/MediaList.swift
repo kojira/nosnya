@@ -48,7 +48,7 @@ final class MediaListModel: ObservableObject {
 
     func disappear() {
         visible = false
-        feed.close()
+        feed.leave()
     }
 
     /// The app was away, or other relays are in use.
