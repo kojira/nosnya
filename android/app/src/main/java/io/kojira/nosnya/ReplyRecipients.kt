@@ -145,7 +145,7 @@ fun ReplyButton(onReply: () -> Unit, onChooseRecipients: () -> Unit) {
     val label = stringResource(R.string.reply)
     val choose = stringResource(R.string.choose_recipients)
     Box(
-        Modifier.size(32.dp)
+        Modifier.size(LocalPostButtons.current.size)
             .combinedClickable(
                 interactionSource = null, indication = ripple(bounded = false, radius = 20.dp), role = Role.Button,
                 onLongClickLabel = choose,

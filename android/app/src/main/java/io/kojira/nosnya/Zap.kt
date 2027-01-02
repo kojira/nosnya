@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.nosnya_core.ZapTotal
@@ -78,7 +79,7 @@ fun ZapButton(pubkey: String, noteId: String?, name: String, showsTotal: Boolean
     val mine = total?.mine == true
     val sats = total?.sats?.takeIf { showsTotal && it > 0uL }
     val color = if (mine) Theme.zap(LocalDarkTheme.current) else MaterialTheme.colorScheme.onSurfaceVariant
-    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(width = if (sats != null) 52.dp else 32.dp, height = 32.dp)) {
+    IconButton(onClick = { model.zapTarget = ZapTarget(pubkey, noteId, name) }, enabled = model.canPost, modifier = Modifier.size(LocalPostButtons.current.size.let { DpSize(if (sats != null) it + 20.dp else it, it) })) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (mine) Ph.LightningFill else Ph.Lightning, "Zap", Modifier.size(18.dp), tint = color)
             sats?.let { Text(shortSats(it), fontSize = 12.sp, color = color) }

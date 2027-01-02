@@ -94,7 +94,7 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
     val notMe = pubkey != model.engine.myPubkey()
     val canPublish = model.canPost
     Box {
-        IconButton(onClick = { open = true }, Modifier.size(32.dp)) {
+        IconButton(onClick = { open = true }, Modifier.size(LocalPostButtons.current.size)) {
             Icon(Ph.DotsThree, stringResource(R.string.more), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(open, { open = false }) {

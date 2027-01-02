@@ -110,22 +110,23 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
 
 /**
  * ♡ sends the default reaction and turns into what was sent; 😊 opens the picker
- * (iOS ReactionButtons). Disabled without a key that can sign. The two icons are 22 dp apart, as on iOS.
+ * (iOS ReactionButtons). Disabled without a key that can sign. In a list the two icons are 22 dp apart, as on iOS.
  */
 @Composable
 fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: Settings) {
     val model = LocalAppModel.current
     var sent by remember(noteId) { mutableStateOf<ReactionChoice?>(null) }
     val enabled = model.canPost
+    val buttons = LocalPostButtons.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    AsksToStartWhenSignedOut(model) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    AsksToStartWhenSignedOut(model) { Row(horizontalArrangement = Arrangement.spacedBy(buttons.reactionGap), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
             val c = ReactionChoice(settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null })
             if (runCatching { model.engine.reactWith(noteId, author, c.content, c.url) }.isSuccess) {
                 sent = c
                 RecentReactions.noteUsed(settings, c)
             }
-        }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+        }, enabled = enabled, modifier = Modifier.size(buttons.size)) {
             val s = sent
             when {
                 s != null && s.content != "+" && s.content != "❤️" -> ReactionContent(s.content, s.url, 18.dp)
@@ -133,7 +134,7 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
                 else -> Icon(Ph.Heart, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
             }
         }
-        IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(buttons.size)) {
             Icon(Ph.Smiley, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
         }
     } }

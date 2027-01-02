@@ -70,7 +70,10 @@ fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps
         }
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey, zaps = zaps)
-        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onChooseRecipients, onQuote, showsZapTotal = false)
+        val zappable = !n.mine && n.zappable
+        EvenPostButtons(if (zappable) 6 else 5) {
+            NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, zappable, settings, onReply, onChooseRecipients, onQuote, showsZapTotal = false)
+        }
     }
 }
 
