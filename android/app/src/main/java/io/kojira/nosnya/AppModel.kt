@@ -69,6 +69,9 @@ class AppModel(private val context: Context) {
     /** the report sheet, presented from the root (iOS reportTarget) */
     var reportTarget by mutableStateOf<ReportTarget?>(null)
 
+    /** the first post to be bookmarked, waiting for "bookmarks are public" at the root (iOS bookmarkTarget) */
+    var bookmarkTarget by mutableStateOf<String?>(null)
+
     /** the Zap sheet, presented from the root (iOS zapTarget) */
     var zapTarget by mutableStateOf<ZapTarget?>(null)
 

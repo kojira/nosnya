@@ -79,7 +79,7 @@ fun DeleteConfirm(onDismiss: () -> Unit, onDelete: () -> Unit) {
 }
 
 /**
- * "…" on posts: copy, broadcast, pin my own, mute (this device or encrypted), report and
+ * "…" on posts: copy, broadcast, bookmark, pin my own, mute (this device or encrypted), report and
  * delete my own (iOS ModerationMenu).
  */
 @Composable
@@ -103,6 +103,7 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
             if (noteId != null && model.engine.canBroadcast(noteId)) {
                 DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { open = false; broadcastPost(context, model, noteId) }, leadingIcon = { Icon(Ph.Broadcast, null) })
             }
+            if (noteId != null) BookmarkMenuItem(noteId) { open = false }
             if (noteId != null && model.engine.canPin(noteId)) {
                 val pinned = model.engine.isPinned(noteId)
                 DropdownMenuItem(

@@ -93,7 +93,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
     }
 }
 
-/** Long press on a message: reply, react, quote, copy, broadcast, delete or mute / report (iOS MessageRow context menu). */
+/** Long press on a message: reply, react, quote, copy, broadcast, bookmark, delete or mute / report (iOS MessageRow context menu). */
 @Composable
 private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: () -> Unit, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
     val model = LocalAppModel.current
@@ -115,6 +115,7 @@ private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: 
         if (model.engine.canBroadcast(m.id)) {
             DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Ph.Broadcast, null) })
         }
+        BookmarkMenuItem(m.id, close)
         if (m.mine) {
             DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { close(); confirmDelete = true },
                 leadingIcon = { Icon(Ph.Trash, null, tint = MaterialTheme.colorScheme.error) })

@@ -46,6 +46,7 @@ private data class Opened(
     val reactions: List<ReactionCount>,
     val zaps: ZapTotal?,
     val seenOn: List<String>,
+    val bookmarked: Boolean,
 )
 
 /** Conversations are opened, read and closed here, in that order, also after the screen is gone: a long one takes a while. */
@@ -60,7 +61,7 @@ private val conversations = CoroutineScope(SupervisorJob() + Dispatchers.IO.limi
 fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBack: () -> Unit) {
     val engine = model.engine
     val settings = model.settings
-    var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList())) }
+    var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList(), false)) }
     // null until it was read once: the opened post and the posts above come together
     var talk by remember(id) { mutableStateOf<Conversation?>(null) }
     var waited by remember(id) { mutableStateOf(false) }
@@ -97,7 +98,7 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     }
     val talkVersion = remember(id) { arrayOf("") }
     OnCoreChange(model, id) {
-        val o = model.read { e -> Opened(e.note(id), e.noteReactions(id), e.noteZaps(id), e.seenOn(id)) }
+        val o = model.read { e -> Opened(e.note(id), e.noteReactions(id), e.noteZaps(id), e.seenOn(id), e.isBookmarked(id)) }
         if (o != opened) opened = o
         val read = withContext(conversations.coroutineContext.minusKey(Job)) {
             val version = engine.conversationVersion(id)
@@ -121,8 +122,8 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
                 CompositionLocalProvider(LocalOpenSong provides openSong) {
                     ThreadList(it, id, opening, settings, ::chooseRecipients, Modifier.weight(1f).keyboardTapDismiss()) {
                         when {
-                            note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
-                            note != null -> MainNote(note, statusOf(it.status, it.statusSegments, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { answer(null); focusSeq++ }, onChooseRecipients = { chooseRecipients(note) }, onQuote = {
+                            note != null && eventLike -> EventCard(model, note, opened.seenOn, opened.bookmarked) { showJson = true }
+                            note != null -> MainNote(note, statusOf(it.status, it.statusSegments, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, opened.bookmarked, settings, onReply = { answer(null); focusSeq++ }, onChooseRecipients = { chooseRecipients(note) }, onQuote = {
                                 quoting = QuoteTarget(channel, note.id, note.author, note.content)
                             })
                             waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
