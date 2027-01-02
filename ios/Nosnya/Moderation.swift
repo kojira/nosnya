@@ -195,6 +195,12 @@ private struct ModerationMenuItems: View {
                     Label(BroadcastPost.title, systemImage: BroadcastPost.icon)
                 }
             }
+            if let noteId, model.engine.canBookmark(id: noteId) {
+                let on = model.engine.isBookmarked(id: noteId)
+                Button { BookmarkPost.run(noteId, on: !on, model: model) } label: {
+                    Label(BookmarkPost.title(on), systemImage: BookmarkPost.icon(on))
+                }
+            }
             if let noteId, model.engine.canPin(id: noteId) {
                 let pinned = model.engine.isPinned(id: noteId)
                 Button { PinPost.run(noteId, pin: !pinned, model: model) } label: {

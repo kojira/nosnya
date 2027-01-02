@@ -324,6 +324,10 @@ struct ReactionPickerHost: ViewModifier {
         .confirmationDialog("この投稿を消しますか？", isPresented: Binding(get: { model.deleteTarget != nil }, set: { if !$0 { model.deleteTarget = nil } }), titleVisibility: .visible, presenting: model.deleteTarget) { t in
             Button("消す", role: .destructive) { DeletePost.run(t.id, model: model) }
         } message: { _ in Text(DeletePost.note) }
+        .alert("ブックマークしますか？", isPresented: Binding(get: { model.bookmarkTarget != nil }, set: { if !$0 { model.bookmarkTarget = nil } }), presenting: model.bookmarkTarget) { id in
+            Button("ブックマークする") { BookmarkPost.confirmed(id, model: model) }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in Text("ブックマークは公開されます。だれでも見られます") }
         .showsToast(model)
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)

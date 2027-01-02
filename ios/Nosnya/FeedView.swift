@@ -1083,7 +1083,7 @@ struct FeedList: UIViewRepresentable {
                     UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(r) },
                     UIAction(title: L("いいね"), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
-                ] + BroadcastPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
+                ] + BroadcastPost.actions(r.id) + BookmarkPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
                     UIAction(title: L("この投稿を消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
                     UIAction(title: L("%@ さんをこの端末でミュート", r.shownAuthor), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
