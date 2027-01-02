@@ -63,15 +63,15 @@ fun plainText(segments: List<Segment>): String = segments.joinToString("") {
  * a note, a repost ("🔁 X がリポスト" over the original), or a notification line.
  */
 @Composable
-fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit, bubbles: Boolean = false) {
+fun FeedRowView(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onChooseRecipients: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit, bubbles: Boolean = false) {
     val o = r.reposted
     when {
-        bubbles && (r.kind == 1u || r.kind == 1068u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onQuote)
+        bubbles && (r.kind == 1u || r.kind == 1068u || o != null) && !r.isYo -> FeedBubble(r, settings, onReply, onChooseRecipients, onQuote)
         r.isYo -> YoRow(r, settings)
         r.kind == 9735u -> ZapNotification(r, settings)
-        (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onQuote)
+        (r.kind == 6u || r.kind == 16u) && o != null -> Repost(r, o, settings, onReply, onChooseRecipients, onQuote)
         r.kind == 6u || r.kind == 16u -> RepostLine(r, settings, missing = true)
-        else -> Single(r, settings, onReply, onQuote)
+        else -> Single(r, settings, onReply, onChooseRecipients, onQuote)
     }
 }
 
@@ -96,7 +96,7 @@ private fun RepostLine(r: FeedRow, settings: Settings, missing: Boolean = false)
 }
 
 @Composable
-private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
+private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (NoteRef) -> Unit, onChooseRecipients: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         RepostLine(r, settings)
         NoteLayout(o.pubkey, o.author, o.picture, o.createdAt, o.protected, o.client, settings, status = statusOf(r.status, r.statusSong, o.pubkey), aboveStatus = 2.dp) {
@@ -106,13 +106,13 @@ private fun Repost(r: FeedRow, o: RepostedNote, settings: Settings, onReply: (No
             }
             if (settings.feedReactions) ReactionRow(r.reactions, o.id, o.pubkey)
             val ref = r.noteRef()
-            NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, o.zappable && o.pubkey != LocalAppModel.current.engine.myPubkey(), settings, { onReply(ref) }, { onQuote(ref) })
+            NoteButtons(o.id, o.pubkey, o.author, ref.text, r.reactions.any { it.mine }, o.zappable && o.pubkey != LocalAppModel.current.engine.myPubkey(), settings, { onReply(ref) }, { onChooseRecipients(ref) }, { onQuote(ref) })
         }
     }
 }
 
 @Composable
-private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
+private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onChooseRecipients: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     NoteLayout(r.pubkey, r.author, r.picture, r.createdAt, r.protected, r.client, settings, status = statusOf(r.status, r.statusSong, r.pubkey), badge = { Badge(r) }) {
         action(r)?.let { Text(it, fontSize = (settings.bodySize - 2).sp, color = secondary) }
@@ -126,7 +126,7 @@ private fun Single(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, o
         if (r.kind == 1u || r.kind == 1068u) {
             if (settings.feedReactions) ReactionRow(r.reactions, r.id, r.pubkey)
             val ref = r.noteRef()
-            NoteButtons(r.id, r.pubkey, r.author, r.content, r.reactions.any { it.mine }, !r.mine && r.zappable, settings, { onReply(ref) }, { onQuote(ref) })
+            NoteButtons(r.id, r.pubkey, r.author, r.content, r.reactions.any { it.mine }, !r.mine && r.zappable, settings, { onReply(ref) }, { onChooseRecipients(ref) }, { onQuote(ref) })
         }
     }
 }

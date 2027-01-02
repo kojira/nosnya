@@ -86,6 +86,17 @@
     <string name="frequent">Frequently used</string>
     <string name="custom_emoji">Custom emoji</string>
     <string name="reply">Reply</string>
+    <string name="choose_recipients">Choose who to notify</string>
+    <string name="notify_nobody">Nobody will be notified</string>
+    <string name="notify_author_only">Author only</string>
+    <string name="notify_remove_all">Remove all</string>
+    <string name="notify_everyone">Notify everyone</string>
+    <string name="notify_who">Who to notify</string>
+    <string name="notify_count">Notifying: %1$d</string>
+    <string name="notify_mentioned_anyway">People mentioned in the text are notified anyway</string>
+    <string name="muted_person">Muted person</string>
+    <string name="reply_target_loading">Loading the post you are replying to</string>
+    <string name="reply_target_not_here">The post you are replying to has not loaded yet. Not sent, because it is not clear who would be notified.</string>
     <string name="quote">Quote</string>
     <string name="copy">Copy</string>
     <string name="jump_latest">↓ Latest</string>

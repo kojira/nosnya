@@ -39,7 +39,7 @@ import uniffi.nosnya_core.Message42
  * messages scroll in only while the bottom is shown.
  */
 @Composable
-fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, onReply: (Message42) -> Unit, onQuote: (Message42) -> Unit) {
+fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, onReply: (Message42) -> Unit, onChooseRecipients: (Message42) -> Unit, onQuote: (Message42) -> Unit) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val messages = list.messages
@@ -78,7 +78,7 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
                 CompositionLocalProvider(LocalFoldPlace provides foldPlace) {
-                    MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
+                    MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onChooseRecipients = { onChooseRecipients(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
                 }
             }
             item(key = "history", contentType = "h") { HistoryHeader(list.olderState) }

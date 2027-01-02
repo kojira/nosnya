@@ -34,8 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -56,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 /**
  * The input bar of a channel or the timeline: the line being replied to ("name: text"),
@@ -65,48 +61,36 @@ import kotlinx.coroutines.launch
  * `loggedOutHint` when not; a new `focusKey` puts the cursor in the field.
  * `mentionContext`: people in this conversation, suggested first for `@`;
  * `emojiPalette`: the 😊 button that appends emoji (timeline and channels, as iOS).
- * `replyId`: the post `replyLine` is about; if another is chosen while photos upload, nothing is sent.
- * `send` gets the text, the reason of a content warning and whether the post is protected
- * (NIP-70); it returns true when the post went out (the text is then cleared, protection is as the setting says).
+ * `draft`: what is written; the big composer of the screen shows the same. `onChooseRecipients`:
+ * given for a reply, opens the big composer to choose whom it notifies; `covered`: it is open.
  * `onPollSent`: given for new posts on the home timeline, the send button's long press
  * also offers a poll, starting from the text; once it went out the composer is cleared.
  */
 @Composable
 fun Composer(
-    model: AppModel, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
+    model: AppModel, draft: PostDraft, hint: String, replyLine: String?, onCancelReply: () -> Unit, error: String?,
     loggedOutHint: String = stringResource(R.string.post_needs_key), focusKey: Int = 0,
-    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false, replyId: String? = null, onPollSent: (() -> Unit)? = null, send: (String, String?, Boolean) -> Boolean,
+    mentionContext: () -> List<String> = { emptyList() }, emojiPalette: Boolean = false,
+    onChooseRecipients: (() -> Unit)? = null, covered: Boolean = false, onPollSent: (() -> Unit)? = null,
 ) {
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    val text = field.text
-    val protection = rememberProtectedChoice(model.settings)
+    val text = draft.input.text
+    val protection = draft.protection
+    val tray = draft.tray
     var asking by rememberSaveable { mutableStateOf(false) }
     var polling by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
     // choosing a post to reply to puts the cursor in the field (iOS composerFocused)
-    LaunchedEffect(replyLine) { if (replyLine != null && model.npub != null) fieldFocus.requestFocus() }
+    LaunchedEffect(replyLine) { if (replyLine != null && !covered && model.npub != null) fieldFocus.requestFocus() }
     // the reply button of a thread (iOS focused = true)
     LaunchedEffect(focusKey) { if (focusKey != 0 && model.npub != null) fieldFocus.requestFocus() }
     val settings = model.settings
     val loggedIn = model.npub != null
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val tray = rememberComposerTray(model)
-    val scope = rememberCoroutineScope()
-    val resolver = LocalContext.current.contentResolver
-    val labels = uploadLabels()
-    val recipientNow by rememberUpdatedState(replyId)
-    // photos are uploaded first; the post goes out only with all of them (iOS tray.submit)
     fun submit(warning: String?) {
-        if (text.isBlank() && tray.items.isEmpty()) return
-        val submitted = text
-        val recipient = replyId
+        if (draft.isEmpty) return
         focus.clearFocus()
-        scope.launch {
-            tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protection.on)) { field = TextFieldValue(""); protection.reset(); tray.clear() }
-            }
-        }
+        draft.submit(warning)
     }
     AsksToStartWhenSignedOut(model) { Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -119,16 +103,17 @@ fun Composer(
                     IconButton(onClick = onCancelReply, Modifier.size(22.dp)) { Icon(Ph.XCircleFill, stringResource(R.string.cancel), tint = secondary) }
                 }
             }
+            if (onChooseRecipients != null) RecipientCount(model, draft, Modifier.padding(horizontal = 14.dp), onChooseRecipients)
             AttachmentStrip(tray)
-            MentionSuggestions(model, text, mentionContext) { field = TextFieldValue(it, TextRange(it.length)) }
+            MentionSuggestions(model, text, mentionContext) { draft.input = TextFieldValue(it, TextRange(it.length)) }
             ProtectedChip(protection.on, enabled = !tray.sending, Modifier.padding(horizontal = 14.dp)) { protection.on = false }
             Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachButton(model, tray)
-                if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
+                if (emojiPalette) EmojiPaletteButton(model, text, loggedIn && !tray.sending) { draft.input = TextFieldValue(it, TextRange(it.length)) }
                 val shownHint = if (loggedIn) hint else loggedOutHint
                 TakesPastedImages(model, tray) {
                     BasicTextField(
-                        field, { field = it },
+                        draft.input, { draft.input = it },
                         Modifier.weight(1f).heightIn(min = 38.dp).focusRequester(fieldFocus).semantics { contentDescription = shownHint },
                         enabled = loggedIn && !tray.sending,
                         maxLines = 5,
@@ -140,12 +125,12 @@ fun Composer(
                                     if (text.isEmpty()) Text(shownHint, color = secondary, fontSize = settings.bodySize.sp, maxLines = 1)
                                     inner()
                                 }
-                                NowPlayingButton(model, tray, field.text, Modifier.padding(end = 4.dp)) { field = field.withSong(it) }
+                                NowPlayingButton(model, tray, text, Modifier.padding(end = 4.dp)) { draft.input = draft.input.withSong(it) }
                             }
                         },
                     )
                 }
-                SendButton(enabled = loggedIn && (text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed, send = { submit(null) }, askWarning = { asking = true },
+                SendButton(enabled = loggedIn && draft.canSend, send = { submit(null) }, askWarning = { asking = true },
                     protected = protection.on, toggleProtected = { protection.on = !protection.on },
                     poll = if (onPollSent != null && loggedIn && !tray.sending) ({ focus.clearFocus(); polling = true }) else null,
                 )
@@ -155,7 +140,7 @@ fun Composer(
     } }
     if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
     if (polling && onPollSent != null) {
-        PollComposeSheet(model, text, protection, onDismiss = { polling = false }) { field = TextFieldValue(""); protection.reset(); tray.clear(); onPollSent() }
+        PollComposeSheet(model, text, protection, onDismiss = { polling = false }) { draft.clear(); onPollSent() }
     }
 }
 

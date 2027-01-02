@@ -1,7 +1,9 @@
 package io.kojira.nosnya
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,10 +26,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +66,7 @@ import uniffi.nosnya_core.FeedRow
  * `opening`: the place is kept for this one (see [PostRoute.Note]).
  */
 @Composable
-fun ThreadList(talk: Conversation, id: String, opening: Int, settings: Settings, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
+fun ThreadList(talk: Conversation, id: String, opening: Int, settings: Settings, onChooseRecipients: (FeedRow) -> Unit, modifier: Modifier = Modifier, main: @Composable () -> Unit) {
     // named: the key made from the composition is another one after a rotation when posts were opened from posts
     val place = rememberSaveable(saver = ThreadPlace.Saver, key = "thread:$opening") { ThreadPlace() }
     val peek = with(LocalDensity.current) { PEEK.roundToPx() }
@@ -71,7 +80,7 @@ fun ThreadList(talk: Conversation, id: String, opening: Int, settings: Settings,
         LazyColumn(modifier, state = place.list) {
             if (talk.moreAbove) item(key = MORE_ABOVE, contentType = "note") { Omitted(Modifier.padding(start = TEXT_START)) }
             itemsIndexed(talk.above, key = { _, p -> p.id }, contentType = { _, p -> p.state }) { i, p ->
-                PostAbove(p, first = i == 0 && !talk.moreAbove, settings)
+                PostAbove(p, first = i == 0 && !talk.moreAbove, settings, onChooseRecipients)
             }
             item(key = MAIN, contentType = MAIN) { Column(Modifier.measured(place, MAIN)) { main() } }
             if (talk.replies.isNotEmpty()) {
@@ -83,7 +92,7 @@ fun ThreadList(talk: Conversation, id: String, opening: Int, settings: Settings,
                     )
                 }
             }
-            items(talk.replies, key = { it.id }, contentType = { "reply" }) { Reply(it, settings, Modifier.measured(place, it.id)) }
+            items(talk.replies, key = { it.id }, contentType = { "reply" }) { Reply(it, settings, onChooseRecipients, Modifier.measured(place, it.id)) }
             if (talk.moreReplies) item(key = MORE_REPLIES, contentType = "note") { Omitted(Modifier.measured(place, MORE_REPLIES).padding(start = 16.dp)) }
             // room below a short conversation, so the opened post can be at the top
             item(key = ROOM, contentType = ROOM) {
@@ -214,7 +223,7 @@ private fun Modifier.measured(place: ThreadPlace, key: String): Modifier = layou
 
 /** A post above the opened one, joined to the next by a line through the icons. */
 @Composable
-private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings) {
+private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings, onChooseRecipients: (FeedRow) -> Unit) {
     val line = MaterialTheme.colorScheme.outlineVariant
     Column(
         Modifier.fillMaxWidth().drawBehind {
@@ -224,7 +233,7 @@ private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings
     ) {
         val row = post.row
         if (row != null) {
-            CompactNote(row, null, settings)
+            CompactNote(row, null, settings) { onChooseRecipients(row) }
         } else if (post.state == ConversationPostState.MUTED) {
             MutedLine(TEXT_START)
         } else {
@@ -242,7 +251,7 @@ private fun PostAbove(post: ConversationPost, first: Boolean, settings: Settings
 
 /** A reply, set in by its level; past the last level it says whom it answers. */
 @Composable
-private fun Reply(post: ConversationPost, settings: Settings, modifier: Modifier) {
+private fun Reply(post: ConversationPost, settings: Settings, onChooseRecipients: (FeedRow) -> Unit, modifier: Modifier) {
     val row = post.row
     val level = post.depth.toInt().coerceIn(1, LEVELS) - 1
     val inset: Dp = STEP * level
@@ -252,7 +261,7 @@ private fun Reply(post: ConversationPost, settings: Settings, modifier: Modifier
             if (level > 0) drawRect(line, Offset((inset + 6.dp).toPx(), 0f), Size(2.dp.toPx(), size.height))
         }.padding(start = inset),
     ) {
-        if (row != null) CompactNote(row, post.parentAuthor.takeIf { post.depth.toInt() > LEVELS }, settings) else MutedLine(16.dp)
+        if (row != null) CompactNote(row, post.parentAuthor.takeIf { post.depth.toInt() > LEVELS }, settings) { onChooseRecipients(row) } else MutedLine(16.dp)
         HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp)
     }
 }
@@ -270,13 +279,18 @@ private fun MutedLine(start: Dp) {
     }
 }
 
-/** A post around the opened one; tap opens it (iOS ThreadRow.compact). */
+/** A post around the opened one; tap opens it, a long press offers to choose whom a reply notifies (iOS ThreadRow.compact). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CompactNote(r: FeedRow, answers: String?, settings: Settings) {
+private fun CompactNote(r: FeedRow, answers: String?, settings: Settings, onChooseRecipients: () -> Unit) {
     val actions = LocalRichTextActions.current
     val ground: Color = MaterialTheme.colorScheme.background
+    val choose = stringResource(R.string.choose_recipients)
+    var menu by remember { mutableStateOf(false) }
+    Box {
     Column(
-        Modifier.fillMaxWidth().clickable { actions.openNote(r.id) }
+        Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }) { actions.openNote(r.id) }
+            .semantics { customActions = listOf(CustomAccessibilityAction(choose) { onChooseRecipients(); true }) }
             // the line does not show through the icon
             .drawBehind { drawCircle(ground, ICON.toPx() / 2, Offset(34.dp.toPx(), 10.dp.toPx() + ICON.toPx() / 2)) }
             .padding(horizontal = 4.dp, vertical = 10.dp),
@@ -294,6 +308,10 @@ private fun CompactNote(r: FeedRow, answers: String?, settings: Settings) {
             }
             ReactionRow(r.reactions, r.id, r.pubkey)
         }
+    }
+    DropdownMenu(menu, { menu = false }) {
+        DropdownMenuItem({ Text(choose) }, { menu = false; onChooseRecipients() }, leadingIcon = { Icon(Ph.Users, null) })
+    }
     }
 }
 
