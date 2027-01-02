@@ -477,6 +477,8 @@ struct ProfileView: View {
                             .background(Capsule().fill(Color(.tertiarySystemFill)))
                             .foregroundStyle(Color.primary)
                     }
+                    // above the posts it is in a list, which would put an arrow after it and stretch it
+                    .navigationLinkIndicatorVisibility(.hidden).fixedSize()
                     .accessibilityLabel(L("自分の統計"))
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {
