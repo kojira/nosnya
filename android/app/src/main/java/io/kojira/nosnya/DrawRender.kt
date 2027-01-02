@@ -46,14 +46,14 @@ object DrawRender {
     /**
      * Draws `d` into `c` (drawing units). `upTo`: strokes / painted cells to draw,
      * counted across layers bottom to top (animation); null = all. `partial` (0..1):
-     * how much of the next stroke to draw after `upTo`.
+     * how much of the next stroke to draw after `upTo`. `extra` paints more onto the layer `over`.
      */
-    fun draw(d: Drawing, c: Canvas, upTo: Int? = null, partial: Float = 0f, sharp: Boolean = false) {
+    fun draw(d: Drawing, c: Canvas, upTo: Int? = null, partial: Float = 0f, sharp: Boolean = false, over: Int? = null, extra: (Canvas) -> Unit = {}) {
         if (d.background.isNotEmpty()) c.drawColor(color(d.background))
         var left = upTo ?: Int.MAX_VALUE
         var part = partial
         val fill = Paint().apply { isAntiAlias = !sharp; style = Paint.Style.FILL }
-        for (l in d.layers) {
+        for ((i, l) in d.layers.withIndex()) {
             if (!l.visible) continue
             if (left <= 0 && part <= 0f) break
             val save = c.saveLayerAlpha(0f, 0f, d.width.toFloat(), d.height.toFloat(), (l.opacity.coerceIn(0f, 1f) * 255).toInt())
@@ -75,6 +75,7 @@ object DrawRender {
                     left -= 1
                 }
             }
+            if (i == over) extra(c)
             c.restoreToCount(save)
         }
     }
