@@ -561,9 +561,11 @@ struct ImageGallery: View {
     let start: Int
     /// where a video was playing in the timeline (continues from there)
     var startSeconds: Double = 0
+    /// called before closing when the post itself is asked for (nil: no such button)
+    var onPost: (() -> Void)?
 
-    init(media: [MediaItem], start: Int, startSeconds: Double = 0) {
-        self.media = media; self.start = start; self.startSeconds = startSeconds
+    init(media: [MediaItem], start: Int, startSeconds: Double = 0, onPost: (() -> Void)? = nil) {
+        self.media = media; self.start = start; self.startSeconds = startSeconds; self.onPost = onPost
     }
     /// images only (profile pictures, banners)
     init(urls: [String], start: Int) {
@@ -589,6 +591,12 @@ struct ImageGallery: View {
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(.white.opacity(0.18)))
                 }
                 Spacer()
+                if let onPost {
+                    Button { onPost(); closing.fire(); dismiss() } label: {
+                        GalleryButtonFace { Image(systemName: "text.bubble") }
+                    }
+                    .accessibilityLabel("元の投稿を開く")
+                }
                 if urls.indices.contains(page) { SaveMediaButton(url: urls[page].url) }
                 Button { closing.fire(); dismiss() } label: {
                     GalleryButtonFace { Image(systemName: "xmark") }

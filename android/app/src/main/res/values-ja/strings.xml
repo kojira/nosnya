@@ -1170,4 +1170,17 @@
     <string name="status_keep">そのまま（%1$s まで）</string>
     <string name="status_public">公開され、だれでも見られます。</string>
     <string name="status_preview">プレビュー</string>
+    <string name="media_only">写真と動画だけ</string>
+    <string name="media">メディア</string>
+    <string name="posts_list">投稿の一覧</string>
+    <string name="new_media">新しいメディア</string>
+    <string name="open_the_post">元の投稿を開く</string>
+    <string name="no_media">写真や動画はありません</string>
+    <string name="media_end">これで全部です</string>
+    <string name="media_paused">ここまで探しました</string>
+    <string name="media_look_further">続きを探す</string>
+    <string name="media_no_answer">リレーから返事がありません</string>
+    <string name="video_by">%1$s さんの動画</string>
+    <string name="photo_by">%1$s さんの写真</string>
+    <string name="media_in_total">全部で %1$s 件</string>
 </resources>

@@ -21,6 +21,7 @@ struct FeedView: View {
     @State private var subscriber = UUID()
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
+    @Environment(\.behindMedia) private var behindMedia
     @State private var rows: [FeedRow] = []
     @State private var atLatest = true
     @State private var olderState: ChannelView.OlderState = .idle
@@ -82,7 +83,9 @@ struct FeedView: View {
                     }
                 }
             }
-            if composer && settings.chatComposer { composerBar }
+            if composer && settings.chatComposer {
+                if behindMedia { composerBar.hidden() } else { composerBar }
+            }
             // notifications have no composer; replying opens one under the list
             if !composer && replyTo != nil { composerBar }
         }
@@ -865,6 +868,8 @@ struct FeedList: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {
         let co = context.coordinator
         guard let cv = co.cv else { return }
+        // (SwiftUI's own hiding does not reach the cells)
+        view.accessibilityElementsHidden = context.environment.behindMedia
         co.settings = settings
         co.onReply = onReply; co.onChooseRecipients = onChooseRecipients; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
         co.openProfile = openProfile

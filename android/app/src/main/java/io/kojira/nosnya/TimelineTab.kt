@@ -21,6 +21,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ fun TimelineTab(model: AppModel) {
     var feed by rememberSaveable { mutableStateOf("home") }
     val shown = if (model.npub == null) "global" else feed
     val listState = rememberLazyListState()
+    val settings = model.settings
+    val media = if (shown == "home") settings.mediaOnlyHome else settings.mediaOnlyGlobal
     // insets are handled by the root (tab bar) and the feed (keyboard)
     Scaffold(contentWindowInsets = WindowInsets(0), topBar = {
         CenterAlignedTopAppBar(title = {
@@ -50,11 +53,20 @@ fun TimelineTab(model: AppModel) {
             }
         }, navigationIcon = {
             IconButton(onClick = { model.timelineStack.push(PostRoute.Search()) }) { Icon(Ph.MagnifyingGlass, stringResource(R.string.search)) }
-        }, actions = { SignalButton(model) })
+        }, actions = {
+            MediaOnlyButton(media) { if (shown == "home") settings.mediaOnlyHome = it else settings.mediaOnlyGlobal = it }
+            SignalButton(model)
+        })
     }) { inner ->
         // the root already keeps clear of the tab bar
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
-            FeedScreen(model, shown, composer = true, tabTag = TAB_TIMELINE, listState = listState)
+            key(shown) {
+                PostsOrMedia(
+                    media,
+                    posts = { FeedScreen(model, shown, composer = true, tabTag = if (media) -1 else TAB_TIMELINE, listState = listState) },
+                    squares = { MediaList(model, shown, TAB_TIMELINE) },
+                )
+            }
         }
     }
 }

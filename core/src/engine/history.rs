@@ -383,7 +383,7 @@ impl Engine {
     /// nostrdb writes in the background: wait until the page can be read
     /// (not for ever: an event with a bad signature is never stored).
     /// Returns what cannot be.
-    fn wait_stored(&self, answers: &[PageAnswer]) -> std::collections::HashSet<String> {
+    pub(super) fn wait_stored(&self, answers: &[PageAnswer]) -> std::collections::HashSet<String> {
         let mut ids: std::collections::HashSet<String> = answers.iter().flat_map(|a| &a.events).map(|e| e.0.clone()).collect();
         for _ in 0..30 {
             ids.retain(|i| !self.store.has_note(i));

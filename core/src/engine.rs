@@ -21,6 +21,7 @@ mod stats;
 mod status_edit;
 mod store_limit;
 mod live_reactions;
+mod media;
 mod mentions;
 mod music_status;
 mod nip05;
