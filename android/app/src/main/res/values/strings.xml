@@ -1190,4 +1190,17 @@
     <string name="status_keep">Keep (until %1$s)</string>
     <string name="status_public">Public. Anyone can see it.</string>
     <string name="status_preview">Preview</string>
+    <string name="media_only">Photos and videos only</string>
+    <string name="media">Media</string>
+    <string name="posts_list">Posts</string>
+    <string name="new_media">New media</string>
+    <string name="open_the_post">Open the post</string>
+    <string name="no_media">No photos or videos</string>
+    <string name="media_end">That\'s all</string>
+    <string name="media_paused">Stopped looking here</string>
+    <string name="media_look_further">Look further</string>
+    <string name="media_no_answer">No answer from the relays</string>
+    <string name="video_by">Video by %1$s</string>
+    <string name="photo_by">Photo by %1$s</string>
+    <string name="media_in_total">%1$s in total</string>
 </resources>

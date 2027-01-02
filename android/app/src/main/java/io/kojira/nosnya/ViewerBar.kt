@@ -26,13 +26,14 @@ import androidx.compose.ui.unit.dp
 
 /** Over the top of every full-screen viewer: `start`, then the buttons to save `item` and to close. */
 @Composable
-fun ViewerBar(item: MediaItem?, onClose: () -> Unit, modifier: Modifier = Modifier, start: @Composable () -> Unit = {}) {
+fun ViewerBar(item: MediaItem?, onClose: () -> Unit, modifier: Modifier = Modifier, onOpenPost: (() -> Unit)? = null, start: @Composable () -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         start()
         Spacer(Modifier.weight(1f))
+        if (onOpenPost != null) IconButton(onClick = onOpenPost, Modifier.viewerButton()) { Icon(Ph.ChatCenteredText, stringResource(R.string.open_the_post), tint = Color.White) }
         if (item != null) SaveButton(item)
         IconButton(onClick = onClose, Modifier.viewerButton()) { Icon(Ph.X, stringResource(R.string.close), tint = Color.White) }
     }

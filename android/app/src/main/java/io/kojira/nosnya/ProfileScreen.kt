@@ -1,9 +1,11 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +59,9 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
     var badges by remember(pubkey) { mutableStateOf(emptyList<ProfileBadge>()) }
     var pinned by remember(pubkey) { mutableStateOf(emptyList<FeedRow>()) }
     var openedBadge by rememberSaveable(pubkey) { mutableStateOf<String?>(null) }
+    // pictures and videos only; every profile starts with its posts
+    var media by rememberSaveable(pubkey) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val badgePx = with(LocalDensity.current) { BADGE_ROW_SIZE.roundToPx() }.toUInt()
     val actions = LocalRichTextActions.current
     val scope = rememberCoroutineScope()
@@ -113,10 +118,10 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
         )
     }) { inner ->
         Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
-            FeedScreen(model, "user:$pubkey", composer = false, newestFirst = true, pinned = pinned, header = {
+            val header = @Composable {
                 // never empty: a zero-height first row would leave the list anchored on the posts
                 val profile = p
-                if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else {
+                if (profile == null) LoadingNote(stringResource(R.string.loading_profile)) else Column {
                     ProfileHeader(
                         model, profile, badges, busy, error, relayCount, onBadge = { openedBadge = it.id },
                         onChooseBadges = { stack.push(PostRoute.OwnBadges) },
@@ -134,8 +139,18 @@ fun ProfileScreen(model: AppModel, pubkey: String, stack: NavStack<PostRoute>, o
                         onBirthday = { celebration += 1 },
                         onPushSettings = { stack.push(PostRoute.Push) },
                     )
+                    ProfileMediaPicker(media) {
+                        // the squares start with the header where it is among the posts
+                        if (it && !media) MediaLists.list("user:$pubkey", model).grid.requestScrollToItem(0, if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0)
+                        media = it
+                    }
                 }
-            })
+            }
+            PostsOrMedia(
+                media,
+                posts = { FeedScreen(model, "user:$pubkey", composer = false, newestFirst = true, listState = listState, pinned = pinned, header = header) },
+                squares = { MediaList(model, "user:$pubkey", header = header) },
+            )
             // their birthday: cats float up (once per opening of the profile; tapping the birthday replays)
             if (celebration > 0) key(celebration) { BirthdayCats() }
         }

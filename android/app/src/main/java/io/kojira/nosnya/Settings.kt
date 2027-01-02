@@ -65,6 +65,9 @@ class Settings(context: Context) {
     var hideStrangerLinks by pref("hideStrangerLinks", true)
     /** timelines: newest posts at the top instead of the bottom */
     var feedNewestFirst by pref("feedNewestFirst", false)
+    /** photos and videos only, for each timeline */
+    var mediaOnlyHome by pref("mediaOnlyHome", false)
+    var mediaOnlyGlobal by pref("mediaOnlyGlobal", false)
     /** tapping the timeline tab again: 0 = jump to latest, 1 = go back in time */
     var tabReselect by pref("tabReselect", 0)
     /** how far one "go back" step goes, in minutes */
