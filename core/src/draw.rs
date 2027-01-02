@@ -33,6 +33,8 @@
 //! Peucker) on the snapped points with tolerance `eps`, so the error budget is
 //! not spent twice. Defaults: q = 0.3, eps = 0.05 → max error ≤ 0.25.
 
+pub mod text;
+
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 
@@ -137,10 +139,13 @@ fn seg_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 
 /// Ramer–Douglas–Peucker on integer grid points; tolerance in grid units.
 fn rdp(pts: &[(i32, i32)], eps: f32) -> Vec<(i32, i32)> {
+    simplify(pts, |p| (p.0 as f32, p.1 as f32), eps)
+}
+
+fn simplify<T: Copy>(pts: &[T], f: impl Fn(&T) -> (f32, f32), eps: f32) -> Vec<T> {
     if pts.len() < 3 || eps <= 0.0 {
         return pts.to_vec();
     }
-    let f = |p: &(i32, i32)| (p.0 as f32, p.1 as f32);
     let mut keep = vec![false; pts.len()];
     keep[0] = true;
     keep[pts.len() - 1] = true;
@@ -273,6 +278,20 @@ fn style_key(s: &Stroke) -> ([u8; 3], u32, u8) {
     (rgb(&s.color), (s.width * 2.0).round().clamp(1.0, 400.0) as u32, (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// for each stroke: does its gesture have a bucket row (a bucket fill, or a text)
+fn with_rows(strokes: &[Stroke]) -> Vec<bool> {
+    let mut out = vec![false; strokes.len()];
+    let mut start = 0;
+    for i in 1..=strokes.len() {
+        if i == strokes.len() || strokes[i].paint & 1 == 0 {
+            let rows = strokes[start..i].iter().any(|s| s.paint & 2 != 0);
+            out[start..i].fill(rows);
+            start = i;
+        }
+    }
+    out
+}
+
 fn encode_bin(d: &Drawing, mut o: Opts) -> Vec<u8> {
     // A bucket uses one-unit rows at half-unit pixel centres. Coarser grids
     // would introduce holes. Keep the fallback geometry readable by ND v1.
@@ -345,6 +364,7 @@ fn encode_bin(d: &Drawing, mut o: Opts) -> Vec<u8> {
     let mut ys = vec![];
     let mut prev = (0i32, 0i32);
     for l in layers.iter().filter(|l| l.pixels.is_none()) {
+        let rows = with_rows(&l.strokes);
         let strokes: Vec<(usize, Vec<(i32, i32)>)> = l
             .strokes
             .iter()
@@ -355,6 +375,8 @@ fn encode_bin(d: &Drawing, mut o: Opts) -> Vec<u8> {
                 if s.paint & 2 != 0 || l.strokes.get(i + 1).is_some_and(|next| next.paint & 1 != 0) {
                     opts.drop_tiny = false;
                 }
+                // letters are small: coarser lines would change their shape
+                if rows[i] { opts.eps = opts.eps.min(0.25); }
                 let points = prepare(&s.points, opts);
                 if points.is_empty() { return None; }
                 paint.push(s.paint);
