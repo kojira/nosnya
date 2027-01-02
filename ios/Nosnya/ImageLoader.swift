@@ -276,6 +276,9 @@ actor ImageLoader {
         return UIImage(cgImage: cg)
     }
 
+    /// A file at hand, moving if it moves.
+    nonisolated static func picture(_ data: Data, maxPixel: Int) -> UIImage? { downsample(data, maxPixel: maxPixel, animated: true) }
+
     private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false, square: Bool = false) -> UIImage? {
         if square { return autoreleasepool { middle(data, px: maxPixel) } }
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),

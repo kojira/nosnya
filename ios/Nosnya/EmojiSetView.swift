@@ -52,6 +52,10 @@ struct EmojiSetSheet: View {
     }
 }
 
+extension EmojiSet: Identifiable {
+    public var id: String { info.address }
+}
+
 /// The emoji of a set, and whether we use it.
 struct EmojiSetView: View {
     let target: EmojiSetTarget
@@ -61,6 +65,9 @@ struct EmojiSetView: View {
     @State private var set: EmojiSet?
     @State private var waited = false
     @State private var large: LargeEmoji?
+    @State private var changing: EmojiSet?
+    @State private var making = false
+    @State private var deleting = false
     @StateObject private var saving = EmojiSaving()
 
     var body: some View {
@@ -69,6 +76,9 @@ struct EmojiSetView: View {
                 EmojiSaveStatus(saving: saving)
                 if let set, set.info.deleted {
                     missing(L("このセットは消されています"))
+                    if set.info.used, canSave {
+                        EmojiSetUseButton(info: set.info, saving: saving) { Task { await read() } }.frame(maxWidth: .infinity)
+                    }
                 } else if let set, set.info.found {
                     header(set.info)
                     EmojiGrid(emojis: set.emojis) { large = LargeEmoji(emojis: [$0]) }
@@ -90,6 +100,27 @@ struct EmojiSetView: View {
             waited = true
         }
         .onCoreChange { Task { await read() } }
+        .toolbar {
+            if let set, editable {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { making = true } label: { Label(L("絵文字を作る"), systemImage: "plus") }
+                        Button { changing = set } label: { Label(L("直す"), systemImage: "pencil") }
+                        Button(role: .destructive) { deleting = true } label: { Label(L("セットを消す"), systemImage: "trash") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .disabled(saving.busy)
+                        .accessibilityLabel(L("セットを直す"))
+                }
+            }
+        }
+        .alert(L("このセットを消しますか？"), isPresented: $deleting) {
+            Button(L("消す"), role: .destructive, action: delete)
+            Button(L("キャンセル"), role: .cancel) {}
+        } message: { Text(L("使っている人の一覧からも消えます。元に戻せません。")) }
+        .sheet(item: $changing) { EmojiSetEditor(pubkey: $0.info.pubkey, set: $0).environmentObject(model).environmentObject(settings) }
+        .sheet(isPresented: $making) {
+            if let info = set?.info { EmojiMaker(pubkey: info.pubkey, set: info.address).environmentObject(model).environmentObject(settings) }
+        }
         .fullScreenCover(item: $large) { EmojiViewer(shown: $0, inSet: true).environmentObject(model).environmentObject(settings) }
     }
 
@@ -102,10 +133,19 @@ struct EmojiSetView: View {
                 Text(L("%@ 個", info.count)).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if model.engine.myPubkey() != nil, model.engine.signerKind() != "readonly" {
+            if canSave {
                 EmojiSetUseButton(info: info, saving: saving) { Task { await read() } }
             }
         }
+    }
+
+    private var canSave: Bool { model.engine.myPubkey() != nil && model.engine.signerKind() != "readonly" }
+    private var editable: Bool { canSave && set?.info.mine == true && set?.info.found == true && set?.info.deleted == false }
+
+    private func delete() {
+        guard let info = set?.info else { return }
+        let engine = model.engine
+        saving.run({ try engine.deleteEmojiSet(pubkey: info.pubkey, address: info.address) }) { Task { await read() } }
     }
 
     private func missing(_ text: String) -> some View {

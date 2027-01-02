@@ -194,6 +194,53 @@ fn apply(mut tags: Tags, changes: &[EmojiChange], others: &[CustomEmoji]) -> Res
     Ok(tags)
 }
 
+/// The moves that turn `old` into `new` (the same items in another order), as few
+/// as possible: items that are in order already stay. Each goes before the next
+/// one of `new`, from the end on, so that one is always in its place by then.
+fn moves<T: PartialEq + Clone>(old: &[T], new: &[T]) -> Vec<(T, Option<T>)> {
+    let at: Vec<Option<usize>> = new.iter().map(|n| old.iter().position(|o| o == n)).collect();
+    // the longest run of items in order already, ending at each one
+    let mut run: Vec<(usize, Option<usize>)> = vec![];
+    for i in 0..at.len() {
+        let before = (0..i).filter(|j| at[*j] < at[i]).max_by_key(|j| run[*j].0);
+        run.push((before.map_or(1, |j| run[j].0 + 1), before));
+    }
+    let mut stay = HashSet::new();
+    let mut next = (0..run.len()).max_by_key(|i| run[*i].0);
+    while let Some(i) = next {
+        stay.insert(i);
+        next = run[i].1;
+    }
+    (0..new.len()).rev().filter(|i| !stay.contains(i)).map(|i| (new[i].clone(), new.get(i + 1).cloned())).collect()
+}
+
+/// What was done to a list on a screen, as changes: `old` as it was read, `new` as
+/// it should be.
+#[uniffi::export]
+pub fn emoji_changes(old: Vec<CustomEmoji>, new: Vec<CustomEmoji>) -> Vec<EmojiChange> {
+    let key = |l: &[CustomEmoji]| l.iter().map(|e| (e.shortcode.clone(), e.url.clone())).collect::<Vec<_>>();
+    let (old, new) = (key(&old), key(&new));
+    let (had, has): (HashSet<_>, HashSet<_>) = (old.iter().collect(), new.iter().collect());
+    let (gone, added) = (old.iter().filter(|e| !has.contains(e)), new.iter().filter(|e| !had.contains(e)));
+    let now: Vec<_> = old.iter().filter(|e| has.contains(e)).chain(added.clone()).cloned().collect();
+    gone.map(|(shortcode, url)| EmojiChange::Remove { shortcode: shortcode.clone(), url: url.clone() })
+        .chain(added.map(|(shortcode, url)| EmojiChange::Add { shortcode: shortcode.clone(), url: url.clone() }))
+        .chain(moves(&now, &new).into_iter().map(|((shortcode, url), b)| EmojiChange::Move { shortcode, url, before: b.map(|(shortcode, url)| EmojiKey { shortcode, url }) }))
+        .collect()
+}
+
+/// The same for the addresses of the sets on our list.
+#[uniffi::export]
+pub fn emoji_set_changes(old: Vec<String>, new: Vec<String>) -> Vec<EmojiChange> {
+    let now: Vec<String> = old.iter().filter(|a| new.contains(a)).chain(new.iter().filter(|a| !old.contains(a))).cloned().collect();
+    old.iter()
+        .filter(|a| !new.contains(a))
+        .map(|a| EmojiChange::RemoveSet { address: a.clone() })
+        .chain(new.iter().filter(|a| !old.contains(a)).map(|a| EmojiChange::AddSet { address: a.clone() }))
+        .chain(moves(&now, &new).into_iter().map(|(address, before)| EmojiChange::MoveSet { address, before }))
+        .collect()
+}
+
 fn with_title(mut tags: Tags, title: &str) -> Tags {
     let has = |tags: &Tags, k: &str| tags.iter().any(|t| t.first().is_some_and(|n| n == k));
     for t in tags.iter_mut().filter(|t| t.len() > 1 && (t[0] == "title" || t[0] == "name")) {
@@ -582,6 +629,21 @@ mod tests {
 
     fn mv(n: &str, before: Option<&str>) -> EmojiChange {
         EmojiChange::Move { shortcode: n.into(), url: url(n), before: before.map(|b| EmojiKey { shortcode: b.into(), url: url(b) }) }
+    }
+
+    #[test]
+    fn what_was_done_on_a_screen_becomes_changes() {
+        let list = |names: &str| names.chars().map(|c| CustomEmoji { shortcode: c.into(), url: url(&c.to_string()), set: String::new() }).collect::<Vec<_>>();
+        for (old, new, count) in [("abcde", "abcde", 0), ("abcde", "eabcd", 1), ("abcde", "bcdea", 1), ("abcde", "edcba", 4), ("abcde", "dbe", 3), ("abc", "cxa", 3), ("", "ab", 2), ("ab", "", 2)] {
+            let changes = emoji_changes(list(old), list(new));
+            assert_eq!(changes.len(), count, "{old} {new}: {changes:?}");
+            let tags = apply(list(old).iter().map(|e| em(&e.shortcode)).collect(), &changes, &[]).unwrap();
+            assert_eq!(emojis(&tags, ""), list(new), "{old} {new}");
+
+            let sets = |names: &str| names.chars().map(|c| format!("30030:{}:{c}", "a".repeat(64))).collect::<Vec<_>>();
+            let tags = apply(sets(old).iter().map(|a| t(&["a", a])).collect(), &emoji_set_changes(sets(old), sets(new)), &[]).unwrap();
+            assert_eq!(tags.iter().map(|t| t[1].clone()).collect::<Vec<_>>(), sets(new), "{old} {new}");
+        }
     }
 
     fn edit(w: &World, changes: &[EmojiChange]) -> Result<(), NosnyaError> {
