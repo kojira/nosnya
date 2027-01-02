@@ -57,6 +57,26 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
     val title = shown.first
     val dark = LocalDarkTheme.current
     val noRelays = stringResource(R.string.no_relays)
+    var sheetOpen by rememberSaveable(id) { mutableStateOf(false) }
+    val draft = rememberPostDraft(model, replyTo?.id, onError = { status = it }) { p ->
+        runCatching { engine.postMessage(id, p.text, replyTo?.id, p.warning, p.protected, p.recipients) }
+            .onSuccess { sentTo ->
+                replyTo = null
+                sheetOpen = false
+                // like the timeline: back to the latest, then follow our message in
+                list.jumpToLatest(awaitMine = true)
+                status = null
+                if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) status = noRelays
+            }
+            .onFailure { status = coreMessage(it) }
+            .isSuccess
+    }
+    // people who spoke here recently come first
+    val mentionContext = { listOfNotNull(replyTo?.pubkey) + list.messages.takeLast(80).asReversed().map { it.pubkey } }
+    fun cancelReply() {
+        replyTo = null
+        draft.choice = ReplyChoice()
+    }
 
     fun refreshMeta() {
         engine.channelDetail(id)?.let { d ->
@@ -134,27 +154,27 @@ fun ChannelScreen(model: AppModel, route: ChatRoute.Channel, onBack: () -> Unit)
                     MessageList(
                         list, model.settings, Modifier.weight(1f),
                         onReply = { replyTo = NoteRef(it.id, it.pubkey, it.author, it.content) },
+                        onChooseRecipients = {
+                            if (model.npub == null) model.askToStart()
+                            else {
+                                replyTo = NoteRef(it.id, it.pubkey, it.author, it.content)
+                                status = null
+                                sheetOpen = true
+                            }
+                        },
                         onQuote = { quoting = QuoteTarget(id, it.id, it.author, it.content) },
                     )
                 }
             }
             Composer(
-                model, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
-                mentionContext = { listOfNotNull(replyTo?.pubkey) + list.messages.takeLast(80).asReversed().map { it.pubkey } },
-                emojiPalette = true, replyId = replyTo?.id,
-            ) { text, warning, protected ->
-                runCatching { engine.postMessage(id, text, replyTo?.id, warning, protected) }
-                    .onSuccess { sentTo ->
-                        replyTo = null
-                        // like the timeline: back to the latest, then follow our message in
-                        list.jumpToLatest(awaitMine = true)
-                        status = null
-                        if (sentTo.isEmpty() && engine.signerKind() == "local" && engine.connectedRelays() == 0u) status = noRelays
-                    }
-                    .onFailure { status = coreMessage(it) }
-                    .isSuccess
-            }
+                model, draft, stringResource(R.string.message_to, title), replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = ::cancelReply, error = status,
+                mentionContext = mentionContext, emojiPalette = true,
+                onChooseRecipients = if (replyTo != null) ({ sheetOpen = true }) else null, covered = sheetOpen,
+            )
         }
+    }
+    if (sheetOpen && model.npub != null) {
+        ComposeSheet(model, draft, replyTo, status, onCancelReply = ::cancelReply, onDismiss = { sheetOpen = false }, mentionContext = mentionContext)
     }
     if (showInfo) {
         ChannelInfoSheet(model, id, status, onToggleJoin = { toggleJoin() }) { showInfo = false; refreshMeta() }

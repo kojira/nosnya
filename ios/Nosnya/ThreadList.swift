@@ -17,6 +17,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
     let main: Main
     let fontStep: Int
     let locale: Locale
+    let onChooseRecipients: (FeedRow) -> Void
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openSearch) private var openSearch
     @Environment(\.openNote) private var openNote
@@ -53,6 +54,7 @@ struct ThreadList<Main: View, Key: Equatable>: UIViewRepresentable {
         }
         co.main = AnyView(main)
         co.mainPost = mainId
+        co.onChooseRecipients = onChooseRecipients
         let style = "\(fontStep) \(locale.identifier)"
         let mainChanged = (co.mainKey as? Key) != mainKey
         co.mainKey = mainKey
@@ -86,6 +88,7 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
     var main = AnyView(EmptyView())
     var mainKey: Any?
     var mainPost = ""
+    var onChooseRecipients: ((FeedRow) -> Void)?
     private weak var cv: ThreadCollectionView?
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>?
     private var ids: [String] = []
@@ -129,8 +132,9 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
     func show(above: [ConversationPost], replies: [ConversationPost], moreAbove: Bool, moreReplies: Bool, mainChanged: Bool, style: String) {
         guard let cv, let dataSource else { return }
         var next: [String: ThreadRow] = [:]
-        for (i, p) in above.enumerated() { next[p.id] = ThreadRow(post: p, place: .above(first: i == 0)) }
-        for p in replies { next[p.id] = ThreadRow(post: p, place: .reply) }
+        let choose: (FeedRow) -> Void = { [weak self] in self?.onChooseRecipients?($0) }
+        for (i, p) in above.enumerated() { next[p.id] = ThreadRow(post: p, place: .above(first: i == 0), onChooseRecipients: choose) }
+        for p in replies { next[p.id] = ThreadRow(post: p, place: .reply, onChooseRecipients: choose) }
         let nextIds = (moreAbove ? [Self.moreAboveId] : []) + above.map(\.id) + [Self.mainId]
             + (replies.isEmpty ? [] : [Self.headingId] + replies.map(\.id)) + (moreReplies ? [Self.moreRepliesId] : [])
         let restyled = style != self.style
@@ -184,6 +188,15 @@ final class ThreadListCoordinator: NSObject, UICollectionViewDelegate {
         if sv.userScrolling || UIAccessibility.isVoiceOverRunning { holding = false }
     }
 
+    func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let i = indexPaths.first?.item, i < ids.count, let r = rows[ids[i]]?.post.row else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { _ in
+            UIMenu(children: [
+                UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(r) },
+            ])
+        })
+    }
+
     func scrollViewShouldScrollToTop(_ sv: UIScrollView) -> Bool {
         holding = false
         return true
@@ -215,6 +228,7 @@ struct ThreadRow: View, Equatable {
     enum Place: Equatable { case above(first: Bool), reply }
     let post: ConversationPost
     let place: Place
+    let onChooseRecipients: (FeedRow) -> Void
     @EnvironmentObject private var settings: Settings
     @Environment(\.openProfile) private var openProfile
     @Environment(\.openNote) private var openNote
@@ -256,6 +270,7 @@ struct ThreadRow: View, Equatable {
         if let r = post.row {
             Button { openNote(r.id) } label: { compact(r) }.buttonStyle(.plain)
                 .songAction(r.pubkey, event: r.statusSong, line: r.status)
+                .accessibilityAction(named: Text("宛先を選んで返信")) { onChooseRecipients(r) }
         } else if post.state == .muted {
             // between posts that are shown: says that one is missing, not whose or what
             Label("ミュートしています", systemImage: "eye.slash")
@@ -286,7 +301,7 @@ struct ThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1, below: 1, spoken: false) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1, below: 1, spoken: false) }
                     Spacer()
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

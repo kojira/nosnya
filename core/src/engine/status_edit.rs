@@ -2,8 +2,10 @@
 //! have now is read first, so the new version is later than it and keeps its other
 //! tags. The song (d = "music") has its own rules and is never touched here.
 use super::badge_edit::{newer, note_of, sign_list};
+use super::feed_status::TEXT_MAX;
 use super::music_status::{expires_at, now_secs, KIND_STATUS};
 use super::*;
+use crate::content::{emoji_map, status_segments, Segment};
 use crate::store::FeedNote;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +32,8 @@ pub struct EditableStatus {
     pub text: String,
     /// unix seconds
     pub expires: Option<u64>,
+    /// its custom emoji, for `status_preview`
+    pub emojis: Vec<CustomEmoji>,
 }
 
 /// When a status goes away by itself.
@@ -84,8 +88,15 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// (tags, content) of the version after `old`; an empty `text` clears it.
-fn next_version(old: Option<&FeedNote>, text: &str, expires: Option<u64>) -> (Vec<Vec<String>>, String) {
+/// Those of `mine` (the emoji tags a post with this text would get) whose name has
+/// no picture in the tags `old` of the status so far.
+fn added_emoji(old: &[Vec<String>], mine: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let known = emoji_map(old);
+    mine.into_iter().filter(|t| t.get(1).is_some_and(|code| !known.contains_key(code))).collect()
+}
+
+/// (tags, content) of the version after `old`; an empty `text` clears it. `mine`: see `added_emoji`.
+fn next_version(old: Option<&FeedNote>, text: &str, expires: Option<u64>, mine: Vec<Vec<String>>) -> (Vec<Vec<String>>, String) {
     let text = one_line(text);
     let same = old.filter(|o| one_line(&o.content) == text);
     let keep = |t: &&Vec<String>| match t.first().map(String::as_str) {
@@ -96,6 +107,7 @@ fn next_version(old: Option<&FeedNote>, text: &str, expires: Option<u64>) -> (Ve
     };
     let mut tags = vec![vec!["d".to_string(), GENERAL.into()]];
     tags.extend(old.iter().flat_map(|o| &o.tags).filter(keep).cloned());
+    tags.extend(added_emoji(old.map_or(&[], |o| &o.tags), mine));
     tags.extend(expires.filter(|_| !text.is_empty()).map(|at| vec!["expiration".into(), at.to_string()]));
     (tags, same.map_or(text, |o| o.content.clone()))
 }
@@ -128,6 +140,10 @@ impl Engine {
         (newer(self.newest_status(me, GENERAL), read), answers > 0)
     }
 
+    fn my_emoji_tags(&self, text: &str) -> Vec<Vec<String>> {
+        self.custom_emoji_tags(text).into_iter().map(|t| t.to_vec()).collect()
+    }
+
     /// `sign` may wait for minutes (a remote signer: `slow`).
     fn save_status_as(&self, me: &str, text: &str, expiry: &StatusExpiry, sign: impl Fn(EventBuilder) -> Result<Event, NosnyaError>, slow: bool) -> Result<Vec<String>, NosnyaError> {
         let err = |m: &str| NosnyaError::Msg(m.into());
@@ -141,7 +157,7 @@ impl Engine {
         if !one_line(text).is_empty() && expires.is_some_and(|at| at <= now) {
             return Err(err(ENDED));
         }
-        let (tags, content) = next_version(old.as_ref(), text, expires);
+        let (tags, content) = next_version(old.as_ref(), text, expires, self.my_emoji_tags(&one_line(text)));
         let prev = old.as_ref().map_or(0, |o| o.created_at);
         let (ev, json) = sign_list(me, KIND_STATUS.into(), &tags, &content, prev, &sign, TOO_LONG)?;
         if ev.created_at.as_secs() <= prev {
@@ -193,7 +209,17 @@ impl Engine {
         let live = self.newest_general(&me).0.filter(|n| expires_at(n).is_none_or(|at| at > now));
         let text = live.as_ref().map(|n| one_line(&n.content)).unwrap_or_default();
         let expires = live.as_ref().filter(|_| !text.is_empty()).and_then(expires_at);
-        Ok(EditableStatus { pubkey: me, text, expires })
+        let emojis = live.iter().flat_map(|n| emoji_map(&n.tags)).map(|(shortcode, url)| CustomEmoji { shortcode, url, set: String::new() }).collect();
+        Ok(EditableStatus { pubkey: me, text, expires, emojis })
+    }
+
+    /// How `text` will look once saved; empty when it has no custom emoji to draw.
+    /// `emojis` are those of the status so far (`EditableStatus.emojis`).
+    pub fn status_preview(&self, text: String, emojis: Vec<CustomEmoji>) -> Vec<Segment> {
+        let text = one_line(&text);
+        let mut tags: Vec<Vec<String>> = emojis.into_iter().map(|e| vec!["emoji".into(), e.shortcode, e.url]).collect();
+        tags.extend(added_emoji(&tags, self.my_emoji_tags(&text)));
+        status_segments(&text, &tags, TEXT_MAX)
     }
 
     /// Publish our status, or clear it with an empty `text`. `pubkey` is the account
@@ -272,15 +298,28 @@ mod tests {
         let k = Keys::generate();
         let other: &[&[&str]] = &[&["r", "https://example.com/"], &["emoji", "cat", "https://example.com/c.png"], &["emoji", "dog", "https://example.com/d.png"], &["expiration", "99"], &["alt", "x"], &["x-mine", "1", "2"]];
         let old = note_of(&status(&k, GENERAL, "with\n:cat: :dog:", 10, other));
-        let (tags, content) = next_version(Some(&old), " with :cat:  :dog: ", Some(500));
+        let (tags, content) = next_version(Some(&old), " with :cat:  :dog: ", Some(500), vec![]);
         assert_eq!(content, "with\n:cat: :dog:", "the same text");
         assert_eq!(tags, strings(&[&["d", GENERAL], other[0], other[1], other[2], other[4], other[5], &["expiration", "500"]]));
-        let (tags, content) = next_version(Some(&old), "only\r\n:cat:", None);
+        let (tags, content) = next_version(Some(&old), "only\r\n:cat:", None, vec![]);
         assert_eq!(content, "only :cat:");
         assert_eq!(tags, strings(&[&["d", GENERAL], other[1], other[5]]));
-        let (tags, content) = next_version(Some(&old), " \n", Some(500));
+        let (tags, content) = next_version(Some(&old), " \n", Some(500), vec![]);
         assert_eq!((tags, content.as_str()), (strings(&[&["d", GENERAL], other[5]]), ""), "cleared, without an expiry");
-        assert_eq!(next_version(None, "hi", None), (strings(&[&["d", GENERAL]]), "hi".to_string()));
+        assert_eq!(next_version(None, "hi", None, vec![]), (strings(&[&["d", GENERAL]]), "hi".to_string()));
+    }
+
+    #[test]
+    fn emoji_tags_of_the_old_status_come_first_and_ours_fill_in() {
+        let k = Keys::generate();
+        let theirs: &[&[&str]] = &[&["emoji", "cat", "https://other.example/cat.png"], &["emoji", "dog", "https://other.example/dog.png"], &["emoji", "bad"]];
+        let old = note_of(&status(&k, GENERAL, ":cat: :dog: :bad:", 10, theirs));
+        let ours: &[&[&str]] = &[&["emoji", "cat", "https://ours.example/cat.png"], &["emoji", "fox", "https://ours.example/fox.png"]];
+        let (tags, _) = next_version(Some(&old), ":cat::fox:", None, strings(ours));
+        assert_eq!(tags, strings(&[&["d", GENERAL], theirs[0], ours[1]]), "dog was taken out, cat stays theirs");
+        let (tags, _) = next_version(Some(&old), ":cat: :dog: :bad:", None, strings(&[ours[0], &["emoji", "bad", "https://ours.example/bad.png"]]));
+        assert_eq!(tags, strings(&[&["d", GENERAL], theirs[0], theirs[1], theirs[2], &["emoji", "bad", "https://ours.example/bad.png"]]), "one without a picture is no emoji");
+        assert_eq!(next_version(None, ":fox:", None, strings(&[ours[1]])).0, strings(&[&["d", GENERAL], ours[1]]));
     }
 
     #[test]
@@ -295,13 +334,34 @@ mod tests {
     }
 
     #[test]
+    fn saved_with_emoji_of_our_list_and_of_the_status_so_far() {
+        let other = ["emoji", "cat", "https://other.example/cat.png"];
+        let w = World::new(|me| vec![status(me, GENERAL, "old :cat:", 1000, &[&other])]);
+        let list = [["emoji", "cat", "https://ours.example/cat.png"], ["emoji", "fox", "https://ours.example/fox.png"], ["emoji", "owl", "https://ours.example/owl.png"]];
+        let list = EventBuilder::new(Kind::from(10030), "").tags(list.iter().map(|t| Tag::parse(t.iter().copied()).unwrap())).finalize(&w.me).unwrap();
+        w.e.store.ingest_own_event(&list.as_json()).unwrap();
+        until("the list", || w.e.my_emojis().len() == 3);
+        let now = w.e.my_status().unwrap();
+        assert_eq!(now.emojis, [CustomEmoji { shortcode: "cat".into(), url: other[2].into(), set: String::new() }]);
+
+        let text = ":cat::fox: :none:";
+        let emoji = |code: &str, url: &str| Segment::Emoji { shortcode: code.into(), url: url.into() };
+        let shown = [emoji("cat", other[2]), emoji("fox", "https://ours.example/fox.png"), Segment::Text { text: " :none:".into() }];
+        assert_eq!(w.e.status_preview(text.into(), now.emojis.clone()), shown);
+        assert_eq!(w.e.status_preview("no emoji".into(), now.emojis), []);
+        w.save(text, StatusExpiry::Never).unwrap();
+        assert_eq!(w.sent_nth(1).tags, strings(&[&["d", GENERAL], &other, &["emoji", "fox", "https://ours.example/fox.png"]]));
+        assert_eq!(w.e.profile(w.hex.clone()).status_segments, shown, "as in the preview");
+    }
+
+    #[test]
     fn saved_after_the_newest_of_the_relays_and_cleared_with_the_song_left_alone() {
         // the relay has a later one than this device, from a clock that is ahead
         let ahead = now_secs() + 100;
         let w = World::new(|me| vec![status(me, GENERAL, "from elsewhere", ahead, &[&["r", "https://example.com/"]]), status(me, "music", "Song - Band", ahead, &[])]);
         w.e.store.ingest_own_event(&status(&w.me, GENERAL, "old", 1000, &[]).as_json()).unwrap();
         w.e.store.ingest_own_event(&w.events.lock().unwrap()[1].as_json()).unwrap();
-        assert_eq!(w.e.my_status().unwrap(), EditableStatus { pubkey: w.hex.clone(), text: "from elsewhere".into(), expires: None });
+        assert_eq!(w.e.my_status().unwrap(), EditableStatus { pubkey: w.hex.clone(), text: "from elsewhere".into(), expires: None, emojis: vec![] });
 
         // the same text with an end: its link stays
         w.save("from elsewhere", StatusExpiry::OneHour).unwrap();
@@ -321,7 +381,7 @@ mod tests {
         w.save("", StatusExpiry::Never).unwrap();
         let third = w.sent_nth(3);
         assert_eq!((third.created_at, third.content.as_str(), third.tags), (ahead + 3, "", strings(&[&["d", GENERAL]])));
-        assert_eq!(w.e.my_status().unwrap(), EditableStatus { pubkey: w.hex.clone(), text: String::new(), expires: None });
+        assert_eq!(w.e.my_status().unwrap(), EditableStatus { pubkey: w.hex.clone(), text: String::new(), expires: None, emojis: vec![] });
         let p = w.e.profile(w.hex.clone());
         assert_eq!((p.status, p.music.as_deref()), (None, Some("Song - Band")));
         assert!(w.sent().iter().all(|ev| ev.tags.identifier().as_deref() == Some(GENERAL)));

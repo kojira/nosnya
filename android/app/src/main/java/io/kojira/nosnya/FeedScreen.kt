@@ -90,11 +90,12 @@ fun FeedScreen(
     }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     // a new post or a reply to `replyTo`; true when it went out (the composer clears)
-    fun send(text: String, warning: String?, protected: Boolean): Boolean {
+    fun send(p: PostDraft.Outgoing): Boolean {
         val target = replyTo
-        return runCatching { if (target != null) engine.replyToEvent(target.id, text, warning, protected) else engine.postNote(text, null, warning, protected) }
+        return runCatching { if (target != null) engine.replyToEvent(target.id, p.text, p.warning, p.protected, p.recipients) else engine.postNote(p.text, null, p.warning, p.protected) }
             .onSuccess { sentTo ->
                 replyTo = null
+                sheetOpen = false
                 if (target != null && !composer) {
                     // notifications: the list stays where it was
                     status = null
@@ -105,6 +106,22 @@ fun FeedScreen(
             }
             .onFailure { status = coreMessage(it) }
             .isSuccess
+    }
+    val draft = rememberPostDraft(model, replyTo?.id, onError = { status = it }, send = ::send)
+    // "+ button" mode (settings.chatComposer off): a floating + opens the big composer, which replies use too
+    val plus = composer && !settings.chatComposer
+    fun cancelReply() {
+        replyTo = null
+        draft.choice = ReplyChoice()
+    }
+    fun chooseRecipients(post: NoteRef) {
+        if (model.npub == null) {
+            model.askToStart()
+            return
+        }
+        replyTo = post
+        status = null
+        sheetOpen = true
     }
     OnCoreChange(model) { window.reload() }
     if (tabTag == TAB_TIMELINE) {
@@ -130,7 +147,8 @@ fun FeedScreen(
             CompositionLocalProvider(LocalOpenSong provides openSong) {
                 FeedList(
                     window, listState, settings, newestFirst ?: settings.feedNewestFirst, Modifier.fillMaxSize(),
-                    onReply = { replyTo = it; status = null },
+                    onReply = { replyTo = it; status = null; if (plus && model.npub != null) sheetOpen = true },
+                    onChooseRecipients = ::chooseRecipients,
                     onQuote = { quoting = QuoteTarget(null, it.id, it.author, it.text) },
                     header = header, pinned = pinned, grouped = feed == "notifications",
                     bubbles = (feed == "home" || feed == "global") && settings.timelineBubbles,
@@ -140,29 +158,28 @@ fun FeedScreen(
             if (t != null && !window.atLatest) TravelPill(t, window.travelFetching, settings, Modifier.align(Alignment.TopCenter)) { window.jumpToLatest() }
         }
         // notifications have no composer; replying opens one under the list.
-        // "+ button" mode (settings.chatComposer off): a floating + opens a compose sheet instead.
-        val inline = composer && settings.chatComposer
-        if (inline || (!composer && replyTo != null)) {
+        if ((composer && !plus) || (!composer && replyTo != null)) {
             val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
             Composer(
-                model, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = { replyTo = null }, error = status,
-                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true, replyId = replyTo?.id,
+                model, draft, hint, replyTo?.let { "${it.author}: ${it.text}" }, onCancelReply = ::cancelReply, error = status,
+                mentionContext = { listOfNotNull(replyTo?.pubkey) }, emojiPalette = true,
+                onChooseRecipients = if (replyTo != null) ({ sheetOpen = true }) else null, covered = sheetOpen,
                 // a poll is a new post: not offered while replying
                 onPollSent = if (composer && replyTo == null) ({ status = null; window.jumpToLatest(awaitMine = true) }) else null,
-            ) { text, warning, protected -> send(text, warning, protected) }
+            )
         }
     }
-    if (composer && !settings.chatComposer && model.npub != null) {
+    if (plus && model.npub != null) {
         // + is always a new post, never a reply left over from a row's reply button
         ComposeFab(Modifier.align(Alignment.BottomEnd)) { replyTo = null; sheetOpen = true }
     }
     }
-    if (composer && !settings.chatComposer && model.npub != null) {
-        if (sheetOpen || replyTo != null) {
-            ComposeSheet(model, replyTo, status, onCancelReply = { replyTo = null }, onDismiss = { sheetOpen = false; replyTo = null }) { text, warning, protected ->
-                send(text, warning, protected).also { if (it) sheetOpen = false }
-            }
-        }
+    if (sheetOpen && model.npub != null) {
+        ComposeSheet(model, draft, replyTo, status, onCancelReply = ::cancelReply, onDismiss = {
+            sheetOpen = false
+            // the next + is a new post; where there is a text field, the reply goes on in it
+            if (plus) replyTo = null
+        })
     }
     quoting?.let { QuoteSheet(model, it) { quoting = null } }
 }

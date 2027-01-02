@@ -112,5 +112,5 @@ private fun TextSizePreview(s: Settings) {
             client = "nosnya", mine = false, zappable = false, contentWarning = null,
         )
     }
-    MessageRow(m, showHeader = true, settings = s, onReply = {}, onQuote = {})
+    MessageRow(m, showHeader = true, settings = s, onReply = {}, onChooseRecipients = {}, onQuote = {})
 }

@@ -2,7 +2,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nosnya_core::engine::{Engine, Observer};
+use nosnya_core::engine::Observer;
+
+mod common;
+use common::open_engine;
 
 struct Print;
 impl Observer for Print {
@@ -13,7 +16,7 @@ impl Observer for Print {
 #[ignore]
 fn live_cluster_and_chat() {
     let dir = std::env::temp_dir().join(format!("nosnya-live-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Print));
     e.clone().start();
     std::thread::sleep(Duration::from_secs(25));
@@ -77,7 +80,7 @@ fn live_cluster_and_chat() {
 #[ignore]
 fn live_reactions_and_segments() {
     let dir = std::env::temp_dir().join(format!("nosnya-rx-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Print));
     e.configure_cluster(false);
     e.clone().start();
@@ -111,7 +114,7 @@ fn live_reactions_and_segments() {
 #[ignore]
 fn live_notifications_readonly() {
     let dir = std::env::temp_dir().join(format!("nosnya-nt-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
@@ -137,7 +140,7 @@ fn live_notifications_readonly() {
 #[ignore]
 fn live_ogp() {
     let dir = std::env::temp_dir().join(format!("nosnya-og-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     for u in ["https://github.com/kojira/nosnya", "https://news.yahoo.co.jp/", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://nostter.app/"] {
         assert!(e.link_preview(u.into()).is_none());
     }
@@ -152,7 +155,7 @@ fn live_ogp() {
 #[ignore]
 fn live_search() {
     let dir = std::env::temp_dir().join(format!("nosnya-sr-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     let t = e.search("ラーメン".into(), "notes".into(), None);
     let p = e.search("kojira".into(), "people".into(), None);
     let kj = "npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd";
@@ -174,7 +177,7 @@ fn live_search() {
 #[ignore]
 fn live_search_paging() {
     let dir = std::env::temp_dir().join(format!("nosnya-sp-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     let t = e.search("ラーメン".into(), "notes".into(), None);
     let mut last = 0;
     for page in 0..4 {
@@ -196,7 +199,7 @@ fn live_search_paging() {
 #[ignore]
 fn live_custom_emoji() {
     let dir = std::env::temp_dir().join(format!("nosnya-em-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
@@ -217,7 +220,7 @@ fn live_custom_emoji() {
 #[ignore]
 fn live_channel_search() {
     let dir = std::env::temp_dir().join(format!("nosra-chs-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     std::thread::sleep(Duration::from_secs(10));
@@ -239,7 +242,7 @@ fn live_channel_search() {
 #[ignore]
 fn live_nip65_give_up() {
     let dir = std::env::temp_dir().join(format!("nosra-gu-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
@@ -255,7 +258,7 @@ fn live_nip65_give_up() {
 #[ignore]
 fn live_profile_extra_fields() {
     let dir = std::env::temp_dir().join(format!("nosra-pf-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     let kj = "b3e43e8cc7e6dff23a33d9213a3e912d895b1c3e4250240e0c99dbefe3068b5f".to_string();
@@ -273,7 +276,7 @@ fn live_profile_extra_fields() {
 #[ignore]
 fn live_naddr() {
     let dir = std::env::temp_dir().join(format!("nosra-na-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     std::thread::sleep(Duration::from_secs(3));
@@ -294,7 +297,7 @@ fn live_naddr() {
 #[ignore]
 fn live_categories() {
     let dir = std::env::temp_dir().join(format!("nosra-cat-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();
@@ -321,7 +324,7 @@ fn live_categories() {
 #[ignore]
 fn live_new_channels() {
     let dir = std::env::temp_dir().join(format!("nosra-new-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     std::thread::sleep(Duration::from_secs(4));
@@ -353,7 +356,7 @@ fn live_lnurl_zap_invoice() {
 #[ignore]
 fn live_reply_with_root_only_shows_parent() {
     let dir = std::env::temp_dir().join(format!("nosra-rp-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     // the reply (root-only e tag, as nosnya wrote before) and the note it answers
@@ -377,7 +380,7 @@ fn live_reply_with_root_only_shows_parent() {
 #[ignore]
 fn live_reposts_debug() {
     let dir = std::env::temp_dir().join(format!("nosra-rpd-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.open_feed("global".into());
@@ -403,7 +406,7 @@ fn live_reposts_debug() {
 #[ignore]
 fn live_home_reposts_debug() {
     let dir = std::env::temp_dir().join(format!("nosra-hrp-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.clone().start();
     e.login_readonly("npub1k0jrarx8um0lyw3nmysn50539ky4k8p7gfgzgrsvn8d7lccx3d0s38dczd".into()).unwrap();

@@ -8,6 +8,9 @@ use std::time::Duration;
 use nosnya_core::engine::{Engine, Observer};
 use nostr::prelude::*;
 
+mod common;
+use common::open_engine;
+
 struct Nop;
 impl Observer for Nop {
     fn changed(&self) {}
@@ -63,7 +66,7 @@ fn bunker_login_and_post() {
     println!("uri {uri}");
 
     let dir = std::env::temp_dir().join(format!("nosnya-46-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -75,7 +78,7 @@ fn bunker_login_and_post() {
     assert_eq!(e.signer_kind(), "remote");
 
     // post a note through the remote signer
-    let sent = e.post_note("bunker から投稿".into(), None, None, false).unwrap();
+    let sent = e.post_note("bunker から投稿".into(), None, None, false, None).unwrap();
     assert!(sent.is_empty(), "remote signing is async");
     for _ in 0..40 {
         if e.signing_status().waiting == 0 { break; }
@@ -93,13 +96,13 @@ fn bunker_login_and_post() {
 
     // restore from the saved session in a fresh engine
     let dir2 = std::env::temp_dir().join(format!("nosnya-46b-{}", std::process::id()));
-    let e2 = Engine::new(dir2.to_string_lossy().into_owned()).unwrap();
+    let e2 = open_engine(&dir2);
     e2.set_fallback_relays(vec![format!("{url}/")]);
     e2.configure_cluster(false);
     e2.clone().start();
     e2.restore_remote(session).unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    e2.post_note("復元後の投稿".into(), None, None, false).unwrap();
+    e2.post_note("復元後の投稿".into(), None, None, false, None).unwrap();
     for _ in 0..40 {
         if e2.signing_status().waiting == 0 { break; }
         std::thread::sleep(Duration::from_millis(250));
@@ -119,7 +122,7 @@ fn nostrconnect_login() {
     std::thread::sleep(Duration::from_secs(1));
     let user = Keys::generate();
     let dir = std::env::temp_dir().join(format!("nosnya-nc-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.configure_cluster(false);
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.clone().start();
@@ -207,7 +210,7 @@ fn bunker_localhost_ws_reconnects() {
     let uri = if uri.contains("secret=") { uri } else { format!("{uri}&secret=s3cret") };
     assert!(uri.contains("127.0.0.1"), "{uri}");
     let dir = std::env::temp_dir().join(format!("nosnya-46l-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -222,7 +225,7 @@ fn bunker_localhost_ws_reconnects() {
     std::thread::sleep(Duration::from_secs(2));
     relay = Kill(Command::new(nak()).args(["serve", "--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     std::thread::sleep(Duration::from_secs(6));
-    e.post_note("つなぎ直したあとの投稿".into(), None, None, false).unwrap();
+    e.post_note("つなぎ直したあとの投稿".into(), None, None, false, None).unwrap();
     for _ in 0..80 {
         if e.signing_status().waiting == 0 { break; }
         std::thread::sleep(Duration::from_millis(250));
@@ -257,7 +260,7 @@ fn follow_lists(url: &str, pubkey: &str) -> Vec<Event> {
 
 fn engine_logged_in(url: &str, uri: String, tag: &str) -> (Arc<Engine>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("nosnya-46{tag}-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{url}/")]);
     e.configure_cluster(false);
@@ -508,7 +511,7 @@ fn remote_sign_recovers_after_refusal_silence_and_auth_url() {
     assert_eq!(err, "署名アプリでこの種類の署名が許可されていません（kind 0）");
     assert_eq!(e.signing_status().last_error.as_deref(), Some(err.as_str()));
     assert_eq!(e.signing_status().waiting, 0);
-    e.post_note("拒否のあとの投稿".into(), None, None, false).unwrap();
+    e.post_note("拒否のあとの投稿".into(), None, None, false, None).unwrap();
     assert_eq!(wait_signed(&e, 10), None, "a success clears the old error");
 
     // an approved profile is signed before update_profile returns
@@ -517,19 +520,19 @@ fn remote_sign_recovers_after_refusal_silence_and_auth_url() {
 
     // a denial
     script.lock().unwrap().push_back(Answer::Error("denied"));
-    e.post_note("断られる投稿".into(), None, None, false).unwrap();
+    e.post_note("断られる投稿".into(), None, None, false, None).unwrap();
     assert_eq!(wait_signed(&e, 10).as_deref(), Some("署名アプリで拒否されました"));
 
     // no answer at all: times out, then the next post goes through
     script.lock().unwrap().push_back(Answer::Silent);
-    e.post_note("返事のない投稿".into(), None, None, false).unwrap();
+    e.post_note("返事のない投稿".into(), None, None, false, None).unwrap();
     assert_eq!(wait_signed(&e, 75).as_deref(), Some("署名アプリから応答がありません"));
-    e.post_note("時間切れのあとの投稿".into(), None, None, false).unwrap();
+    e.post_note("時間切れのあとの投稿".into(), None, None, false, None).unwrap();
     assert_eq!(wait_signed(&e, 10), None);
 
     // auth_url: shown while that request waits, gone once it is answered
     script.lock().unwrap().push_back(Answer::AuthUrlThenSign);
-    e.post_note("承認ページを開く投稿".into(), None, None, false).unwrap();
+    e.post_note("承認ページを開く投稿".into(), None, None, false, None).unwrap();
     let mut seen = false;
     for _ in 0..40 {
         if e.signer_auth_url().is_some() { seen = true; break; }
@@ -604,7 +607,7 @@ fn remote_sign_survives_half_open_signer_connection() {
     // the signer sits on the relay directly; the app reaches it through the proxy
     let uri = spawn_scripted_signer(&direct, &user, script).replace(&direct, &format!("ws://127.0.0.1:{}", proxy.port));
     let dir = std::env::temp_dir().join(format!("nosnya-46half-{}", std::process::id()));
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_observer(Arc::new(Nop));
     e.set_fallback_relays(vec![format!("{direct}/")]);
     e.configure_cluster(false);
@@ -614,14 +617,14 @@ fn remote_sign_survives_half_open_signer_connection() {
     // found by the regular ping
     proxy.cut();
     let started = std::time::Instant::now();
-    e.post_note("半開きのあとの投稿".into(), None, None, false).unwrap();
+    e.post_note("半開きのあとの投稿".into(), None, None, false, None).unwrap();
     assert_eq!(wait_signed(&e, 45), None);
     println!("signed after a silent cut in {:?}", started.elapsed());
 
     // found at once when the app comes back
     proxy.cut();
     let started = std::time::Instant::now();
-    e.post_note("戻ったときの投稿".into(), None, None, false).unwrap();
+    e.post_note("戻ったときの投稿".into(), None, None, false, None).unwrap();
     e.retry_relays();
     assert_eq!(wait_signed(&e, 20), None);
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());

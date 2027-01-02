@@ -92,7 +92,7 @@ fun MessageBubble(m: Message42, showHeader: Boolean, settings: Settings, modifie
 
 /** A timeline note or repost as a bubble (iOS FeedRowView.bubble); mine (or a repost of mine) on the right. */
 @Composable
-fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
+fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onChooseRecipients: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit) {
     val model = LocalAppModel.current
     val actions = LocalRichTextActions.current
     val dark = LocalDarkTheme.current
@@ -126,12 +126,12 @@ fun FeedBubble(r: FeedRow, settings: Settings, onReply: (NoteRef) -> Unit, onQuo
                 ProtectedMark(o?.protected ?: r.protected)
                 Row {
                     Text(TimeFormat.string(o?.createdAt ?: r.createdAt, settings) + via, Modifier.alignByBaseline(), fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    statusOf(r.status, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false).alignByBaseline(), lead = "  ", above = 3.dp) }
+                    statusOf(r.status, r.statusSegments, r.statusSong, ref.pubkey)?.let { StatusLine(it, Modifier.weight(1f, fill = false).alignByBaseline(), lead = "  ", above = 3.dp) }
                 }
             }
             if (settings.feedReactions) ReactionRow(r.reactions, ref.id, ref.pubkey, Modifier.padding(start = inset, end = 12.dp), trailing = outgoing)
             Box(Modifier.padding(start = inset, end = 12.dp)) {
-                NoteButtons(ref.id, ref.pubkey, ref.author, ref.text, r.reactions.any { it.mine }, !outgoing && (o?.zappable ?: r.zappable), settings, { onReply(ref) }, { onQuote(ref) })
+                NoteButtons(ref.id, ref.pubkey, ref.author, ref.text, r.reactions.any { it.mine }, !outgoing && (o?.zappable ?: r.zappable), settings, { onReply(ref) }, { onChooseRecipients(ref) }, { onQuote(ref) })
             }
         }
     }

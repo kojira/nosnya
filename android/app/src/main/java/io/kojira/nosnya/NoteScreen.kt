@@ -69,6 +69,27 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     var showJson by rememberSaveable { mutableStateOf(false) }
     val openSong = rememberSongSheet(model)
     var focusSeq by remember { mutableStateOf(0) }
+    // a post of the conversation answered instead of the opened one
+    var other by rememberSaveable(id, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
+    var sheetOpen by rememberSaveable(id) { mutableStateOf(false) }
+    val replyId = other?.id ?: id
+    val draft = rememberPostDraft(model, replyId, onError = { error = it }) { p ->
+        // a channel message is answered in its channel: the core decides
+        runCatching { engine.replyToEvent(replyId, p.text, p.warning, p.protected, p.recipients) }
+            .onSuccess { error = null; other = null; sheetOpen = false }.onFailure { error = coreMessage(it) }.isSuccess
+    }
+    fun answer(post: NoteRef?) {
+        if (post?.id != other?.id) error = null
+        other = post
+    }
+    fun chooseRecipients(r: FeedRow) {
+        if (model.npub == null) {
+            model.askToStart()
+            return
+        }
+        answer(r.noteRef().takeIf { it.id != id })
+        sheetOpen = true
+    }
 
     DisposableEffect(id) {
         conversations.launch { engine.openConversation(id) }
@@ -98,10 +119,10 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
         Column(Modifier.fillMaxSize().padding(inner).imePadding()) {
             talk?.let {
                 CompositionLocalProvider(LocalOpenSong provides openSong) {
-                    ThreadList(it, id, opening, settings, Modifier.weight(1f).keyboardTapDismiss()) {
+                    ThreadList(it, id, opening, settings, ::chooseRecipients, Modifier.weight(1f).keyboardTapDismiss()) {
                         when {
                             note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
-                            note != null -> MainNote(note, statusOf(it.status, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { focusSeq++ }, onQuote = {
+                            note != null -> MainNote(note, statusOf(it.status, it.statusSegments, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { answer(null); focusSeq++ }, onChooseRecipients = { chooseRecipients(note) }, onQuote = {
                                 quoting = QuoteTarget(channel, note.id, note.author, note.content)
                             })
                             waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
@@ -114,19 +135,20 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
                 // (stays so for an id that is none)
                 LoadingNote(stringResource(if (waited) R.string.event_not_found else R.string.loading))
             }
-            if (!eventLike) {
+            if (!eventLike || other != null) {
                 Composer(
-                    model, stringResource(R.string.reply_to_name, note?.author ?: ""), replyLine = null, onCancelReply = {}, error = error,
+                    model, draft, stringResource(R.string.reply_to_name, other?.author ?: note?.author ?: ""), replyLine = other?.let { "${it.author}: ${it.text}" },
+                    onCancelReply = { answer(null) }, error = error,
                     loggedOutHint = stringResource(R.string.reply_needs_key), focusKey = focusSeq,
-                    mentionContext = { listOfNotNull(note?.pubkey) },
-                ) { text, warning, protected ->
-                    runCatching {
-                        val room = if (note?.kind == 42u) engine.channelOf(id) else null
-                        if (room != null) engine.postMessage(room, text, id, warning, protected) else engine.postNote(text, id, warning, protected)
-                    }.onSuccess { error = null }.onFailure { error = coreMessage(it) }.isSuccess
-                }
+                    mentionContext = { listOfNotNull(other?.pubkey ?: note?.pubkey) },
+                    onChooseRecipients = { sheetOpen = true }, covered = sheetOpen,
+                )
             }
         }
+    }
+    val answered = other ?: note?.noteRef()
+    if (sheetOpen && answered != null && model.npub != null) {
+        ComposeSheet(model, draft, answered, error, onCancelReply = if (other == null) null else ({ answer(null) }), onDismiss = { sheetOpen = false })
     }
     quoting?.let { QuoteSheet(model, it) { quoting = null } }
     if (showJson) EventJsonSheet(model, id) { showJson = false }

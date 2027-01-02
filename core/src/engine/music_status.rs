@@ -1,7 +1,9 @@
 //! The song being listened to as a NIP-38 status (kind 30315, d = "music"), for
 //! accounts that turned it on. The app tells what plays while it is in front; the
 //! rules here say when something is sent. Any other status is left alone.
+use super::feed_status::TEXT_MAX;
 use super::*;
+use crate::content::{status_segments, Segment};
 use crate::cover::{song_links, web_url, CoverMissing, SongLinks, SongSource};
 use crate::now_playing::{status_text, NowPlayingSong};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -492,14 +494,16 @@ impl Engine {
     }
 
     /// The NIP-38 status `d` of a profile: not expired, not empty, without muted words.
-    pub(super) fn user_status(&self, pubkey: &str, d: &str, now: u64) -> Option<String> {
-        self.shown_status(pubkey, d, now).map(|(text, _)| text)
+    /// With its custom emoji (`status_segments`).
+    pub(super) fn user_status(&self, pubkey: &str, d: &str, now: u64) -> Option<(String, Vec<Segment>)> {
+        self.shown_status(pubkey, d, now).map(|(text, n)| (text.clone(), status_segments(&text, &n.tags, TEXT_MAX)))
     }
 
     /// The song of a profile, with those of its links that are fit to be opened.
-    pub(super) fn user_song(&self, pubkey: &str, now: u64) -> Option<(String, SongLinks)> {
+    pub(super) fn user_song(&self, pubkey: &str, now: u64) -> Option<(String, (Vec<Segment>, SongLinks))> {
         let (text, n) = self.shown_status(pubkey, MUSIC, now)?;
-        Some((text, self.links_of_song(&n)))
+        let segments = status_segments(&text, &n.tags, usize::MAX);
+        Some((text, (segments, self.links_of_song(&n))))
     }
 
     pub(super) fn links_of_song(&self, n: &crate::store::FeedNote) -> SongLinks {
@@ -642,7 +646,7 @@ mod tests {
     fn listen(e: &Engine, k: &Keys, title: &str, now: u64) {
         e.music_playing_at(song(title), None, Some(200), now);
         e.music_step(now + SETTLE);
-        until("the song is shown", || e.user_status(&k.public_key().to_hex(), "music", now) == Some(status_text(&song(title).unwrap())));
+        until("the song is shown", || e.user_status(&k.public_key().to_hex(), "music", now).map(|s| s.0) == Some(status_text(&song(title).unwrap())));
         until("the event is noted", || !e.music.state.lock().unwrap().flow.sending);
     }
 

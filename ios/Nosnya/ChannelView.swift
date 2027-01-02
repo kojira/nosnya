@@ -15,6 +15,8 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
+    @StateObject private var choice = ReplyChoice()
+    @State private var showCompose = false
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
     @State private var cursor = TextCursor()
@@ -51,6 +53,11 @@ struct ChannelView: View {
             MessageList(
                 channelId: channelId, messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
                 onReply: { replyTo = $0 },
+                onChooseRecipients: { m in
+                    guard model.npub != nil else { model.askToStart = true; return }
+                    replyTo = m
+                    showCompose = true
+                },
                 onReact: { m in
                     let c = settings.defaultReaction
                     _ = try? model.engine.reactWith(noteId: m.id, author: m.pubkey, content: c.content, emojiUrl: c.url)
@@ -142,13 +149,27 @@ struct ChannelView: View {
         // messages from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
-        .onCoreChange { reload() }
+        .onCoreChange { reload(); if replyTo != nil { choice.refresh(model.engine) } }
+        .onChange(of: replyTo?.id) { _, id in choice.answer(id, engine: model.engine) }
+        .onChange(of: model.npub) { _, _ in choice.clear(); choice.answer(replyTo?.id, engine: model.engine) }
+        .sheet(isPresented: $showCompose) {
+            NavigationStack {
+                ComposeSheet(tray: tray, text: $text, reply: replyTo.map { .init(pubkey: $0.pubkey, author: $0.author, content: $0.content) }, choice: choice, protected: $protected, error: error,
+                             speakers: speakers, onCancelReply: cancelReply, onSend: { send(warning: $0) })
+            }
+            .presentationDetents([.large])
+        }
         .onReceive(model.relaysReplaced) { _ in
             // the new relays may have more
             if olderState == .none { olderState = .idle }
             fill()
         }
     }
+
+    /// people who spoke here recently come first
+    private var speakers: [String] { messages.suffix(80).reversed().map(\.pubkey) }
+
+    private func cancelReply() { replyTo = nil; choice.clear() }
 
     private var composer: some View {
         VStack(spacing: 6) {
@@ -159,12 +180,12 @@ struct ChannelView: View {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    Button { cancelReply() } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
-            // people who spoke here recently come first
-            MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + messages.suffix(80).reversed().map(\.pubkey))
+            if replyTo != nil { RecipientCount(choice: choice, text: text) { showCompose = true } }
+            MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + speakers)
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
@@ -220,30 +241,35 @@ struct ChannelView: View {
     private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
+        // those shown now, also when the photos take a while
+        let people = recipient.flatMap { choice.chosen(for: $0) }
+        if recipient != nil, people == nil { error = ReplyChoice.notHere; return }
         // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish(warning: warning)
+            publish(warning: warning, recipients: people)
         }
     }
 
-    private func publish(warning: String?) {
+    private func publish(warning: String?, recipients: [String]?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
-            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected)
+            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected, recipients: recipients)
             text = ""
             _protected.reset()
             tray.clear()
             replyTo = nil
+            choice.clear()
+            showCompose = false
             // like the timeline: back to the latest, then follow our message in
             jumpToLatest()
             awaitingMine = true
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
         } catch {
             self.error = error.message
-            composerFocused = true
+            if !showCompose { composerFocused = true }
         }
     }
 
@@ -450,6 +476,7 @@ struct MessageList: UIViewRepresentable {
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     let onReply: (Message42) -> Void
+    let onChooseRecipients: (Message42) -> Void
     let onReact: (Message42) -> Void
     var onPickReaction: (Message42) -> Void = { _ in }
     /// bump to force a scroll to the bottom (after posting / jump to latest)
@@ -489,7 +516,7 @@ struct MessageList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
+                MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) }, onChooseRecipients: { [weak co] in co?.onChooseRecipients?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
@@ -550,6 +577,7 @@ struct MessageList: UIViewRepresentable {
         guard let cv = co.cv else { return }
         co.settings = settings
         co.onReply = onReply
+        co.onChooseRecipients = onChooseRecipients
         co.onReact = onReact
         co.onPickReaction = onPickReaction
         co.onTop = onTop
@@ -661,6 +689,7 @@ struct MessageList: UIViewRepresentable {
         var followsLatest = true
         var applying = false
         var onReply: ((Message42) -> Void)?
+        var onChooseRecipients: ((Message42) -> Void)?
         var onReact: ((Message42) -> Void)?
         var onPickReaction: ((Message42) -> Void)?
         var onTop: (() -> Void)?
@@ -710,11 +739,12 @@ struct MessageList: UIViewRepresentable {
         }
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
+            guard !cv.holdsReplyButton(at: point), let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
             let quote = QuoteTarget(destination: .channel(channelId), noteId: row.message.id, author: row.message.author, preview: row.message.content)
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
+                    UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(row.message) },
                     UIAction(title: L("%@ でリアクション", Settings.shared.defaultReaction.label), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: L("絵文字を選んでリアクション"), image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: L("引用"), image: UIImage(systemName: "quote.bubble")) { _ in AppModel.shared?.quoteTarget = quote },
@@ -754,6 +784,7 @@ struct MessageRow: View {
     let showHeader: Bool
     let settings: Settings
     var onReply: () -> Void = {}
+    var onChooseRecipients: () -> Void = {}
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -792,7 +823,7 @@ struct MessageRow: View {
                 messageContent(outgoing: false)
                 ReactionRow(reactions: m.reactions, noteId: m.id, author: m.pubkey)
                 HStack(spacing: 28) {
-                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    ReplyButton(reply: onReply, choose: onChooseRecipients)
                     RepostButton(destination: .channel(channelId), noteId: m.id, author: m.author, preview: m.content)
                     ReactionButtons(noteId: m.id, author: m.pubkey, reacted: m.reactions.contains { $0.mine })
                     if !m.mine && m.zappable { ZapButton(pubkey: m.pubkey, noteId: m.id, name: m.author) }
