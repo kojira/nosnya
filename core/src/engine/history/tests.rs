@@ -341,8 +341,9 @@ fn a_slow_relay_is_not_waited_for_after_a_restart() {
     let slow = Duration::from_millis(std::env::var("NOSNYA_RELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(50));
     let old = now() - 1800;
     let room = "ab".repeat(32);
-    let mut all: Vec<Event> = (0..1000).map(|i| post(&them, old - i * 60)).collect();
-    all.extend((0..1000).map(|i| EventBuilder::new(Kind::ChannelMessage, format!("m{i}")).tags([Tag::parse(["e", &room, "", "root"]).unwrap()]).custom_created_at(Timestamp::from(old - i * 60)).finalize(&them).unwrap()));
+    let each: u64 = std::env::var("NOSNYA_POSTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
+    let mut all: Vec<Event> = (0..each).map(|i| post(&them, old - i * 60)).collect();
+    all.extend((0..each).map(|i| EventBuilder::new(Kind::ChannelMessage, format!("m{i}")).tags([Tag::parse(["e", &room, "", "root"]).unwrap()]).custom_created_at(Timestamp::from(old - i * 60)).finalize(&them).unwrap()));
     let m = mock(all, slow);
     let dir = temp("history-slow");
     let open = || {

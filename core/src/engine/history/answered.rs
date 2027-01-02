@@ -203,7 +203,10 @@ impl Answered {
     }
 
     pub(in crate::engine) fn deleted(&self) {
-        self.state.lock().unwrap().deleting = false;
+        let mut state = self.state.lock().unwrap();
+        state.deleting = false;
+        // what was asked meanwhile may have been deleted again
+        state.generation += 1;
     }
 
     /// Something relays sent may be missing on the device.
@@ -314,9 +317,11 @@ mod tests {
         let before = a.generation();
         assert!(a.add(before, "l", "a", (100, 200), NOW));
         assert!(a.start_deleting());
-        assert!(!a.add(a.generation(), "l", "a", (100, 200), NOW));
+        let meanwhile = a.generation();
+        assert!(!a.add(meanwhile, "l", "a", (100, 200), NOW));
         a.deleted();
         assert!(!a.add(before, "l", "a", (100, 200), NOW), "asked before");
+        assert!(!a.add(meanwhile, "l", "a", (100, 200), NOW), "asked while posts were deleted");
         assert!(a.spans("l", &relays(&["a"]), NOW).0.is_empty());
         a.add(a.generation(), "l", "a", (100, 200), NOW);
         assert_eq!(a.spans("l", &relays(&["a"]), NOW).0, [(100, 200)]);
