@@ -356,10 +356,13 @@ private struct ToastOverlay: ViewModifier {
 }
 
 /// Emoji palette for composers: a button that opens the picker in palette mode
-/// (stays open); every tap appends the emoji to the text. Custom emoji are
+/// (stays open); every tap appends the emoji to the text, or puts it in at `cursor`. Custom emoji are
 /// inserted as `:shortcode:` (the core adds the NIP-30 emoji tag when posting).
 struct EmojiPaletteButton: View {
     @Binding var text: String
+    var cursor: TextCursor?
+    /// the text as it will look
+    var preview: (String) -> [Segment] = Self.preview
     @State private var open = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
@@ -375,7 +378,7 @@ struct EmojiPaletteButton: View {
                 VStack(spacing: 0) {
                     // what has been entered so far, so the user sees the result while tapping
                     HStack(spacing: 8) {
-                        InlineText(segments: Self.preview(text), fontSize: 17, foreground: .primary, linkColor: Theme.accent)
+                        InlineText(segments: preview(text), fontSize: 17, foreground: .primary, linkColor: Theme.accent)
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button { deleteLast() } label: { Image(systemName: "delete.left").font(.system(size: 18)) }
@@ -394,7 +397,9 @@ struct EmojiPaletteButton: View {
     }
 
     private func insert(_ c: ReactionChoice) {
-        if c.isCustom {
+        if let cursor {
+            cursor.insert(replacing: true) { _, _ in c.isCustom ? c.content : c.label }
+        } else if c.isCustom {
             // a custom emoji right after a word would be read as part of it: keep `:a::b:` apart is fine
             text += c.content
         } else {
@@ -404,14 +409,20 @@ struct EmojiPaletteButton: View {
 
     /// delete the last emoji: a whole `:shortcode:` or one character (grapheme)
     private func deleteLast() {
+        if let cursor { cursor.delete(Self.withoutLast) } else { text = Self.withoutLast(text) }
+    }
+
+    private static func withoutLast(_ whole: String) -> String {
+        var text = whole
         if text.hasSuffix(":"), let r = text.dropLast().lastIndex(of: ":") {
             let code = text[text.index(after: r)..<text.index(before: text.endIndex)]
             if !code.isEmpty, code.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) {
                 text.removeSubrange(r...)
-                return
+                return text
             }
         }
         if !text.isEmpty { text.removeLast() }
+        return text
     }
 
     /// show `:shortcode:` of our custom emoji as images in the preview

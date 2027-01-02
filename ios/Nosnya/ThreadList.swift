@@ -301,7 +301,7 @@ struct ThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1, below: 1, spoken: false) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1, below: 1, spoken: false) }
                     Spacer()
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
