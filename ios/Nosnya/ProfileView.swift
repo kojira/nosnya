@@ -179,6 +179,7 @@ struct ProfileView: View {
     /// false when shown as a tab's root (the 自分 tab), so the tab bar stays
     var hidesTabBar = true
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var settings: Settings
     @State private var p: Profile?
     @State private var busy = false
@@ -338,6 +339,16 @@ struct ProfileView: View {
         }
     }
 
+    /// NIP-38 user status
+    private func statusLabel(_ text: String, _ segments: [Segment]) -> some View {
+        Label {
+            StatusText(text: text, segments: segments, uiFont: .preferred(.footnote, at: typeSize), lines: 2)
+        } icon: {
+            Image(systemName: "text.bubble")
+        }
+        .font(.footnote)
+    }
+
     @ViewBuilder private func header(_ p: Profile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomLeading) {
@@ -375,8 +386,8 @@ struct ProfileView: View {
                     }
                     if p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
                         Button { editingStatus = true } label: {
-                            Label(p.status ?? L("ステータスを書く"), systemImage: "text.bubble").font(.footnote)
-                                .foregroundStyle(p.status == nil ? .tertiary : .secondary).lineLimit(2)
+                            statusLabel(p.status ?? L("ステータスを書く"), p.statusSegments)
+                                .foregroundStyle(p.status == nil ? .tertiary : .secondary)
                                 .padding(.vertical, 4)
                                 .frame(minWidth: 44, minHeight: 44, alignment: .bottomLeading).contentShape(Rectangle())
                         }
@@ -385,11 +396,10 @@ struct ProfileView: View {
                         .padding(.top, -18)
                         .accessibilityHint(p.status == nil ? "" : L("ステータスを編集"))
                     } else if let st = p.status {
-                        // NIP-38 user status
-                        Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        statusLabel(st, p.statusSegments).foregroundStyle(.secondary)
                     }
                     if let song = p.music {
-                        ProfileSong(detail: SongDetail(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
+                        ProfileSong(detail: SongDetail(song: song, segments: p.musicSegments, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
                             openedSongMuted = model.engine.isSongMuted(pubkey: p.pubkey, song: $0.song)
                             openedSong = $0
                         }

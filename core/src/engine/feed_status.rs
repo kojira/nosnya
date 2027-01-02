@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::music_status::KIND_STATUS;
 use super::*;
+use crate::content::{status_segments, Segment};
 use crate::store::FeedNote;
 
 /// Stored statuses read at once; every version of a status is stored.
 const READ_MAX: u32 = 4000;
 /// Longer than any line of the timeline.
-const TEXT_MAX: usize = 200;
+pub(super) const TEXT_MAX: usize = 200;
 
 #[derive(Default)]
 pub(crate) struct FeedStatuses {
@@ -37,12 +38,13 @@ pub(super) struct Line {
     text: String,
     /// the event, when it is a song
     song: Option<String>,
+    segments: Vec<Segment>,
 }
 
 impl Line {
-    /// `FeedRow.status` and `FeedRow.status_song`
-    pub(super) fn parts(line: Option<&Line>) -> (Option<String>, Option<String>) {
-        line.cloned().map_or((None, None), |l| (Some(l.text), l.song))
+    /// `FeedRow.status`, `FeedRow.status_song` and `FeedRow.status_segments`
+    pub(super) fn parts(line: Option<&Line>) -> (Option<String>, Option<String>, Vec<Segment>) {
+        line.cloned().map_or((None, None, vec![]), |l| (Some(l.text), l.song, l.segments))
     }
 }
 
@@ -54,6 +56,8 @@ pub struct StatusSong {
     pub page: Option<String>,
     pub cover: Option<String>,
     pub cover_missing: Option<crate::cover::CoverMissing>,
+    /// like `Profile.music_segments`
+    pub segments: Vec<Segment>,
 }
 
 const SONG_MARK: &str = "♪ ";
@@ -62,6 +66,8 @@ struct Kept {
     id: String,
     created_at: u64,
     text: String,
+    /// see `status_segments`
+    segments: Vec<Segment>,
     expires: Option<u64>,
 }
 
@@ -89,15 +95,19 @@ impl Person {
         if text.len() < words.len() {
             text.push('…');
         }
-        *place = Some(Kept { id: n.id.clone(), created_at: n.created_at, text, expires: tag("expiration").and_then(|x| x.parse().ok()) });
+        let segments = status_segments(&words, &n.tags, TEXT_MAX);
+        *place = Some(Kept { id: n.id.clone(), created_at: n.created_at, text, segments, expires: tag("expiration").and_then(|x| x.parse().ok()) });
         true
     }
 
     /// The song while it lasts, else the general status; never one with a muted word.
     fn line(&self, muted_words: &[String], now: u64) -> Option<Line> {
         let shown = |k: &&Kept| k.live(now) && !crate::mute_rules::has_muted_word(muted_words, &k.text);
-        let music = self.music.as_ref().filter(shown).map(|k| Line { text: format!("{SONG_MARK}{}", k.text), song: Some(k.id.clone()) });
-        music.or_else(|| self.general.as_ref().filter(shown).map(|k| Line { text: k.text.clone(), song: None }))
+        let music = self.music.as_ref().filter(shown).map(|k| {
+            let mark = (!k.segments.is_empty()).then(|| Segment::Text { text: SONG_MARK.into() });
+            Line { text: format!("{SONG_MARK}{}", k.text), song: Some(k.id.clone()), segments: mark.into_iter().chain(k.segments.iter().cloned()).collect() }
+        });
+        music.or_else(|| self.general.as_ref().filter(shown).map(|k| Line { text: k.text.clone(), song: None, segments: k.segments.clone() }))
     }
 }
 
@@ -138,10 +148,11 @@ impl Engine {
     pub fn song_of_status(&self, event: String, line: String) -> StatusSong {
         let Some(n) = self.store.note(&event).filter(|n| n.kind == u32::from(KIND_STATUS)) else {
             let song = line.strip_prefix(SONG_MARK).unwrap_or(&line).to_string();
-            return StatusSong { song, page: None, cover: None, cover_missing: None };
+            return StatusSong { song, page: None, cover: None, cover_missing: None, segments: vec![] };
         };
         let links = self.links_of_song(&n);
-        StatusSong { song: n.content.trim().to_string(), page: links.page, cover: links.picture, cover_missing: links.missing }
+        let song = n.content.trim().to_string();
+        StatusSong { segments: status_segments(&song, &n.tags, usize::MAX), song, page: links.page, cover: links.picture, cover_missing: links.missing }
     }
 }
 
@@ -172,7 +183,7 @@ impl Engine {
         };
         let lines = self.status_lines(rows.iter().filter_map(author).collect(), now);
         for r in rows {
-            (r.status, r.status_song) = Line::parts(author(r).and_then(|p| lines.get(&p)));
+            (r.status, r.status_song, r.status_segments) = Line::parts(author(r).and_then(|p| lines.get(&p)));
         }
     }
 
@@ -288,6 +299,28 @@ mod tests {
     }
 
     #[test]
+    fn emoji_in_either_sort_and_words_muted_in_the_text() {
+        let k = Keys::generate();
+        let mut p = Person::default();
+        let mut hear = |d: &str, text: &str| {
+            let mut n = note_of(&status(&k, d, text, 10, None));
+            n.tags.push(vec!["emoji".into(), "cat".into(), "https://e.example/cat.png".into()]);
+            p.hear(&n)
+        };
+        assert!(hear("general", "at\n:cat:"));
+        assert!(hear("music", &format!("{}:cat: - Band", ":cat:".repeat(50))));
+        let text = |s: &str| Segment::Text { text: s.into() };
+        let cat = Segment::Emoji { shortcode: "cat".into(), url: "https://e.example/cat.png".into() };
+        let song = p.line(&[], 20).unwrap();
+        assert!(song.text.starts_with("♪ :cat::cat:") && song.text.ends_with('…'), "the text is as before");
+        assert_eq!(song.segments.len(), 53, "more emoji than the text has room for");
+        assert_eq!((&song.segments[0], &song.segments[1], &song.segments[52]), (&text("♪ "), &cat, &text(" - Band")));
+        p.music = None;
+        assert_eq!(p.line(&[], 20).unwrap(), Line { text: "at :cat:".into(), song: None, segments: vec![text("at "), cat] });
+        assert_eq!(p.line(&["cat".into()], 20), None, "the name of an emoji counts for muted words");
+    }
+
+    #[test]
     fn asked_once_for_everyone_on_screen_and_only_when_on() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let (a, b) = (Keys::generate(), Keys::generate());
@@ -340,7 +373,7 @@ mod tests {
 
         let shown = e.feed("global".into(), 10, None).remove(0);
         let opened = |r: &FeedRow| e.song_of_status(r.status_song.clone().unwrap(), r.status.clone().unwrap());
-        assert_eq!(opened(&shown), StatusSong { song: "Song - Band".into(), page: None, cover: None, cover_missing: None });
+        assert_eq!(opened(&shown), StatusSong { song: "Song - Band".into(), page: None, cover: None, cover_missing: None, segments: vec![] });
 
         // it ends by itself
         let ending = status(&a, "music", "Last - Band", now, Some(now_secs() + 2));
@@ -380,7 +413,10 @@ mod tests {
             e.store.ingest_from(&format!("[\"EVENT\",\"x\",{}]", ev.as_json()), "").unwrap();
             until("stored", || e.store.has_note(&ev.id.to_hex()));
         };
-        let line = || Line::parts(e.status_lines(HashSet::from([hex.clone()]), now).get(&hex));
+        let line = || {
+            let (text, song, _) = Line::parts(e.status_lines(HashSet::from([hex.clone()]), now).get(&hex));
+            (text, song)
+        };
         let long = format!("{} - Band", "あ".repeat(300));
         let tags = [
             Tag::identifier("music"),
@@ -404,6 +440,7 @@ mod tests {
             page: Some("https://music.example.com/song".into()),
             cover: Some("https://img.example.com/a.jpg".into()),
             cover_missing: None,
+            segments: vec![],
         };
         assert_eq!(e.song_of_status(id.clone(), text.clone()), whole);
 

@@ -3,8 +3,8 @@ package io.kojira.nosnya
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -24,17 +24,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import uniffi.nosnya_core.Segment
 
 /** What is next to the name of whoever wrote a post. `song`: the event of the song; null for a general status, which is no button. */
-data class StatusOf(val text: String, val song: String?, val pubkey: String)
+data class StatusOf(val text: String, val segments: List<Segment>, val song: String?, val pubkey: String)
 
-fun statusOf(text: String?, song: String?, pubkey: String): StatusOf? = text?.let { StatusOf(it, song, pubkey) }
+fun statusOf(text: String?, segments: List<Segment>, song: String?, pubkey: String): StatusOf? = text?.let { StatusOf(it, segments, song, pubkey) }
 
 /** Opens the sheet of a song next to a name (iOS openSong). */
 val LocalOpenSong = staticCompositionLocalOf<(StatusOf) -> Unit> { {} }
@@ -60,7 +60,7 @@ fun rememberSongSheet(model: AppModel): (StatusOf) -> Unit {
                 val s = model.engine.songOfStatus(event, status.text)
                 pubkey = status.pubkey
                 muted = model.engine.isSongMuted(status.pubkey, s.song)
-                opened = SongDetail(s.song, s.page, s.cover)
+                opened = SongDetail(s.song, s.segments, s.page, s.cover)
             }
         }
     }
@@ -76,7 +76,7 @@ private const val SIZE = 11
 @Composable
 fun StatusLine(status: StatusOf, modifier: Modifier = Modifier, lead: String = "", nameSize: Float = SIZE.toFloat(), above: Dp = 7.dp, below: Dp = 1.dp) {
     val line = @Composable { m: Modifier ->
-        Text(lead + status.text, m, fontSize = SIZE.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        StatusText(status.text, status.segments, m, lead, LocalTextStyle.current.copy(fontSize = SIZE.sp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (status.song == null) return line(modifier)
     val open = LocalOpenSong.current

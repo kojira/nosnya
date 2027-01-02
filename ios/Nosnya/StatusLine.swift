@@ -43,7 +43,7 @@ private struct SongSheetHost: ViewModifier {
         content
             .environment(\.openSong, OpenSongAction { pubkey, event, line in
                 let s = model.engine.songOfStatus(event: event, line: line)
-                let detail = SongDetail(song: s.song, page: s.page.flatMap(URL.init(string:)), cover: s.cover, missing: s.coverMissing)
+                let detail = SongDetail(song: s.song, segments: s.segments, page: s.page.flatMap(URL.init(string:)), cover: s.cover, missing: s.coverMissing)
                 opened = Opened(pubkey: pubkey, detail: detail, muted: model.engine.isSongMuted(pubkey: pubkey, song: s.song))
             })
             .sheet(item: $opened) { SongSheet(detail: $0.detail) }
@@ -71,6 +71,8 @@ private struct SongAction: ViewModifier {
 /// is there anyway, so a row stays as high when it comes or goes. A song opens its sheet.
 struct StatusLine: View {
     let text: String
+    /// `text` with its custom emoji; empty when it has none
+    let segments: [Segment]
     /// the event of the song; nil for a general status, which is no button
     let song: String?
     let pubkey: String
@@ -103,7 +105,8 @@ struct StatusLine: View {
     }
 
     private var line: some View {
-        Text(verbatim: text).font(.system(size: Self.size)).foregroundStyle(Color.secondary).lineLimit(1)
+        StatusText(text: text, segments: segments, uiFont: .systemFont(ofSize: Self.size))
+            .font(.system(size: Self.size)).foregroundStyle(Color.secondary)
     }
 
     private var area: EdgeInsets {

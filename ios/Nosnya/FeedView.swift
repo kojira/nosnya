@@ -1243,7 +1243,7 @@ struct FeedRowView: View {
                 ProtectedMark(shown: original?.protected ?? r.protected)
                 Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit().fixedSize()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
-                if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: pk, above: 3) }
+                if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: pk, above: 3) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
             if settings.feedReactions {
                 ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
@@ -1291,7 +1291,7 @@ struct FeedRowView: View {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                         .songAction(o.pubkey, event: r.statusSong, line: r.status)
                     // the line above opens the profile of who reposted
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1340,7 +1340,7 @@ struct FeedRowView: View {
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                         .songAction(r.pubkey, event: r.statusSong, line: r.status)
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)

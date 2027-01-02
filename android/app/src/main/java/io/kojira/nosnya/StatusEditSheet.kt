@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,11 +36,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import uniffi.nosnya_core.CustomEmoji
 import uniffi.nosnya_core.StatusExpiry
+
+private val EmojiSaver = listSaver<List<CustomEmoji>, String>({ list -> list.flatMap { listOf(it.shortcode, it.url, it.set) } }) { saved ->
+    saved.chunked(3) { (shortcode, url, set) -> CustomEmoji(shortcode, url, set) }
+}
 
 private enum class ExpiryChoice(val label: Int) {
     KEEP(R.string.status_keep),
@@ -59,7 +67,12 @@ fun StatusEditSheet(model: AppModel, close: () -> Unit) {
     var pubkey by rememberSaveable { mutableStateOf<String?>(null) }
     var exists by rememberSaveable { mutableStateOf(false) }
     var keepAt by rememberSaveable { mutableStateOf<Long?>(null) }
-    var text by rememberSaveable { mutableStateOf("") }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val text = field.text
+    /** the emoji of the status as it was */
+    var emojis by rememberSaveable(stateSaver = EmojiSaver) { mutableStateOf(emptyList()) }
+    // the text as it will look; empty without custom emoji
+    var preview by rememberSaveable(stateSaver = StatusSegments.Saver) { mutableStateOf(emptyList()) }
     var expiry by rememberSaveable { mutableStateOf(ExpiryChoice.NEVER) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -69,13 +82,15 @@ fun StatusEditSheet(model: AppModel, close: () -> Unit) {
     LaunchedEffect(Unit) {
         if (pubkey != null) return@LaunchedEffect
         runCatching { model.read { it.myStatus() } }.onSuccess { s ->
-            text = s.text
+            field = TextFieldValue(s.text, TextRange(s.text.length))
+            emojis = s.emojis
             exists = s.text.isNotEmpty()
             keepAt = s.expires?.toLong()
             expiry = if (s.expires == null) ExpiryChoice.NEVER else ExpiryChoice.KEEP
             pubkey = s.pubkey
         }.onFailure { error = CoreText.localize(coreMessage(it)) }
     }
+    OnCoreChange(model, text, emojis) { preview = model.read { it.statusPreview(text, emojis) } }
     // another account: nothing typed for the one before stays
     OnCoreChange(model) { pubkey?.let { if (engine.myPubkey() != it) close() } }
 
@@ -124,9 +139,16 @@ fun StatusEditSheet(model: AppModel, close: () -> Unit) {
             }
             FormSection(footer = stringResource(R.string.status_public)) {
                 OutlinedTextField(
-                    text, { text = it.replace(Regex("[\\r\\n]+"), " ") }, Modifier.fillMaxWidth(),
+                    field, { field = it.copy(text = it.text.replace(Regex("[\\r\\n]"), " ")) }, Modifier.fillMaxWidth(),
                     enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.status)) },
+                    trailingIcon = { EmojiPaletteButton(model, text, !busy, emojis, onDelete = { field = EmojiPalette.delete(field) }) { field = EmojiPalette.insert(field, it) } },
                 )
+                if (preview.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp).semantics(mergeDescendants = true) {}) {
+                        Text(stringResource(R.string.status_preview), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusText(text, preview, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    }
+                }
                 ExpiryRow(expiry, keepAt, model.settings, enabled = !busy) { expiry = it }
             }
             if (exists) {

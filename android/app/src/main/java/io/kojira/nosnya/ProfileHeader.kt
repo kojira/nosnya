@@ -54,6 +54,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import uniffi.nosnya_core.Profile
 import uniffi.nosnya_core.ProfileBadge
+import uniffi.nosnya_core.Segment
 
 /**
  * The top of a profile (iOS ProfileView.header): banner and icon, names, follow
@@ -86,8 +87,8 @@ fun ProfileHeader(
             Text(p.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // our petname is shown; their own name stays visible, small
             if (p.petname != null && p.profileName.isNotEmpty() && p.profileName != p.name) Small(p.profileName)
-            if (p.isMe && model.canPost) OwnStatus(p.status, onStatus) else p.status?.let { Small("💬 $it") }
-            p.music?.let { ProfileSong(SongDetail(it, p.musicPage, p.musicCover), onSong) }
+            if (p.isMe && model.canPost) OwnStatus(p.status, p.statusSegments, onStatus) else p.status?.let { SmallStatus(it, p.statusSegments, lead = "💬 ") }
+            p.music?.let { ProfileSong(SongDetail(it, p.musicSegments, p.musicPage, p.musicCover), onSong) }
             if (p.followsMe) {
                 Text(
                     stringResource(R.string.follows_you), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = secondary,
@@ -118,14 +119,20 @@ fun Small(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
+/** [Small] for a status. */
+@Composable
+fun SmallStatus(text: String, segments: List<Segment>, lead: String = "") {
+    StatusText(text, segments, lead = lead, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+}
+
 /** Our status, or a faint invitation to write one; tap opens the edit sheet. */
 @Composable
-private fun OwnStatus(status: String?, onClick: () -> Unit) {
+private fun OwnStatus(status: String?, segments: List<Segment>, onClick: () -> Unit) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Text(
-        "💬 " + (status ?: stringResource(R.string.status_write)),
+    StatusText(
+        status ?: stringResource(R.string.status_write), segments,
         Modifier.clickable(onClickLabel = stringResource(R.string.status_edit), role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
-        style = MaterialTheme.typography.bodySmall, color = if (status == null) color.copy(alpha = 0.6f) else color, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        lead = "💬 ", style = MaterialTheme.typography.bodySmall, color = if (status == null) color.copy(alpha = 0.6f) else color, maxLines = 2,
     )
 }
 
