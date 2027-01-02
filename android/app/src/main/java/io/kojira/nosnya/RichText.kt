@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -184,6 +185,7 @@ fun InlineRun(
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val actions = LocalRichTextActions.current
+    val openEmoji = LocalOpenEmoji.current
     val linkStyle = TextLinkStyles(SpanStyle(color = linkColor))
     val text = remember(segments, linkColor, showQuoteInline) {
         buildAnnotatedString {
@@ -207,10 +209,10 @@ fun InlineRun(
         }
     }
     val emoji = segments.filterIsInstance<Segment.Emoji>()
-    val inline = remember(emoji) {
+    val inline = remember(emoji, openEmoji) {
         emoji.associate { e ->
             e.url to InlineTextContent(Placeholder(1.3.em, 1.3.em, PlaceholderVerticalAlign.TextCenter)) {
-                AsyncImage(model = e.url, contentDescription = ":${e.shortcode}:")
+                AsyncImage(model = e.url, contentDescription = ":${e.shortcode}:", modifier = Modifier.opensEmoji(e, openEmoji))
             }
         }
     }

@@ -1190,4 +1190,30 @@
     <string name="status_keep">Keep (until %1$s)</string>
     <string name="status_public">Public. Anyone can see it.</string>
     <string name="status_preview">Preview</string>
+
+    <!-- custom emoji: shown large, sets, and editing our own -->
+    <string name="emoji_show_large">Show large</string>
+    <string name="emoji_show_emoji_large">Show emoji large</string>
+    <string name="emoji_have">In your emoji</string>
+    <string name="emoji_add_mine">Add to my emoji</string>
+    <string name="emoji_view_set">View set</string>
+    <string name="emoji_set_deleted">This set was deleted</string>
+    <string name="emoji_set_missing">Set not found</string>
+    <string name="emoji_count">%d emoji</string>
+    <string name="emoji_set_unuse">Remove from list</string>
+    <string name="emoji_set_use">Add to list</string>
+    <string name="emoji_err_not_read">Couldn\'t confirm your current emoji list with your relays. Nothing was saved. Try again.</string>
+    <string name="emoji_err_changed">Your emoji changed on another device while saving. Save again.</string>
+    <string name="emoji_err_too_big">Too many emoji to save. Split them into another set.</string>
+    <string name="emoji_err_switched">Not saved because the account was switched</string>
+    <string name="emoji_err_not_mine">You did not make this set</string>
+    <string name="emoji_err_gone">This set was not found or is already deleted</string>
+    <string name="emoji_err_cannot_add">This emoji cannot be added</string>
+    <string name="emoji_err_set_name">Enter a name for the set</string>
+    <string name="emoji_err_name">Names can use only letters a–z, digits and _ (up to 64)</string>
+    <string name="emoji_err_unreadable">This image cannot be read</string>
+    <string name="emoji_err_large">The image is too large</string>
+    <string name="emoji_err_format">Use a PNG, WebP, GIF or JPEG image</string>
+    <string name="emoji_err_moving_large">The animated image is too large (up to 1 MB and 1024 px)</string>
+    <string name="emoji_err_taken">You already have an emoji with this name (%1$s)</string>
 </resources>
