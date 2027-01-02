@@ -18,12 +18,13 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,10 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
     val shownRows = rememberUpdatedState(rows)
     val foldPlace = rememberFoldPlace(state) { id -> shownRows.value.indexOfFirst { it.id == id } }
     ShowsPosts { state.layoutInfo.visibleItemsInfo.mapNotNull { shown -> shownRows.value.getOrNull(shown.index)?.id?.takeIf { it == shown.key } } }
+    DisposableEffect(state, list) {
+        list.reading = { shownRows.value.getOrNull(state.firstVisibleItemIndex)?.id }
+        onDispose { list.reading = null }
+    }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = true) {
