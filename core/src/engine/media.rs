@@ -1,8 +1,9 @@
 //! The pictures and videos of a timeline or a profile, without the posts around them.
-//! Few posts have any, so a page goes on through the stored posts, and asks the relays
-//! for older ones, until it has enough or reaches a limit. Posts are read only as far as
-//! the relays have answered for (`history.rs`), so there are no holes.
-//! What is shown only grows at its old end; newer ones wait until they are asked for.
+//! What the device has is shown first, without waiting for a relay (`stored`). Then the
+//! relays are asked from the newest down (`load`): few posts have media, so a page goes on
+//! until it has enough or reaches a limit. What they have answered for (`history.rs`) has
+//! no holes; `State::sure` says how far down that is, and only there the list can end.
+//! What belongs above the last post on screen waits until it is asked for.
 use super::*;
 use crate::content::Segment;
 use crate::store::FeedNote;
@@ -23,6 +24,8 @@ const HEAD: usize = 200;
 const AHEAD: u64 = 60;
 /// reposts remembered whose original did not come
 const MAX_WAITING: usize = 500;
+/// posts checked with other relays at once
+const RECHECK: u32 = 60;
 const ORIGINALS: Duration = Duration::from_secs(5);
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq)]
@@ -54,7 +57,7 @@ pub enum MediaLoad {
     End,
     /// no relay answered
     NoAnswer,
-    /// not connected: only what is stored, possibly with holes
+    /// not connected: there may be more, also in between
     Offline,
 }
 
@@ -72,14 +75,16 @@ struct Row {
 struct State {
     /// newest first
     rows: Vec<Row>,
-    /// newer than `rows`, or too late for their place
+    /// they belong above what is being looked at
     newer: Vec<Row>,
-    /// everything from here on was read; the next page is before it (exclusive)
+    /// the stored posts from here on were read; the next ones are before it (exclusive)
     cursor: u64,
-    /// the relays answered for everything from `cursor` up to here
+    /// from here on the relays answered too; between `cursor` and this there may be holes
+    sure: u64,
+    /// the relays answered for everything from `sure` up to here
     top: u64,
-    /// read without a connection: from here down there may be holes
-    unsure: Option<u64>,
+    /// when the last post on screen was posted
+    looking_at: Option<u64>,
     /// reposts whose original is not here
     waiting: Vec<FeedNote>,
     /// too much was missed to add it on top: starts again when asked for newer ones
@@ -89,7 +94,7 @@ struct State {
     mutes: u64,
     deletions: u64,
     names: u64,
-    /// changes when `cursor` was set from outside a page
+    /// changes when the list starts again or has to be checked again
     run: u64,
 }
 
@@ -154,8 +159,31 @@ impl MediaFeed {
         (s.newer.len() as u32).max(s.behind as u32)
     }
 
-    /// Add older ones until there are `want` more or a limit is reached. Blocks.
-    /// `posts` grows meanwhile.
+    /// Add `want` older ones from the device alone. Never waits for a relay.
+    pub fn stored(&self, want: u32) {
+        let (mut read, mut got) = (0, 0);
+        while got < want as usize && read < MAX_READ && !self.closed.load(Ordering::Acquire) {
+            let (run, cursor) = {
+                let s = self.state.lock().unwrap();
+                (s.run, s.cursor)
+            };
+            if cursor == 0 {
+                return;
+            }
+            let Some(stretch) = self.stretch(cursor, 0) else { return };
+            read += stretch.notes.len();
+            let found = self.rows_of(stretch.notes);
+            let mut s = self.state.lock().unwrap();
+            if s.run != run {
+                return;
+            }
+            s.cursor = s.cursor.min(stretch.reached);
+            got += self.add(&mut s, found);
+        }
+    }
+
+    /// Ask the relays, from the newest down, until `want` more posts are known to have
+    /// nothing missing between them or a limit is reached. Blocks; `posts` grows meanwhile.
     pub fn load(&self, want: u32) -> MediaLoad {
         let _one = self.loading.lock().unwrap();
         let e = &self.engine;
@@ -163,27 +191,33 @@ impl MediaFeed {
             return MediaLoad::End;
         }
         let present = present();
+        let ahead = {
+            let mut s = self.state.lock().unwrap();
+            self.check_relays(&mut s);
+            s.rows.iter().filter(|r| r.at < s.sure).count()
+        };
+        self.stored(want.saturating_sub(ahead as u32));
         let (mut asks, mut read, mut got) = (0, 0, 0);
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return MediaLoad::Paused;
             }
+            let (run, sure) = {
+                let s = self.state.lock().unwrap();
+                (s.run, s.sure)
+            };
+            if sure == 0 {
+                return MediaLoad::End;
+            }
             if got >= want as usize {
                 return MediaLoad::More;
             }
-            let (run, cursor, unsure) = {
-                let s = self.state.lock().unwrap();
-                (s.run, s.cursor, s.unsure)
-            };
-            // what was read without a connection is read again
-            let from = unsure.unwrap_or(cursor);
-            if from == 0 {
-                return MediaLoad::End;
+            if read >= MAX_READ {
+                return MediaLoad::Paused;
             }
-            let before = from.min(present);
-            let mut floor = e.history_covered(self.name.clone(), before);
-            let known = floor < before;
-            if !known {
+            let before = sure.min(present);
+            let floor = e.history_covered(self.name.clone(), before);
+            if floor >= before {
                 if asks >= MAX_ASKS {
                     return MediaLoad::Paused;
                 }
@@ -191,65 +225,37 @@ impl MediaFeed {
                 if e.load_history(self.name.clone(), before) {
                     continue;
                 }
-                if e.connected_relays() > 0 {
-                    return MediaLoad::NoAnswer;
-                }
-                if cursor == 0 {
-                    return MediaLoad::Offline;
-                }
-                // not connected: what is stored is all there is to show
-                floor = 0;
+                return if e.connected_relays() > 0 { MediaLoad::NoAnswer } else { MediaLoad::Offline };
             }
-            if let (true, Some(sure)) = (known, unsure) {
-                let mut s = self.state.lock().unwrap();
-                if s.run == run {
-                    // (the rows stay, what was missing comes in between)
-                    s.cursor = sure;
-                    s.unsure = None;
-                    s.run += 1;
-                }
+            let Some(stretch) = self.stretch(sure, floor) else { return MediaLoad::NoAnswer };
+            read += stretch.notes.len();
+            self.fetch_originals(&stretch.notes);
+            let found = self.rows_of(stretch.notes);
+            let mut s = self.state.lock().unwrap();
+            if s.run != run {
                 continue;
             }
-            // (several steps when offline, without asking again)
-            loop {
-                if read >= MAX_READ {
-                    return MediaLoad::Paused;
-                }
-                let cursor = self.state.lock().unwrap().cursor;
-                let Some(stretch) = self.stretch(cursor, floor) else { return MediaLoad::NoAnswer };
-                read += stretch.notes.len();
-                if known {
-                    self.fetch_originals(&stretch.notes);
-                }
-                let (rows, waiting) = self.rows_of(stretch.notes);
-                {
-                    let mut s = self.state.lock().unwrap();
-                    if s.run != run || s.cursor != cursor {
-                        break;
-                    }
-                    let had = s.rows.len();
-                    put_in(&mut s.rows, rows);
-                    got += s.rows.len() - had;
-                    s.waiting.extend(waiting);
-                    s.waiting.truncate(MAX_WAITING);
-                    s.cursor = stretch.reached;
-                    if known {
-                        s.top = s.top.max(before);
-                    } else if s.unsure.is_none() {
-                        s.unsure = Some(cursor);
-                    }
-                    if s.rows.len() > had {
-                        e.dirty.store(true, Ordering::Release);
-                    }
-                }
-                if known {
-                    break;
-                }
-                if stretch.reached == 0 || got >= want as usize || self.closed.load(Ordering::Acquire) {
-                    return MediaLoad::Offline;
-                }
-            }
+            got += found.0.len();
+            s.sure = stretch.reached;
+            s.cursor = s.cursor.min(s.sure);
+            s.top = s.top.max(before);
+            self.add(&mut s, found);
         }
+    }
+
+    /// The last post on screen: what belongs above it waits, so that nothing on screen
+    /// moves. None (the screen is not full): everything goes to its place. True when
+    /// `posts` or `newer` changed.
+    pub fn looking_at(&self, last: Option<String>) -> bool {
+        let mut s = self.state.lock().unwrap();
+        s.looking_at = last.and_then(|id| s.rows.iter().find(|r| r.post.id == id).map(|r| r.at));
+        let Some(at) = s.looking_at else { return false };
+        // scrolled up past their place: it is below the screen now
+        let (place, newer): (Vec<Row>, Vec<Row>) = std::mem::take(&mut s.newer).into_iter().partition(|r| r.at < at);
+        s.newer = newer;
+        let moved = !place.is_empty();
+        put_in(&mut s.rows, place);
+        moved
     }
 
     /// Something changed in the core: take out what was deleted or muted, look for newer
@@ -264,15 +270,9 @@ impl MediaFeed {
         let e = &self.engine;
         let top = {
             let mut s = self.state.lock().unwrap();
-            let relays = e.relays_version();
-            if s.relays != relays {
-                // the new relays may have more anywhere
-                if s.rows.is_empty() {
-                    self.start_again(&mut s);
-                } else {
-                    s.relays = relays;
-                    s.behind = true;
-                }
+            if self.check_relays(&mut s) {
+                drop(s);
+                self.load(RECHECK);
                 return true;
             }
             s.top
@@ -336,6 +336,7 @@ impl MediaFeed {
         let e = &self.engine;
         *s = State {
             cursor: present() + AHEAD,
+            sure: present() + AHEAD,
             relays: e.relays_version(),
             mutes: g(&e.mute_gen),
             deletions: g(&e.del_gen),
@@ -343,6 +344,37 @@ impl MediaFeed {
             run: s.run + 1,
             ..Default::default()
         };
+    }
+
+    /// Other relays are in use: they may have more anywhere, so all is checked again.
+    fn check_relays(&self, s: &mut State) -> bool {
+        let relays = self.engine.relays_version();
+        let other = s.relays != relays;
+        if other {
+            (s.relays, s.sure, s.top) = (relays, present() + AHEAD, 0);
+            s.run += 1;
+        }
+        other
+    }
+
+    /// Put in what was read. One that is there already stays where it is.
+    fn add(&self, s: &mut State, (found, waiting): (Vec<Row>, Vec<FeedNote>)) -> usize {
+        let known: HashSet<&String> = s.rows.iter().chain(&s.newer).map(|r| &r.post.id).collect();
+        let found: Vec<Row> = found.into_iter().filter(|r| !known.contains(&r.post.id)).collect();
+        for n in waiting {
+            if s.waiting.len() < MAX_WAITING && !s.waiting.iter().any(|w| w.id == n.id) {
+                s.waiting.push(n);
+            }
+        }
+        if found.is_empty() {
+            return 0;
+        }
+        let (above, place): (Vec<Row>, Vec<Row>) = found.into_iter().partition(|r| s.looking_at.is_some_and(|at| r.at >= at));
+        let had = s.rows.len() + s.newer.len();
+        put_in(&mut s.rows, place);
+        put_in(&mut s.newer, above);
+        self.engine.dirty.store(true, Ordering::Release);
+        s.rows.len() + s.newer.len() - had
     }
 
     /// The newest stored posts before `before`, not below `floor`. None: they cannot be read.
@@ -429,7 +461,8 @@ impl MediaFeed {
         let (mutes, deletions, names) = (g(&e.mute_gen), g(&e.del_gen), g(&e.meta_gen));
         let mut version = e.feed_version(self.name.clone());
         let mut s = self.state.lock().unwrap();
-        if s.top == 0 && s.unsure.is_none() {
+        // (nothing was read yet)
+        if s.cursor > present() {
             return false;
         }
         if !s.waiting.is_empty() {
@@ -590,7 +623,7 @@ mod tests {
             &several,
         ]);
         let f = e.clone().media_feed(user(&who));
-        assert_eq!(f.load(10), MediaLoad::Offline);
+        f.stored(10);
         let posts = f.posts();
         assert_eq!(names(&f), ["a", "poll"]);
         assert_eq!(posts[0].files, [url("a.mp4", true), url("b.png", false)]);
@@ -607,12 +640,12 @@ mod tests {
         put(&e, &[&a, &b, &gone, &repost(&who, &a, PAST + 10), &repost(&who, &a, PAST + 11), &repost(&who, &b, PAST + 12), &repost(&who, &gone, PAST + 13)]);
         put(&e, &[&say(&other, 5, "", PAST + 20, &[t(&["e", &gone.id.to_hex()])])]);
         let f = e.clone().media_feed(user(&who));
-        f.load(10);
+        f.stored(10);
         assert_eq!(names(&f), ["b", "a"]);
         assert_eq!((f.posts()[1].id.clone(), f.posts()[1].pubkey.clone()), (a.id.to_hex(), hex_of(&other)));
         // in all posts, where each is there itself too
         let f = e.clone().media_feed("global".into());
-        f.load(10);
+        f.stored(10);
         assert_eq!(names(&f), ["b", "a"]);
     }
 
@@ -624,7 +657,7 @@ mod tests {
         let by_word = say(&b, 1, "spoiler https://m.example/c.jpg", PAST + 2, &[]);
         put(&e, &[&by_a, &by_b, &by_word, &repost(&b, &by_a, PAST + 3)]);
         let f = e.clone().media_feed("global".into());
-        f.load(10);
+        f.stored(10);
         assert_eq!(names(&f), ["a", "c", "b"]);
         f.refresh();
         assert!(!f.refresh(), "nothing changed");
@@ -668,7 +701,8 @@ mod tests {
         for _ in 0..20 {
             let had = names(&f);
             last = f.load(5);
-            assert!(names(&f).starts_with(&had), "what is shown stays where it is");
+            let now = names(&f);
+            assert!(now.iter().filter(|n| had.contains(n)).eq(&had), "what is shown stays in its order");
             if last == MediaLoad::End {
                 break;
             }
@@ -736,13 +770,63 @@ mod tests {
         let e = engine("media-offline");
         put(&e, &[&all[1], &all[4]]);
         let f = e.clone().media_feed(user(&who));
-        assert_eq!(f.load(5), MediaLoad::Offline);
+        f.stored(5);
         assert_eq!(names(&f), ["p1", "p4"]);
+        // the whole screen is looked at: what is missing waits
+        f.looking_at(Some(f.posts()[1].id.clone()));
         e.set_fallback_relays(vec![url]);
         e.clone().start();
         until("connected", || e.connected_relays() == 1);
         assert_eq!(f.load(50), MediaLoad::End);
+        assert_eq!((names(&f), f.newer()), (vec!["p1".to_owned(), "p4".into(), "p5".into()], 3));
+        // scrolled up: their place is below the screen
+        assert!(f.looking_at(Some(f.posts()[0].id.clone())));
+        assert_eq!((names(&f), f.newer()), (vec!["p1".to_owned(), "p2".into(), "p3".into(), "p4".into(), "p5".into()], 1));
+        assert!(f.show_newer());
         assert_eq!(names(&f), ["p0", "p1", "p2", "p3", "p4", "p5"]);
+    }
+
+    #[test]
+    fn stored_ones_are_there_while_a_relay_says_nothing() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicBool::new(false));
+        let heard = asked.clone();
+        // takes every question and never answers
+        rt.spawn(async move {
+            use futures_util::StreamExt;
+            while let Ok((tcp, _)) = listener.accept().await {
+                let heard = heard.clone();
+                tokio::spawn(async move {
+                    let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                    while let Some(Ok(m)) = ws.next().await {
+                        if m.to_string().contains("\"until\"") {
+                            heard.store(true, Ordering::Release);
+                        }
+                    }
+                });
+            }
+        });
+        let e = engine("media-silent");
+        let who = Keys::generate();
+        put(&e, &[&photo(&who, "a", PAST), &photo(&who, "b", PAST - 1)]);
+        e.set_fallback_relays(vec![url]);
+        e.clone().start();
+        until("connected", || e.connected_relays() == 1);
+        let f = e.clone().media_feed(user(&who));
+        f.stored(5);
+        assert_eq!(names(&f), ["a", "b"]);
+        assert!(!asked.load(Ordering::Acquire), "nothing was asked for them");
+        let f = e.clone().media_feed(user(&who));
+        let g = f.clone();
+        let check = std::thread::spawn(move || g.load(5));
+        until("asked", || asked.load(Ordering::Acquire));
+        // the question is still open
+        assert!(!check.is_finished());
+        assert_eq!(names(&f), ["a", "b"]);
+        // not the end: there may be more
+        assert_eq!(check.join().unwrap(), MediaLoad::NoAnswer);
     }
 
     #[test]
@@ -753,7 +837,7 @@ mod tests {
         put(&e, &many.iter().collect::<Vec<_>>());
         put(&e, &[&photo(&who, "old", PAST - 1)]);
         let f = e.clone().media_feed(user(&who));
-        f.load(1000);
+        f.stored(1000);
         assert_eq!(names(&f).len(), 26);
     }
 }
