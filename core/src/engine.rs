@@ -12,6 +12,7 @@ mod feed_status;
 mod conversation;
 mod follows;
 mod hidden;
+mod private_list;
 mod private_mutes;
 mod push;
 mod reply_to;

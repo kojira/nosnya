@@ -21,11 +21,15 @@ fn e(ev: &Event) -> Vec<String> {
 }
 
 fn set(w: &World, ev: &Event, on: bool) -> Result<(), NosnyaError> {
-    w.e.finish_bookmark(w.e.begin_bookmark(ev.id.to_hex(), on)?)
+    w.e.finish_bookmark(w.e.begin_bookmark(ev.id.to_hex(), to(on))?)
+}
+
+fn to(on: bool) -> Bookmarked {
+    if on { Bookmarked::Public } else { Bookmarked::No }
 }
 
 fn marked(w: &World, ev: &Event) -> bool {
-    w.e.is_bookmarked(ev.id.to_hex())
+    w.e.bookmarked(ev.id.to_hex()) != Bookmarked::No
 }
 
 fn states(e: &Engine) -> Vec<BookmarkState> {
@@ -51,15 +55,16 @@ fn an_edit_leaves_everything_else_as_it_was() {
     // already so: nothing is signed
     set(&w, &b, true).unwrap();
     set(&w, &a, true).unwrap();
-    set(&w, &a, false).unwrap();
-    set(&w, &a, false).unwrap();
+    // the private part cannot be read: the public one goes, and we are told
+    assert_eq!(set(&w, &a, false).unwrap_err().to_string(), ONLY_PUBLIC_OFF);
+    assert_eq!(set(&w, &a, false).unwrap_err().to_string(), PRIVATE_UNREAD);
     let sent = w.sent();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].tags, [&old[..], &[e(&b)]].concat());
     assert_eq!(sent[1].tags, [&old[..1], &old[2..], &[e(&b)]].concat());
     assert!(sent.iter().all(|n| n.content == "secret?iv=1" && n.kind == KIND_BOOKMARKS));
     assert_eq!([sent[0].created_at, sent[1].created_at], [ahead + 1, ahead + 2]);
-    assert!(w.e.bookmarks(10).has_private);
+    assert_eq!(w.e.bookmarks(10).private, PrivateBookmarks::Unread);
 }
 
 #[test]
@@ -68,7 +73,7 @@ fn the_first_bookmark_makes_the_list() {
     let a = post(&w, "a");
     set(&w, &a, true).unwrap();
     assert_eq!(w.sent().iter().map(|n| (n.kind, n.tags.clone(), n.content.clone())).collect::<Vec<_>>(), [(KIND_BOOKMARKS, vec![e(&a)], String::new())]);
-    assert!(!w.e.bookmarks(10).has_private);
+    assert_eq!(w.e.bookmarks(10).private, PrivateBookmarks::Listed);
 }
 
 #[test]
@@ -100,9 +105,9 @@ fn a_change_goes_onto_what_another_device_saved() {
 fn quick_taps_are_all_kept_in_order() {
     let w = world("bm-quick");
     let posts: Vec<Event> = (0..6).map(|i| post(&w, &i.to_string())).collect();
-    let mut tickets: Vec<u64> = posts.iter().map(|p| w.e.begin_bookmark(p.id.to_hex(), true).unwrap()).collect();
+    let mut tickets: Vec<u64> = posts.iter().map(|p| w.e.begin_bookmark(p.id.to_hex(), Bookmarked::Public).unwrap()).collect();
     // on and off again before anything is saved
-    tickets.push(w.e.begin_bookmark(posts[2].id.to_hex(), false).unwrap());
+    tickets.push(w.e.begin_bookmark(posts[2].id.to_hex(), Bookmarked::No).unwrap());
     assert!(marked(&w, &posts[5]) && !marked(&w, &posts[2]));
     std::thread::scope(|s| {
         // whichever thread comes first
@@ -123,7 +128,7 @@ fn a_refusal_takes_the_mark_back() {
     let w = world("bm-refuse");
     let (a, b) = (post(&w, "a"), post(&w, "b"));
     // by the signer
-    let ticket = w.e.begin_bookmark(a.id.to_hex(), true).unwrap();
+    let ticket = w.e.begin_bookmark(a.id.to_hex(), Bookmarked::Public).unwrap();
     assert!(marked(&w, &a));
     assert!(w.e.finish_edit(ticket, |_, _| Err(NosnyaError::Msg("no".into()))).is_err());
     assert!(!marked(&w, &a) && w.sent().is_empty());
@@ -143,7 +148,7 @@ fn another_account_is_never_written_to() {
     let a = post(&w, "a");
     let other = Keys::generate();
     let switch = || w.e.set_mute_session(Some(Signer::Local(other.clone())));
-    let (first, second) = (w.e.begin_bookmark(a.id.to_hex(), true).unwrap(), w.e.begin_bookmark(a.id.to_hex(), false).unwrap());
+    let (first, second) = (w.e.begin_bookmark(a.id.to_hex(), Bookmarked::Public).unwrap(), w.e.begin_bookmark(a.id.to_hex(), Bookmarked::No).unwrap());
     // while the signer is asked
     let result = w.e.finish_edit(first, |b, signer| {
         switch();
@@ -194,7 +199,7 @@ fn what_is_bookmarked_is_the_original_and_an_article_by_address() {
     // taken off by the key of the row
     w.e.finish_bookmark(w.e.begin_remove_bookmark(b.items[0].key.clone()).unwrap()).unwrap();
     assert!(!marked(&w, &article));
-    assert!(w.e.begin_bookmark("ef".repeat(32), true).is_err());
+    assert!(w.e.begin_bookmark("ef".repeat(32), Bookmarked::Public).is_err());
 }
 
 #[test]
@@ -286,3 +291,5 @@ fn bookmarked_posts_are_deleted_last() {
     drop(e);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+mod private;
