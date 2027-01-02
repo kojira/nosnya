@@ -202,6 +202,12 @@ struct MyProfileTab: View {
                             .accessibilityLabel("設定")
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.npub != nil {
+                        NavigationLink(value: BookmarksRoute()) { Image(systemName: "bookmark") }
+                            .accessibilityLabel("ブックマーク一覧")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { SignalButton() }
             }
             .navigationDestination(for: SettingsRoute.self) { _ in MeView(embedded: true) }
@@ -228,11 +234,15 @@ struct TimelineView: View {
     @EnvironmentObject var model: AppModel
     @State private var feed = UserDefaults.standard.string(forKey: "startFeed") ?? "home"
     @State private var path = NavigationPath()
+    @AppStorage("mediaOnlyHome") private var homeMedia = false
+    @AppStorage("mediaOnlyGlobal") private var globalMedia = false
+    private var shown: String { model.npub == nil ? "global" : feed }
+    private var media: Binding<Bool> { shown == "home" ? $homeMedia : $globalMedia }
 
     var body: some View {
         NavigationStack(path: $path) {
-            FeedView(feed: model.npub == nil ? "global" : feed, composer: true, tabTag: 1)
-                .id(model.npub == nil ? "global" : feed)
+            TimelineFeed(feed: shown, media: media.wrappedValue)
+                .id(shown)
                 .profileNavigation(path: $path)
                 .onAppear {
                     // UI test hooks: -openProfile <pubkey> / -openNote <id>
@@ -254,6 +264,7 @@ struct TimelineView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         NavigationLink(value: SearchRoute()) { Image(systemName: "magnifyingglass") }
                     }
+                    ToolbarItem(placement: .topBarTrailing) { MediaOnlyButton(on: media) }
                     ToolbarItem(placement: .topBarTrailing) { SignalButton() }
                     ToolbarItem(placement: .principal) {
                         FeedPicker(feed: $feed)

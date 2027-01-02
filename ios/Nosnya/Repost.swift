@@ -29,7 +29,7 @@ struct RepostButton: View {
                 Label("引用", systemImage: "quote.bubble")
             }
         } label: {
-            Image(systemName: "arrow.2.squarepath").foregroundStyle(done ? Theme.ok : .secondary)
+            Image(systemName: "arrow.2.squarepath").foregroundStyle(done ? Theme.ok : .secondary).postButtonArea()
         }
         .accessibilityLabel("リポスト")
     }

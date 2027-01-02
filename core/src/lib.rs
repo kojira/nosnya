@@ -8,6 +8,7 @@ pub mod cluster;
 pub mod content;
 pub mod cover;
 pub mod draw;
+pub mod emoji_image;
 pub mod curation;
 pub mod disk_cache;
 pub mod keyderive;

@@ -126,6 +126,7 @@ private fun MeScreen(
             }
             FormSection(header = stringResource(R.string.settings)) {
                 NavRow(stringResource(R.string.display), Ph.TextAa) { model.meStack.push(MeRoute.Display) }
+                if (npub != null) NavRow(stringResource(R.string.custom_emoji), Ph.Smiley) { model.emojiScreens.show(EmojiScreen.Own(model)) }
                 NavRow(stringResource(R.string.media_settings), Ph.Image) { model.meStack.push(MeRoute.Media) }
                 NavRow(stringResource(R.string.now_playing), Ph.MusicNote) { model.meStack.push(MeRoute.NowPlaying) }
                 NavRow(stringResource(R.string.wallet), Ph.Lightning) { model.meStack.push(MeRoute.Wallet) }

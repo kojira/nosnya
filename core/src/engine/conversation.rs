@@ -58,9 +58,10 @@ pub struct Conversation {
     pub above: Vec<ConversationPost>,
     /// all replies: each one followed by its own replies, oldest first among siblings
     pub replies: Vec<ConversationPost>,
-    /// of who wrote the opened post, like `FeedRow.status` and `FeedRow.status_song`
+    /// of who wrote the opened post, like `FeedRow.status`, `FeedRow.status_song` and `FeedRow.status_segments`
     pub status: Option<String>,
     pub status_song: Option<String>,
+    pub status_segments: Vec<crate::content::Segment>,
     /// there is more than the limits allow
     pub more_above: bool,
     pub more_replies: bool,
@@ -595,7 +596,7 @@ impl Engine {
     /// something to show below them, stay as `Muted`; other muted replies are left out.
     /// Rows are made here: call off the main thread for long conversations.
     pub fn conversation(&self, id: String) -> Conversation {
-        let mut out = Conversation { above: vec![], replies: vec![], status: None, status_song: None, more_above: false, more_replies: false };
+        let mut out = Conversation { above: vec![], replies: vec![], status: None, status_song: None, status_segments: vec![], more_above: false, more_replies: false };
         let Some(s) = self.conversations.0.lock().unwrap().get(&id).cloned() else { return out };
         let mut drawn = s.drawn.lock().unwrap();
         // read before the data: something arriving meanwhile draws again
@@ -701,9 +702,9 @@ impl Engine {
         *s.writers.lock().unwrap() = writers.clone();
         let lines = self.status_lines(writers, Timestamp::now().as_secs());
         for r in c.above.iter_mut().chain(&mut c.replies).filter_map(|p| p.row.as_mut()) {
-            (r.status, r.status_song) = feed_status::Line::parts(lines.get(&r.pubkey));
+            (r.status, r.status_song, r.status_segments) = feed_status::Line::parts(lines.get(&r.pubkey));
         }
-        (c.status, c.status_song) = feed_status::Line::parts(main.and_then(|p| lines.get(&p)));
+        (c.status, c.status_song, c.status_segments) = feed_status::Line::parts(main.and_then(|p| lines.get(&p)));
     }
 
     /// What rows depend on besides the posts themselves.

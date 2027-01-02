@@ -4,6 +4,8 @@ import SwiftUI
 struct SongDetail: Identifiable {
     let id = UUID()
     let song: String
+    /// `song` with its custom emoji; empty when it has none
+    let segments: [Segment]
     let page: URL?
     let cover: String?
     /// why this device found no cover for our own song
@@ -15,6 +17,7 @@ struct SongDetail: Identifiable {
 struct ProfileSong: View {
     let detail: SongDetail
     let open: (SongDetail) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { open(detail) } label: {
@@ -22,7 +25,7 @@ struct ProfileSong: View {
                 .frame(minWidth: 44, minHeight: 36, alignment: .topLeading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L("聴いている曲：%@", detail.song))
+        .accessibilityLabel(L("聴いている曲：%@", detail.segments.isEmpty ? detail.song : StatusText.spoken(detail.segments)))
         .accessibilityHint(L("曲の詳細を開く"))
     }
 
@@ -34,11 +37,15 @@ struct ProfileSong: View {
                         .frame(width: SongCover.rowSize, height: SongCover.rowSize).background(Color(.tertiarySystemFill))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5))
-                Text(detail.song).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                title.font(.footnote).foregroundStyle(.secondary)
             }
         } else {
-            Label(detail.song, systemImage: "music.note").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            Label { title } icon: { Image(systemName: "music.note") }.font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    private var title: some View {
+        StatusText(text: detail.song, segments: detail.segments, uiFont: .preferred(.footnote, at: typeSize), lines: 2)
     }
 }
 
@@ -60,7 +67,12 @@ struct SongSheet: View {
                             Text(missing == .notFound ? L("Apple Music で見つかりませんでした") : L("Apple に問い合わせできませんでした"))
                                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
-                        SelectableTitle(text: detail.song)
+                        if detail.segments.isEmpty {
+                            SelectableTitle(text: detail.song)
+                        } else {
+                            StatusText(text: detail.song, segments: detail.segments, uiFont: .preferred(.title3, at: typeSize), lines: nil)
+                                .font(.title3.bold()).multilineTextAlignment(.center).textSelection(.enabled)
+                        }
                         if let page = detail.page { pageButton(page) }
                     }
                     .frame(maxWidth: .infinity)
@@ -126,6 +138,13 @@ struct SongCover: View {
     private var rowPx: Int { Int(Self.rowSize * scale) }
 }
 
+extension UIFont {
+    /// SwiftUI's font of this style at this text size
+    static func preferred(_ style: TextStyle, at size: DynamicTypeSize) -> UIFont {
+        preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size)))
+    }
+}
+
 /// Text of which a part can be selected (SwiftUI's `textSelection` only copies all of it).
 private struct SelectableTitle: UIViewRepresentable {
     let text: String
@@ -144,8 +163,7 @@ private struct SelectableTitle: UIViewRepresentable {
 
     func updateUIView(_ v: UITextView, context: Context) {
         if v.text != text { v.text = text }
-        let size = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(context.environment.dynamicTypeSize))
-        let base = UIFont.preferredFont(forTextStyle: .title3, compatibleWith: size)
+        let base = UIFont.preferred(.title3, at: context.environment.dynamicTypeSize)
         let font = UIFont.systemFont(ofSize: base.pointSize, weight: .bold)
         if v.font != font { v.font = font }
     }

@@ -32,13 +32,14 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import uniffi.nosnya_core.AddrSummary
+import uniffi.nosnya_core.Bookmarked
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
 import uniffi.nosnya_core.ZapTotal
 
 /** The note itself, large, with the full date, the relays it came from and its buttons (iOS NoteView.main). */
 @Composable
-fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit) {
+fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps: ZapTotal?, seenOn: List<String>, bookmarked: Bookmarked, settings: Settings, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
     val actions = LocalRichTextActions.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -59,6 +60,7 @@ fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
             ProtectedMark(n.protected)
+            BookmarkMark(bookmarked)
             // (a channel message is in no timeline)
             if (n.kind != 42u) {
                 IconButton(onClick = { actions.openMoment(n) }, Modifier.size(48.dp)) {
@@ -68,13 +70,16 @@ fun MainNote(n: FeedRow, status: StatusOf?, reactions: List<ReactionCount>, zaps
         }
         SeenOn(seenOn)
         ReactionRow(reactions, n.id, n.pubkey, zaps = zaps)
-        NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, !n.mine && n.zappable, settings, onReply, onQuote, showsZapTotal = false)
+        val zappable = !n.mine && n.zappable
+        EvenPostButtons(if (zappable) 6 else 5) {
+            NoteButtons(n.id, n.pubkey, n.author, n.content, reactions.any { it.mine }, zappable, settings, onReply, onChooseRecipients, onQuote, showsZapTotal = false)
+        }
     }
 }
 
 /** A reaction / Yo / profile event: who, what, to whom (iOS NoteView.eventCard). */
 @Composable
-fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () -> Unit) {
+fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, bookmarked: Bookmarked, showJson: () -> Unit) {
     val actions = LocalRichTextActions.current
     val settings = model.settings
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -99,7 +104,9 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
         }
         when {
             n.isYo -> Text("Yo!", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            n.kind == 7u -> ReactionContent(if (n.content == "+" || n.content.isEmpty()) "❤️" else n.content, n.emojiUrl, 48.dp)
+            n.kind == 7u -> Box(Modifier.opensEmoji(reactionEmoji(n.content, n.emojiUrl), LocalOpenEmoji.current)) {
+                ReactionContent(if (n.content == "+" || n.content.isEmpty()) "❤️" else n.content, n.emojiUrl, 48.dp)
+            }
             n.kind == 0u -> Text(stringResource(R.string.profile_update), style = MaterialTheme.typography.titleMedium)
             else -> summary?.let { a ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -122,6 +129,7 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
             }
         }
         Text(fullDate(n.createdAt, settings), style = MaterialTheme.typography.bodySmall, color = secondary)
+        BookmarkMark(bookmarked)
         SeenOn(seenOn)
         TextButton(onClick = showJson) {
             Icon(Ph.BracketsCurly, null, Modifier.size(16.dp))

@@ -12,11 +12,12 @@ import kotlin.math.floor
 import kotlin.math.min
 import uniffi.nosnya_core.Drawing
 import uniffi.nosnya_core.Layer
+import uniffi.nosnya_core.LetterCells
 import uniffi.nosnya_core.PixelGrid
 import uniffi.nosnya_core.Point
 import uniffi.nosnya_core.Stroke
 
-enum class DrawTool { Pen, Eraser, Fill, Picker }
+enum class DrawTool { Pen, Eraser, Fill, Picker, Text }
 
 /**
  * Editable drawing for the canvas (iOS DrawDocument). The core `Drawing` is the saved
@@ -27,9 +28,24 @@ enum class DrawTool { Pen, Eraser, Fill, Picker }
 class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().uppercase(), drawing: Drawing) {
     var drawing by mutableStateOf(drawing)
         private set
-    var active by mutableIntStateOf(0)
+    private var activeState by mutableIntStateOf(0)
+    var active: Int
+        get() = activeState
+        set(v) { activeState = v; if (text != null) changeText { it } }
     var ink by mutableStateOf(InkBrush.Round)
-    var tool by mutableStateOf(DrawTool.Pen)
+    private var toolState by mutableStateOf(DrawTool.Pen)
+    /** another tool puts the text in first; when it cannot go in, the text tool stays */
+    var tool: DrawTool
+        get() = toolState
+        set(v) { if (toolState != DrawTool.Text || v == DrawTool.Text || finishText()) toolState = v }
+    /** the text being placed (DrawText.kt), and whether its letters are being typed */
+    var text by mutableStateOf<DrawTextItem?>(null)
+    var typingText by mutableStateOf(false)
+    /** the look of the next text */
+    var lastText: DrawTextItem? = null
+    val textCache = DrawTextCache()
+    /** the words of a string resource with a number, for notices */
+    var words: (Int, Int) -> String = { _, _ -> "" }
     var color by mutableStateOf("#222222")
     var width by mutableFloatStateOf(4f)
     /** 0..1+ share of the 100 KB budget (updated after each change) */
@@ -50,6 +66,9 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
         private set
     var strokesAdded: List<Stroke>? = null
         private set
+    /** the drawing `strokesAdded` were added to */
+    var before: Drawing? = null
+        private set
     private val undoStack = ArrayDeque<Drawing>()
     private val redoStack = ArrayDeque<Drawing>()
     /** state before the current pixel drag; pushed to undo only when something changed */
@@ -67,11 +86,16 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
     val activeIsPixel: Boolean get() = activeLayer?.pixels != null
     fun isBase(i: Int) = i < baseLayers
 
+    /** Nothing in it was drawn by someone else. */
+    fun isOnlyBy(pubkey: String) = parent.isEmpty() ||
+        parent.split(":").getOrNull(1) == pubkey && drawing.layers.take(baseLayers).all { it.author.isNotEmpty() && pubkey.startsWith(it.author) }
+
     /** what gets posted: only my layers when adding onto a drawing */
     val ownDrawing: Drawing get() = drawing.copy(layers = drawing.layers.drop(baseLayers))
 
     private fun set(d: Drawing, added: List<Stroke>? = null) {
         strokesAdded = added
+        before = drawing
         drawing = d
         version += 1
     }
@@ -85,12 +109,12 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
     }
     private fun sync() { canUndo = undoStack.isNotEmpty(); canRedo = redoStack.isNotEmpty() }
 
-    fun undo() { val d = undoStack.removeLastOrNull() ?: return; redoStack.addLast(drawing); set(d); active = min(active, d.layers.size - 1); sync(); saved() }
-    fun redo() { val d = redoStack.removeLastOrNull() ?: return; undoStack.addLast(drawing); set(d); active = min(active, d.layers.size - 1); sync(); saved() }
+    fun undo() { if (text != null) return; val d = undoStack.removeLastOrNull() ?: return; redoStack.addLast(drawing); set(d); active = min(active, d.layers.size - 1); sync(); saved() }
+    fun redo() { if (text != null) return; val d = redoStack.removeLastOrNull() ?: return; undoStack.addLast(drawing); set(d); active = min(active, d.layers.size - 1); sync(); saved() }
 
     private fun withLayer(i: Int, f: (Layer) -> Layer): Drawing = drawing.copy(layers = drawing.layers.mapIndexed { k, l -> if (k == i) f(l) else l })
 
-    private fun noteColor(c: String) {
+    fun noteColor(c: String) {
         if (c in recentColors) return
         recentColors.add(0, c)
         while (recentColors.size > 8) recentColors.removeAt(recentColors.lastIndex)
@@ -136,20 +160,39 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
         pending = null
     }
 
-    /** palette index (1-based) for the current colour, adding it when new; null when the palette is full */
-    private fun paletteIndex(g: GridEdit, full: String): Int? {
+    /** palette index (1-based) for a colour, adding it when new; null when the palette is full */
+    private fun paletteIndex(g: GridEdit, color: String, max: Int): Int? {
         val c = color.lowercase()
         val i = g.palette.indexOf(c)
         if (i >= 0) return i + 1
-        if (g.palette.size >= MAX_PALETTE) {
+        if (g.palette.size >= max) {
             // reuse a slot whose colour no longer appears on the grid
             val used = g.cells.map { it.toInt() and 0xFF }.toSet()
-            val free = g.palette.indices.firstOrNull { (it + 1) !in used } ?: run { notice = full; return null }
+            val free = g.palette.indices.firstOrNull { (it + 1) !in used } ?: return null
             g.palette[free] = c
             return free + 1
         }
         g.palette.add(c)
         return g.palette.size
+    }
+
+    private fun paletteIndex(g: GridEdit, full: String): Int? = paletteIndex(g, color, MAX_PALETTE) ?: run { notice = full; null }
+
+    /** `grid` with the cells of a text painted, the border first; null when it would need more than `max` colours */
+    fun painted(cells: LetterCells, grid: PixelGrid, border: String, max: Int): PixelGrid? {
+        val g = GridEdit(grid)
+        for ((list, ink) in listOf(cells.border to border, cells.text to color)) {
+            if (list.isEmpty()) continue
+            val v = paletteIndex(g, ink, max) ?: return null
+            list.forEach { g.set(it.toInt(), v) }
+        }
+        return g.grid()
+    }
+
+    fun replacePixels(g: PixelGrid) {
+        snapshot()
+        set(withLayer(active) { it.copy(pixels = g) })
+        saved()
     }
 
     /** paint (or erase) the brush along the cells from `from` to `to` (drawing space) */
@@ -282,7 +325,7 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
     /** after the opacity slider lets go */
     fun opacityDone() = saved()
 
-    private fun saved() = onSaved(this)
+    fun saved() = onSaved(this)
 
     companion object {
         const val MAX_PALETTE = 64

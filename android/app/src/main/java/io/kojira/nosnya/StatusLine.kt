@@ -3,8 +3,8 @@ package io.kojira.nosnya
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -24,17 +24,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import uniffi.nosnya_core.Segment
 
 /** What is next to the name of whoever wrote a post. `song`: the event of the song; null for a general status, which is no button. */
-data class StatusOf(val text: String, val song: String?, val pubkey: String)
+data class StatusOf(val text: String, val segments: List<Segment>, val song: String?, val pubkey: String)
 
-fun statusOf(text: String?, song: String?, pubkey: String): StatusOf? = text?.let { StatusOf(it, song, pubkey) }
+fun statusOf(text: String?, segments: List<Segment>, song: String?, pubkey: String): StatusOf? = text?.let { StatusOf(it, segments, song, pubkey) }
 
 /** Opens the sheet of a song next to a name (iOS openSong). */
 val LocalOpenSong = staticCompositionLocalOf<(StatusOf) -> Unit> { {} }
@@ -60,7 +60,7 @@ fun rememberSongSheet(model: AppModel): (StatusOf) -> Unit {
                 val s = model.engine.songOfStatus(event, status.text)
                 pubkey = status.pubkey
                 muted = model.engine.isSongMuted(status.pubkey, s.song)
-                opened = SongDetail(s.song, s.page, s.cover)
+                opened = SongDetail(s.song, s.segments, s.page, s.cover)
             }
         }
     }
@@ -70,27 +70,42 @@ private const val SIZE = 11
 
 /**
  * A song or a general status on the line of a name (iOS StatusLine). A song opens its sheet.
+ * On the opened post, a tap on a status without a song shows its custom emoji large; with a song, a long press.
  * `nameSize`: font size (sp) of that name. `above`, `below`: how far the area to press reaches
  * over and under the line, never onto the text of the post.
  */
 @Composable
 fun StatusLine(status: StatusOf, modifier: Modifier = Modifier, lead: String = "", nameSize: Float = SIZE.toFloat(), above: Dp = 7.dp, below: Dp = 1.dp) {
     val line = @Composable { m: Modifier ->
-        Text(lead + status.text, m, fontSize = SIZE.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        StatusText(status.text, status.segments, m, lead, LocalTextStyle.current.copy(fontSize = SIZE.sp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (status.song == null) return line(modifier)
-    val open = LocalOpenSong.current
+    val openEmoji = LocalOpenEmoji.current
+    val emojis = remember(status.segments) { customEmojis(status.segments) }
+    val showEmoji = if (openEmoji == null || emojis.isEmpty()) null else ({ openEmoji(emojis) })
+    if (status.song == null && showEmoji == null) return line(modifier)
+    val openSong = LocalOpenSong.current
     val current by rememberUpdatedState(status)
-    val label = stringResource(R.string.profile_song_open)
+    val open = { if (current.song != null) openSong(current) else showEmoji?.invoke() }
+    val tap by rememberUpdatedState(open)
+    val hold by rememberUpdatedState(showEmoji)
+    val songLabel = stringResource(R.string.profile_song_open)
+    val emojiLabel = stringResource(R.string.emoji_show_emoji_large)
     // what the name is higher than this text, on each side (rather too little)
     val rest = with(LocalDensity.current) { (maxOf(0f, nameSize - SIZE) * 0.6f).sp.toDp() }
     val area = PaddingValues(start = 3.dp, top = rest + above, end = 5.dp, bottom = rest + below)
     val views = LocalViewConfiguration.current
     CompositionLocalProvider(LocalViewConfiguration provides remember(views) { ExactTouch(views) }) {
         line(
-            modifier.reachingOut(area).pointerInput(open) { detectTapGestures { open(current) } }.padding(area)
+            modifier.reachingOut(area)
+                .pointerInput(showEmoji != null) { detectTapGestures(onLongPress = if (showEmoji == null) null else ({ hold?.invoke() })) { tap() } }
+                .padding(area)
                 // on the row, which reads its texts as one
-                .semantics { customActions = listOf(CustomAccessibilityAction(label) { open(current); true }) },
+                .semantics {
+                    customActions = listOfNotNull(
+                        if (status.song == null) null else CustomAccessibilityAction(songLabel) { openSong(current); true },
+                        showEmoji?.let { show -> CustomAccessibilityAction(emojiLabel) { show(); true } },
+                    )
+                },
         )
     }
 }

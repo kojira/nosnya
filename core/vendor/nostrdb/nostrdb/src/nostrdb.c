@@ -7624,6 +7624,17 @@ static void *ndb_ingester_thread(void *data)
 				break;
 
 			case NDB_INGEST_EVENT:
+				// The writer cannot reuse pages freed since this
+				// transaction began. Held for all of a backlog, the
+				// file would grow to its limit and writes be lost.
+				mdb_txn_reset(read_txn);
+				if ((rc = mdb_txn_renew(read_txn))) {
+					fprintf(stderr, "UNUSUAL ndb_ingester: mdb_txn_renew failed: '%s'\n",
+							mdb_strerror(rc));
+					free(msg->event.json);
+					free((void*)msg->event.relay);
+					break;
+				}
 				ndb_ingester_process_event(ctx, ingester,
 							   &msg->event,
 							   scratch,

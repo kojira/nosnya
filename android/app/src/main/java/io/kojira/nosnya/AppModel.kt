@@ -69,11 +69,17 @@ class AppModel(private val context: Context) {
     /** the report sheet, presented from the root (iOS reportTarget) */
     var reportTarget by mutableStateOf<ReportTarget?>(null)
 
+    /** the first post to be bookmarked, waiting for "bookmarks are public" at the root (iOS bookmarkTarget) */
+    var bookmarkTarget by mutableStateOf<String?>(null)
+
     /** the Zap sheet, presented from the root (iOS zapTarget) */
     var zapTarget by mutableStateOf<ZapTarget?>(null)
 
     /** badge changes not saved yet; here so that they outlive a rotation */
     val badgeChanges = BadgeChanges(this)
+
+    /** the screens of custom emoji, over everything; what is typed there and a save outlive a rotation */
+    val emojiScreens = EmojiScreens(this)
 
     /** photos of the posts being written */
     val composerTrays = ComposerTrays()

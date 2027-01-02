@@ -42,10 +42,11 @@ impl Engine {
 
     /// The app goes to the background: write down what was shown.
     pub fn save_shown_posts(&self) {
-        let (store, shown) = (self.store.clone(), self.shown.clone());
+        let (store, shown, answered) = (self.store.clone(), self.shown.clone(), self.answered.clone());
         self.rt.spawn_blocking(move || {
             shown.settle(&store);
             shown.save();
+            answered.save(&store);
         });
     }
 }
@@ -97,6 +98,8 @@ impl Engine {
                     failures = failed;
                     // what relays sent was not stored: ask again when going back
                     e.forget_answers();
+                    let answered = e.answered.clone();
+                    let _ = tokio::task::spawn_blocking(move || answered.forget()).await;
                 }
                 // what was read since the last check
                 e.store.release_pages();
@@ -111,11 +114,17 @@ impl Engine {
                     without_account += 1;
                     continue;
                 }
-                let (store, shown, own) = (e.store.clone(), e.shown.clone(), weak.clone());
+                let (store, shown, answered, own) = (e.store.clone(), e.shown.clone(), e.answered.clone(), weak.clone());
                 drop(e);
                 let turn = tokio::task::spawn_blocking(move || {
+                    if let Some(e) = own.upgrade() {
+                        e.keep_bookmarks(&e.own_accounts());
+                    }
                     let end = std::time::Instant::now() + if crate::prune::is_crowded(&store) { CROWDED_TURN } else { TURN };
-                    let deleted = pruner.run(&store, &shown, || own.upgrade().map(|e| e.own_accounts()), Some(end));
+                    // first: ended halfway, nothing may say that the deleted posts are there
+                    let ready = answered.start_deleting();
+                    let deleted = if ready { pruner.run(&store, &shown, || own.upgrade().map(|e| e.own_accounts()), Some(end)) } else { 0 };
+                    answered.deleted();
                     (pruner, deleted, crate::prune::is_done(&store))
                 });
                 let Ok((back, deleted, done)) = turn.await else { return };
@@ -165,6 +174,12 @@ mod tests {
         let e = Engine::open(data.clone(), LIMIT).unwrap();
         assert!(crate::prune::is_due(&e.store));
         e.history.lock().unwrap().entry("home".into()).or_default();
+        let now = Timestamp::now().as_secs();
+        e.pool.set_relays(&["ws://127.0.0.1:1/".into()]);
+        let (key, relays) = (e.history_key("global"), e.pool.urls());
+        e.answered.add(e.answered.generation(), &key, &relays[0], (0, now), now);
+        e.answered.save(&e.store);
+        assert!(dir.join(super::history::answered::FILE).exists() && e.history_covered("global".into(), old) == 0);
         e.login_unreadable();
         e.watch_store_limit();
         std::thread::sleep(Duration::from_secs(1));
@@ -178,6 +193,7 @@ mod tests {
         }
         assert!(!crate::prune::is_due(&e.store));
         assert!(e.history.lock().unwrap().is_empty(), "deleted stretches are asked for again");
+        assert!(!dir.join(super::history::answered::FILE).exists() && e.history_covered("global".into(), old) == old, "also after the next start");
         let new = note(&them, "fresh news".into(), old + 80 * 86_400);
         e.store.ingest_own_event(&new.as_json()).unwrap();
         assert!(e.store.has_note(&new.id.to_hex()));

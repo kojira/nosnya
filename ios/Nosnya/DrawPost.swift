@@ -421,11 +421,18 @@ struct DrawingView: View {
     @State private var compose: StudioDraft?
     @State private var music: String?
     @State private var mixVersion: UInt64 = 0
+    @State private var makingEmoji = false
 
     private var address: String { "31892:\(pubkey):\(identifier)" }
     private var children: [DrawNode] {
         guard let me = family.first(where: { $0.row.address == address }) else { return [] }
         return family.filter { $0.row.parent == address && $0.depth == me.depth + 1 && !$0.hidden }
+    }
+
+    /// I can sign, and drew this and everything it adds onto.
+    private var isAllMine: Bool {
+        guard let me = model.engine.myPubkey(), model.engine.signerKind() != "readonly" else { return false }
+        return path.first?.parent.isEmpty == true && path.allSatisfy { $0.pubkey == me }
     }
 
     var body: some View {
@@ -489,6 +496,9 @@ struct DrawingView: View {
                                 Label("画像を共有", systemImage: "square.and.arrow.up")
                             }
                         }
+                        if drawing != nil, isAllMine {
+                            Button { makingEmoji = true } label: { Label(L("カスタム絵文字にする"), systemImage: "face.smiling") }.disabled(total == 0)
+                        }
                         if r.pubkey == model.engine.myPubkey() {
                             Button(role: .destructive) { confirmDelete = true } label: { Label("この絵を消す", systemImage: "trash") }
                         }
@@ -503,6 +513,9 @@ struct DrawingView: View {
                 catch { self.error = error.message }
             }
         } message: { Text("リレーに削除をお願いします（NIP-09）。すでに見た人の端末には残ることがあります。") }
+        .sheet(isPresented: $makingEmoji) {
+            EmojiMaker(pubkey: pubkey, set: nil, drawing: drawing).environmentObject(model).environmentObject(settings)
+        }
         .sheet(item: $branchesOf) { b in
             BranchList(title: L("ここからの描き足し"), nodes: family.filter { $0.row.parent == b.address && !$0.hidden }, open: open)
                 .presentationDetents([.medium, .large]).environment(\.openProfile, openProfile)

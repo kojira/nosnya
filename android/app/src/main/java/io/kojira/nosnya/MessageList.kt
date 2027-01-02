@@ -18,12 +18,13 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +40,7 @@ import uniffi.nosnya_core.Message42
  * messages scroll in only while the bottom is shown.
  */
 @Composable
-fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, onReply: (Message42) -> Unit, onQuote: (Message42) -> Unit) {
+fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, onReply: (Message42) -> Unit, onChooseRecipients: (Message42) -> Unit, onQuote: (Message42) -> Unit) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val messages = list.messages
@@ -72,13 +73,17 @@ fun MessageList(list: ChannelMessages, settings: Settings, modifier: Modifier, o
     val shownRows = rememberUpdatedState(rows)
     val foldPlace = rememberFoldPlace(state) { id -> shownRows.value.indexOfFirst { it.id == id } }
     ShowsPosts { state.layoutInfo.visibleItemsInfo.mapNotNull { shown -> shownRows.value.getOrNull(shown.index)?.id?.takeIf { it == shown.key } } }
+    DisposableEffect(state, list) {
+        list.reading = { shownRows.value.getOrNull(state.firstVisibleItemIndex)?.id }
+        onDispose { list.reading = null }
+    }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = true) {
             itemsIndexed(rows, key = { _, m -> m.id }, contentType = { _, _ -> "m" }) { i, m ->
                 val showHeader = headers[messages.size - 1 - i]
                 CompositionLocalProvider(LocalFoldPlace provides foldPlace) {
-                    MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
+                    MessageRow(m, showHeader, settings, onReply = { onReply(m) }, onChooseRecipients = { onChooseRecipients(m) }, onQuote = { onQuote(m) }, modifier = Modifier.padding(top = if (settings.chatBubbles) (if (showHeader) 5.dp else 1.dp) else if (showHeader) 8.dp else 2.dp))
                 }
             }
             item(key = "history", contentType = "h") { HistoryHeader(list.olderState) }

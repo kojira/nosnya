@@ -18,7 +18,7 @@ const DATABASE_FILES: [&str; 2] = ["data.mdb", "lock.mdb"];
 
 /// Called before nostrdb is opened: when a reset was asked for, delete the
 /// database files (only those), the record of shown posts, which is about them,
-/// the records behind the own statistics, and the marker.
+/// what relays have answered for, the records behind the own statistics, and the marker.
 pub(super) fn apply_database_reset(data_dir: &Path) {
     let marker = data_dir.join(RESET_MARKER);
     if !marker.exists() {
@@ -29,6 +29,7 @@ pub(super) fn apply_database_reset(data_dir: &Path) {
         let _ = std::fs::remove_file(ndb.join(f));
     }
     crate::shown::delete_file(data_dir);
+    super::history::answered::delete_file(data_dir);
     super::stats::delete_files(data_dir);
     let _ = std::fs::remove_file(marker);
 }
@@ -84,6 +85,7 @@ mod tests {
         put(&d, "local-mutes.json", 5, 0);
         put(&d, "follow-undo.json", 5, 0);
         put(&d, crate::shown::FILE, 24, 0);
+        put(&d, crate::engine::history::answered::FILE, 24, 0);
         std::fs::create_dir_all(d.join("ogp")).unwrap();
         put(&d.join("ogp"), "card.json", 7, 0);
         std::fs::create_dir_all(d.join("stats")).unwrap();
@@ -96,6 +98,7 @@ mod tests {
         assert!(!ndb.join("data.mdb").exists() && !ndb.join("lock.mdb").exists());
         assert!(!d.join(RESET_MARKER).exists());
         assert!(!d.join(crate::shown::FILE).exists(), "note keys start again");
+        assert!(!d.join(crate::engine::history::answered::FILE).exists(), "the posts are gone");
         assert!(!d.join("stats").exists());
         assert!(d.join("local-mutes.json").exists() && d.join("follow-undo.json").exists());
         assert!(d.join("ogp/card.json").exists());

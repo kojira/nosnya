@@ -21,6 +21,7 @@ struct FeedView: View {
     @State private var subscriber = UUID()
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
+    @Environment(\.behindMedia) private var behindMedia
     @State private var rows: [FeedRow] = []
     @State private var atLatest = true
     @State private var olderState: ChannelView.OlderState = .idle
@@ -48,6 +49,7 @@ struct FeedView: View {
     /// after posting: scroll to our note when it shows up
     @State private var awaitingMine = false
     @State private var showCompose = false
+    @StateObject private var choice = ReplyChoice()
     /// the next post is protected (NIP-70); as the setting says again after each one
     @ProtectedChoice private var protected
     @State private var showPoll = false
@@ -64,7 +66,7 @@ struct FeedView: View {
             } else {
                 ZStack(alignment: .top) {
                 FeedList(rows: feed == "notifications" ? NotificationGroup.group(rows) : rows, settings: settings, bubbles: (feed == "home" || feed == "global") && settings.timelineBubbles, newestFirst: newestFirst ?? settings.feedNewestFirst, header: header, pinned: pinned, pinsOpen: pinsOpen, onPins: { pinsOpen.toggle() }, olderState: olderState, followsLatest: atLatest, scrollToken: scrollToken, paging: paging, marked: moment?.id,
-                         onReply: { paging.touched = true; replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onReact: react,
+                         onReply: { paging.touched = true; replyTo = $0.asReplyTarget; if composer && !settings.chatComposer { showCompose = true } else { composerFocused = true } }, onChooseRecipients: chooseRecipients, onReact: react,
                          onTop: loadOlder, onBottom: loadNewer, onJumpLatest: jumpToLatest)
                     .id(newestFirst ?? settings.feedNewestFirst)
                     if let t = travelUntil, !atLatest {
@@ -81,13 +83,15 @@ struct FeedView: View {
                     }
                 }
             }
-            if composer && settings.chatComposer { composerBar }
+            if composer && settings.chatComposer {
+                if behindMedia { composerBar.hidden() } else { composerBar }
+            }
             // notifications have no composer; replying opens one under the list
             if !composer && replyTo != nil { composerBar }
         }
         // a new reply starts clean (no message left from the last one); watched here
         // because under the notifications the bar itself goes away between replies
-        .onChange(of: replyTo?.id) { _, _ in error = nil }
+        .onChange(of: replyTo?.id) { _, id in error = nil; choice.answer(id, engine: model.engine) }
         // "+ button" mode: a floating button opens a separate compose sheet
         .overlay(alignment: .bottomTrailing) {
             if composer && !settings.chatComposer && model.npub != nil {
@@ -103,11 +107,13 @@ struct FeedView: View {
             }
         }
         // closing the sheet without posting drops the reply target, so the next + is a fresh post
-        .sheet(isPresented: $showCompose, onDismiss: { replyTo = nil }) {
+        // (where there is a text field, the reply goes on in it)
+        .sheet(isPresented: $showCompose, onDismiss: { if composer && !settings.chatComposer { replyTo = nil } }) {
             NavigationStack {
-                ComposeSheet(tray: tray, text: $text, replyTo: $replyTo, protected: $protected, onSend: { send(warning: $0) })
+                ComposeSheet(tray: tray, text: $text, reply: replyTo.map { .init(pubkey: $0.pubkey, author: $0.author, content: $0.content) }, choice: choice, protected: $protected, error: error,
+                             onCancelReply: cancelReply, onSend: { send(warning: $0) })
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(replyTo == nil ? [.medium, .large] : [.large])
         }
         .sheet(isPresented: $showPoll) {
             PollComposeSheet(question: text, protected: $protected) { pollSent() }
@@ -142,7 +148,7 @@ struct FeedView: View {
             fill()
             refreshNames()
         }
-        .onDisappear { filling?.cancel(); filling = nil; renaming?.cancel(); renaming = nil; statusing?.cancel(); statusing = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
+        .onDisappear { filling?.cancel(); filling = nil; paging.checking?.cancel(); paging.checking = nil; renaming?.cancel(); renaming = nil; statusing?.cancel(); statusing = nil; FeedSubscriptions.close(feed, by: subscriber, model.engine) }
         // posts from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill(); refreshNames() }
         .onChange(of: settings.tabReselect) { _, mode in
@@ -150,6 +156,15 @@ struct FeedView: View {
             if mode == 1 {
                 freezeTimeline()
             } else {
+                jumpToLatest()
+            }
+        }
+        // back from the media: the setting may have changed meanwhile
+        .onChange(of: tabTag) { _, tag in
+            guard tag == 1 else { return }
+            if settings.tabReselect == 1 {
+                if travelUntil == nil { freezeTimeline() }
+            } else if travelUntil != nil {
                 jumpToLatest()
             }
         }
@@ -162,13 +177,14 @@ struct FeedView: View {
             guard t == tabTag else { return }
             if settings.tabReselect == 1 && feed != "notifications" { travelBack() } else { jumpToLatest() }
         }
-        .onCoreChange { reload() }
+        .onCoreChange { reload(); if replyTo != nil { choice.refresh(model.engine) } }
         .onReceive(model.relaysReplaced) { _ in
             // the new relays may have more
             if olderState == .none { olderState = .idle }
             fill()
         }
         .onChange(of: model.npub) { _, _ in
+            choice.clear(); choice.answer(replyTo?.id, engine: model.engine)
             if let moment { openMoment(moment); return }
             rows = []; version = ""; paged = false; olderState = .idle; subscribe(); reload(); fill()
         }
@@ -186,10 +202,11 @@ struct FeedView: View {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    Button { cancelReply() } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
+            if replyTo != nil { RecipientCount(choice: choice, text: text) { showCompose = true } }
             MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
@@ -217,6 +234,15 @@ struct FeedView: View {
         .background(.bar)
     }
 
+    private func chooseRecipients(_ r: FeedRow) {
+        guard model.npub != nil else { model.askToStart = true; return }
+        paging.touched = true
+        replyTo = r.asReplyTarget
+        showCompose = true
+    }
+
+    private func cancelReply() { replyTo = nil; choice.clear() }
+
     /// The poll went out: the composer starts empty and follows our new post.
     private func pollSent() {
         text = ""; tray.clear(); error = nil; _protected.reset()
@@ -228,31 +254,34 @@ struct FeedView: View {
     private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
+        // those shown now, also when the photos take a while
+        let people = recipient.flatMap { choice.chosen(for: $0) }
+        if recipient != nil, people == nil { error = ReplyChoice.notHere; return }
         // let go of the keyboard before the bar is disabled for sending: a disabled
         // field that still holds focus gets it back (and the keyboard reopens) when
         // sending ends
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish(warning: warning)
+            publish(warning: warning, recipients: people)
         }
     }
 
-    private func publish(warning: String?) {
+    private func publish(warning: String?, recipients: [String]?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a reply from the notifications may answer a channel message: the core decides
-            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
+            let sent = try replyTo.map { try model.engine.replyToEvent(eventId: $0.id, content: body, contentWarning: warning, protected: protected, recipients: recipients) } ?? model.engine.postNote(content: body, replyTo: nil, contentWarning: warning, protected: protected)
             let wasReply = replyTo != nil
-            text = ""; replyTo = nil; tray.clear(); showCompose = false; _protected.reset()
+            text = ""; replyTo = nil; choice.clear(); tray.clear(); showCompose = false; _protected.reset()
             // notifications: the list stays where it was
             if wasReply && !composer { error = nil; return }
             error = (sent.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
             jumpToLatest()
             // our note is stored asynchronously (or after the signer approves): follow it in
             awaitingMine = true
-        } catch { self.error = error.message; composerFocused = true }
+        } catch { self.error = error.message; if !showCompose { composerFocused = true } }
     }
 
     private func react(_ r: FeedRow) {
@@ -377,32 +406,92 @@ struct FeedView: View {
             // newer rows are filled going up from it (its date may be in the future)
             top = min(moment.createdAt + 1, History.present)
         }
-        let engine = model.engine
         // newer rows may be added meanwhile (that sets `paged`)
         let paged = paged
         filling?.cancel()
+        // this goes down to the oldest row too
+        paging.checking?.cancel()
+        paging.checking = nil
         filling = Task { [top] in
-            let floor = await History.fill(engine, feed, top: top, oldest: { rows.first?.createdAt }) { floor in
-                !paged && engine.feedPage(name: feed, limit: 30, before: top, floor: floor).count >= 30
-            }
-            guard !Task.isCancelled else { return }
+            let filled = await fillHoles(from: top, retries: travel == nil ? 4 : 0, few: { !paged && rows.filter { $0.createdAt < top }.count < 30 },
+                                         settle: moment == nil && travel != nil && !paged)
+            guard filled != .cancelled, !Task.isCancelled else { return }
             filling = nil
+            paging.unsure = filled == .noAnswer ? top : nil
             travelFetching = moment != nil && paging.newer != nil
-            guard let floor, travel == (atLatest ? nil : travelUntil) else { return }
-            // rows below a hole that was too long to fill are loaded again by scrolling
-            let from = rows.isEmpty || (travel != nil && !paged) ? floor : max(floor, rows.first?.createdAt ?? 0)
-            // travelling: rows already added after the point asked about stay
-            let newer = travel == nil ? [] : rows.filter { $0.createdAt >= top }
-            let limit = !paged && rows.count - newer.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
-            let page = engine.feedPage(name: feed, limit: limit, before: travel == nil ? History.now : top, floor: from)
-            // not scrolled since the jump: show the travel point itself (the stored
-            // rows may have ended well before it); the newer rows follow again below
-            let settle = moment == nil && travel != nil && !paged && !paging.touched
-            let next = settle ? page : withMoment(page + newer, shown: rows)
-            guard !page.isEmpty, next.map(\.id) != rows.map(\.id) else { return }
-            let newEnd = settle && next.last?.id != rows.last?.id
-            rows = next
-            if newEnd { scrollToken &+= 1; loadNewer(ahead: true) }
+        }
+    }
+
+    /// Ask the relays for what is missing from `top` down to the oldest row, and put it
+    /// in its place. `settle`: a jump back in time shows its end until the list is touched.
+    private func fillHoles(from top: UInt64, retries: Int = 0, few: () -> Bool = { false }, settle: Bool = false) async -> History.Filled {
+        let engine = model.engine, feed = feed
+        let filled = await History.fill(engine, feed, top: top, retries: retries, oldest: { rows.first?.createdAt }, few: few) { floor, before in
+            let settles = settle && !paging.touched
+            let from = few() ? floor : max(floor, rows.first?.createdAt ?? 0)
+            // newer than the rows here: shown by going on to them
+            let to = atLatest || settles || rows.isEmpty ? before : min(before, rows.last!.createdAt + 1)
+            let page = await History.away {
+                History.stored(from, to, at: \FeedRow.createdAt) { engine.feedPage(name: feed, limit: 300, before: $0, floor: from) }
+            }
+            guard !Task.isCancelled, !page.isEmpty else { return }
+            let end = rows.last { $0.createdAt < top }?.id
+            let next = inserting(page, into: rows, at: \.createdAt)
+            if settles, !paging.touched, let last = next.last(where: { $0.createdAt < top }), last.id != end {
+                // the stored rows ended before the point gone back to: show that;
+                // the newer rows follow again below
+                rows = Array(next.filter { $0.createdAt < top }.suffix(Self.window))
+                scrollToken &+= 1
+                loadNewer(ahead: true)
+            } else if next.count != rows.count {
+                show(next)
+            }
+        }
+        if case .tooLong(let floor) = filled, !Task.isCancelled { leaveOut(hole: floor) }
+        return filled
+    }
+
+    /// Show these rows: when they are too many, the ones around the row being read.
+    private func show(_ next: [FeedRow]) {
+        let reading = paging.readingRow?().flatMap { id in next.firstIndex { $0.id == id } }
+        let keep = rowsToKeep(count: next.count, most: Self.window, reading: reading)
+        if keep.lowerBound > 0, olderState == .none { olderState = .idle }
+        if keep.upperBound < next.count {
+            atLatest = false
+            paging.solid = paging.solid.map { min($0, next[keep.upperBound - 1].createdAt) }
+        }
+        rows = withMoment(Array(next[keep]), shown: rows)
+    }
+
+    /// A hole just below `hole` is too long to fill at once: only the side being read
+    /// stays, the other one comes again by scrolling there.
+    private func leaveOut(hole: UInt64) {
+        guard let first = rows.first, first.createdAt < hole else { return }
+        let read = paging.readingRow?().flatMap { id in rows.first { $0.id == id } } ?? rows.last!
+        if read.createdAt >= hole {
+            rows.removeAll { $0.createdAt < hole }
+            if olderState == .none { olderState = .idle }
+        } else {
+            rows.removeAll { $0.createdAt >= hole }
+            atLatest = false
+            paging.solid = min(model.engine.historyCoveredAfter(name: feed, after: read.createdAt) - 1, rows.last!.createdAt)
+        }
+    }
+
+    /// Older rows were shown from the device: ask for what may be missing between them.
+    /// One that is running goes on down to the rows added meanwhile.
+    private func checkOlder(from before: UInt64) {
+        guard paging.checking == nil else { return }
+        let top = max(before, paging.unsure ?? 0)
+        paging.checking = Task {
+            var (filled, oldest) = (History.Filled.done, rows.first?.createdAt)
+            repeat {
+                oldest = rows.first?.createdAt
+                filled = await fillHoles(from: top)
+            } while filled == .done && rows.first?.createdAt != oldest && !Task.isCancelled
+            guard filled != .cancelled, !Task.isCancelled else { return }
+            paging.checking = nil
+            paging.unsure = filled == .noAnswer ? top : nil
         }
     }
 
@@ -438,11 +527,11 @@ struct FeedView: View {
         }
     }
 
-    /// Stored rows just above the oldest one, only as far as there are no holes.
-    private func showOlder(than first: FeedRow, floor: UInt64) async -> Bool {
+    /// Stored rows just above the oldest one.
+    private func showOlder(than first: FeedRow) async -> Bool {
         let engine = model.engine, feed = feed
         let add = await History.away {
-            engine.feedPage(name: feed, limit: Self.pageSize, before: first.createdAt, floor: floor)
+            engine.feedPage(name: feed, limit: Self.pageSize, before: first.createdAt, floor: 0)
                 // the rest of the same second too
                 + engine.feedPage(name: feed, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
         }
@@ -459,7 +548,9 @@ struct FeedView: View {
     }
 
     private func loadOlder() {
-        guard olderState != .none, !paging.older, filling == nil, let first = rows.first else { return }
+        guard olderState != .none, !paging.older, let first = rows.first else { return }
+        // (the first page is still coming)
+        if filling != nil, rows.count < 30 { return }
         paging.older = true
         // (a post dated in the future: relays answer up to now)
         let before = min(first.createdAt + 1, History.present)
@@ -468,17 +559,14 @@ struct FeedView: View {
             defer { paging.older = false; if olderState == .fetching { olderState = .idle } }
             // a stretch without posts to show: keep going back
             for _ in 0..<9 {
-                let floor = engine.historyCovered(name: feed, before: before)
-                if floor < before, await showOlder(than: first, floor: floor) { return }
+                // what is stored at once, what is missing in between as it comes
+                if await showOlder(than: first) { checkOlder(from: before); return }
+                let floor = await History.covered(engine, feed, before)
+                guard rows.first?.id == first.id else { return }
                 if floor == 0 { olderState = .none; return }
                 olderState = .fetching
                 let ok = await History.load(engine, feed, before: floor)
-                guard rows.first?.id == first.id else { return }
-                if !ok {
-                    // offline: what is stored is all there is to show
-                    if moment != nil || engine.connectedRelays() == 0 { _ = await showOlder(than: first, floor: 0) }
-                    return
-                }
+                guard ok, rows.first?.id == first.id else { return }
             }
         }
     }
@@ -489,7 +577,13 @@ struct FeedView: View {
     /// `ahead`: right after a jump, before the user scrolls: stays in time travel
     /// even when there is nothing newer.
     private func loadNewer(ahead: Bool) {
-        guard !atLatest, ahead || paging.newer == nil, let end = rows.last?.createdAt else { return }
+        guard !atLatest, let end = rows.last?.createdAt else { return }
+        if !ahead {
+            // what is stored at once; holes before it are filled below, from here on
+            if paging.solid == nil { paging.solid = end }
+            addNewer(model.engine.feedPageAfter(name: feed, limit: Self.pageSize, after: end, ceil: History.now))
+            guard paging.newer == nil else { return }
+        }
         paging.newer?.cancel()
         paging.newerRun += 1
         let run = paging.newerRun
@@ -514,7 +608,8 @@ struct FeedView: View {
                 // up to here there are no holes (it may be past the last row, over a
                 // stretch without posts: going back to that row would never end)
                 let base = paging.solid ?? last
-                var up = engine.historyCoveredAfter(name: feed, after: base)
+                var up = await History.away { engine.historyCoveredAfter(name: feed, after: base) }
+                guard !Task.isCancelled, !atLatest else { return }
                 // up to a moment ago: the live subscription has the rest
                 let latest = up + 60 >= History.present
                 if latest { up = History.now }
@@ -567,14 +662,9 @@ struct FeedView: View {
     /// Put newer rows (or ones missing in between) in their place.
     @discardableResult
     private func addNewer(_ add: [FeedRow]) -> Bool {
-        var seen = Set(rows.map(\.id))
-        let new = add.filter { seen.insert($0.id).inserted }
-        guard !new.isEmpty else { return false }
-        var next = (rows + new).enumerated()
-            .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
-            .map(\.element)
-        if next.count > Self.window { next.removeFirst(next.count - Self.window); if olderState == .none { olderState = .idle } }
-        rows = withMoment(next)
+        let next = inserting(add, into: rows, at: \.createdAt)
+        guard next.count != rows.count else { return false }
+        show(next)
         paged = true
         return true
     }
@@ -651,6 +741,7 @@ struct FeedList: UIViewRepresentable {
     /// a row set off from the others, in the middle of the screen until the user scrolls
     var marked: String?
     let onReply: (FeedRow) -> Void
+    let onChooseRecipients: (FeedRow) -> Void
     let onReact: (FeedRow) -> Void
     let onTop: () -> Void
     let onBottom: () -> Void
@@ -728,7 +819,7 @@ struct FeedList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let r = co.byId[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onReact: { [weak co] in co?.onReact?(r) })
+                FeedRowView(r: r, bubbles: co.bubbles, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(r) }, onChooseRecipients: { [weak co] in co?.onChooseRecipients?(r) }, onReact: { [weak co] in co?.onReact?(r) })
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
                     .environment(\.openNote, co.openNote)
@@ -786,8 +877,10 @@ struct FeedList: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {
         let co = context.coordinator
         guard let cv = co.cv else { return }
+        // (SwiftUI's own hiding does not reach the cells)
+        view.accessibilityElementsHidden = context.environment.behindMedia
         co.settings = settings
-        co.onReply = onReply; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
+        co.onReply = onReply; co.onChooseRecipients = onChooseRecipients; co.onReact = onReact; co.onTop = onTop; co.onBottom = onBottom; co.onJumpLatest = onJumpLatest; co.onPins = onPins
         co.openProfile = openProfile
         co.openSearch = openSearch
         co.openNote = openNote
@@ -927,6 +1020,7 @@ struct FeedList: UIViewRepresentable {
         var newestFirst = false
         var header: AnyView?
         var onReply: ((FeedRow) -> Void)?
+        var onChooseRecipients: ((FeedRow) -> Void)?
         var onReact: ((FeedRow) -> Void)?
         var onTop: (() -> Void)?
         var onBottom: (() -> Void)?
@@ -1057,13 +1151,14 @@ struct FeedList: UIViewRepresentable {
         }
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
+            guard !cv.holdsReplyButton(at: point), let ip = indexPaths.first, ip.item < ids.count, let r = byId[ids[ip.item]] else { return nil }
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(r) },
+                    UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(r) },
                     UIAction(title: L("いいね"), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(r) },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = r.content },
-                ] + BroadcastPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
+                ] + BroadcastPost.actions(r.id) + BookmarkPost.actions(r.id) + PinPost.actions(r.id) + (r.mine ? [
                     UIAction(title: L("この投稿を消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(r.id) },
                 ] : [
                     UIAction(title: L("%@ さんをこの端末でミュート", r.shownAuthor), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: r.pubkey, mute: true) },
@@ -1135,6 +1230,7 @@ struct FeedRowView: View {
     let bubbles: Bool
     let settings: Settings
     let onReply: () -> Void
+    let onChooseRecipients: () -> Void
     let onReact: () -> Void
     @Environment(\.openProfile) private var openProfile
 
@@ -1222,14 +1318,14 @@ struct FeedRowView: View {
                 ProtectedMark(shown: original?.protected ?? r.protected)
                 Text(TimeFormat.string(original?.createdAt ?? r.createdAt, settings: settings)).monospacedDigit().fixedSize()
                 if settings.showVia, let client { Text("via \(client)").lineLimit(1) }
-                if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: pk, above: 3) }
+                if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: pk, above: 3) }
             }.font(.caption2).foregroundStyle(.secondary).padding(.leading, outgoing ? 0 : 38)
             if settings.feedReactions {
                 ReactionRow(reactions: r.reactions, noteId: id, author: pk, trailing: outgoing)
                     .padding(.leading, outgoing ? 0 : 38)
             }
             HStack(spacing: 24) {
-                Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                ReplyButton(reply: onReply, choose: onChooseRecipients)
                 RepostButton(destination: .timeline, noteId: id, author: author, preview: target.content)
                 ReactionButtons(noteId: id, author: pk)
                 if !outgoing && (original?.zappable ?? r.zappable) { ZapButton(pubkey: pk, noteId: id, name: author) }
@@ -1270,7 +1366,7 @@ struct FeedRowView: View {
                     Text(o.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                         .songAction(o.pubkey, event: r.statusSong, line: r.status)
                     // the line above opens the profile of who reposted
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: o.pubkey, nameSize: settings.bodySize - 1, above: 3) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: o.protected)
                     Text(TimeFormat.string(o.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1288,7 +1384,7 @@ struct FeedRowView: View {
                 }
                 if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                 HStack(spacing: 28) {
-                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    ReplyButton(reply: onReply, choose: onChooseRecipients)
                     RepostButton(destination: .timeline, noteId: o.id, author: o.author, preview: plain(o.segments))
                     ReactionButtons(noteId: o.id, author: o.pubkey)
                     if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
@@ -1319,7 +1415,7 @@ struct FeedRowView: View {
                     }
                     Text(r.author).font(.system(size: settings.bodySize - 1, weight: .bold)).lineLimit(1)
                         .songAction(r.pubkey, event: r.statusSong, line: r.status)
-                    if let s = r.status { StatusLine(text: s, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
+                    if let s = r.status { StatusLine(text: s, segments: r.statusSegments, song: r.statusSong, pubkey: r.pubkey, nameSize: settings.bodySize - 1) }
                     Spacer(minLength: 4)
                     ProtectedMark(shown: r.protected)
                     Text(TimeFormat.string(r.createdAt, settings: settings)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
@@ -1342,7 +1438,7 @@ struct FeedRowView: View {
                 if r.kind == 1 || r.kind == 1068 {
                     if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
-                        Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                        ReplyButton(reply: onReply, choose: onChooseRecipients)
                         RepostButton(destination: .timeline, noteId: r.id, author: r.author, preview: r.content)
                         ReactionButtons(noteId: r.id, author: r.pubkey)
                         if !r.mine && r.zappable { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
@@ -1518,12 +1614,24 @@ struct GroupedNotificationView: View {
     }
 }
 
-/// Compose screen for the "+ button" posting style.
+/// The big composer: the "+ button" posting style, and replies whose people are chosen.
 struct ComposeSheet: View {
+    struct Reply {
+        let pubkey: String
+        let author: String
+        let content: String
+    }
     @ObservedObject var tray: AttachmentTray
     @Binding var text: String
-    @Binding var replyTo: FeedRow?
+    /// the post answered; nil: a new post
+    let reply: Reply?
+    @ObservedObject var choice: ReplyChoice
     @Binding var protected: Bool
+    var error: String?
+    /// people to suggest for mentions, after the one answered
+    var speakers: [String] = []
+    /// nil: this is always a reply
+    let onCancelReply: (() -> Void)?
     /// with the NIP-36 reason when sent with a content warning
     let onSend: (String?) -> Void
     @State private var cursor = TextCursor()
@@ -1535,18 +1643,22 @@ struct ComposeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let r = replyTo {
+            if let r = reply {
                 HStack {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    if let onCancelReply {
+                        Button(action: onCancelReply) { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    }
                 }
                 .frame(height: 34)
+                RecipientPicker(choice: choice, text: text)
             }
-            PostTextField(placeholder: L("いまどうしてる？"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
-            MentionSuggestions(text: $text, context: replyTo.map { [$0.pubkey] } ?? [])
+            PostTextField(placeholder: reply == nil ? L("いまどうしてる？") : L("返信を書く"), text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize + 1, lines: 5...20, cursor: cursor)
+            MentionSuggestions(text: $text, context: (reply.map { [$0.pubkey] } ?? []) + speakers)
             AttachmentStrip(tray: tray)
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
             Spacer(minLength: 0)
             ProtectedChip(isOn: $protected)
             HStack {
@@ -1560,7 +1672,7 @@ struct ComposeSheet: View {
         .padding(16)
         .disabled(tray.sending)
         .interactiveDismissDisabled(tray.sending)
-        .navigationTitle(replyTo == nil ? L("投稿") : L("返信"))
+        .navigationTitle(reply == nil ? L("投稿") : L("返信"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(tray.sending) }
@@ -1573,7 +1685,7 @@ struct ComposeSheet: View {
                 } primaryAction: {
                     onSend(nil)
                 }
-                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed)
+                .disabled((text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.items.isEmpty) || tray.uploading || tray.hasFailed || (reply != nil && choice.people == nil))
                 .accessibilityHint("長押しで注意書きをつけて送る")
                 .accessibilityAction(named: Text("注意書きをつけて送る")) { askingWarning = true }
                 .accessibilityAction(named: Text("転載を防ぐ")) { protected.toggle() }

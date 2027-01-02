@@ -48,6 +48,8 @@ pub struct RemoteSigner {
     /// bumped to make every relay connection prove it is alive right away
     check: Arc<tokio::sync::watch::Sender<u64>>,
     waiters: Waiters,
+    /// how long a request waits for its answer
+    pub(crate) patience: Duration,
     /// auth_url sent by the signer for a request still waiting (the user must open it to approve)
     pub auth_url: Arc<Mutex<Option<String>>>,
 }
@@ -110,7 +112,7 @@ impl RemoteSigner {
         let (tx, rx) = oneshot::channel();
         self.waiters.lock().unwrap().insert(id.clone(), (tx, wire.clone()));
         let _ = self.out.send(wire);
-        match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+        match tokio::time::timeout(self.patience, rx).await {
             Ok(Ok(r)) => Ok(r),
             _ => {
                 let mut w = self.waiters.lock().unwrap();
@@ -299,7 +301,7 @@ pub async fn connect_bunker(rt: &tokio::runtime::Handle, uri: &str) -> Result<Re
     let auth_url = Arc::new(Mutex::new(None));
     let (out, check) = spawn_transport(rt, client.clone(), relays.clone(), waiters.clone(), auth_url.clone(), None);
     tokio::time::sleep(Duration::from_millis(800)).await;
-    let mut s = RemoteSigner { client, signer: remote_signer_public_key, user: remote_signer_public_key, relays, out, check, waiters, auth_url };
+    let mut s = RemoteSigner { client, signer: remote_signer_public_key, user: remote_signer_public_key, relays, out, check, waiters, patience: REQUEST_TIMEOUT, auth_url };
     let (res, err) = s.call(NostrConnectRequest::Connect { remote_signer_public_key, secret }).await?;
     if let Some(e) = err.filter(|e| !e.is_empty()) {
         return Err(format!("署名アプリが接続を断りました: {e}"));
@@ -344,7 +346,7 @@ pub fn start_nostrconnect(
             if result != secret && result != "ack" {
                 continue;
             }
-            let mut s = RemoteSigner { client: client.clone(), signer, user: signer, relays: relays.clone(), out: out.clone(), check: check.clone(), waiters: waiters.clone(), auth_url: auth_url.clone() };
+            let mut s = RemoteSigner { client: client.clone(), signer, user: signer, relays: relays.clone(), out: out.clone(), check: check.clone(), waiters: waiters.clone(), patience: REQUEST_TIMEOUT, auth_url: auth_url.clone() };
             s.user = get_public_key(&s).await?;
             return Ok(s);
         }
@@ -360,5 +362,5 @@ pub fn restore(rt: &tokio::runtime::Handle, session: &Session) -> Result<RemoteS
     let waiters: Waiters = Arc::new(Mutex::new(HashMap::new()));
     let auth_url = Arc::new(Mutex::new(None));
     let (out, check) = spawn_transport(rt, client.clone(), session.relays.clone(), waiters.clone(), auth_url.clone(), None);
-    Ok(RemoteSigner { client, signer, user, relays: session.relays.clone(), out, check, waiters, auth_url })
+    Ok(RemoteSigner { client, signer, user, relays: session.relays.clone(), out, check, waiters, patience: REQUEST_TIMEOUT, auth_url })
 }

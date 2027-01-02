@@ -91,8 +91,11 @@ object ImageCompressor {
      * Decodes with the long side at most `maxPixel` (null: full size), in sRGB,
      * as a software ARGB_8888 bitmap (RGBA bytes in memory).
      */
-    fun decode(resolver: ContentResolver, uri: Uri, maxPixel: Int?, unpremultiplied: Boolean = false): Bitmap? = runCatching {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+    fun decode(resolver: ContentResolver, uri: Uri, maxPixel: Int?, unpremultiplied: Boolean = false): Bitmap? =
+        decode(ImageDecoder.createSource(resolver, uri), maxPixel, unpremultiplied)
+
+    fun decode(source: ImageDecoder.Source, maxPixel: Int?, unpremultiplied: Boolean = false): Bitmap? = runCatching {
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val w = info.size.width
             val h = info.size.height
             val long = max(w, h)

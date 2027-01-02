@@ -513,7 +513,7 @@ impl Engine {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::badges::tests::*;
-    use super::super::profile_refresh::tests::{relay, until, Shared};
+    use super::super::profile_refresh::tests::{relay, relay_answering, until, Shared};
     use super::*;
     pub(in crate::engine) use super::note_of;
 
@@ -524,20 +524,23 @@ pub(super) mod tests {
         pub relay: Shared<Event>,
         log: Shared<serde_json::Value>,
         pub rt: tokio::runtime::Runtime,
+        /// whether the relay takes what it is sent
+        pub takes: Arc<std::sync::atomic::AtomicBool>,
     }
 
     /// An engine logged in with a throwaway key, on one local relay.
     pub(in crate::engine) fn world(tag: &str) -> World {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let events: Shared<Event> = Arc::default();
-        let (url, log) = relay(&rt, events.clone());
+        let takes = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (url, log) = relay_answering(&rt, events.clone(), takes.clone());
         let e = engine(tag);
         let me = Keys::generate();
         *e.keys.lock().unwrap() = Some(Signer::Local(me.clone()));
         e.set_fallback_relays(vec![url]);
         e.clone().start();
         until("connected", || e.pool.statuses().iter().any(|s| s.state == ConnState::Connected));
-        World { e, me, issuer: Keys::generate(), relay: events, log, rt }
+        World { e, me, issuer: Keys::generate(), relay: events, log, rt, takes }
     }
 
     impl World {

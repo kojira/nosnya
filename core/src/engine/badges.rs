@@ -136,7 +136,12 @@ pub(super) fn d_of(n: &FeedNote) -> &str {
 }
 
 pub(super) fn definition(store: &Store, issuer: &str, d: &str) -> Option<FeedNote> {
-    let mut f = serde_json::json!({"kinds": [KIND_DEFINITION], "authors": [issuer]});
+    addressed(store, KIND_DEFINITION, issuer, d)
+}
+
+/// The newest stored version of an addressable event.
+pub(super) fn addressed(store: &Store, kind: u32, author: &str, d: &str) -> Option<FeedNote> {
+    let mut f = serde_json::json!({"kinds": [kind], "authors": [author]});
     // the tag index has no empty values, and keeps 64-digit hex another way
     let scan = d.is_empty() || is_hex64(d);
     if !scan {

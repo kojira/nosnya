@@ -15,6 +15,8 @@ struct ChannelView: View {
     @State private var sentTo: [String] = []
     @State private var error: String?
     @State private var replyTo: Message42?
+    @StateObject private var choice = ReplyChoice()
+    @State private var showCompose = false
     @State private var composerFocused = false
     @StateObject private var tray = AttachmentTray()
     @State private var cursor = TextCursor()
@@ -51,6 +53,11 @@ struct ChannelView: View {
             MessageList(
                 channelId: channelId, messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
                 onReply: { replyTo = $0 },
+                onChooseRecipients: { m in
+                    guard model.npub != nil else { model.askToStart = true; return }
+                    replyTo = m
+                    showCompose = true
+                },
                 onReact: { m in
                     let c = settings.defaultReaction
                     _ = try? model.engine.reactWith(noteId: m.id, author: m.pubkey, content: c.content, emojiUrl: c.url)
@@ -138,17 +145,31 @@ struct ChannelView: View {
             reload()
             fill()
         }
-        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeChannel(channelId: channelId) }
+        .onDisappear { filling?.cancel(); filling = nil; paging.checking?.cancel(); paging.checking = nil; model.engine.closeChannel(channelId: channelId) }
         // messages from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
-        .onCoreChange { reload() }
+        .onCoreChange { reload(); if replyTo != nil { choice.refresh(model.engine) } }
+        .onChange(of: replyTo?.id) { _, id in choice.answer(id, engine: model.engine) }
+        .onChange(of: model.npub) { _, _ in choice.clear(); choice.answer(replyTo?.id, engine: model.engine) }
+        .sheet(isPresented: $showCompose) {
+            NavigationStack {
+                ComposeSheet(tray: tray, text: $text, reply: replyTo.map { .init(pubkey: $0.pubkey, author: $0.author, content: $0.content) }, choice: choice, protected: $protected, error: error,
+                             speakers: speakers, onCancelReply: cancelReply, onSend: { send(warning: $0) })
+            }
+            .presentationDetents([.large])
+        }
         .onReceive(model.relaysReplaced) { _ in
             // the new relays may have more
             if olderState == .none { olderState = .idle }
             fill()
         }
     }
+
+    /// people who spoke here recently come first
+    private var speakers: [String] { messages.suffix(80).reversed().map(\.pubkey) }
+
+    private func cancelReply() { replyTo = nil; choice.clear() }
 
     private var composer: some View {
         VStack(spacing: 6) {
@@ -159,12 +180,12 @@ struct ChannelView: View {
                     Rectangle().fill(Theme.accent).frame(width: 3)
                     Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                    Button { cancelReply() } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
                 }
                 .frame(height: 22).padding(.horizontal, 14)
             }
-            // people who spoke here recently come first
-            MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + messages.suffix(80).reversed().map(\.pubkey))
+            if replyTo != nil { RecipientCount(choice: choice, text: text) { showCompose = true } }
+            MentionSuggestions(text: $text, context: (replyTo.map { [$0.pubkey] } ?? []) + speakers)
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
@@ -220,30 +241,35 @@ struct ChannelView: View {
     private func send(warning: String? = nil) {
         let submitted = text
         let recipient = replyTo?.id
+        // those shown now, also when the photos take a while
+        let people = recipient.flatMap { choice.chosen(for: $0) }
+        if recipient != nil, people == nil { error = ReplyChoice.notHere; return }
         // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
         composerFocused = false
         tray.submit(engine: model.engine, settings: settings) {
             guard text == submitted, replyTo?.id == recipient else { return }
-            publish(warning: warning)
+            publish(warning: warning, recipients: people)
         }
     }
 
-    private func publish(warning: String?) {
+    private func publish(warning: String?, recipients: [String]?) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
-            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected)
+            sentTo = try model.engine.postMessage(channelId: channelId, content: body, replyTo: replyTo?.id, contentWarning: warning, protected: protected, recipients: recipients)
             text = ""
             _protected.reset()
             tray.clear()
             replyTo = nil
+            choice.clear()
+            showCompose = false
             // like the timeline: back to the latest, then follow our message in
             jumpToLatest()
             awaitingMine = true
             error = (sentTo.isEmpty && model.engine.signerKind() == "local" && model.engine.connectedRelays() == 0) ? L("接続中のリレーがありません。つながったら自動で送ります") : nil
         } catch {
             self.error = error.message
-            composerFocused = true
+            if !showCompose { composerFocused = true }
         }
     }
 
@@ -313,30 +339,82 @@ struct ChannelView: View {
     private func fill() {
         guard atLatest else { return }
         let top = History.present
-        let engine = model.engine
+        let paged = paged
         filling?.cancel()
+        // this goes down to the oldest message too
+        paging.checking?.cancel()
+        paging.checking = nil
         filling = Task {
-            let floor = await History.fill(engine, history, top: top, oldest: { messages.first?.createdAt }) { floor in
-                !paged && engine.messagesPage(channelId: channelId, limit: 30, before: top, floor: floor).count >= 30
-            }
-            guard !Task.isCancelled else { return }
+            let filled = await fillHoles(from: top, retries: 4, few: { !paged && messages.count < 30 })
+            guard filled != .cancelled, !Task.isCancelled else { return }
             filling = nil
-            guard let floor, atLatest else { return }
-            // messages below a hole that was too long to fill are loaded again by scrolling
-            let from = messages.isEmpty ? floor : max(floor, messages.first?.createdAt ?? 0)
-            let limit = !paged && messages.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
-            let next = engine.messagesPage(channelId: channelId, limit: limit, before: History.now, floor: from)
-            if !next.isEmpty, next.map(\.id) != messages.map(\.id) { messages = next }
+            paging.unsure = filled == .noAnswer ? top : nil
         }
     }
 
-    /// Stored messages just above the oldest one, only as far as there are no holes.
-    private func showOlder(floor: UInt64) -> Bool {
+    /// Ask the relays for what is missing from `top` down to the oldest message, and put
+    /// it in its place.
+    private func fillHoles(from top: UInt64, retries: Int = 0, few: () -> Bool = { false }) async -> History.Filled {
+        let engine = model.engine, channelId = channelId
+        let filled = await History.fill(engine, history, top: top, retries: retries, oldest: { messages.first?.createdAt }, few: few) { floor, before in
+            let from = few() ? floor : max(floor, messages.first?.createdAt ?? 0)
+            // newer than the messages here: shown by going on to them
+            let to = atLatest || messages.isEmpty ? before : min(before, messages.last!.createdAt + 1)
+            let page = await History.away {
+                History.stored(from, to, at: \Message42.createdAt) { engine.messagesPage(channelId: channelId, limit: 300, before: $0, floor: from) }
+            }
+            guard !Task.isCancelled else { return }
+            let next = inserting(page, into: messages, at: \.createdAt)
+            guard next.count != messages.count else { return }
+            // too many: the ones around the message being read
+            let reading = paging.readingRow?().flatMap { id in next.firstIndex { $0.id == id } }
+            let keep = rowsToKeep(count: next.count, most: Self.window, reading: reading)
+            if keep.lowerBound > 0, olderState == .none { olderState = .idle }
+            if keep.upperBound < next.count { atLatest = false }
+            messages = Array(next[keep])
+        }
+        if case .tooLong(let floor) = filled, !Task.isCancelled { leaveOut(hole: floor) }
+        return filled
+    }
+
+    /// A hole just below `hole` is too long to fill at once: only the side being read
+    /// stays, the other one comes again by scrolling there.
+    private func leaveOut(hole: UInt64) {
+        guard let first = messages.first, first.createdAt < hole else { return }
+        let read = paging.readingRow?().flatMap { id in messages.first { $0.id == id } } ?? messages.last!
+        if read.createdAt >= hole {
+            messages.removeAll { $0.createdAt < hole }
+            if olderState == .none { olderState = .idle }
+        } else {
+            messages.removeAll { $0.createdAt >= hole }
+            atLatest = false
+        }
+    }
+
+    /// Older messages were shown from the device: ask for what may be missing between
+    /// them. One that is running goes on down to the messages added meanwhile.
+    private func checkOlder(from before: UInt64) {
+        guard paging.checking == nil else { return }
+        let top = max(before, paging.unsure ?? 0)
+        paging.checking = Task {
+            var (filled, oldest) = (History.Filled.done, messages.first?.createdAt)
+            repeat {
+                oldest = messages.first?.createdAt
+                filled = await fillHoles(from: top)
+            } while filled == .done && messages.first?.createdAt != oldest && !Task.isCancelled
+            guard filled != .cancelled, !Task.isCancelled else { return }
+            paging.checking = nil
+            paging.unsure = filled == .noAnswer ? top : nil
+        }
+    }
+
+    /// Stored messages just above the oldest one.
+    private func showOlder() -> Bool {
         guard let first = messages.first else { return false }
         var seen = Set(messages.map(\.id))
         // the rest of the same second too
         let same = model.engine.messagesPage(channelId: channelId, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
-        let add = (model.engine.messagesPage(channelId: channelId, limit: Self.pageSize, before: first.createdAt, floor: floor) + same).filter { seen.insert($0.id).inserted }
+        let add = (model.engine.messagesPage(channelId: channelId, limit: Self.pageSize, before: first.createdAt, floor: 0) + same).filter { seen.insert($0.id).inserted }
         guard !add.isEmpty else { return false }
         var next = add.sorted { $0.createdAt < $1.createdAt } + messages
         if next.count > Self.window {
@@ -349,30 +427,26 @@ struct ChannelView: View {
     }
 
     private func loadOlder() {
-        guard olderState == .idle, filling == nil, let first = messages.first else { return }
+        guard olderState == .idle, let first = messages.first else { return }
+        // (the first page is still coming)
+        if filling != nil, messages.count < 30 { return }
         // (a post dated in the future: relays answer up to now)
         let before = min(first.createdAt + 1, History.present)
-        let floor = model.engine.historyCovered(name: history, before: before)
-        if floor < before, showOlder(floor: floor) { return }
-        if floor == 0 { olderState = .none; return }
+        // what is stored at once, what is missing in between as it comes
+        if showOlder() { checkOlder(from: before); return }
+        if model.engine.historyCovered(name: history, before: before) == 0 { olderState = .none; return }
         olderState = .fetching
         Task {
+            defer { if olderState == .fetching { olderState = .idle } }
             // a stretch without messages to show: keep going back
             for _ in 0..<8 {
-                let floor = model.engine.historyCovered(name: history, before: before)
+                let floor = await History.covered(model.engine, history, before)
                 let ok = await History.load(model.engine, history, before: floor)
-                guard olderState == .fetching, messages.first?.id == first.id else {
-                    if olderState == .fetching { olderState = .idle }
-                    return
-                }
-                // offline: what is stored is all there is to show
-                let offline = !ok && model.engine.connectedRelays() == 0
-                let reached = offline ? 0 : model.engine.historyCovered(name: history, before: before)
-                if reached < before, showOlder(floor: reached) { break }
-                if !ok { break }
-                if reached == 0 { olderState = .none; return }
+                guard olderState == .fetching, messages.first?.id == first.id else { return }
+                if showOlder() { checkOlder(from: before); return }
+                if !ok { return }
+                if await History.covered(model.engine, history, before) == 0 { olderState = .none; return }
             }
-            olderState = .idle
         }
     }
 
@@ -385,6 +459,7 @@ struct ChannelView: View {
         var seen = Set(messages.map(\.id))
         let add = (same + newer).filter { seen.insert($0.id).inserted }
         // a short page is not the end: the core returns fewer when it cannot tell which come first
+        let wasLatest = atLatest
         if add.isEmpty || (newer.count < Int(Self.pageSize) && model.engine.messagesAfter(channelId: channelId, after: newer.last?.createdAt ?? last.createdAt, limit: Self.pageSize).isEmpty) { atLatest = true }
         var next = messages + add
         if next.count > Self.window {
@@ -392,6 +467,8 @@ struct ChannelView: View {
             if olderState == .none { olderState = .idle }
         }
         messages = next
+        // (a hole too long to fill may be between them)
+        if atLatest, !wasLatest { fill() }
     }
 
     private func jumpToLatest() {
@@ -450,6 +527,7 @@ struct MessageList: UIViewRepresentable {
     let olderState: ChannelView.OlderState
     let followsLatest: Bool
     let onReply: (Message42) -> Void
+    let onChooseRecipients: (Message42) -> Void
     let onReact: (Message42) -> Void
     var onPickReaction: (Message42) -> Void = { _ in }
     /// bump to force a scroll to the bottom (after posting / jump to latest)
@@ -489,7 +567,7 @@ struct MessageList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<RowCell, String> { [weak co] cell, _, id in
             guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
+                MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) }, onChooseRecipients: { [weak co] in co?.onChooseRecipients?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openSearch, co.openSearch)
@@ -550,6 +628,7 @@ struct MessageList: UIViewRepresentable {
         guard let cv = co.cv else { return }
         co.settings = settings
         co.onReply = onReply
+        co.onChooseRecipients = onChooseRecipients
         co.onReact = onReact
         co.onPickReaction = onPickReaction
         co.onTop = onTop
@@ -661,6 +740,7 @@ struct MessageList: UIViewRepresentable {
         var followsLatest = true
         var applying = false
         var onReply: ((Message42) -> Void)?
+        var onChooseRecipients: ((Message42) -> Void)?
         var onReact: ((Message42) -> Void)?
         var onPickReaction: ((Message42) -> Void)?
         var onTop: (() -> Void)?
@@ -710,16 +790,18 @@ struct MessageList: UIViewRepresentable {
         }
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
+            guard !cv.holdsReplyButton(at: point), let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
             let quote = QuoteTarget(destination: .channel(channelId), noteId: row.message.id, author: row.message.author, preview: row.message.content)
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
+                    UIAction(title: L("宛先を選んで返信"), image: UIImage(systemName: "person.2")) { [weak self] _ in self?.onChooseRecipients?(row.message) },
                     UIAction(title: L("%@ でリアクション", Settings.shared.defaultReaction.label), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: L("絵文字を選んでリアクション"), image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
                     UIAction(title: L("引用"), image: UIImage(systemName: "quote.bubble")) { _ in AppModel.shared?.quoteTarget = quote },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
-                ] + BroadcastPost.actions(row.message.id) + (row.message.mine ? [
+                    ReactedPeople.action(row.message.id),
+                ] + BroadcastPost.actions(row.message.id) + BookmarkPost.actions(row.message.id) + (row.message.mine ? [
                     UIAction(title: L("このメッセージを消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(row.message.id) },
                 ] : [
                     UIAction(title: L("%@ さんをこの端末でミュート", row.message.author), image: UIImage(systemName: "speaker.slash")) { _ in _ = try? AppModel.shared?.engine.setMutedLocal(pubkey: row.message.pubkey, mute: true) },
@@ -754,6 +836,7 @@ struct MessageRow: View {
     let showHeader: Bool
     let settings: Settings
     var onReply: () -> Void = {}
+    var onChooseRecipients: () -> Void = {}
     @Environment(\.openProfile) private var openProfile
 
     var body: some View {
@@ -792,7 +875,7 @@ struct MessageRow: View {
                 messageContent(outgoing: false)
                 ReactionRow(reactions: m.reactions, noteId: m.id, author: m.pubkey)
                 HStack(spacing: 28) {
-                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
+                    ReplyButton(reply: onReply, choose: onChooseRecipients)
                     RepostButton(destination: .channel(channelId), noteId: m.id, author: m.author, preview: m.content)
                     ReactionButtons(noteId: m.id, author: m.pubkey, reacted: m.reactions.contains { $0.mine })
                     if !m.mine && m.zappable { ZapButton(pubkey: m.pubkey, noteId: m.id, name: m.author) }

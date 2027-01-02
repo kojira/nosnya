@@ -1,6 +1,7 @@
 package io.kojira.nosnya
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,10 +17,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,8 +44,12 @@ fun AddrCard(addr: Segment.Addr, settings: Settings) {
     }
     LaunchedEffect(key) { delay(10_000); if (ev == null) waited = true }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val open: () -> Unit = {
+        if (addr.kind == 30030u) model.emojiScreens.openSet(key, addr.relays) else ev?.let { actions.openNote(it.id) }
+    }
+    val openNow by rememberUpdatedState(open)
     Column(
-        Modifier.fillMaxWidth().card().clickable { ev?.let { actions.openNote(it.id) } }.padding(10.dp),
+        Modifier.fillMaxWidth().card().clickable(onClick = open).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -52,7 +59,8 @@ fun AddrCard(addr: Segment.Addr, settings: Settings) {
         val e = ev
         when {
             e != null -> {
-                Text(e.title, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                // takes its own taps: the author right below reaches up to here
+                Text(e.title, Modifier.pointerInput(Unit) { detectTapGestures { openNow() } }, fontSize = settings.bodySize.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                 if (e.summary.isNotEmpty()) Text(e.summary, fontSize = (settings.bodySize - 2).sp, color = secondary, maxLines = 3)
                 Row(
                     Modifier.clickable { actions.openProfile(e.pubkey) },

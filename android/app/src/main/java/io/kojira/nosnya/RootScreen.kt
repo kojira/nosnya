@@ -144,6 +144,9 @@ fun RootScreen(model: AppModel) {
         ReactionPickerHost(model)
         RelayStatusSheet(model)
         ReportSheetHost(model)
+        BookmarkConfirmHost(model)
         ZapSheetHost(model)
+        // last: over the sheets it is opened from, also after a rotation
+        EmojiScreensHost(model)
     }
 }

@@ -14,10 +14,16 @@ echo "== paste rules (scripts/paste-image-test-android.sh)"
 scripts/paste-image-test-android.sh
 echo "== picture grid (scripts/media-grid-test-android.sh)"
 scripts/media-grid-test-android.sh
+echo "== emoji from a drawing (scripts/draw-emoji-test-android.sh)"
+scripts/draw-emoji-test-android.sh
+echo "== history window (scripts/history-window-test-android.sh)"
+scripts/history-window-test-android.sh
 echo "== saved files (scripts/saved-file-test-android.sh)"
 scripts/saved-file-test-android.sh
 echo "== posts on screen (scripts/shown-posts-test-android.sh)"
 scripts/shown-posts-test-android.sh
+echo "== whom a reply notifies (scripts/reply-choice-test-android.sh)"
+scripts/reply-choice-test-android.sh
 echo "== revocation lists (scripts/revocation-list-test-android.sh)"
 scripts/revocation-list-test-android.sh
 echo "== clippy for Android (no warnings)"

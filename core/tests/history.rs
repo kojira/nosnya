@@ -4,8 +4,10 @@ use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nosnya_core::engine::Engine;
 use nostr::prelude::*;
+
+mod common;
+use common::open_engine;
 
 struct Relay(Child);
 impl Drop for Relay {
@@ -57,7 +59,7 @@ fn going_back_has_no_holes() {
         let _r = serve(port);
         let some: Vec<&Event> = notes.iter().chain(&msgs).enumerate().filter(|(i, _)| i % 40 == 7).map(|(_, e)| e).collect();
         publish(&urls[0], &some);
-        let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+        let e = open_engine(&dir);
         e.set_fallback_relays(vec![urls[0].clone()]);
         e.configure_cluster(false);
         e.clone().start();
@@ -72,7 +74,7 @@ fn going_back_has_no_holes() {
         publish(&urls[1], &all.iter().enumerate().filter(|(i, _)| i % 2 == 0).map(|(_, e)| e).collect::<Vec<_>>());
         publish(&urls[2], &all.iter().enumerate().filter(|(i, _)| i % 2 == 1 || *i > 450).map(|(_, e)| e).collect::<Vec<_>>());
     }
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(urls[1..].to_vec());
     e.configure_cluster(false);
     e.clone().start();
@@ -107,7 +109,7 @@ fn going_back_has_no_holes() {
     }
     // from a point in the past up to now, from a fresh start (nothing asked yet)
     drop(e);
-    let e = Engine::new(dir.to_string_lossy().into_owned()).unwrap();
+    let e = open_engine(&dir);
     e.set_fallback_relays(urls[1..].to_vec());
     e.configure_cluster(false);
     e.clone().start();

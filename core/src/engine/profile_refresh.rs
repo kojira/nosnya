@@ -93,20 +93,33 @@ pub(super) mod tests {
         relay_sending(rt, events, usize::MAX)
     }
 
+    /// A relay that answers what it is sent: taken or refused.
+    pub(in crate::engine) fn relay_answering(rt: &tokio::runtime::Runtime, events: Shared<Event>, takes: Arc<std::sync::atomic::AtomicBool>) -> (String, Shared<serde_json::Value>) {
+        relay_with(rt, events, usize::MAX, Some(takes))
+    }
+
     /// The same, but it sends `cap` events per filter at most, whatever is asked for.
     pub(in crate::engine) fn relay_sending(rt: &tokio::runtime::Runtime, events: Shared<Event>, cap: usize) -> (String, Shared<serde_json::Value>) {
+        relay_with(rt, events, cap, None)
+    }
+
+    fn relay_with(rt: &tokio::runtime::Runtime, events: Shared<Event>, cap: usize, takes: Option<Arc<std::sync::atomic::AtomicBool>>) -> (String, Shared<serde_json::Value>) {
         let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("ws://{}/", listener.local_addr().unwrap());
         let log: Shared<serde_json::Value> = Arc::default();
         let got = log.clone();
         rt.spawn(async move {
             while let Ok((tcp, _)) = listener.accept().await {
-                let (events, got) = (events.clone(), got.clone());
+                let (events, got, takes) = (events.clone(), got.clone(), takes.clone());
                 tokio::spawn(async move {
                     let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { return };
                     while let Some(Ok(Message::Text(t))) = ws.next().await {
                         let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
                         got.lock().unwrap().push(v.clone());
+                        if let Some(takes) = takes.as_ref().filter(|_| v[0] == "EVENT") {
+                            let ok = takes.load(std::sync::atomic::Ordering::Acquire);
+                            let _ = ws.send(Message::text(serde_json::json!(["OK", v[1]["id"], ok, if ok { "" } else { "invalid: no" }]).to_string())).await;
+                        }
                         if v[0] != "REQ" {
                             continue;
                         }

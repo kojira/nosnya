@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -32,8 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +42,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 /** The floating + of the "+ button" posting style (iOS FeedView overlay). */
 @Composable
@@ -63,37 +61,23 @@ fun ComposeFab(modifier: Modifier = Modifier, onClick: () -> Unit) {
 }
 
 /**
- * Compose screen for the "+ button" posting style (iOS ComposeSheet): the text,
- * mentions, photos and the emoji palette; send (long press: with a content warning, protected).
- * `send` returns true when the post went out.
+ * The big composer (iOS ComposeSheet): the "+ button" posting style, and replies whose people
+ * are chosen. The text, mentions, photos and the emoji palette; send (long press: with a content
+ * warning, protected). `onCancelReply`: null where it is always a reply.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposeSheet(
-    model: AppModel, replyTo: NoteRef?, error: String?, onCancelReply: () -> Unit, onDismiss: () -> Unit,
-    send: (String, String?, Boolean) -> Boolean,
+    model: AppModel, draft: PostDraft, replyTo: NoteRef?, error: String?, onCancelReply: (() -> Unit)?, onDismiss: () -> Unit,
+    mentionContext: () -> List<String> = { listOfNotNull(replyTo?.pubkey) },
 ) {
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    val protection = rememberProtectedChoice(model.settings)
-    var asking by remember { mutableStateOf(false) }
-    val tray = rememberComposerTray(model)
-    val scope = rememberCoroutineScope()
-    val resolver = LocalContext.current.contentResolver
-    val labels = uploadLabels()
+    val protection = draft.protection
+    val tray = draft.tray
+    var asking by rememberSaveable { mutableStateOf(false) }
     val settings = model.settings
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val focus = remember { FocusRequester() }
-    val recipientNow by rememberUpdatedState(replyTo?.id)
-    fun submit(warning: String?) {
-        val submitted = field.text
-        val recipient = replyTo?.id
-        if (submitted.isBlank() && tray.items.isEmpty()) return
-        scope.launch {
-            tray.submit(model, resolver, labels) {
-                if (field.text == submitted && recipientNow == recipient && send(tray.compose(submitted), warning, protection.on)) { field = TextFieldValue(""); protection.reset(); tray.clear() }
-            }
-        }
-    }
+    val sent = draft.sent
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberSheetState(tray), properties = sheetProperties(tray)) {
         // in here: a sheet restored after a rotation has no field yet when the code around it runs
         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -102,48 +86,52 @@ fun ComposeSheet(
                 TextButton(onClick = onDismiss, enabled = !tray.sending) { Text(stringResource(R.string.close)) }
                 Text(stringResource(if (replyTo == null) R.string.post else R.string.reply), Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 SendButton(
-                    enabled = (field.text.isNotBlank() || tray.items.isNotEmpty()) && !tray.busy && !tray.hasFailed,
-                    send = { submit(null) }, askWarning = { asking = true },
+                    enabled = draft.canSend && (replyTo == null || draft.choice.people != null),
+                    send = { draft.submit(null) }, askWarning = { asking = true },
                     protected = protection.on, toggleProtected = { protection.on = !protection.on },
                 )
             }
-            replyTo?.let { r ->
-                Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(3.dp).height(34.dp).background(MaterialTheme.colorScheme.primary))
-                    Text("${r.author}: ${r.text}", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 2)
-                    IconButton(onClick = onCancelReply, Modifier.size(24.dp)) { Icon(Ph.XCircleFill, stringResource(R.string.cancel), tint = secondary) }
+            // where there is little room (on its side, with the keyboard) the rest scrolls
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                replyTo?.let { r ->
+                    Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(3.dp).height(34.dp).background(MaterialTheme.colorScheme.primary))
+                        Text("${r.author}: ${r.text}", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 2)
+                        if (onCancelReply != null) IconButton(onClick = onCancelReply, Modifier.size(24.dp), enabled = !tray.sending) { Icon(Ph.XCircleFill, stringResource(R.string.cancel), tint = secondary) }
+                    }
+                    RecipientPicker(model, draft)
                 }
+                val hint = stringResource(if (replyTo == null) R.string.whats_happening else R.string.write_reply)
+                TakesPastedImages(model, tray) {
+                    BasicTextField(
+                        draft.input, { if (draft.sent == sent) draft.input = it },
+                        Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus).semantics { contentDescription = hint },
+                        enabled = !tray.sending,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (settings.bodySize + 1).sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { inner ->
+                            Box {
+                                if (draft.input.text.isEmpty()) Text(hint, color = secondary, fontSize = (settings.bodySize + 1).sp)
+                                inner()
+                            }
+                        },
+                    )
+                }
+                MentionSuggestions(model, draft.input.text, mentionContext) { draft.input = TextFieldValue(it, TextRange(it.length)) }
+                SigningBanner(model)
+                AttachmentStrip(tray)
+                ProtectedChip(protection.on, enabled = !tray.sending) { protection.on = false }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AttachButton(model, tray)
+                    EmojiPaletteButton(model, draft.input.text, !tray.sending) { draft.input = TextFieldValue(it, TextRange(it.length)) }
+                    NowPlayingButton(model, tray, draft.input.text) { draft.input = draft.input.withSong(it) }
+                    Spacer(Modifier.weight(1f))
+                }
+                if (error != null) Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
-            val hint = stringResource(R.string.whats_happening)
-            TakesPastedImages(model, tray) {
-                BasicTextField(
-                    field, { field = it },
-                    Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus).semantics { contentDescription = hint },
-                    enabled = !tray.sending,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (settings.bodySize + 1).sp, color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner ->
-                        Box {
-                            if (field.text.isEmpty()) Text(hint, color = secondary, fontSize = (settings.bodySize + 1).sp)
-                            inner()
-                        }
-                    },
-                )
-            }
-            MentionSuggestions(model, field.text, { listOfNotNull(replyTo?.pubkey) }) { field = TextFieldValue(it, TextRange(it.length)) }
-            SigningBanner(model)
-            AttachmentStrip(tray)
-            ProtectedChip(protection.on, enabled = !tray.sending) { protection.on = false }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AttachButton(model, tray)
-                EmojiPaletteButton(model, field.text, !tray.sending) { field = TextFieldValue(it, TextRange(it.length)) }
-                NowPlayingButton(model, tray, field.text) { field = field.withSong(it) }
-                Spacer(Modifier.weight(1f))
-            }
-            if (error != null) Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
     }
-    if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; submit(reason) }
+    if (asking) ContentWarningSheet(onDismiss = { asking = false }) { reason -> asking = false; draft.submit(reason) }
 }
 
 /** A sheet with a tray stays open while its photos upload: no swipe, tap outside or back (iOS interactiveDismissDisabled). */

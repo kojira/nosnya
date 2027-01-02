@@ -36,11 +36,17 @@ struct NoteView: View {
     @State private var talkVersion = ""
     @State private var reactions: [ReactionCount] = []
     @State private var zaps: ZapTotal?
+    @State private var bookmarked = Bookmarked.no
     @State private var seenOn: [String] = []
     /// who a reaction / Yo is addressed to, and what an unknown event says
     @State private var target: (String, String)?
     @State private var summary: AddrSummary?
     @State private var text = ""
+    /// a post of the conversation answered instead of the opened one
+    @State private var other: FeedRow?
+    @StateObject private var choice = ReplyChoice()
+    @State private var showCompose = false
+    private var replyId: String { other?.id ?? id }
     /// the next post is protected (NIP-70); as the setting says again after each one
     @ProtectedChoice private var protected
     @State private var error: String?
@@ -49,11 +55,12 @@ struct NoteView: View {
     @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
+    @State private var largeEmoji: LargeEmoji?
 
     var body: some View {
         VStack(spacing: 0) {
             if let talk {
-                ThreadList(above: talk.above, replies: talk.replies, moreAbove: talk.moreAbove, moreReplies: talk.moreReplies, mainId: id, mainKey: mainKey, main: opened, fontStep: settings.fontStep, locale: settings.language.locale)
+                ThreadList(above: talk.above, replies: talk.replies, moreAbove: talk.moreAbove, moreReplies: talk.moreReplies, mainId: id, mainKey: mainKey, main: opened, fontStep: settings.fontStep, locale: settings.language.locale, onChooseRecipients: chooseRecipients)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -74,6 +81,15 @@ struct NoteView: View {
                 } label: { Image(systemName: "ellipsis.circle") }
             }
         }
+        .sheet(isPresented: $showCompose) {
+            NavigationStack {
+                ComposeSheet(tray: tray, text: $text, reply: (other ?? note).map { .init(pubkey: $0.pubkey, author: $0.author, content: $0.content) }, choice: choice, protected: $protected, error: error,
+                             onCancelReply: other == nil ? nil : cancelReply, onSend: { send(warning: $0) })
+            }
+            .presentationDetents([.large])
+        }
+        .onChange(of: replyId) { _, id in error = nil; choice.answer(id, engine: model.engine) }
+        .onChange(of: model.npub) { _, _ in choice.clear(); choice.answer(replyId, engine: model.engine) }
         .sheet(isPresented: $showJSON) { NavigationStack { EventJSONView(id: id) } }
         .task { try? await Task.sleep(for: .seconds(10)); if note == nil { waited = true } }
         .onAppear {
@@ -88,16 +104,20 @@ struct NoteView: View {
         }
         .onCoreChange { reload() }
         .songSheet()
+        .fullScreenCover(item: $largeEmoji) { EmojiViewer(shown: $0, note: id).environmentObject(model).environmentObject(settings) }
     }
 
     private func reload() {
         let n = model.engine.note(id: id)
         if n != note { note = n }
+        choice.answer(replyId, engine: model.engine)
         readConversation()
         let rx = model.engine.noteReactions(id: id)
         if rx != reactions { reactions = rx }
         let z = model.engine.noteZaps(id: id)
         if z != zaps { zaps = z }
+        let bm = model.engine.bookmarked(id: id)
+        if bm != bookmarked { bookmarked = bm }
         let so = model.engine.seenOn(id: id)
         if so != seenOn { seenOn = so }
         // only the event page (not a post) shows these
@@ -127,12 +147,12 @@ struct NoteView: View {
 
     /// What the opened post is drawn from.
     private struct MainKey: Equatable {
-        let note: FeedRow?, status: String?, statusSong: String?, reactions: [ReactionCount], zaps: ZapTotal?, seenOn: [String]
+        let note: FeedRow?, status: String?, statusSong: String?, statusSegments: [Segment]?, reactions: [ReactionCount], zaps: ZapTotal?, bookmarked: Bookmarked, seenOn: [String]
         let target: String?, summary: AddrSummary?, waited: Bool, via: Bool, clock24: Bool
     }
 
     private var mainKey: MainKey {
-        MainKey(note: note, status: talk?.status, statusSong: talk?.statusSong, reactions: reactions, zaps: zaps, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
+        MainKey(note: note, status: talk?.status, statusSong: talk?.statusSong, statusSegments: talk?.statusSegments, reactions: reactions, zaps: zaps, bookmarked: bookmarked, seenOn: seenOn, target: target.map { $0.0 + $0.1 }, summary: summary,
                 waited: waited, via: settings.showVia, clock24: settings.use24h)
     }
 
@@ -158,6 +178,7 @@ struct NoteView: View {
             Divider()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openEmoji, OpenEmojiAction { largeEmoji = LargeEmoji(emojis: $0) })
     }
 
     /// The note itself, large.
@@ -174,7 +195,7 @@ struct NoteView: View {
                         Text(n.author).font(.system(size: settings.bodySize, weight: .bold)).lineLimit(1)
                             .songAction(n.pubkey, event: talk?.statusSong, line: talk?.status)
                         if let s = talk?.status {
-                            StatusLine(text: s, song: talk?.statusSong, pubkey: n.pubkey, nameSize: settings.bodySize, above: 10, below: settings.showVia && n.client != nil ? 1 : 10)
+                            StatusLine(text: s, segments: talk?.statusSegments ?? [], song: talk?.statusSong, pubkey: n.pubkey, nameSize: settings.bodySize, above: 10, below: settings.showVia && n.client != nil ? 1 : 10)
                         }
                     }
                     if settings.showVia, let c = n.client { Text("via \(c)").font(.caption2).foregroundStyle(.tertiary) }
@@ -187,6 +208,7 @@ struct NoteView: View {
             HStack(spacing: 6) {
                 Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 ProtectedMark(shown: n.protected)
+                BookmarkMark(state: bookmarked)
                 if n.kind == 1 || n.kind == 1068 || n.kind == 30023 {
                     NavigationLink(value: MomentRoute(id: n.id, pubkey: n.pubkey, createdAt: n.createdAt)) {
                         Image(systemName: "clock.arrow.circlepath").font(.system(size: 16))
@@ -204,15 +226,19 @@ struct NoteView: View {
             }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)
-            HStack(spacing: 36) {
-                Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
+            PostButtonRow {
+                ReplyButton(reply: { cancelReply(); focused = true }, choose: { chooseRecipients(n) })
                 RepostButton(destination: openNote.destination, noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
+                    .layoutValue(key: PostButtonRow.Count.self, value: 2)
                 if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author, showsTotal: false) }
                 ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content)
-                ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
+                ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up").postButtonArea() }
             }
+            .environment(\.inPostButtonRow, true)
             .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(.secondary)
+            // the area to press reaches into the gaps above and below the row
+            .padding(.vertical, -10)
             .padding(.top, 2)
         }
         .padding(16)
@@ -234,7 +260,10 @@ struct NoteView: View {
                     Image("yo").resizable().frame(width: 64, height: 64)
                     Text("Yo!").font(.largeTitle.bold())
                 } else if n.kind == 7 {
-                    if let u = n.emojiUrl { RemoteImage(url: u, size: 48) { Text(n.content) } }
+                    if let u = n.emojiUrl {
+                        RemoteImage(url: u, size: 48) { Text(n.content) }
+                            .modifier(EmojiTile(emoji: CustomEmoji(shortcode: n.content.trimmingCharacters(in: CharacterSet(charactersIn: ":")), url: u, set: ""), open: OpenEmojiAction { largeEmoji = LargeEmoji(emojis: $0) }))
+                    }
                     else { Text(n.content == "+" || n.content.isEmpty ? "❤️" : n.content).font(.system(size: 44)) }
                 } else if n.kind == 0 {
                     Text("プロフィールの更新").font(.headline)
@@ -263,7 +292,10 @@ struct NoteView: View {
                     Label("リアクションした投稿を開く", systemImage: "arrow.up.forward.square").font(.subheadline)
                 }
             }
-            Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(fullDate(n.createdAt)).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                BookmarkMark(state: bookmarked)
+            }
             SeenOn(relays: seenOn)
             if n.isYo, n.pubkey != model.engine.myPubkey() {
                 YoButton(pubkey: n.pubkey, label: L("Yo! を返す"))
@@ -294,15 +326,34 @@ struct NoteView: View {
         return (pk, model.engine.authorName(pubkey: pk))
     }
 
+    private func chooseRecipients(_ r: FeedRow) {
+        guard model.npub != nil else { model.askToStart = true; return }
+        other = r.id == id ? nil : r
+        showCompose = true
+    }
+
+    /// Back to the opened post.
+    private func cancelReply() { other = nil }
+
     private var composer: some View {
         VStack(spacing: 6) {
             SigningBanner()
             AttachmentStrip(tray: tray)
+            if let r = other {
+                HStack {
+                    Rectangle().fill(Theme.accent).frame(width: 3)
+                    Text("\(r.author): \(r.content)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button { cancelReply() } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                }
+                .frame(height: 22).padding(.horizontal, 14)
+            }
+            RecipientCount(choice: choice, text: text) { showCompose = true }
             ProtectedChip(isOn: $protected).padding(.horizontal, 14)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: tray)
                 HStack(alignment: .bottom, spacing: 0) {
-                    PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", note?.author ?? ""),
+                    PostTextField(placeholder: model.npub == nil ? L("返信するには「自分」で鍵を設定") : L("%@さんに返信", (other ?? note)?.author ?? ""),
                                   text: $text, focused: $focused, tray: tray, fontSize: settings.bodySize, lines: 1...5, cursor: cursor)
                         .padding(.horizontal, 14).padding(.vertical, 9)
                     NowPlayingButton(cursor: cursor, tray: tray).padding(.trailing, 4)
@@ -323,27 +374,27 @@ struct NoteView: View {
 
     /// `warning`: NIP-36 reason ("" = none) when sent with a content warning.
     private func send(warning: String? = nil) {
-        let submitted = text
+        let submitted = text, target = replyId
+        // those shown now, also when the photos take a while
+        guard let people = choice.chosen(for: target) else { error = ReplyChoice.notHere; return }
         // let go of the keyboard before the bar is disabled for sending (see FeedView.send)
         focused = false
         tray.submit(engine: model.engine, settings: settings) {
-            guard text == submitted else { return }
-            publish(warning: warning)
+            guard text == submitted, replyId == target else { return }
+            publish(warning: warning, recipients: people)
         }
     }
 
-    private func publish(warning: String?) {
+    private func publish(warning: String?, recipients: [String]) {
         let body = tray.compose(text)
         guard !body.isEmpty else { return }
         do {
             // a kind 42 channel message is answered in its channel (kind 42), notes with kind 1
-            if note?.kind == 42, let ch = model.engine.channelOf(id: id) {
-                _ = try model.engine.postMessage(channelId: ch, content: body, replyTo: id, contentWarning: warning, protected: protected)
-            } else {
-                _ = try model.engine.postNote(content: body, replyTo: id, contentWarning: warning, protected: protected)
-            }
+            _ = try model.engine.replyToEvent(eventId: replyId, content: body, contentWarning: warning, protected: protected, recipients: recipients)
             text = ""; tray.clear(); error = nil; _protected.reset()
-        } catch { self.error = error.message; focused = true }
+            showCompose = false; other = nil
+            choice.clear(); choice.answer(id, engine: model.engine)
+        } catch { self.error = error.message; if !showCompose { focused = true } }
     }
 
     private func react(_ n: FeedRow, _ c: String) {

@@ -63,6 +63,7 @@ struct EmojiPicker: View {
     @State private var jumped: String?
     /// bumped on each tap (tapping the same category again jumps again)
     @State private var jumpSeq = 0
+    @State private var editingMine = false
 
     /// a short "よく使う" row on top, then every standard emoji by category
     static let frequent = ["❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶"]
@@ -100,8 +101,9 @@ struct EmojiPicker: View {
                             Text("見つかりません").foregroundStyle(.secondary).font(.footnote)
                         }
                         if custom.isEmpty, query.isEmpty {
-                            Text("カスタム絵文字は、ほかのクライアントで登録した絵文字リスト（NIP-51 kind 10030）から読み込みます。")
-                                .font(.caption).foregroundStyle(.secondary)
+                            if model.npub != nil {
+                                Button { editingMine = true } label: { Label(L("カスタム絵文字を足す"), systemImage: "plus") }.font(.footnote)
+                            }
                         }
                     }
                     .padding()
@@ -122,6 +124,7 @@ struct EmojiPicker: View {
             recent = settings.recentReactions
             if let q = UserDefaults.standard.string(forKey: "testEmojiQuery") { query = q }  // UI test hook
         }
+        .sheet(isPresented: $editingMine) { EmojiListSheet().environmentObject(model).environmentObject(settings) }
         .onCoreChange {
             let n = model.engine.myEmojis()
             if n != custom { custom = n }
@@ -153,6 +156,15 @@ struct EmojiPicker: View {
                 }
             }
             .padding(.horizontal, 10)
+        }
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if model.npub != nil {
+                Button { editingMine = true } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 44, height: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).background(.bar)
+                .accessibilityLabel(L("カスタム絵文字の一覧を直す"))
+            }
         }
         .padding(.vertical, 4)
         .background(.bar)
@@ -227,27 +239,32 @@ struct ReactionButtons: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @State private var sent: ReactionChoice?
+    @Environment(\.inPostButtonRow) private var inRow
 
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: inRow ? 0 : 22) {
             // always an outlined ♡ until pressed; after that it shows what was sent
             // (a filled pink ♡ for ❤️ / "+", otherwise that emoji), so it is clear
             // whether this post has been reacted to
             Button { send(settings.defaultReaction) } label: {
-                if let s = sent, s != .like, s.content != "❤️" {
-                    ReactionGlyph(choice: s, size: 18)
-                } else if sent != nil || reacted {
-                    Image(systemName: "heart.fill").foregroundStyle(Color.pink)
-                } else {
-                    Image(systemName: "heart").foregroundStyle(Color.secondary)
+                Group {
+                    if let s = sent, s != .like, s.content != "❤️" {
+                        ReactionGlyph(choice: s, size: 18)
+                    } else if sent != nil || reacted {
+                        Image(systemName: "heart.fill").foregroundStyle(Color.pink)
+                    } else {
+                        Image(systemName: "heart").foregroundStyle(Color.secondary)
+                    }
                 }
+                .postButtonArea()
             }
+            if inRow { Spacer(minLength: 0) }
             // the picker is presented by the app root (ReactionPickerHost): a sheet owned
             // by a list cell is torn down when the keyboard makes the list reconfigure
             Button {
                 model.reactionTarget = ReactionTarget(noteId: noteId, author: author) { c in sent = c }
             } label: {
-                Image(systemName: "face.smiling").foregroundStyle(.secondary)
+                Image(systemName: "face.smiling").foregroundStyle(.secondary).postButtonArea()
             }
         }
         .buttonStyle(.borderless)
@@ -324,6 +341,10 @@ struct ReactionPickerHost: ViewModifier {
         .confirmationDialog("この投稿を消しますか？", isPresented: Binding(get: { model.deleteTarget != nil }, set: { if !$0 { model.deleteTarget = nil } }), titleVisibility: .visible, presenting: model.deleteTarget) { t in
             Button("消す", role: .destructive) { DeletePost.run(t.id, model: model) }
         } message: { _ in Text(DeletePost.note) }
+        .alert("ブックマークしますか？", isPresented: Binding(get: { model.bookmarkTarget != nil }, set: { if !$0 { model.bookmarkTarget = nil } }), presenting: model.bookmarkTarget) { id in
+            Button("ブックマークする") { BookmarkPost.confirmed(id, model: model) }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in Text("ブックマークは公開されます。だれでも見られます") }
         .showsToast(model)
         .sheet(item: $model.quoteTarget) { t in
             QuoteSheet(target: t).environmentObject(model).environmentObject(settings)
@@ -356,10 +377,13 @@ private struct ToastOverlay: ViewModifier {
 }
 
 /// Emoji palette for composers: a button that opens the picker in palette mode
-/// (stays open); every tap appends the emoji to the text. Custom emoji are
+/// (stays open); every tap appends the emoji to the text, or puts it in at `cursor`. Custom emoji are
 /// inserted as `:shortcode:` (the core adds the NIP-30 emoji tag when posting).
 struct EmojiPaletteButton: View {
     @Binding var text: String
+    var cursor: TextCursor?
+    /// the text as it will look
+    var preview: (String) -> [Segment] = Self.preview
     @State private var open = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
@@ -375,7 +399,7 @@ struct EmojiPaletteButton: View {
                 VStack(spacing: 0) {
                     // what has been entered so far, so the user sees the result while tapping
                     HStack(spacing: 8) {
-                        InlineText(segments: Self.preview(text), fontSize: 17, foreground: .primary, linkColor: Theme.accent)
+                        InlineText(segments: preview(text), fontSize: 17, foreground: .primary, linkColor: Theme.accent)
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button { deleteLast() } label: { Image(systemName: "delete.left").font(.system(size: 18)) }
@@ -394,7 +418,9 @@ struct EmojiPaletteButton: View {
     }
 
     private func insert(_ c: ReactionChoice) {
-        if c.isCustom {
+        if let cursor {
+            cursor.insert(replacing: true) { _, _ in c.isCustom ? c.content : c.label }
+        } else if c.isCustom {
             // a custom emoji right after a word would be read as part of it: keep `:a::b:` apart is fine
             text += c.content
         } else {
@@ -404,14 +430,20 @@ struct EmojiPaletteButton: View {
 
     /// delete the last emoji: a whole `:shortcode:` or one character (grapheme)
     private func deleteLast() {
+        if let cursor { cursor.delete(Self.withoutLast) } else { text = Self.withoutLast(text) }
+    }
+
+    private static func withoutLast(_ whole: String) -> String {
+        var text = whole
         if text.hasSuffix(":"), let r = text.dropLast().lastIndex(of: ":") {
             let code = text[text.index(after: r)..<text.index(before: text.endIndex)]
             if !code.isEmpty, code.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) {
                 text.removeSubrange(r...)
-                return
+                return text
             }
         }
         if !text.isEmpty { text.removeLast() }
+        return text
     }
 
     /// show `:shortcode:` of our custom emoji as images in the preview

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -46,21 +47,22 @@ object DrawRender {
     /**
      * Draws `d` into `c` (drawing units). `upTo`: strokes / painted cells to draw,
      * counted across layers bottom to top (animation); null = all. `partial` (0..1):
-     * how much of the next stroke to draw after `upTo`.
+     * how much of the next stroke to draw after `upTo`. `overlap`: how far a painted
+     * cell reaches over the next ones, against gaps between them. `extra` paints more onto the layer `over`.
      */
-    fun draw(d: Drawing, c: Canvas, upTo: Int? = null, partial: Float = 0f, sharp: Boolean = false) {
+    fun draw(d: Drawing, c: Canvas, upTo: Int? = null, partial: Float = 0f, sharp: Boolean = false, overlap: Float = 0.5f, over: Int? = null, extra: (Canvas) -> Unit = {}) {
         if (d.background.isNotEmpty()) c.drawColor(color(d.background))
         var left = upTo ?: Int.MAX_VALUE
         var part = partial
         val fill = Paint().apply { isAntiAlias = !sharp; style = Paint.Style.FILL }
-        for (l in d.layers) {
+        for ((i, l) in d.layers.withIndex()) {
             if (!l.visible) continue
             if (left <= 0 && part <= 0f) break
             val save = c.saveLayerAlpha(0f, 0f, d.width.toFloat(), d.height.toFloat(), (l.opacity.coerceIn(0f, 1f) * 255).toInt())
             val g = l.pixels
             if (g != null) {
                 if (left <= 0) part = 0f
-                left = drawPixels(g, d, c, left, fill)
+                left = drawPixels(g, d, c, left, fill, overlap)
             } else if (upTo == null) {
                 paint(l.strokes, c)
             } else {
@@ -75,6 +77,7 @@ object DrawRender {
                     left -= 1
                 }
             }
+            if (i == over) extra(c)
             c.restoreToCount(save)
         }
     }
@@ -119,7 +122,7 @@ object DrawRender {
     }
 
     /** returns the steps left after these cells */
-    private fun drawPixels(g: PixelGrid, d: Drawing, c: Canvas, upTo: Int, p: Paint): Int {
+    private fun drawPixels(g: PixelGrid, d: Drawing, c: Canvas, upTo: Int, p: Paint, overlap: Float): Int {
         var left = upTo
         val n = g.size.toInt()
         val side = min(d.width, d.height).toFloat()
@@ -136,7 +139,7 @@ object DrawRender {
             p.color = colors[v - 1]
             val x = ox + (i % n) * cell
             val y = oy + (i / n) * cell
-            c.drawRect(x, y, x + cell + 0.5f, y + cell + 0.5f, p)
+            c.drawRect(x, y, x + cell + overlap, y + cell + overlap, p)
             left -= 1
         }
         return left
@@ -147,6 +150,33 @@ object DrawRender {
         val g = l.pixels
         if (g != null) (if (g.order.isEmpty()) g.cells.count { it.toInt() != 0 } else g.order.size)
         else l.strokes.count { it.paint.toInt() and 1 == 0 }
+    }
+
+    /** The finished drawing as the picture of an emoji (PNG); null when nothing can be seen on the paper (iOS DrawRender.emoji). */
+    fun emoji(d: Drawing, keepPaper: Boolean): ByteArray? {
+        val width = d.width.toDouble()
+        val height = d.height.toDouble()
+        val side = min(width, height)
+        // the finest cells decide
+        val grid = d.layers.filter { it.visible }.mapNotNull { it.pixels?.size?.toInt() }.maxOrNull()?.let { DrawEmoji.Grid(side / it, (width - side) / 2, (height - side) / 2) }
+        val ink = d.copy(background = "")
+        fun paint(f: DrawEmoji.Frame, paper: Int?): Bitmap {
+            val bmp = Bitmap.createBitmap(f.width, f.height, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.scale(f.scale.toFloat(), f.scale.toFloat())
+            c.translate(-f.x.toFloat(), -f.y.toFloat())
+            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            if (paper != null) c.drawColor(paper)
+            draw(ink, c, sharp = true, overlap = 0f)
+            return bmp
+        }
+        val frame = DrawEmoji.find(width, height, grid) { f ->
+            val bmp = paint(f, null)
+            IntArray(f.width * f.height).also { bmp.getPixels(it, 0, f.width, 0, 0, f.width, f.height); bmp.recycle() }
+        } ?: return null
+        // a drawing without a paper colour is shown on white
+        val bmp = paint(frame, if (keepPaper) (if (d.background.isEmpty()) android.graphics.Color.WHITE else color(d.background)) else null)
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it); bmp.recycle() }.toByteArray()
     }
 
     /** The drawing fitted into `maxSide` pixels. `pixelSharp`: pixel-only drawings without smoothing. */

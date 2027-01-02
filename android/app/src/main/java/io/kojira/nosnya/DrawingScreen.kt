@@ -132,7 +132,16 @@ fun DrawingScreen(model: AppModel, pubkey: String, identifier: String, stack: Na
                     drawing?.let { d ->
                         DropdownMenuItem({ Text(stringResource(R.string.share_image)) }, { menu = false; scope.launch { shareDrawing(context, d, r.title.ifEmpty { drawingsTitle }) } })
                     }
-                    if (r.pubkey == model.engine.myPubkey()) {
+                    val me = model.engine.myPubkey()
+                    val d = drawing
+                    // I drew this and everything it adds onto
+                    if (me != null && d != null && model.canPost && path.firstOrNull()?.parent?.isEmpty() == true && path.all { it.pubkey == me }) {
+                        DropdownMenuItem(
+                            { Text(stringResource(R.string.emoji_from_drawing)) }, { menu = false; model.emojiScreens.show(EmojiScreen.Make(model, context, me, null, d)) },
+                            enabled = total > 0,
+                        )
+                    }
+                    if (r.pubkey == me) {
                         DropdownMenuItem({ Text(stringResource(R.string.delete_drawing), color = MaterialTheme.colorScheme.error) }, { menu = false; confirmDelete = true })
                     }
                 }

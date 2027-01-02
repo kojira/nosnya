@@ -61,6 +61,8 @@ enum Cmd {
 /// What one relay answered to one filter of a history page.
 #[derive(Debug, Default)]
 pub struct PageAnswer {
+    /// its URL
+    pub relay: String,
     /// (id, created_at)
     pub events: Vec<(String, u64)>,
     /// the relay said that was all (EOSE)
@@ -512,17 +514,17 @@ impl RelayPool {
     /// Like `query_pages`, but also ends (and closes the requests) once `stop_now` says so.
     /// The answers come relay by relay, in the order of the filters.
     pub async fn query_pages_until(&self, filters: &[String], timeout: Duration, stop_now: impl Fn() -> bool) -> Vec<PageAnswer> {
-        let targets: Vec<mpsc::UnboundedSender<Cmd>> =
-            self.relays.lock().unwrap().values().filter(|h| h.status.lock().unwrap().state == ConnState::Connected).map(|h| h.tx.clone()).collect();
+        let targets: Vec<(String, mpsc::UnboundedSender<Cmd>)> =
+            self.relays.lock().unwrap().iter().filter(|(_, h)| h.status.lock().unwrap().state == ConnState::Connected).map(|(u, h)| (u.clone(), h.tx.clone())).collect();
         let deadline = tokio::time::Instant::now() + timeout;
         let mut open = vec![];
-        for t in &targets {
+        for (url, t) in &targets {
             for f in filters {
                 let id = format!("h{}", self.next_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
                 let (tx, rx) = mpsc::unbounded_channel();
                 self.pending.lock().unwrap().insert(id.clone(), tx);
                 let _ = t.send(Cmd::Send(format!("[\"REQ\",{},{f}]", json_str(&id))));
-                open.push((t.clone(), id, rx, PageAnswer::default()));
+                open.push((t.clone(), id, rx, PageAnswer { relay: url.clone(), ..Default::default() }));
             }
         }
         let mut stop = deadline;

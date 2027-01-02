@@ -39,11 +39,11 @@ import uniffi.nosnya_core.Message42
 
 /**
  * One message in the post style (the iOS default): icon, name, time, via, the body,
- * reactions and the action buttons. Long press opens reply / react / quote / copy.
+ * reactions and the action buttons. Long press opens reply / choose whom to notify / react / quote / copy.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
+fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit, modifier: Modifier = Modifier) {
     val dark = LocalDarkTheme.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val actions = LocalRichTextActions.current
@@ -51,7 +51,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
     Box(modifier) {
         if (settings.chatBubbles) {
             MessageBubble(m, showHeader, settings, Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }), onLongPress = { menu = true })
-            MessageMenu(m, menu, settings, { menu = false }, onReply, onQuote)
+            MessageMenu(m, menu, settings, { menu = false }, onReply, onChooseRecipients, onQuote)
             return@Box
         }
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp)) {
@@ -74,7 +74,7 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 MessageBody(m, settings)
                 ReactionRow(m.reactions, m.id, m.pubkey)
                 Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    IconButton(onClick = onReply, Modifier.size(32.dp)) { Icon(Ph.ArrowBendUpLeft, stringResource(R.string.reply), Modifier.size(18.dp), tint = secondary) }
+                    ReplyButton(onReply, onChooseRecipients)
                     RepostButton(m.id, onQuote)
                     ReactionButtons(m.id, m.pubkey, m.reactions.any { it.mine }, settings)
                     if (!m.mine && m.zappable) ZapButton(m.pubkey, m.id, m.author)
@@ -89,19 +89,22 @@ fun MessageRow(m: Message42, showHeader: Boolean, settings: Settings, onReply: (
                 }
             }
         }
-        MessageMenu(m, menu, settings, { menu = false }, onReply, onQuote)
+        MessageMenu(m, menu, settings, { menu = false }, onReply, onChooseRecipients, onQuote)
     }
 }
 
-/** Long press on a message: reply, react, quote, copy, broadcast, delete or mute / report (iOS MessageRow context menu). */
+/** Long press on a message: reply, react, quote, copy, who reacted, broadcast, bookmark, delete or mute / report (iOS MessageRow context menu). */
 @Composable
-private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: () -> Unit, onReply: () -> Unit, onQuote: () -> Unit) {
+private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: () -> Unit, onReply: () -> Unit, onChooseRecipients: () -> Unit, onQuote: () -> Unit) {
     val model = LocalAppModel.current
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    var showReactors by remember { mutableStateOf(false) }
     if (confirmDelete) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, m.id) }
+    if (showReactors) ReactorsSheet(m.id, null) { showReactors = false }
     DropdownMenu(open, close) {
         DropdownMenuItem({ Text(stringResource(R.string.reply)) }, { close(); onReply() }, leadingIcon = { Icon(Ph.ArrowBendUpLeft, null) })
+        DropdownMenuItem({ Text(stringResource(R.string.choose_recipients)) }, { close(); onChooseRecipients() }, leadingIcon = { Icon(Ph.Users, null) })
         if (model.canPost) {
             DropdownMenuItem({ Text(stringResource(R.string.react_default, settings.defaultReactionLabel)) }, {
                 close()
@@ -111,9 +114,11 @@ private fun MessageMenu(m: Message42, open: Boolean, settings: Settings, close: 
             DropdownMenuItem({ Text(stringResource(R.string.quote)) }, { close(); onQuote() }, leadingIcon = { Icon(Ph.Quotes, null) })
         }
         DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { close(); copyText(context, m.content) }, leadingIcon = { Icon(Ph.Copy, null) })
+        DropdownMenuItem({ Text(stringResource(R.string.reactors_title)) }, { close(); showReactors = true }, leadingIcon = { Icon(Ph.Users, null) })
         if (model.engine.canBroadcast(m.id)) {
             DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { close(); broadcastPost(context, model, m.id) }, leadingIcon = { Icon(Ph.Broadcast, null) })
         }
+        BookmarkMenuItem(m.id, close)
         if (m.mine) {
             DropdownMenuItem({ Text(stringResource(R.string.delete_message), color = MaterialTheme.colorScheme.error) }, { close(); confirmDelete = true },
                 leadingIcon = { Icon(Ph.Trash, null, tint = MaterialTheme.colorScheme.error) })

@@ -9,18 +9,19 @@ scripts/licenses.py ios --check
 echo "== clippy (no warnings)"
 (cd core && cargo clippy --all-targets --quiet -- -D warnings)
 echo "== cargo test"
-log=$(mktemp)
-(cd core && cargo test --quiet >"$log" 2>&1) || { grep -E "panicked|FAILED|^    [a-z_:]+$|^error" -A2 "$log" | tail -60; exit 1; }
-tail -3 "$log"
-rm -f "$log"
+scripts/core-test.sh
 echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
 echo "== photo crop (export geometry)"
 scripts/photo-crop-test.sh
+echo "== emoji from a drawing (margins, paper, pixel art)"
+scripts/draw-emoji-test.sh
 echo "== paste image (text or images)"
 scripts/paste-image-test.sh
 echo "== media grid (columns of pictures)"
 scripts/media-grid-test.sh
+echo "== history window (rows that come in between)"
+scripts/history-window-test.sh
 echo "== media file (kind and name of saved files)"
 scripts/media-file-test.sh
 echo "== push registration (when it is sent again)"

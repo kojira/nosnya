@@ -74,6 +74,8 @@ final class AppModel: ObservableObject {
     @Published var askToStart = false
     /// my post waiting for "消しますか？"
     @Published var deleteTarget: DeleteTarget?
+    /// the first post to be bookmarked, waiting for "bookmarks are public"
+    @Published var bookmarkTarget: String?
     let settings = Settings.shared
 
     init() {

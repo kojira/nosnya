@@ -141,6 +141,10 @@ extension View {
                 DrawingView(pubkey: r.pubkey, identifier: r.identifier).environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))
             }
+            .navigationDestination(for: BookmarksRoute.self) { _ in
+                BookmarksView().environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
+                    .modifier(PendingProfile(open: openP))
+            }
             .navigationDestination(for: StatsRoute.self) { _ in
                 StatsView().environment(\.openProfile, openP).environment(\.openNote, openN).environment(\.openSearch, openS)
                     .modifier(PendingProfile(open: openP))
@@ -179,6 +183,7 @@ struct ProfileView: View {
     /// false when shown as a tab's root (the 自分 tab), so the tab bar stays
     var hidesTabBar = true
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var settings: Settings
     @State private var p: Profile?
     @State private var busy = false
@@ -198,6 +203,9 @@ struct ProfileView: View {
     @State private var openedSongMuted = false
     @State private var viewer: ImageViewerTarget?
     @State private var naming: PetnameTarget?
+    /// pictures and videos only; every profile starts with its posts
+    @State private var media = false
+    @State private var pickerEdge: CGFloat?
     @State private var showingFollows = false
     @State private var showingFollowers = false
     @State private var showingRelays = false
@@ -215,9 +223,13 @@ struct ProfileView: View {
 
     var body: some View {
         // the profile scrolls away with the posts (newest first)
-        FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true,
-                 header: p.map { AnyView(header($0).environmentObject(model).environmentObject(settings)) },
-                 pinned: pinned)
+        ZStack {
+            FeedView(feed: "user:\(pubkey)", composer: false, tabTag: -1, newestFirst: true, header: top, pinned: pinned)
+                .behindMedia(media)
+            if media {
+                MediaListView(feed: "user:\(pubkey)", header: top, headerEdge: pickerEdge, list: MediaLists.list("user:\(pubkey)", model))
+            }
+        }
         .navigationTitle(p?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
@@ -311,6 +323,17 @@ struct ProfileView: View {
         .onCoreChange { reload() }
     }
 
+    /// The profile and what to show below it.
+    private var top: AnyView? {
+        p.map { p in
+            AnyView(VStack(spacing: 0) {
+                header(p)
+                ProfileMediaPicker(media: $media) { pickerEdge = $0 }
+            }
+            .environmentObject(model).environmentObject(settings))
+        }
+    }
+
     private func reload() {
         let n = model.engine.profile(pubkey: pubkey)
         if n != p { p = n }
@@ -336,6 +359,16 @@ struct ProfileView: View {
                 error = L("署名できませんでした: %@", AppLanguage.coreMessage(e))
             }
         }
+    }
+
+    /// NIP-38 user status
+    private func statusLabel(_ text: String, _ segments: [Segment]) -> some View {
+        Label {
+            StatusText(text: text, segments: segments, uiFont: .preferred(.footnote, at: typeSize), lines: 2)
+        } icon: {
+            Image(systemName: "text.bubble")
+        }
+        .font(.footnote)
     }
 
     @ViewBuilder private func header(_ p: Profile) -> some View {
@@ -375,8 +408,8 @@ struct ProfileView: View {
                     }
                     if p.isMe && model.npub != nil && model.engine.signerKind() != "readonly" {
                         Button { editingStatus = true } label: {
-                            Label(p.status ?? L("ステータスを書く"), systemImage: "text.bubble").font(.footnote)
-                                .foregroundStyle(p.status == nil ? .tertiary : .secondary).lineLimit(2)
+                            statusLabel(p.status ?? L("ステータスを書く"), p.statusSegments)
+                                .foregroundStyle(p.status == nil ? .tertiary : .secondary)
                                 .padding(.vertical, 4)
                                 .frame(minWidth: 44, minHeight: 44, alignment: .bottomLeading).contentShape(Rectangle())
                         }
@@ -385,11 +418,10 @@ struct ProfileView: View {
                         .padding(.top, -18)
                         .accessibilityHint(p.status == nil ? "" : L("ステータスを編集"))
                     } else if let st = p.status {
-                        // NIP-38 user status
-                        Label(st, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        statusLabel(st, p.statusSegments).foregroundStyle(.secondary)
                     }
                     if let song = p.music {
-                        ProfileSong(detail: SongDetail(song: song, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
+                        ProfileSong(detail: SongDetail(song: song, segments: p.musicSegments, page: p.musicPage.flatMap(URL.init(string:)), cover: p.musicCover, missing: p.musicCoverMissing)) {
                             openedSongMuted = model.engine.isSongMuted(pubkey: p.pubkey, song: $0.song)
                             openedSong = $0
                         }
@@ -445,6 +477,12 @@ struct ProfileView: View {
                             .background(Capsule().fill(Color(.tertiarySystemFill)))
                             .foregroundStyle(Color.primary)
                     }
+                    // above the posts it is in a list, which would put an arrow after it and stretch it
+                    // (Xcode 16 cannot hide the arrow)
+                    #if compiler(>=6.2)
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    #endif
+                    .fixedSize()
                     .accessibilityLabel(L("自分の統計"))
                 }
                 if p.isMe && model.engine.signerKind() != "readonly" {

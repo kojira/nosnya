@@ -160,6 +160,16 @@ struct ReportSheet: View {
     }
 }
 
+/// Who reacted to a post, opened from its menu: everyone.
+@MainActor enum ReactedPeople {
+    static var title: String { L("リアクションした人") }
+    static let icon = "person.2"
+
+    static func action(_ id: String) -> UIAction {
+        UIAction(title: title, image: UIImage(systemName: icon)) { _ in AppModel.shared?.reactorsTarget = ReactorsTarget(noteId: id) }
+    }
+}
+
 struct ModerationMenu: View {
     let pubkey: String
     let name: String
@@ -170,7 +180,7 @@ struct ModerationMenu: View {
         Menu {
             ModerationMenuItems(pubkey: pubkey, name: name, noteId: noteId, text: text)
         } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
+            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle()).postButtonArea()
         }
         .accessibilityLabel("その他")
     }
@@ -190,9 +200,21 @@ private struct ModerationMenuItems: View {
             if !text.isEmpty {
                 Button { UIPasteboard.general.string = text } label: { Label("テキストをコピー", systemImage: "doc.on.doc") }
             }
+            if let noteId {
+                Button { model.reactorsTarget = ReactorsTarget(noteId: noteId) } label: {
+                    Label(ReactedPeople.title, systemImage: ReactedPeople.icon)
+                }
+            }
             if let noteId, model.engine.canBroadcast(id: noteId) {
                 Button { BroadcastPost.run(noteId, model: model) } label: {
                     Label(BroadcastPost.title, systemImage: BroadcastPost.icon)
+                }
+            }
+            if let noteId {
+                ForEach(BookmarkPost.choices(noteId, model: model), id: \.self) { to in
+                    Button { BookmarkPost.run(noteId, to: to, model: model) } label: {
+                        Label(BookmarkPost.title(to), systemImage: BookmarkPost.icon(to))
+                    }
                 }
             }
             if let noteId, model.engine.canPin(id: noteId) {
@@ -456,6 +478,7 @@ struct ReactionChip: View {
     let noteId: String
     let author: String
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openEmoji) private var openEmoji
 
     private var fill: Color { r.mine ? Theme.accentBg : Color(.secondarySystemBackground) }
     private var edge: Color { r.mine ? Theme.accent : Color(.separator) }
@@ -472,10 +495,12 @@ struct ReactionChip: View {
         .overlay(Capsule().stroke(edge, lineWidth: r.mine ? 1 : 0.5))
         .contentShape(Capsule())
         .onTapGesture(perform: toggle)
-        .onLongPressGesture { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.key) }
+        .modifier(ReactionHold(emoji: openEmoji == nil ? nil : r.customEmoji, open: openEmoji, people: showPeople))
         .accessibilityLabel(label + " " + String(r.count))
         .accessibilityHint(r.mine ? L("タップで取り消す。長押しでリアクションした人") : L("タップで同じリアクション。長押しでリアクションした人"))
     }
+
+    private func showPeople() { model.reactorsTarget = ReactorsTarget(noteId: noteId, focus: r.key) }
 
     private func toggle() {
         guard !noteId.isEmpty, model.engine.myPubkey() != nil, model.engine.signerKind() != "readonly" else { return }
@@ -495,6 +520,30 @@ struct ReactionChip: View {
 extension ReactionCount {
     /// same text and same image (two custom emoji may share a shortcode)
     var key: String { content + "|" + (url ?? "") }
+}
+
+extension ReactionCount {
+    var customEmoji: CustomEmoji? {
+        url.map { CustomEmoji(shortcode: content.trimmingCharacters(in: CharacterSet(charactersIn: ":")), url: $0, set: "") }
+    }
+}
+
+/// A long press shows who reacted; where emoji can be shown large, a custom one asks which.
+private struct ReactionHold: ViewModifier {
+    let emoji: CustomEmoji?
+    let open: OpenEmojiAction?
+    let people: () -> Void
+
+    func body(content: Content) -> some View {
+        if let emoji, let open {
+            content.contextMenu {
+                Button { open([emoji]) } label: { Label(L("大きく表示"), systemImage: "plus.magnifyingglass") }
+                Button(action: people) { Label(L("リアクションした人"), systemImage: "person.2") }
+            }
+        } else {
+            content.onLongPressGesture(perform: people)
+        }
+    }
 }
 
 extension ReactionGroup {

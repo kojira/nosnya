@@ -9,7 +9,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import uniffi.nosnya_core.CustomEmoji
 import uniffi.nosnya_core.Segment
@@ -28,7 +29,12 @@ import uniffi.nosnya_core.Segment
  * core adds the NIP-30 emoji tag when posting). The text so far is shown on top.
  */
 @Composable
-fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, onText: (String) -> Unit) {
+fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, onText: (String) -> Unit) =
+    EmojiPaletteButton(model, text, enabled, emptyList(), onDelete = { onText(EmojiPalette.deleteLast(text)) }) { onText(text + it) }
+
+/** The same for a text with a cursor. `known`: emoji of the text itself, whose picture wins over ours. */
+@Composable
+fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, known: List<CustomEmoji>, onDelete: () -> Unit, onInsert: (String) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val label = stringResource(R.string.emoji)
     IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(34.dp, 38.dp)) {
@@ -36,22 +42,36 @@ fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, onText: 
     }
     if (!open) return
     var custom by remember { mutableStateOf(emptyList<CustomEmoji>()) }
-    LaunchedEffect(Unit) { custom = model.read { it.myEmojis() } }
+    OnCoreChange(model) { val n = model.read { it.myEmojis() }; if (n != custom) custom = n }
     EmojiPicker(onDismiss = { open = false }, keepOpen = true, header = {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) {
-                    RichContent(EmojiPalette.preview(text, custom), 17f, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = model.settings)
+                    RichContent(EmojiPalette.preview(text, known + custom), 17f, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, settings = model.settings)
                 }
-                IconButton(onClick = { onText(EmojiPalette.deleteLast(text)) }, enabled = text.isNotEmpty()) {
+                IconButton(onClick = onDelete, enabled = text.isNotEmpty()) {
                     Icon(Ph.Backspace, stringResource(R.string.delete_one_char))
                 }
             }
         }
-    }) { c -> onText(text + if (c.isCustom) c.content else c.label) }
+    }) { c -> onInsert(if (c.isCustom) c.content else c.label) }
 }
 
 object EmojiPalette {
+    /** `insert` in the place of the selection, with the cursor after it. */
+    fun insert(field: TextFieldValue, insert: String): TextFieldValue {
+        val at = field.selection
+        return TextFieldValue(field.text.replaceRange(at.min, at.max, insert), TextRange(at.min + insert.length))
+    }
+
+    /** Deletes the selection, else the last emoji before the cursor. */
+    fun delete(field: TextFieldValue): TextFieldValue {
+        val at = field.selection
+        if (!at.collapsed) return insert(field, "")
+        val kept = deleteLast(field.text.take(at.min))
+        return TextFieldValue(kept + field.text.drop(at.min), TextRange(kept.length))
+    }
+
     /** Deletes the last emoji: a whole `:shortcode:` or one character (grapheme). */
     fun deleteLast(text: String): String {
         if (text.endsWith(":")) {

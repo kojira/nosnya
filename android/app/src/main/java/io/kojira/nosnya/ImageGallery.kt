@@ -40,17 +40,17 @@ import kotlin.math.abs
 
 @Composable
 fun ImageGallery(urls: List<String>, start: Int, onClose: () -> Unit) {
-    ImageGallery(urls.map { MediaItem(it, video = false) }, start, onClose)
+    ImageGallery(urls.map { MediaItem(it, video = false) }, start, onClose = onClose)
 }
 
 /**
  * Full-screen viewer for a post's images and videos (iOS ImageGallery): swipe sideways
  * between them, pinch or double-tap to zoom and pan while zoomed, swipe up or
- * down to close, single tap toggles the counter, save and ×.
+ * down to close, single tap toggles the counter, save and ×. `onOpenPost`: a button to the post they are in.
  */
 @JvmName("MediaGallery")
 @Composable
-fun ImageGallery(media: List<MediaItem>, start: Int, onClose: () -> Unit) {
+fun ImageGallery(media: List<MediaItem>, start: Int, onOpenPost: (() -> Unit)? = null, onClose: () -> Unit) {
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (media.size - 1).coerceAtLeast(0))) { media.size }
     var chrome by remember { mutableStateOf(true) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -78,7 +78,7 @@ fun ImageGallery(media: List<MediaItem>, start: Int, onClose: () -> Unit) {
                 } else ZoomableImage(media[i].url, shown = pager.settledPage == i, onZoomed = { if (pager.currentPage == i) zoomed = it }, onTap = { chrome = !chrome })
             }
             AnimatedVisibility(chrome && drag == 0f, Modifier.safeDrawingPadding(), enter = fadeIn(), exit = fadeOut()) {
-                ViewerBar(media.getOrNull(pager.currentPage), onClose) {
+                ViewerBar(media.getOrNull(pager.currentPage), onClose, onOpenPost = onOpenPost) {
                     if (media.size > 1) {
                         Text(
                             "${pager.currentPage + 1} / ${media.size}", color = Color.White, fontWeight = FontWeight.Bold,

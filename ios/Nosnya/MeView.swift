@@ -88,6 +88,9 @@ struct MeView: View {
                         NavigationLink { PushSettings() } label: { Label("プッシュ通知", systemImage: "bell.badge") }
                     }
                     NavigationLink { DisplaySettingsView() } label: { Label("表示", systemImage: "textformat.size") }
+                    if model.npub != nil {
+                        NavigationLink { EmojiListView() } label: { Label("カスタム絵文字", systemImage: "face.smiling") }
+                    }
                     NavigationLink { MediaSettingsView() } label: { Label("画像の投稿", systemImage: "photo") }
                     NavigationLink { NowPlayingSettingsView() } label: { Label("なうプレ", systemImage: "music.note") }
                     NavigationLink { WalletSettingsView() } label: { Label("ウォレット", systemImage: "bolt") }

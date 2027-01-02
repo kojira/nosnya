@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +78,10 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
     val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
     val label = (if (r.content == "+") stringResource(R.string.like) else r.content) + " " + r.count
+    // on the opened post a long press on a custom emoji asks which: the emoji, or who reacted
+    val emoji = reactionEmoji(r.content, r.url)
+    val openEmoji = LocalOpenEmoji.current
+    var asking by remember { mutableStateOf(false) }
     Row(
         Modifier
             .background(if (r.mine) Theme.accentBg(dark) else MaterialTheme.colorScheme.surfaceContainer, CircleShape)
@@ -87,12 +93,16 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
                     if (r.mine) model.engine.unreact(noteId, r.content, r.url) else model.engine.reactWith(noteId, author, r.content, r.url)
                 }
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }, onLongClick = { if (noteId.isNotEmpty()) onLongPress() })
+            }, onLongClick = { if (emoji != null && openEmoji != null) asking = true else if (noteId.isNotEmpty()) onLongPress() })
             .padding(horizontal = 8.dp, vertical = 3.dp)
             .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (emoji != null && openEmoji != null) DropdownMenu(asking, { asking = false }) {
+            DropdownMenuItem({ Text(stringResource(R.string.emoji_show_large)) }, { asking = false; openEmoji(listOf(emoji)) }, leadingIcon = { Icon(Ph.MagnifyingGlassPlus, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.reactors_title)) }, { asking = false; onLongPress() }, leadingIcon = { Icon(Ph.Users, null) })
+        }
         ReactionContent(r.content, r.url, 15.dp)
         Text("${r.count}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (r.mine) accent else MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -100,22 +110,23 @@ private fun ReactionChip(r: ReactionCount, noteId: String, author: String, onLon
 
 /**
  * ♡ sends the default reaction and turns into what was sent; 😊 opens the picker
- * (iOS ReactionButtons). Disabled without a key that can sign. The two icons are 22 dp apart, as on iOS.
+ * (iOS ReactionButtons). Disabled without a key that can sign. In a list the two icons are 22 dp apart, as on iOS.
  */
 @Composable
 fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: Settings) {
     val model = LocalAppModel.current
     var sent by remember(noteId) { mutableStateOf<ReactionChoice?>(null) }
     val enabled = model.canPost
+    val buttons = LocalPostButtons.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    AsksToStartWhenSignedOut(model) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    AsksToStartWhenSignedOut(model) { Row(horizontalArrangement = Arrangement.spacedBy(buttons.reactionGap), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = {
             val c = ReactionChoice(settings.defaultReaction, settings.defaultReactionUrl.ifEmpty { null })
             if (runCatching { model.engine.reactWith(noteId, author, c.content, c.url) }.isSuccess) {
                 sent = c
                 RecentReactions.noteUsed(settings, c)
             }
-        }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+        }, enabled = enabled, modifier = Modifier.size(buttons.size)) {
             val s = sent
             when {
                 s != null && s.content != "+" && s.content != "❤️" -> ReactionContent(s.content, s.url, 18.dp)
@@ -123,7 +134,7 @@ fun ReactionButtons(noteId: String, author: String, reacted: Boolean, settings: 
                 else -> Icon(Ph.Heart, stringResource(R.string.react_default, settings.defaultReactionLabel), Modifier.size(18.dp), tint = secondary)
             }
         }
-        IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = { model.reactionTarget = ReactionTarget(noteId, author) { sent = it } }, enabled = enabled, modifier = Modifier.size(buttons.size)) {
             Icon(Ph.Smiley, stringResource(R.string.pick_reaction), Modifier.size(18.dp), tint = secondary)
         }
     } }

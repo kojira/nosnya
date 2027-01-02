@@ -8,13 +8,17 @@ struct StatusEditView: View {
     let engine: Engine
     let close: () -> Void
     @EnvironmentObject var settings: Settings
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// as it was when the sheet opened; nil while it is read
     @State private var old: EditableStatus?
     @State private var text = ""
+    /// `text` as it will look; empty without custom emoji
+    @State private var preview: [Segment] = []
+    @State private var cursor = TextCursor()
     @State private var expiry = Expiry.never
     @State private var busy = false
     @State private var error: String?
-    @FocusState private var typing: Bool
+    @State private var typing = false
 
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -29,7 +33,22 @@ struct StatusEditView: View {
                 }
                 if let old {
                     Section {
-                        TextField("ステータス", text: $text).focused($typing).submitLabel(.done)
+                        HStack(spacing: 8) {
+                            ImagePasteField(placeholder: L("ステータス"), text: $text, focused: $typing, lines: 1...4, tint: UIColor(Theme.accent),
+                                            takesImages: false, cursor: cursor, returnEnds: true) { _ in }
+                            EmojiPaletteButton(text: $text, cursor: cursor) { text in
+                                let drawn = engine.statusPreview(text: text, emojis: old.emojis)
+                                return drawn.isEmpty ? [.text(text: text)] : drawn
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        if !preview.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("プレビュー").font(.caption).foregroundStyle(.secondary)
+                                StatusText(text: text, segments: preview, uiFont: .preferred(.footnote, at: typeSize), lines: 2).font(.footnote)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
                         Picker("いつ消すか", selection: $expiry) {
                             if let at = old.expires {
                                 Text(L("そのまま（%@ まで）", TimeFormat.absolute(at, settings: settings))).tag(Expiry.keep)
@@ -70,14 +89,24 @@ struct StatusEditView: View {
                     text = s.text
                     expiry = s.expires == nil ? .never : .keep
                     old = s
+                    showPreview()
                     typing = true
                 case .failure(let e): error = e.message
                 }
             }
             // another account: nothing typed for the one before stays
-            .onCoreChange { if let old, engine.myPubkey() != old.pubkey { close() } }
+            .onCoreChange {
+                if let old, engine.myPubkey() != old.pubkey { close() }
+                showPreview()   // our emoji may have arrived
+            }
+            .onChange(of: text) { showPreview() }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func showPreview() {
+        let drawn = old.map { engine.statusPreview(text: text, emojis: $0.emojis) } ?? []
+        if drawn != preview { preview = drawn }
     }
 
     private var chosen: StatusExpiry {

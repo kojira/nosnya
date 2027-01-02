@@ -22,6 +22,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -57,7 +58,7 @@ import uniffi.nosnya_core.FeedRow
 @Composable
 fun FeedList(
     window: FeedWindow, state: LazyListState, settings: Settings, newestFirst: Boolean, modifier: Modifier,
-    onReply: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit,
+    onReply: (NoteRef) -> Unit, onChooseRecipients: (NoteRef) -> Unit, onQuote: (NoteRef) -> Unit,
     header: (@Composable () -> Unit)? = null, pinned: List<FeedRow> = emptyList(), grouped: Boolean = false, bubbles: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
@@ -121,6 +122,11 @@ fun FeedList(
                 ?: listOfNotNull(shownPins.value.find { PINS + it.id == key }?.id)
         }
     }
+    DisposableEffect(state, window) {
+        // (a group of notifications stands at its newest one)
+        window.reading = { shownRows.value.getOrNull(state.firstVisibleItemIndex - postsStart())?.head?.id }
+        onDispose { window.reading = null }
+    }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(if (around == null) modifier else modifier.onFirstTouch { window.touch() }) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(byHand).keyboardTapDismiss(), state = state, reverseLayout = !newestFirst, contentPadding = PaddingValues(vertical = room)) {
@@ -130,7 +136,7 @@ fun FeedList(
                 items(shownPins.value.size, key = { PINS + (shownPins.value.getOrNull(it)?.id ?: it) }, contentType = { "note" }) { index ->
                     val r = shownPins.value.getOrNull(index) ?: return@items
                     PostRow({ actions.openNote(r.id) }) {
-                        CompositionLocalProvider(LocalFoldPlace provides pinFoldPlace) { FeedRowView(r, settings, onReply, onQuote) }
+                        CompositionLocalProvider(LocalFoldPlace provides pinFoldPlace) { FeedRowView(r, settings, onReply, onChooseRecipients, onQuote) }
                     }
                 }
                 item(key = PINS_END, contentType = PINS_END) {
@@ -151,7 +157,7 @@ fun FeedList(
                 val item = shownRows.value.getOrNull(index) ?: return@items
                 PostRow({ openTarget(item.head)?.let(actions.openNote) }, marked = item.head.id == around) {
                     if (item.grouped) GroupedNotification(item.members, settings)
-                    else CompositionLocalProvider(LocalFoldPlace provides foldPlace) { FeedRowView(item.head, settings, onReply, onQuote, bubbles) }
+                    else CompositionLocalProvider(LocalFoldPlace provides foldPlace) { FeedRowView(item.head, settings, onReply, onChooseRecipients, onQuote, bubbles) }
                 }
             }
             item(key = "history", contentType = "history") { HistoryHeader(window.olderState) }

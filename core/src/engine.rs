@@ -4,15 +4,19 @@
 mod badge_edit;
 mod badge_issue;
 mod badges;
+mod bookmarks;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod emoji_edit;
 mod feed_status;
 mod conversation;
 mod follows;
 mod hidden;
+mod private_list;
 mod private_mutes;
 mod push;
+mod reply_to;
 mod polls;
 mod watched;
 mod history;
@@ -20,6 +24,7 @@ mod stats;
 mod status_edit;
 mod store_limit;
 mod live_reactions;
+mod media;
 mod mentions;
 mod music_status;
 mod nip05;
@@ -191,8 +196,11 @@ pub struct Profile {
     pub event_id: Option<String>,
     /// NIP-38 user status (kind 30315, d = "general"), if set and not expired
     pub status: Option<String>,
+    /// like `FeedRow.status_segments`
+    pub status_segments: Vec<crate::content::Segment>,
     /// the same with d = "music": the song being listened to
     pub music: Option<String>,
+    pub music_segments: Vec<crate::content::Segment>,
     /// https page of that song, and https address of its cover, if its author gave them
     pub music_page: Option<String>,
     pub music_cover: Option<String>,
@@ -344,7 +352,7 @@ pub struct YoRow {
     pub created_at: u64,
 }
 
-#[derive(uniffi::Record, Clone, PartialEq)]
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct CustomEmoji {
     pub shortcode: String,
     pub url: String,
@@ -419,6 +427,9 @@ pub struct FeedRow {
     /// `status` is a song: the id of its event, for `song_of_status`
     #[uniffi(default = None)]
     pub status_song: Option<String>,
+    /// `status` with its custom emoji (NIP-30), to be drawn in its place; empty when it has none
+    #[uniffi(default = [])]
+    pub status_segments: Vec<crate::content::Segment>,
 }
 
 /// Who reacted to a note, grouped by reaction (for the "who reacted" sheet).
@@ -561,6 +572,10 @@ pub struct Engine {
     list_cursor: Mutex<Option<u64>>,
     /// parts of each list the relays were asked about in this session
     history: Mutex<HashMap<String, history::Spans>>,
+    /// the same for each relay, kept over restarts
+    answered: Arc<history::answered::Answered>,
+    /// history pages being asked for
+    asking: Mutex<HashMap<history::Page, history::PageResult>>,
     loading: Mutex<std::collections::HashSet<String>>,
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
@@ -629,6 +644,9 @@ pub struct Engine {
     stats: Arc<stats::StatsState>,
     badges: Arc<badges::BadgeState>,
     pins: Arc<pins::PinState>,
+    /// one save of our emoji at a time
+    emoji_saving: Mutex<()>,
+    bookmarks: Arc<bookmarks::BookmarkWork>,
     conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
@@ -711,6 +729,7 @@ impl Engine {
         cache::apply_database_reset(std::path::Path::new(&data_dir));
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), limit)?);
         let shown = Arc::new(crate::shown::Shown::open(std::path::Path::new(&data_dir), &store));
+        let answered = Arc::new(history::answered::Answered::open(std::path::Path::new(&data_dir), &store));
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -767,6 +786,8 @@ impl Engine {
             index_gen: std::sync::atomic::AtomicU64::new(0),
             list_cursor: Mutex::new(None),
             history: Default::default(),
+            answered,
+            asking: Default::default(),
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),
@@ -812,6 +833,8 @@ impl Engine {
             stats: Default::default(),
             badges: Default::default(),
             pins: Default::default(),
+            emoji_saving: Default::default(),
+            bookmarks: Default::default(),
             conversations: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
@@ -850,7 +873,7 @@ impl Engine {
             let del_sub = engine.store.subscribe_kinds(&[5])?;
             let rx_sub = engine.store.subscribe_kinds(&[7])?;
             let status_sub = engine.store.subscribe_kinds(&[music_status::KIND_STATUS as u64])?;
-            let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, 10008, 30008, 30009])?;
+            let badge_sub = engine.store.subscribe_kinds(&[8, pins::KIND_PINS as u64, bookmarks::KIND_BOOKMARKS as u64, 10008, 30008, 30009])?;
             let talk_sub = engine.store.subscribe_kinds(&[1, 42, polls::KIND_POLL as u64])?;
             // a quote can be of any kind
             let any_sub = engine.store.subscribe_all()?;
@@ -1595,16 +1618,20 @@ impl Engine {
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// Returns the relays it was sent to.
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn post_message(&self, channel_id: String, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let relay_hint = self.pool.urls().into_iter().next().unwrap_or_default();
         let mut tags = vec![Tag::parse(["e", channel_id.as_str(), relay_hint.as_str(), "root"])?];
         tags.extend(self.imeta_tags(&content));
         if let Some(r) = reply_to.as_deref() {
             tags.push(Tag::parse(["e", r, relay_hint.as_str(), "reply"])?);
-            // the author of the message we answer gets it in their notifications
-            if let Some(n) = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next()) {
+            let parent = self.store.feed(&serde_json::json!({"ids": [r]}), 1, None).ok().and_then(|v| v.into_iter().next());
+            if let Some(chosen) = &recipients {
+                tags.extend(self.chosen_tags(parent.as_ref(), chosen)?);
+            } else if let Some(n) = parent {
+                // the author of the message we answer gets it in their notifications
                 if self.my_pubkey().as_deref() != Some(n.pubkey.as_str()) {
                     tags.push(Tag::parse(["p", n.pubkey.as_str()])?);
                 }
@@ -1710,8 +1737,9 @@ impl Engine {
     /// Post a kind 1 note (timeline composer). Cluster tag when the cluster is on.
     /// `content_warning`: NIP-36 tag (Some("") gives a reason-less warning).
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn post_note(&self, content: String, reply_to: Option<String>, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("no key".into()))?;
         let mut tags = vec![];
         if let Some(r) = reply_to.as_deref() {
@@ -1726,15 +1754,11 @@ impl Engine {
                 }
                 _ => tags.push(Tag::parse(["e", r, "", "root"])?),
             }
-            if let Some(n) = parent {
-                let mut ps = vec![n.pubkey.clone()];
-                for t in n.tags.iter().filter(|t| t.first().map(String::as_str) == Some("p")) {
-                    if let Some(p) = t.get(1).filter(|p| p.len() == 64 && !ps.contains(p)) {
-                        ps.push(p.clone());
-                    }
-                }
+            if let Some(chosen) = &recipients {
+                tags.extend(self.chosen_tags(parent.as_ref(), chosen)?);
+            } else if let Some(n) = parent {
                 let me = self.my_pubkey();
-                for p in ps.into_iter().filter(|p| Some(p) != me.as_ref()) {
+                for p in reply_to::people(&n).into_iter().filter(|p| Some(p) != me.as_ref()) {
                     tags.push(Tag::parse(["p", p.as_str()])?);
                 }
             }
@@ -2335,12 +2359,13 @@ impl Engine {
     /// Reply to any event from a notification: a channel message (kind 42) is
     /// answered in its channel (kind 42 reply), everything else with a kind 1 reply.
     /// `protected`: only we may publish it (NIP-70); some relays refuse such posts.
-    #[uniffi::method(default(protected = false))]
-    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>, protected: bool) -> Result<Vec<String>, NosnyaError> {
+    /// `recipients`: whom the reply notifies, of `reply_recipients`; None: the usual ones.
+    #[uniffi::method(default(protected = false, recipients = None))]
+    pub fn reply_to_event(&self, event_id: String, content: String, content_warning: Option<String>, protected: bool, recipients: Option<Vec<String>>) -> Result<Vec<String>, NosnyaError> {
         if let Some(channel) = self.channel_of(event_id.clone()) {
-            return self.post_message(channel, content, Some(event_id), content_warning, protected);
+            return self.post_message(channel, content, Some(event_id), content_warning, protected, recipients);
         }
-        self.post_note(content, Some(event_id), content_warning, protected)
+        self.post_note(content, Some(event_id), content_warning, protected, recipients)
     }
 
     /// Repost (kind 6 / 16): content is always empty. The original note is
@@ -2469,11 +2494,9 @@ impl Engine {
             if parts.len() != 3 || parts[0] != "30030" {
                 continue;
             }
-            let set = self.store.feed(&serde_json::json!({"kinds": [30030], "authors": [parts[1]], "#d": [parts[2]]}), 1, None).ok().and_then(|v| v.into_iter().last());
-            match set {
-                Some(set) => {
-                    let title = set.tags.iter().find(|t| t.first().map(String::as_str) == Some("title")).and_then(|t| t.get(1).cloned()).unwrap_or_else(|| parts[2].to_string());
-                    for t in set.tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
+            match self.emoji_set_content(&parts[1].to_lowercase(), parts[2]) {
+                Some((title, tags)) => {
+                    for t in tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
                         push(t.get(1).map(String::as_str).unwrap_or(""), t.get(2).map(String::as_str).unwrap_or(""), &title, &mut out);
                     }
                 }
@@ -2631,8 +2654,9 @@ impl Engine {
             })
             .unwrap_or_default();
         let now = Timestamp::now().as_secs();
+        let (status, status_segments) = self.user_status(&pk, "general", now).unzip();
         let (music, song) = self.user_song(&pk, now).unzip();
-        let song = song.unwrap_or_default();
+        let (music_segments, song) = song.unwrap_or_default();
         let birthday_today = birthday.as_ref().is_some_and(|(m, d, _)| {
             let (tm, td) = local_month_day();
             Some(tm) == *m && Some(td) == *d
@@ -2640,8 +2664,10 @@ impl Engine {
         Profile {
             birthday: birthday.map(|(_, _, s)| s),
             birthday_today,
-            status: self.user_status(&pk, "general", now),
+            status,
+            status_segments: status_segments.unwrap_or_default(),
             music,
+            music_segments,
             music_page: song.page,
             music_cover: song.picture,
             music_cover_missing: song.missing,
@@ -3037,8 +3063,12 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
         .filter(|t| t.as_slice().first().map(String::as_str) == Some("p"))
         .filter_map(|t| t.as_slice().get(1).cloned())
         .collect();
-    let mut out = vec![];
-    let mut seen = std::collections::HashSet::new();
+    mentioned_people(content).into_iter().filter(|p| !have.contains(p)).filter_map(|p| Tag::parse(["p", p.as_str()]).ok()).collect()
+}
+
+/// The people `content` mentions, each once, in the order written.
+fn mentioned_people(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
     for word in content.split(|c: char| c.is_whitespace() || "()[]<>「」、。,".contains(c)) {
         let Some(b) = word.strip_prefix("nostr:") else { continue };
         let b: String = b.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
@@ -3047,10 +3077,8 @@ fn mention_tags(content: &str, existing: &[Tag]) -> Vec<Tag> {
             Ok(Nip19::Profile(p)) => p.public_key.to_hex(),
             _ => continue,
         };
-        if !have.contains(&pk) && seen.insert(pk.clone()) {
-            if let Ok(t) = Tag::parse(["p", pk.as_str()]) {
-                out.push(t);
-            }
+        if !out.contains(&pk) {
+            out.push(pk);
         }
     }
     out
@@ -3657,7 +3685,7 @@ impl Engine {
         self.pool.subscribe(
             "me",
             &[
-                serde_json::json!({"kinds": [0, 3, 10000, 10001, 10002, 10005, 10030], "authors": [me]}).to_string(),
+                serde_json::json!({"kinds": [0, 3, 10000, 10001, 10002, 10003, 10005, 10030], "authors": [me]}).to_string(),
                 serde_json::json!({"kinds": [1, 6, 7, 42, 1068, 9735], "#p": [me], "limit": 200}).to_string(),
             ],
         );
@@ -3834,6 +3862,7 @@ impl Engine {
                     watched: false,
                     status: None,
                     status_song: None,
+                    status_segments: vec![],
                     card_ready: false,
                     embeds_ready: embeds_ready + inner_ready,
                     reactions: vec![],
@@ -4593,7 +4622,7 @@ impl Engine {
                 text.push('\n');
             }
             text.push_str(&format!("nostr:{naddr}"));
-            self.post_note(text, None, None, p.protected)?;
+            self.post_note(text, None, None, p.protected, None)?;
         }
         Ok(naddr)
     }
@@ -5640,10 +5669,10 @@ mod protected_tests {
         e.store.ingest_own_event(&orig.as_json()).unwrap();
         let id = orig.id.to_hex();
         for on in [true, false] {
-            e.post_note(format!("post {on}"), None, None, on).unwrap();
-            e.post_note(format!("reply {on}"), Some(id.clone()), Some("cw".into()), on).unwrap();
-            e.reply_to_event(id.clone(), format!("answer {on}"), None, on).unwrap();
-            e.post_message(id.clone(), format!("chat {on}"), None, None, on).unwrap();
+            e.post_note(format!("post {on}"), None, None, on, None).unwrap();
+            e.post_note(format!("reply {on}"), Some(id.clone()), Some("cw".into()), on, None).unwrap();
+            e.reply_to_event(id.clone(), format!("answer {on}"), None, on, None).unwrap();
+            e.post_message(id.clone(), format!("chat {on}"), None, None, on, None).unwrap();
             e.quote_note(id.clone(), format!("quote {on}"), false, on).unwrap();
             e.quote_message(id.clone(), id.clone(), format!("chat quote {on}"), false, on).unwrap();
         }

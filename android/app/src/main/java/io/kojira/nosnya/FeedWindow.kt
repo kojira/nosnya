@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import uniffi.nosnya_core.Engine
@@ -16,8 +18,8 @@ import uniffi.nosnya_core.FeedRow
 /**
  * The rows a feed screen shows and its paging (iOS FeedView reload / loadOlder /
  * loadNewer / jumpToLatest / travelBack): at most [WINDOW] rows, oldest first,
- * pages of [PAGE_SIZE] from nostrdb, shown only as far as the relays have answered
- * for (see [History]). The state changes on one IO thread at a time, in call order
+ * pages of [PAGE_SIZE] from nostrdb, shown at once; what the relays add is put in its
+ * place (see [History]). The state changes on one IO thread at a time, in call order
  * (while a relay is asked, other work goes on); the screen only observes.
  *
  * With `around` the window opens at the time of that post and always holds it, also when
@@ -55,6 +57,12 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     /** asking the relays for what is missing between the rows on screen */
     private var filling by mutableStateOf<Job?>(null)
     val isFilling: Boolean get() = filling != null
+    /** asking for the holes between the older rows shown */
+    private var checking: Job? = null
+    /** no relay answered for what is just below this */
+    private var unsure: ULong? = null
+    /** the row being read (the first on screen), set by the list */
+    @Volatile var reading: (() -> String?)? = null
     /** rows were added at either end since the list was opened */
     private var paged = false
     private var loadingOlder = false
@@ -142,6 +150,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     fun close() = run {
         filling?.cancel()
         filling = null
+        checking?.cancel()
+        checking = null
         if (aroundId == null) return@run
         // this window is shown again: nothing moves in it meanwhile
         newer?.cancel()
@@ -219,27 +229,89 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         // newer rows may be added meanwhile (that sets `paged`)
         val paged = paged || (keepRows && rows.isNotEmpty())
         filling?.cancel()
+        // this goes down to the oldest row too
+        checking?.cancel()
+        checking = null
         filling = scope.launch(SERIAL) {
-            val floor = History.fill(engine, feed, top, { rows.firstOrNull()?.createdAt }) { floor ->
-                !paged && engine.feedPage(feed, 30u, top, floor).size >= 30
-            }
+            val few = { !paged && rows.count { it.createdAt < top } < 30 }
+            val filled = fillHoles(top, if (travel == null) 4 else 0, settle = aroundId == null && travel != null && !paged, few)
             filling = null
+            unsure = if (filled.answered) null else top
             travelFetching = false
-            if (floor == null || travel != (if (atLatest) null else travelUntil)) return@launch
-            // rows below a hole that was too long to fill are loaded again by scrolling
-            val from = if (travel != null && !paged) floor else maxOf(floor, rows.firstOrNull()?.createdAt ?: 0u)
-            // travelling: rows already added after the point asked about stay
-            val after = if (travel == null) emptyList() else rows.filter { it.createdAt >= top }
-            val limit = if (!paged && rows.size - after.size <= PAGE_SIZE.toInt()) PAGE_SIZE else WINDOW.toUInt()
-            val page = pageDownTo(from, limit, if (travel == null) History.now else top)
-            // not scrolled since the jump: show the travel point itself (the stored rows
-            // may have ended well before it); the newer rows follow again below
-            val settle = travel != null && !paged && !touched
-            val next = if (settle) page else page + after
-            if (page.isEmpty() || next.map { it.id } == rows.map { it.id }) return@launch
-            val newEnd = settle && next.last().id != rows.lastOrNull()?.id
-            show(next, scroll = newEnd)
-            if (newEnd) loadNewerNow(ahead = true)
+        }
+    }
+
+    /**
+     * Ask the relays for what is missing from `top` down to the oldest row, and put it in
+     * its place. `settle`: a jump back in time shows its end until the list is touched.
+     */
+    private suspend fun fillHoles(top: ULong, retries: Int = 0, settle: Boolean = false, few: () -> Boolean = { false }): History.Filled {
+        val filled = History.fill(engine, feed, top, retries, { rows.firstOrNull()?.createdAt }, few) { floor, before ->
+            val settles = settle && !touched
+            val from = if (few()) floor else maxOf(floor, rows.firstOrNull()?.createdAt ?: 0u)
+            // newer than the rows here: shown by going on to them
+            val last = rows.lastOrNull()
+            val to = if (atLatest || settles || last == null) before else minOf(before, last.createdAt + 1u)
+            val page = History.away { History.stored(from, to, { it.id }, { it.createdAt }) { pageDownTo(from, 300u, it) } }
+            currentCoroutineContext().ensureActive()
+            if (page.isEmpty()) return@fill
+            val next = inserting(page, rows, { it.id }, { it.createdAt })
+            val upToPoint = next.filter { it.createdAt < top }
+            if (settles && !touched && upToPoint.isNotEmpty() && upToPoint.last().id != rows.lastOrNull { it.createdAt < top }?.id) {
+                // the stored rows ended before the point gone back to: show that; the
+                // newer rows follow again below
+                show(upToPoint.takeLast(WINDOW), scroll = true)
+                loadNewerNow(ahead = true)
+            } else if (next.size != rows.size) {
+                showAroundRead(next)
+            }
+        }
+        filled.hole?.let(::leaveOut)
+        return filled
+    }
+
+    /** Show these rows: when they are too many, the ones around the row being read. */
+    private fun showAroundRead(next: List<FeedRow>) {
+        val read = reading?.invoke()
+        val keep = rowsToKeep(next.size, WINDOW, next.indexOfFirst { it.id == read }.takeIf { it >= 0 })
+        if (keep.first > 0 && olderState == OlderState.NONE) olderState = OlderState.IDLE
+        if (keep.last < next.size - 1) {
+            atLatest = false
+            solid = solid?.let { minOf(it, next[keep.last].createdAt) }
+        }
+        rows = withOrigin(next.slice(keep))
+    }
+
+    /** A hole just below `hole` is too long to fill at once: only the side being read stays, the other one comes again by scrolling there. */
+    private fun leaveOut(hole: ULong) {
+        if ((rows.firstOrNull() ?: return).createdAt >= hole) return
+        val id = reading?.invoke()
+        val read = rows.firstOrNull { it.id == id } ?: rows.last()
+        if (read.createdAt >= hole) {
+            rows = rows.filter { it.createdAt >= hole }
+            if (olderState == OlderState.NONE) olderState = OlderState.IDLE
+        } else {
+            rows = rows.filter { it.createdAt < hole }
+            atLatest = false
+            solid = minOf(engine.historyCoveredAfter(feed, read.createdAt) - 1u, rows.last().createdAt)
+        }
+    }
+
+    /**
+     * Older rows were shown from the device: ask for what may be missing between them.
+     * One that is running goes on down to the rows added meanwhile.
+     */
+    private fun checkOlder(from: ULong) {
+        if (checking != null) return
+        val top = maxOf(from, unsure ?: 0u)
+        checking = scope.launch(SERIAL) {
+            var filled: History.Filled
+            do {
+                val oldest = rows.firstOrNull()?.createdAt
+                filled = fillHoles(top)
+            } while (filled.answered && filled.hole == null && rows.firstOrNull()?.createdAt != oldest)
+            checking = null
+            unsure = if (filled.answered) null else top
         }
     }
 
@@ -248,15 +320,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         filling?.cancel()
         filling = scope.launch(SERIAL) {
             // (a post dated in the future: relays answer up to now)
-            val floor = History.fill(engine, feed, minOf(t + 1u, History.present), { rows.firstOrNull()?.createdAt }) { floor ->
-                !touched && engine.feedPage(feed, 30u, t + 1u, floor).size >= 30
-            }
-            if (floor != null && !atLatest) {
-                filledOlder = true
-                val after = rows.filter { it.createdAt > t }
-                val page = pageDownTo(floor, if (touched) (WINDOW - after.size).toUInt() else PAGE_SIZE, t + 1u)
-                rows = withOrigin(page, from = 0u, upTo = t) + after
-            }
+            val filled = fillHoles(minOf(t + 1u, History.present)) { !touched && rows.count { it.createdAt <= t } < 30 }
+            filledOlder = filled.answered
             filling = null
             if (newer == null) fetched()
         }
@@ -274,11 +339,11 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         if (scroll) scrollTo = ScrollTo(next.lastOrNull()?.id)
     }
 
-    /** Stored rows just above the oldest one, only as far as there are no holes. */
-    private suspend fun showOlder(first: FeedRow, floor: ULong): Boolean {
+    /** Stored rows just above the oldest one. */
+    private suspend fun showOlder(first: FeedRow): Boolean {
         val add = History.away {
             // the rest of the same second too
-            pageDownTo(floor, PAGE_SIZE, first.createdAt) + pageDownTo(first.createdAt, 200u, first.createdAt + 1u)
+            pageDownTo(0u, PAGE_SIZE, first.createdAt) + pageDownTo(first.createdAt, 200u, first.createdAt + 1u)
         }
         // the list went elsewhere meanwhile
         if (rows.firstOrNull()?.id != first.id) return true
@@ -293,8 +358,10 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
     }
 
     fun loadOlder() = run {
-        if (olderState == OlderState.NONE || loadingOlder || filling != null) return@run
+        if (olderState == OlderState.NONE || loadingOlder) return@run
         val first = rows.firstOrNull() ?: return@run
+        // (the first page is still coming)
+        if (filling != null && rows.size < 30) return@run
         loadingOlder = true
         try {
             loadOlderThan(first)
@@ -309,8 +376,10 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
         val before = minOf(first.createdAt + 1u, History.present)
         // a stretch without posts to show: keep going back
         repeat(9) {
-            val floor = engine.historyCovered(feed, before)
-            if (floor < before && showOlder(first, floor)) return
+            // what is stored at once, what is missing in between as it comes
+            if (showOlder(first)) { checkOlder(before); return }
+            val floor = History.covered(engine, feed, before)
+            if (rows.firstOrNull()?.id != first.id) return
             if (floor == 0uL) {
                 rows = withOrigin(rows, from = 0u)
                 olderState = OlderState.NONE
@@ -318,12 +387,7 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             }
             olderState = OlderState.FETCHING
             val ok = History.load(engine, feed, floor)
-            if (rows.firstOrNull()?.id != first.id) return
-            if (!ok) {
-                // offline: what is stored is all there is to show
-                if (engine.connectedRelays() == 0u) showOlder(first, 0u)
-                return
-            }
+            if (!ok || rows.firstOrNull()?.id != first.id) return
         }
     }
 
@@ -332,8 +396,14 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
 
     /** `ahead`: right after a jump, before the user scrolls: stays in time travel even when there is nothing newer. */
     private fun loadNewerNow(ahead: Boolean) {
-        if (atLatest || (!ahead && newer != null)) return
+        if (atLatest) return
         val end = rows.lastOrNull()?.createdAt ?: return
+        if (!ahead) {
+            // what is stored at once; holes before it are filled below, from here on
+            if (solid == null) solid = end
+            addNewer(pageUpTo(History.now, end))
+            if (newer != null) return
+        }
         newer?.cancel()
         if (ahead) solid = travelUntil
         // ask for about as long a stretch as a page took so far
@@ -376,7 +446,8 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
             end = last
             // up to here the rows on screen have no holes
             val base = maxOf(minOf(solid ?: last, last), quiet)
-            var up = engine.historyCoveredAfter(feed, base)
+            var up = History.away { engine.historyCoveredAfter(feed, base) }
+            if (atLatest) return
             // up to a moment ago: the live subscription has the rest
             val latest = up + 60u >= History.present
             if (latest) up = History.now
@@ -426,12 +497,9 @@ class FeedWindow(private val engine: Engine, val feed: String, private val scope
 
     /** Put newer rows (or ones missing in between) in their place. */
     private fun addNewer(add: List<FeedRow>): Boolean {
-        val seen = rows.mapTo(HashSet()) { it.id }
-        val new = add.filter { seen.add(it.id) }
-        if (new.isEmpty()) return false
-        var next = withOrigin((rows + new).sortedBy { it.createdAt })
-        if (next.size > WINDOW) { next = next.drop(next.size - WINDOW); if (olderState == OlderState.NONE) olderState = OlderState.IDLE }
-        rows = next
+        val next = inserting(add, rows, { it.id }, { it.createdAt })
+        if (next.size == rows.size) return false
+        showAroundRead(next)
         paged = true
         return true
     }

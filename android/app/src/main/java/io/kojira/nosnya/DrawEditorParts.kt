@@ -117,7 +117,7 @@ fun layerAuthor(model: AppModel, short: String, me: String): String {
 /** Colours: recent, the palette in use (and the library), basic, and any colour (iOS ColorSheet). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ColorSheet(model: AppModel, doc: DrawDocument, close: () -> Unit) {
+fun ColorSheet(model: AppModel, doc: DrawDocument, color: String = doc.color, choose: (String) -> Unit = { doc.color = it }, close: () -> Unit) {
     val owner = model.engine.myPubkey() ?: ""
     val book = remember(owner) { PaletteBook(owner) }
     var library by remember { mutableStateOf(false) }
@@ -127,21 +127,21 @@ fun ColorSheet(model: AppModel, doc: DrawDocument, close: () -> Unit) {
                 TextButton({ library = false }) { Text(stringResource(R.string.back)) }
                 Text(stringResource(R.string.palette), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             }
-            PaletteLibrary(model, book, doc.color, null) { library = false }
+            PaletteLibrary(model, book, color, null) { library = false }
             return@ModalBottomSheet
         }
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Label(R.string.recent_colors)
-            DrawSwatches(doc.recentColors.toList(), doc.color) { doc.color = it; close() }
+            DrawSwatches(doc.recentColors.toList(), color) { choose(it); close() }
             TextButton({ library = true }) { Text(stringResource(R.string.palette) + "  ›", style = MaterialTheme.typography.titleSmall) }
             book.active?.takeIf { it.visible(model.engine) }?.let { p ->
                 Text(p.name, style = MaterialTheme.typography.labelMedium)
-                DrawSwatches(p.colors, doc.color) { doc.color = it; close() }
+                DrawSwatches(p.colors, color) { choose(it); close() }
             }
             Label(R.string.basic_colors)
-            DrawSwatches(DRAW_BASIC_COLORS, doc.color) { doc.color = it; close() }
+            DrawSwatches(DRAW_BASIC_COLORS, color) { choose(it); close() }
             Label(R.string.more_colors)
-            HsvPicker(doc.color) { doc.color = it }
+            HsvPicker(color) { choose(it) }
         }
     }
 }

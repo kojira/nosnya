@@ -45,6 +45,8 @@ class Settings(context: Context) {
     var quoteNotify by pref("quoteNotify", true)
     /** our new posts are protected (NIP-70) unless that is turned off for one of them */
     var alwaysProtect by pref("alwaysProtect", false)
+    /** has been told once that bookmarks are public */
+    var toldBookmarksArePublic by pref("toldBookmarksArePublic", false)
     /** show adult (nsfw-labelled) channels in lists and categories */
     var showAdultChannels by pref("showAdultChannels", false)
     var relativeTime by pref("relativeTime", false)
@@ -65,6 +67,9 @@ class Settings(context: Context) {
     var hideStrangerLinks by pref("hideStrangerLinks", true)
     /** timelines: newest posts at the top instead of the bottom */
     var feedNewestFirst by pref("feedNewestFirst", false)
+    /** photos and videos only, for each timeline */
+    var mediaOnlyHome by pref("mediaOnlyHome", false)
+    var mediaOnlyGlobal by pref("mediaOnlyGlobal", false)
     /** tapping the timeline tab again: 0 = jump to latest, 1 = go back in time */
     var tabReselect by pref("tabReselect", 0)
     /** how far one "go back" step goes, in minutes */

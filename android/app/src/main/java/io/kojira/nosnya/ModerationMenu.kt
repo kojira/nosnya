@@ -79,7 +79,7 @@ fun DeleteConfirm(onDismiss: () -> Unit, onDelete: () -> Unit) {
 }
 
 /**
- * "…" on posts: copy, broadcast, pin my own, mute (this device or encrypted), report and
+ * "…" on posts: copy, who reacted, broadcast, bookmark, pin my own, mute (this device or encrypted), report and
  * delete my own (iOS ModerationMenu).
  */
 @Composable
@@ -90,19 +90,24 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
     var open by remember { mutableStateOf(false) }
     var muteOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showReactors by remember(noteId) { mutableStateOf(false) }
     val notMe = pubkey != model.engine.myPubkey()
     val canPublish = model.canPost
     Box {
-        IconButton(onClick = { open = true }, Modifier.size(32.dp)) {
+        IconButton(onClick = { open = true }, Modifier.size(LocalPostButtons.current.size)) {
             Icon(Ph.DotsThree, stringResource(R.string.more), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(open, { open = false }) {
             if (text.isNotEmpty()) {
                 DropdownMenuItem({ Text(stringResource(R.string.copy)) }, { open = false; copyText(context, text) }, leadingIcon = { Icon(Ph.Copy, null) })
             }
+            if (noteId != null) {
+                DropdownMenuItem({ Text(stringResource(R.string.reactors_title)) }, { open = false; showReactors = true }, leadingIcon = { Icon(Ph.Users, null) })
+            }
             if (noteId != null && model.engine.canBroadcast(noteId)) {
                 DropdownMenuItem({ Text(stringResource(R.string.broadcast)) }, { open = false; broadcastPost(context, model, noteId) }, leadingIcon = { Icon(Ph.Broadcast, null) })
             }
+            if (noteId != null) BookmarkMenuItem(noteId) { open = false }
             if (noteId != null && model.engine.canPin(noteId)) {
                 val pinned = model.engine.isPinned(noteId)
                 DropdownMenuItem(
@@ -144,5 +149,6 @@ fun ModerationMenu(pubkey: String, name: String, noteId: String?, text: String) 
             }
         }
     }
+    if (showReactors && noteId != null) ReactorsSheet(noteId, null) { showReactors = false }
     if (confirmDelete && noteId != null) DeleteConfirm({ confirmDelete = false }) { deletePost(context, model, noteId) }
 }

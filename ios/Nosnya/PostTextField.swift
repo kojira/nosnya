@@ -55,6 +55,20 @@ final class TextCursor {
     }
 }
 
+extension TextCursor {
+    /// Deletes the selection, else what `shortened` takes off the text before the cursor.
+    func delete(_ shortened: (String) -> String) {
+        guard let v = view else { return }
+        v.unmarkText()
+        let at = v.selectedRange
+        let before = (v.text as NSString).substring(to: at.location)
+        let kept = at.length > 0 ? before : shortened(before)
+        v.text = kept + (v.text as NSString).substring(from: NSMaxRange(at))
+        v.selectedRange = NSRange(location: (kept as NSString).length, length: 0)
+        v.delegate?.textViewDidChange?(v)
+    }
+}
+
 /// A growing multi-line text field like SwiftUI's TextField(axis: .vertical), which
 /// offers no Paste when the clipboard has only an image and cannot be told to.
 struct ImagePasteField: UIViewRepresentable {
@@ -67,6 +81,8 @@ struct ImagePasteField: UIViewRepresentable {
     /// images can be attached now (otherwise only text is pasted)
     let takesImages: Bool
     var cursor: TextCursor?
+    /// the return key puts the keyboard away: for text that is one line in the end
+    var returnEnds = false
     let onImages: ([NSItemProvider]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -85,16 +101,18 @@ struct ImagePasteField: UIViewRepresentable {
         v.tintColor = tint
         v.setFont(size: fontSize)
         v.placeholder.text = placeholder
+        v.returnKeyType = returnEnds ? .done : .default
         v.takesImages = takesImages
         v.onImages = onImages
         // typing already updated the binding; setting the same text again would end a kana conversion
         if v.text != text { v.text = text }
         v.placeholder.isHidden = !v.text.isEmpty
         let enabled = context.environment.isEnabled
+        c.enabled = enabled
+        // after this update: a field that stops being editable gives up the keyboard, which
+        // changes SwiftUI state; within the update that can start the next one without end
         if v.isEditable != enabled {
-            v.isEditable = enabled
-            v.isSelectable = enabled
-            v.isUserInteractionEnabled = enabled
+            DispatchQueue.main.async { [weak c, weak v] in if let v { c?.applyEnabled(v) } }
         }
         // after this update: taking or leaving focus changes SwiftUI state
         if focused != v.isFirstResponder || (!enabled && v.isFirstResponder) {
@@ -110,7 +128,15 @@ struct ImagePasteField: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var field: ImagePasteField
+        var enabled = true
         init(_ field: ImagePasteField) { self.field = field }
+
+        func applyEnabled(_ v: ImagePasteTextView) {
+            guard v.isEditable != enabled else { return }
+            v.isEditable = enabled
+            v.isSelectable = enabled
+            v.isUserInteractionEnabled = enabled
+        }
 
         func applyFocus(_ v: ImagePasteTextView) {
             guard v.window != nil else { return }   // again once it is on screen
@@ -125,6 +151,11 @@ struct ImagePasteField: UIViewRepresentable {
         func textViewDidChange(_ v: UITextView) {
             (v as? ImagePasteTextView)?.placeholder.isHidden = !v.text.isEmpty
             if field.text != v.text { field.text = v.text }
+        }
+        func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard field.returnEnds, text == "\n" else { return true }
+            v.resignFirstResponder()
+            return false
         }
         func textViewDidBeginEditing(_ v: UITextView) { if !field.focused { field.focused = true } }
         func textViewDidEndEditing(_ v: UITextView) { if field.focused { field.focused = false } }
