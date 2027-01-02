@@ -175,6 +175,13 @@ impl Store {
         Some(lo)
     }
 
+    /// The id of the note stored under this key.
+    pub(crate) fn note_id_at(&self, key: u64) -> Option<String> {
+        let txn = Transaction::new(&self.ndb).ok()?;
+        let n = self.ndb.next_note(&txn, key.checked_sub(1)?)?;
+        (n.key()?.as_u64() == key).then(|| hex::encode(n.id()))
+    }
+
     /// Ingest a relay message `["EVENT", "<sub>", {...}]`. Returns immediately.
     pub fn ingest_relay_message(&self, json: &str) -> Result<(), StoreError> {
         Ok(self.ndb.process_event(&normalize_escapes(json))?)

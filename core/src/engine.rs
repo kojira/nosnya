@@ -568,6 +568,8 @@ pub struct Engine {
     list_cursor: Mutex<Option<u64>>,
     /// parts of each list the relays were asked about in this session
     history: Mutex<HashMap<String, history::Spans>>,
+    /// the same for each relay, kept over restarts
+    answered: Arc<history::answered::Answered>,
     loading: Mutex<std::collections::HashSet<String>>,
     fallback: Mutex<Vec<String>>,
     /// pubkeys whose kind 0 we already asked for (bounded)
@@ -718,6 +720,7 @@ impl Engine {
         cache::apply_database_reset(std::path::Path::new(&data_dir));
         let store = Arc::new(Store::open(&format!("{data_dir}/ndb"), limit)?);
         let shown = Arc::new(crate::shown::Shown::open(std::path::Path::new(&data_dir), &store));
+        let answered = Arc::new(history::answered::Answered::open(std::path::Path::new(&data_dir), &store));
         let observer: Arc<Mutex<Option<Arc<dyn Observer>>>> = Arc::new(Mutex::new(None));
         // coalesce change notifications: a flag + a 100 ms ticker
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -774,6 +777,7 @@ impl Engine {
             index_gen: std::sync::atomic::AtomicU64::new(0),
             list_cursor: Mutex::new(None),
             history: Default::default(),
+            answered,
             loading: Mutex::new(Default::default()),
             fallback: Mutex::new(FALLBACK_RELAYS.iter().map(|s| s.to_string()).collect()),
             asked_profiles: Mutex::new(Default::default()),

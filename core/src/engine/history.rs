@@ -1,9 +1,14 @@
 //! Going back in a timeline or a channel without holes. What is stored on the
 //! device is only what happened to arrive, so a stored page can miss posts in
 //! between. Here we remember which stretches of time the relays have answered
-//! for; the app shows older rows only down to there and asks for the next one.
+//! for: the app shows what is stored at once and asks for the rest, from the newest
+//! hole down. `answered` keeps them over restarts.
 use super::*;
 use crate::relay::PageAnswer;
+
+pub(super) mod answered;
+#[cfg(test)]
+mod tests;
 
 const LIMIT: usize = 200;
 /// Authors per filter: each gets its own LIMIT.
@@ -11,6 +16,8 @@ const AUTHORS: usize = 500;
 /// A relay that sends fewer than this had no more (relay caps are well above it).
 const FEW: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// Answers that come in this time are written down together.
+const SAVE_AFTER: Duration = Duration::from_secs(2);
 
 /// Stretches [from, to) of time already asked about, newest first, not touching.
 #[derive(Clone, Default)]
@@ -59,6 +66,22 @@ impl Spans {
         (from < to).then_some((from, to))
     }
 
+    /// Where the next known stretch below `before` ends (0: there is none).
+    fn next_below(&self, before: u64) -> u64 {
+        self.0.iter().map(|s| s.1).filter(|to| *to < before).max().unwrap_or(0)
+    }
+
+    /// What is in both.
+    fn both(&self, other: &Self) -> Self {
+        let mut out = Self::default();
+        for a in &self.0 {
+            for b in &other.0 {
+                out.add(a.0.max(b.0), a.1.min(b.1));
+            }
+        }
+        out
+    }
+
     /// Where the next known stretch above `after` starts.
     fn next_above(&self, after: u64) -> Option<u64> {
         self.0.iter().map(|s| s.0).filter(|from| *from > after + 1).min()
@@ -68,17 +91,22 @@ impl Spans {
 /// How far back a page that ends before `before` is complete: the relay that got
 /// least far decides. None when no relay answered.
 pub(super) fn covered(answers: &[PageAnswer], before: u64) -> Option<u64> {
+    covered_since(answers, 0, before)
+}
+
+/// The same when only posts from `since` on were asked for.
+fn covered_since(answers: &[PageAnswer], since: u64, before: u64) -> Option<u64> {
     answers
         .iter()
         // cut short by the clock, a long answer still says how far it got
         .filter(|a| a.complete || a.events.len() >= FEW)
         .map(|a| {
             if a.events.len() < FEW {
-                return 0;
+                return since;
             }
             // the oldest second may be cut in the middle
             let oldest = a.events.iter().map(|e| e.1).min().unwrap_or(0);
-            (oldest + 1).min(before.saturating_sub(1))
+            (oldest + 1).min(before.saturating_sub(1)).max(since)
         })
         .max()
 }
@@ -89,22 +117,26 @@ impl Engine {
     /// (exclusive). `before` itself: not asked yet. 0: to the very beginning.
     /// `name`: a feed name, or "ch:<channel id>".
     pub fn history_covered(&self, name: String, before: u64) -> u64 {
-        self.history.lock().unwrap().get(&self.history_key(&name)).map_or(before, |s| s.down_from(before))
+        self.known(&name).down_from(before)
     }
 
     /// Ask relays for the part of the list just before `before` and store it.
     /// Blocks (call off the main thread). False when no relay answered.
     pub fn load_history(&self, name: String, before: u64) -> bool {
-        let before = self.history_covered(name.clone(), before);
+        let known = self.known(&name);
+        let before = known.down_from(before);
         if before == 0 {
             return true;
         }
+        // only the hole, when it has an end
+        let since = known.next_below(before);
         let asked_at = Timestamp::now().as_secs();
         let relays = self.relays_version();
         let emptied = self.history_gen.load(std::sync::atomic::Ordering::Acquire);
+        let (generation, failures) = (self.answered.generation(), self.store.write_failures());
         let key = self.history_key(&name);
-        let Some(filters) = self.history_filters(&name, before) else { return false };
-        let outside = name.strip_prefix("user:").map(|p| self.outside_relays_of(p)).unwrap_or_default();
+        let Some(filters) = self.history_filters(&name, since, before) else { return false };
+        let outside = self.outside_relays(&name);
         let answers = self.rt.block_on(async {
             // just launched or back in the foreground: wait for the relays still
             // connecting, or what only they have would be missed
@@ -122,16 +154,29 @@ impl Engine {
             a.extend(b);
             a
         });
-        let Some(from) = covered(&answers, before) else { return false };
+        let Some(from) = covered_since(&answers, since, before) else { return false };
         // what is posted from now on is not known yet
         let before = before.min(asked_at + 1);
-        self.wait_stored(answers);
+        let missing = self.wait_stored(&answers);
         {
             let mut history = self.history.lock().unwrap();
             // other relays are in use by now: they have to be asked too; or some of
             // it was deleted meanwhile
             if self.relays_version() == relays && self.history_gen.load(std::sync::atomic::Ordering::Acquire) == emptied {
-                history.entry(key).or_default().add(from, before);
+                history.entry(key.clone()).or_default().add(from, before);
+            }
+        }
+        if self.store.write_failures() == failures {
+            let mut save = false;
+            for (relay, from) in each_covered(&answers, filters.len(), since, before, &missing) {
+                save |= self.answered.add(generation, &key, &relay, (from, before), asked_at);
+            }
+            if save {
+                let (store, answered) = (self.store.clone(), self.answered.clone());
+                self.rt.spawn(async move {
+                    tokio::time::sleep(SAVE_AFTER).await;
+                    let _ = tokio::task::spawn_blocking(move || answered.save(&store)).await;
+                });
             }
         }
         self.fetch_missing_meta();
@@ -141,7 +186,7 @@ impl Engine {
     /// Up to where (exclusive) the list is known to have no holes, going up from
     /// `after` (exclusive). `after + 1`: not asked yet.
     pub fn history_covered_after(&self, name: String, after: u64) -> u64 {
-        self.history.lock().unwrap().get(&self.history_key(&name)).map_or(after + 1, |s| s.up_from(after))
+        self.known(&name).up_from(after)
     }
 
     /// Ask relays for the `span` seconds just after `after`. Relays answer newest
@@ -149,7 +194,7 @@ impl Engine {
     /// could not be filled (what arrived is kept for the next try).
     pub fn load_history_after(&self, name: String, after: u64, span: u64) -> bool {
         let from = self.history_covered_after(name.clone(), after);
-        let next = self.history.lock().unwrap().get(&self.history_key(&name)).and_then(|s| s.next_above(from - 1));
+        let next = self.known(&name).next_above(from - 1);
         let top = (from + span.max(60)).min(Timestamp::now().as_secs() + 1).min(next.unwrap_or(u64::MAX));
         if top <= from {
             return true;
@@ -222,21 +267,55 @@ impl Engine {
         Self::page_of(limit, before, floor, read, |m| (&m.id, m.created_at), |raw| self.to_rows(raw))
     }
 
-    /// Following someone else changes what the timeline should hold.
-    fn history_key(&self, name: &str) -> String {
-        if name.starts_with("ch:") || name.starts_with("user:") {
-            return name.to_string();
+    /// What is known to have no holes: answered since the start, or kept from before.
+    fn known(&self, name: &str) -> Spans {
+        let key = self.history_key(name);
+        let mut known = self.answered.spans(&key, &self.relays_to_ask(name), Timestamp::now().as_secs());
+        if let Some(s) = self.history.lock().unwrap().get(&key) {
+            s.0.iter().for_each(|s| known.add(s.0, s.1));
         }
-        let me = self.my_pubkey().unwrap_or_default();
-        let n = if name == "home" { self.store.follows(&me).len() } else { 0 };
-        format!("{name}:{me}:{n}")
+        known
     }
 
-    fn history_filters(&self, name: &str, before: u64) -> Option<Vec<String>> {
-        let mut f = match name.strip_prefix("ch:") {
-            Some(id) => serde_json::json!({"kinds": [42], "#e": [id]}),
-            None => self.feed_filter(name)?,
-        };
+    /// The relays whose answers from before are needed. One that cannot be reached
+    /// has nothing to add now; once it is back it has to have answered too.
+    fn relays_to_ask(&self, name: &str) -> Vec<String> {
+        let all = self.pool.statuses();
+        let mut urls: Vec<String> = all.iter().filter(|s| s.state != ConnState::GaveUp).map(|s| s.url.clone()).collect();
+        if urls.is_empty() {
+            urls = all.into_iter().map(|s| s.url).collect();
+        }
+        if !urls.is_empty() {
+            urls.extend(self.outside_relays(name));
+        }
+        urls
+    }
+
+    /// The account and what is asked for (not in which order): following someone
+    /// else, or asking for other kinds, makes another list.
+    pub(super) fn history_key(&self, name: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let me = self.my_pubkey().unwrap_or_default();
+        let Some(mut f) = self.history_base(name) else { return format!("{name}:{me}") };
+        for list in f.as_object_mut().into_iter().flat_map(|f| f.values_mut()).filter_map(|v| v.as_array_mut()) {
+            list.sort_by_cached_key(|v| v.to_string());
+            list.dedup();
+        }
+        hex::encode(Sha256::digest(format!("{me}{f}")))
+    }
+
+    fn history_base(&self, name: &str) -> Option<serde_json::Value> {
+        match name.strip_prefix("ch:") {
+            Some(id) => Some(serde_json::json!({"kinds": [42], "#e": [id]})),
+            None => self.feed_filter(name),
+        }
+    }
+
+    fn history_filters(&self, name: &str, since: u64, before: u64) -> Option<Vec<String>> {
+        let mut f = self.history_base(name)?;
+        if since > 0 {
+            f["since"] = since.into();
+        }
         f["until"] = (before - 1).into();
         f["limit"] = LIMIT.into();
         let authors = f.get("authors").and_then(|a| a.as_array()).cloned().unwrap_or_default();
@@ -255,32 +334,51 @@ impl Engine {
     }
 
     /// Someone's posts are often only on the relays they write to.
-    fn outside_relays_of(&self, who: &str) -> Vec<String> {
+    fn outside_relays(&self, name: &str) -> Vec<String> {
+        let Some(who) = name.strip_prefix("user:") else { return vec![] };
         let pk = PublicKey::parse(who).map(|p| p.to_hex()).unwrap_or_else(|_| who.to_string());
         self.store.relay_list(&pk).map(|l| outside_write_relays(&l, &self.pool.urls(), PROFILE_WRITE_RELAYS)).unwrap_or_default()
     }
 
     /// nostrdb writes in the background: wait until the page can be read
     /// (not for ever: an event with a bad signature is never stored).
-    fn wait_stored(&self, answers: Vec<PageAnswer>) {
-        let mut ids: Vec<String> = answers.into_iter().flat_map(|a| a.events).map(|e| e.0).collect();
-        ids.sort();
-        ids.dedup();
+    /// Returns what cannot be.
+    fn wait_stored(&self, answers: &[PageAnswer]) -> std::collections::HashSet<String> {
+        let mut ids: std::collections::HashSet<String> = answers.iter().flat_map(|a| &a.events).map(|e| e.0.clone()).collect();
         for _ in 0..30 {
             ids.retain(|i| !self.store.has_note(i));
             if ids.is_empty() {
-                return;
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        ids
     }
+}
+
+/// How far back each relay has answered, of those that answered all `filters` to the
+/// end. Nothing at or below a post that is `missing` on the device counts.
+fn each_covered(answers: &[PageAnswer], filters: usize, since: u64, before: u64, missing: &std::collections::HashSet<String>) -> Vec<(String, u64)> {
+    let mut by_relay: HashMap<&str, Vec<&PageAnswer>> = HashMap::new();
+    for a in answers {
+        by_relay.entry(&a.relay).or_default().push(a);
+    }
+    by_relay
+        .into_iter()
+        .filter(|(_, all)| all.len() == filters && all.iter().all(|a| a.complete))
+        .filter_map(|(relay, all)| {
+            let from = all.iter().filter_map(|a| covered_since(std::slice::from_ref(*a), since, before)).max()?;
+            let lost = all.iter().flat_map(|a| &a.events).filter(|e| missing.contains(&e.0)).map(|e| e.1 + 1).max();
+            Some((relay.to_string(), from.max(lost.unwrap_or(0))))
+        })
+        .collect()
 }
 
 /// One history page from a relay we are not connected to.
 async fn fetch_page(url: &str, filter: &str, store: &Store) -> PageAnswer {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
-    let mut a = PageAnswer::default();
+    let mut a = PageAnswer { relay: url.to_string(), ..Default::default() };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
     let Ok(Ok((mut ws, _))) = tokio::time::timeout_at(deadline, crate::tls::connect_ws(url)).await else { return a };
     if ws.send(Message::text(format!("[\"REQ\",\"h\",{filter}]"))).await.is_err() {
@@ -300,36 +398,4 @@ async fn fetch_page(url: &str, filter: &str, store: &Store) -> PageAnswer {
     }
     let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
     a
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spans_join_and_leave_holes() {
-        let mut s = Spans::default();
-        s.add(80, 100);
-        s.add(20, 40);
-        assert_eq!((s.down_from(100), s.down_from(90), s.down_from(80), s.down_from(60), s.down_from(101)), (80, 80, 80, 60, 101));
-        assert_eq!((s.up_from(19), s.up_from(30), s.up_from(39), s.up_from(60), s.up_from(99)), (40, 40, 40, 61, 100));
-        assert_eq!((s.next_above(39), s.next_above(5), s.next_above(90)), (Some(80), Some(20), None));
-        s.add(40, 80);
-        assert_eq!(s.down_from(100), 20);
-        s.add(0, 25);
-        assert_eq!(s.down_from(100), 0);
-    }
-
-    #[test]
-    fn the_relay_that_got_least_far_decides() {
-        let full = |from: u64| PageAnswer { events: (from..from + 60).map(|t| (t.to_string(), t)).collect(), complete: true, ended: true };
-        let few = PageAnswer { events: vec![("a".into(), 5)], complete: true, ended: true };
-        let cut = PageAnswer { events: vec![("b".into(), 990)], complete: false, ended: false };
-        assert_eq!(covered(&[full(500), full(900), few, cut], 1000), Some(901));
-        assert_eq!(covered(&[PageAnswer { events: vec![], complete: true, ended: true }], 1000), Some(0));
-        assert_eq!(covered(&[PageAnswer::default()], 1000), None);
-        // a page of posts from one second still moves on
-        let same = PageAnswer { events: (0..60).map(|i| (i.to_string(), 999)).collect(), complete: true, ended: true };
-        assert_eq!(covered(&[same], 1000), Some(999));
-    }
 }
