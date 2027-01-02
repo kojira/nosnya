@@ -86,6 +86,10 @@ class DrawDocument(val id: String = java.util.UUID.randomUUID().toString().upper
     val activeIsPixel: Boolean get() = activeLayer?.pixels != null
     fun isBase(i: Int) = i < baseLayers
 
+    /** Nothing in it was drawn by someone else. */
+    fun isOnlyBy(pubkey: String) = parent.isEmpty() ||
+        parent.split(":").getOrNull(1) == pubkey && drawing.layers.take(baseLayers).all { it.author.isNotEmpty() && pubkey.startsWith(it.author) }
+
     /** what gets posted: only my layers when adding onto a drawing */
     val ownDrawing: Drawing get() = drawing.copy(layers = drawing.layers.drop(baseLayers))
 

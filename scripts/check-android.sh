@@ -14,6 +14,8 @@ echo "== paste rules (scripts/paste-image-test-android.sh)"
 scripts/paste-image-test-android.sh
 echo "== picture grid (scripts/media-grid-test-android.sh)"
 scripts/media-grid-test-android.sh
+echo "== emoji from a drawing (scripts/draw-emoji-test-android.sh)"
+scripts/draw-emoji-test-android.sh
 echo "== history window (scripts/history-window-test-android.sh)"
 scripts/history-window-test-android.sh
 echo "== saved files (scripts/saved-file-test-android.sh)"

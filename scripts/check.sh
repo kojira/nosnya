@@ -14,6 +14,8 @@ echo "== song stream (main-thread stalls)"
 scripts/song-stream-test.sh
 echo "== photo crop (export geometry)"
 scripts/photo-crop-test.sh
+echo "== emoji from a drawing (margins, paper, pixel art)"
+scripts/draw-emoji-test.sh
 echo "== paste image (text or images)"
 scripts/paste-image-test.sh
 echo "== media grid (columns of pictures)"

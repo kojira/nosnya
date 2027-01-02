@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -83,6 +87,7 @@ fun openDrawDocument(start: DrawStart, firstLayer: String, addLayer: String): Dr
 /** The drawing editor: canvas, tools, layers and posting (iOS DrawEditor). */
 @Composable
 fun DrawEditor(model: AppModel, start: DrawStart, stack: NavStack<PostRoute>, onBack: () -> Unit) {
+    val context = LocalContext.current
     val firstLayer = stringResource(R.string.layer_n, 1)
     val addLayer = stringResource(R.string.contribution)
     val doc = remember(start) { openDrawDocument(start, firstLayer, addLayer) }
@@ -116,7 +121,20 @@ fun DrawEditor(model: AppModel, start: DrawStart, stack: NavStack<PostRoute>, on
     val title = stringResource(if (doc.parent.isNotEmpty()) R.string.contribution else if (doc.pixelArt) R.string.pixel_art else R.string.vector)
     val canPost = model.canPost && (DrawRender.steps(doc.ownDrawing) > 0 || doc.text != null) && doc.budget <= 1f
     Scaffold(topBar = {
-        BackTopBar(title, leave) { TextButton({ if (doc.finishText()) showPost = true }, enabled = canPost) { Text(stringResource(R.string.post)) } }
+        BackTopBar(title, leave) {
+            val me = model.engine.myPubkey()
+            if (me != null && model.canPost && doc.isOnlyBy(me)) Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton({ menu = true }) { Icon(Ph.DotsThreeCircle, stringResource(R.string.more)) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(
+                        { Text(stringResource(R.string.emoji_from_drawing)) }, { menu = false; if (doc.finishText()) model.emojiScreens.show(EmojiScreen.Make(model, context, me, null, doc.drawing)) },
+                        leadingIcon = { Icon(Ph.Smiley, null) }, enabled = DrawRender.steps(doc.drawing) > 0 || doc.text != null,
+                    )
+                }
+            }
+            TextButton({ if (doc.finishText()) showPost = true }, enabled = canPost) { Text(stringResource(R.string.post)) }
+        }
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
             doc.song?.let { MixPlayback(model, null, it) }
@@ -203,7 +221,7 @@ private fun ToolButton(icon: ImageVector, label: Int, on: Boolean, modifier: Mod
             .clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = text },
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.Icon(icon, null, Modifier.size(20.dp),
+        Icon(icon, null, Modifier.size(20.dp),
             tint = when { on -> MaterialTheme.colorScheme.onPrimary; enabled -> MaterialTheme.colorScheme.onSurface; else -> MaterialTheme.colorScheme.outline })
     }
 }
@@ -214,9 +232,9 @@ private fun BrushPicker(doc: DrawDocument) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ open = true }) { Text(stringResource(doc.ink.label), maxLines = 1) }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+        DropdownMenu(open, { open = false }) {
             InkBrush.entries.forEach { b ->
-                androidx.compose.material3.DropdownMenuItem({ Text(stringResource(b.label), color = if (b == doc.ink) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+                DropdownMenuItem({ Text(stringResource(b.label), color = if (b == doc.ink) MaterialTheme.colorScheme.primary else Color.Unspecified) },
                     { doc.ink = b; doc.tool = DrawTool.Pen; open = false })
             }
         }

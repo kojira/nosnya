@@ -136,6 +136,12 @@ final class DrawDocument: ObservableObject {
     }
     var activeIsPixel: Bool { activeLayer?.pixels != nil }
 
+    /// Nothing in it was drawn by someone else.
+    func isOnly(by pubkey: String) -> Bool {
+        parent.isEmpty || parent.split(separator: ":").dropFirst().first.map(String.init) == pubkey
+            && drawing.layers.prefix(baseLayers).allSatisfy { !$0.author.isEmpty && pubkey.hasPrefix($0.author) }
+    }
+
     private func snapshot() { push(current) }
     private func push(_ s: Snapshot) {
         undoStack.append(s)
@@ -573,7 +579,8 @@ enum DrawRender {
     /// to draw, counted across layers bottom to top (for the animation); nil = all.
     /// `extra` paints more onto the layer `over`.
     /// `partial` (0..1): how much of the next stroke to draw after `upTo` (animation)
-    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil, partial: CGFloat = 0, over: Int? = nil, extra: ((CGContext) -> Void)? = nil) {
+    /// `overlap`: how far a painted cell reaches over the next ones, against gaps between them
+    static func draw(_ d: Drawing, in ctx: CGContext, upTo: Int? = nil, partial: CGFloat = 0, overlap: CGFloat = 0.5, over: Int? = nil, extra: ((CGContext) -> Void)? = nil) {
         if !d.background.isEmpty {
             ctx.setFillColor(color(d.background).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(d.width), height: CGFloat(d.height)))
@@ -587,7 +594,7 @@ enum DrawRender {
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             if let g = l.pixels {
                 if left <= 0 { part = 0 }
-                drawPixels(g, d, in: ctx, upTo: &left)
+                drawPixels(g, d, in: ctx, upTo: &left, overlap: overlap)
             } else {
                 ctx.setLineCap(.round); ctx.setLineJoin(.round)
                 if upTo == nil {
@@ -646,7 +653,7 @@ enum DrawRender {
         }
     }
 
-    static func drawPixels(_ g: PixelGrid, _ d: Drawing, in ctx: CGContext, upTo left: inout Int) {
+    static func drawPixels(_ g: PixelGrid, _ d: Drawing, in ctx: CGContext, upTo left: inout Int, overlap: CGFloat) {
         let n = Int(g.size)
         let side = CGFloat(min(d.width, d.height))
         let cell = side / CGFloat(n)
@@ -658,7 +665,7 @@ enum DrawRender {
             let c = Int(g.cells[i])
             guard c > 0, c <= g.palette.count else { continue }
             ctx.setFillColor(color(g.palette[c - 1]).cgColor)
-            ctx.fill(CGRect(x: ox + CGFloat(i % n) * cell, y: oy + CGFloat(i / n) * cell, width: cell + 0.5, height: cell + 0.5))
+            ctx.fill(CGRect(x: ox + CGFloat(i % n) * cell, y: oy + CGFloat(i / n) * cell, width: cell + overlap, height: cell + overlap))
             left -= 1
         }
     }
@@ -679,6 +686,24 @@ enum DrawRender {
             c.cgContext.scaleBy(x: scale, y: scale)
             draw(d, in: c.cgContext, upTo: upTo)
         }
+    }
+
+    /// The finished drawing as the picture of an emoji (PNG); nil when nothing can be seen on the paper.
+    static func emoji(_ d: Drawing, keepPaper: Bool) -> Data? {
+        let side = CGFloat(min(d.width, d.height))
+        // the finest cells decide
+        let grid = d.layers.filter(\.visible).compactMap { $0.pixels.map { Int($0.size) } }.max().map { n in
+            DrawEmojiFrame.Grid(cell: side / CGFloat(n), origin: CGPoint(x: (CGFloat(d.width) - side) / 2, y: (CGFloat(d.height) - side) / 2))
+        }
+        // a drawing without a paper colour is shown on white
+        let paper = keepPaper ? (d.background.isEmpty ? UIColor.white : color(d.background)).cgColor : nil
+        var ink = d
+        ink.background = ""
+        return DrawEmojiFrame.picture(size: CGSize(width: CGFloat(d.width), height: CGFloat(d.height)), grid: grid, paper: paper) { ctx in
+            // lines are smooth all the same
+            ctx.setShouldAntialias(false)
+            draw(ink, in: ctx, overlap: 0)
+        }.flatMap { UIImage(cgImage: $0).pngData() }
     }
 }
 
@@ -1144,6 +1169,7 @@ struct DrawEditor: View {
     @State private var showBrushes = false
     @State private var showPost = false
     @State private var showPlayer = false
+    @State private var makingEmoji = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1173,6 +1199,15 @@ struct DrawEditor: View {
                         .accessibilityLabel("戻る")
                 }
             }
+            if let me = model.engine.myPubkey(), model.engine.signerKind() != "readonly", doc.isOnly(by: me) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { if doc.finishText() { makingEmoji = true } } label: { Label(L("カスタム絵文字にする"), systemImage: "face.smiling") }
+                            .disabled(DrawRender.steps(doc.drawing) == 0 && doc.text == nil)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .accessibilityLabel("その他")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("投稿") { if doc.finishText() { showPost = true } }
                     .disabled(model.engine.signerKind() == "readonly" || model.npub == nil || (DrawRender.steps(doc.ownDrawing) == 0 && doc.text == nil) || doc.budget > 1)
@@ -1181,6 +1216,9 @@ struct DrawEditor: View {
         .sheet(isPresented: $showBrushes) { BrushSheet(doc: doc) }
         .sheet(isPresented: $showColors) { ColorSheet(doc: doc, owner: model.engine.myPubkey() ?? "").presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showPlayer) { StrokePlayer(drawing: doc.drawing).presentationDetents([.large]) }
+        .sheet(isPresented: $makingEmoji) {
+            EmojiMaker(pubkey: model.engine.myPubkey() ?? "", set: nil, drawing: doc.drawing).environmentObject(model).environmentObject(Settings.shared)
+        }
         .sheet(isPresented: $showPost) { DrawPostSheet(doc: doc) { dismiss() }.environmentObject(model) }
         .onAppear { MemLog.shared.mark("draw-editor"); doc.refresh()
         }

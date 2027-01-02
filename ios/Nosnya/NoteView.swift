@@ -226,15 +226,19 @@ struct NoteView: View {
             }
             SeenOn(relays: seenOn)
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey, zaps: zaps)
-            HStack(spacing: 36) {
+            PostButtonRow {
                 ReplyButton(reply: { cancelReply(); focused = true }, choose: { chooseRecipients(n) })
                 RepostButton(destination: openNote.destination, noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
+                    .layoutValue(key: PostButtonRow.Count.self, value: 2)
                 if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author, showsTotal: false) }
                 ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content)
-                ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up") }
+                ShareLink(item: "nostr:" + (Bech32.note(n.id) ?? n.id)) { Label("共有", systemImage: "square.and.arrow.up").postButtonArea() }
             }
+            .environment(\.inPostButtonRow, true)
             .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(.secondary)
+            // the area to press reaches into the gaps above and below the row
+            .padding(.vertical, -10)
             .padding(.top, 2)
         }
         .padding(16)

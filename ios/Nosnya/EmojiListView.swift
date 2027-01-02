@@ -332,21 +332,40 @@ private struct EmojiChooser: View {
     }
 }
 
+/// Under a picture with transparent parts: neither white nor black gets lost on it.
+private struct CheckerBoard: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let side: CGFloat = 10
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.8)))
+            for y in 0..<Int((size.height / side).rounded(.up)) {
+                for x in 0..<Int((size.width / side).rounded(.up)) where (x + y) % 2 == 1 {
+                    ctx.fill(Path(CGRect(x: CGFloat(x) * side, y: CGFloat(y) * side, width: side, height: side)), with: .color(Color(white: 0.65)))
+                }
+            }
+        }
+    }
+}
+
 /// Makes one emoji: a picture, a name, then it goes onto our list or into a set of ours.
 struct EmojiMaker: View {
     let pubkey: String
     /// address of the set; nil for our list
     let set: String?
+    /// its picture is the emoji's; otherwise one is chosen here
+    var drawing: Drawing?
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var settings: Settings
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var keepPaper = false
     /// as it will be uploaded
     @State private var file: Data?
     @State private var preview: UIImage?
-    /// where it was uploaded; kept when saving fails, so that it is not sent twice
-    @State private var uploaded: String?
+    /// where pictures were uploaded; kept when saving fails, so that none is sent twice
+    @State private var uploaded: [Data: String] = [:]
     @State private var reading = false
+    @State private var reads = 0
     @State private var choosingFile = false
     @State private var problem: String?
     @StateObject private var saving = EmojiSaving()
@@ -358,7 +377,14 @@ struct EmojiMaker: View {
         NavigationStack {
             Form {
                 EmojiSaveStatus(saving: saving)
-                Section {
+                if drawing != nil {
+                    Section {
+                        picture.background { CheckerBoard() }.frame(maxWidth: .infinity)
+                            .accessibilityElement().accessibilityLabel(L("絵文字の画像"))
+                            .listRowBackground(Color.clear)
+                    }
+                    Section { Toggle(L("紙の色も残す"), isOn: $keepPaper) }
+                } else { Section {
                     Menu {
                         Button(action: pickPhoto) { Label(L("写真から"), systemImage: "photo") }
                         Button { choosingFile = true } label: { Label(L("ファイルから"), systemImage: "folder") }
@@ -367,7 +393,7 @@ struct EmojiMaker: View {
                     }
                     .accessibilityLabel(L("絵文字の画像を選ぶ"))
                     .listRowBackground(Color.clear)
-                }
+                } }
                 Section {
                     HStack(spacing: 2) {
                         Text(verbatim: ":").foregroundStyle(.secondary)
@@ -394,6 +420,7 @@ struct EmojiMaker: View {
             }
             .interactiveDismissDisabled(saving.busy || file != nil || !name.isEmpty)
             .onChange(of: name) { check() }
+            .onChange(of: keepPaper) { takeDrawing() }
             .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.png, .gif, .webP, .jpeg, .heic]) { result in
                 guard case let .success(url) = result else { return }
                 take(name: url.deletingPathExtension().lastPathComponent) {
@@ -406,6 +433,7 @@ struct EmojiMaker: View {
                 }
             }
             .onAppear {
+                if file == nil { takeDrawing() }
                 #if DEBUG
                 // UI test hook: a picture as if chosen from the files
                 if let path = UserDefaults.standard.string(forKey: "testEmojiFile"), file == nil {
@@ -441,17 +469,29 @@ struct EmojiMaker: View {
         }
     }
 
+    private func takeDrawing() {
+        guard let drawing else { return }
+        let (paper, nothing) = (keepPaper, L("見えるものが描かれていません"))
+        take(name: nil, prepare: { try emojiPicture(data: $0).data }) {
+            guard let png = DrawRender.emoji(drawing, keepPaper: paper) else { throw NosnyaError.Msg(nothing) }
+            return png
+        }
+    }
+
     /// Reads and prepares a picture; the one before stays when this one cannot be used.
-    private func take(name suggested: String?, _ read: @escaping @Sendable () throws -> Data) {
+    private func take(name suggested: String?, prepare: @escaping @Sendable (Data) throws -> Data = { try Self.prepare($0) }, _ read: @escaping @Sendable () throws -> Data) {
         reading = true
         saving.error = nil
+        reads += 1
+        let asked = reads
         Task {
-            let made = await Task.detached(priority: .userInitiated) { Result { try Self.prepare(read()) } }.value
+            let made = await Task.detached(priority: .userInitiated) { Result { try prepare(read()) } }.value
+            // another one was asked for meanwhile
+            guard asked == reads else { return }
             reading = false
             switch made {
             case .success(let data):
                 file = data
-                uploaded = nil
                 preview = ImageLoader.picture(data, maxPixel: 360)
                 if name.isEmpty, let suggested {
                     name = String(suggested.replacing(/[^A-Za-z0-9_]+/, with: "_").prefix(64))
@@ -487,9 +527,9 @@ struct EmojiMaker: View {
     private func save() {
         guard let file else { return }
         let (engine, server, pubkey, set, name) = (model.engine, settings.blossomServer, pubkey, set, name)
-        guard let uploaded else {
+        guard let uploaded = uploaded[file] else {
             saving.run({ try engine.uploadEmoji(pubkey: pubkey, data: file, server: server) }) { url in
-                uploaded = url
+                uploaded[file] = url
                 save()
             }
             return

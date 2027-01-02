@@ -8,12 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,8 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -45,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlin.math.ceil
 
 /** Makes one emoji from a picture and a name (iOS EmojiMaker). */
 @Composable
@@ -56,7 +65,8 @@ fun EmojiMakerPage(model: AppModel, page: EmojiScreen.Make) {
         Column(Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState())) {
             EmojiWorkNotice(model, page.work)
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                PictureChoice(
+                if (page.drawing != null) DrawnPicture(page)
+                else PictureChoice(
                     page, { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, { files.launch(EmojiPictures.MIMES) },
                 )
                 OutlinedTextField(
@@ -68,6 +78,29 @@ fun EmojiMakerPage(model: AppModel, page: EmojiScreen.Make) {
                 IconLine(Ph.Globe, stringResource(R.string.emoji_make_public))
             }
         }
+    }
+}
+
+/** The picture of a drawing; on the squares neither white nor black gets lost. */
+@Composable
+private fun DrawnPicture(page: EmojiScreen.Make) {
+    val label = stringResource(R.string.emoji_picture)
+    Box(
+        Modifier.size(140.dp).clipToBounds().drawBehind {
+            val side = 10.dp.toPx()
+            drawRect(Color(0xFFCCCCCC))
+            for (y in 0 until ceil(size.height / side).toInt()) for (x in 0 until ceil(size.width / side).toInt()) {
+                if ((x + y) % 2 == 1) drawRect(Color(0xFFA6A6A6), Offset(x * side, y * side), Size(side, side))
+            }
+        }.semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { page.file?.let { AsyncImage(it, null, Modifier.size(140.dp), contentScale = ContentScale.Fit) } }
+    Row(
+        Modifier.fillMaxWidth().toggleable(page.keepPaper, enabled = !page.work.busy, role = Role.Switch, onValueChange = page::keepPaper),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.emoji_keep_paper), Modifier.weight(1f))
+        Switch(page.keepPaper, null, enabled = !page.work.busy)
     }
 }
 

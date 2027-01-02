@@ -1257,6 +1257,10 @@
     <string name="emoji_set_unuse">一覧から外す</string>
     <string name="emoji_set_use">一覧に追加</string>
     <string name="emoji_make">絵文字を作る</string>
+    <string name="emoji_from_drawing">カスタム絵文字にする</string>
+    <string name="emoji_keep_paper">紙の色も残す</string>
+    <string name="emoji_err_nothing_drawn">見えるものが描かれていません</string>
+    <string name="emoji_picture">絵文字の画像</string>
     <string name="emoji_make_public">画像と名前は、だれでも見られます</string>
     <string name="emoji_choose_picture">絵文字の画像を選ぶ</string>
     <string name="emoji_from_file">ファイルから</string>

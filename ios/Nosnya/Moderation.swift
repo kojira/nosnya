@@ -160,6 +160,16 @@ struct ReportSheet: View {
     }
 }
 
+/// Who reacted to a post, opened from its menu: everyone.
+@MainActor enum ReactedPeople {
+    static var title: String { L("リアクションした人") }
+    static let icon = "person.2"
+
+    static func action(_ id: String) -> UIAction {
+        UIAction(title: title, image: UIImage(systemName: icon)) { _ in AppModel.shared?.reactorsTarget = ReactorsTarget(noteId: id) }
+    }
+}
+
 struct ModerationMenu: View {
     let pubkey: String
     let name: String
@@ -170,7 +180,7 @@ struct ModerationMenu: View {
         Menu {
             ModerationMenuItems(pubkey: pubkey, name: name, noteId: noteId, text: text)
         } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle())
+            Image(systemName: "ellipsis").frame(width: 24, height: 20).contentShape(Rectangle()).postButtonArea()
         }
         .accessibilityLabel("その他")
     }
@@ -189,6 +199,11 @@ private struct ModerationMenuItems: View {
         Group {
             if !text.isEmpty {
                 Button { UIPasteboard.general.string = text } label: { Label("テキストをコピー", systemImage: "doc.on.doc") }
+            }
+            if let noteId {
+                Button { model.reactorsTarget = ReactorsTarget(noteId: noteId) } label: {
+                    Label(ReactedPeople.title, systemImage: ReactedPeople.icon)
+                }
             }
             if let noteId, model.engine.canBroadcast(id: noteId) {
                 Button { BroadcastPost.run(noteId, model: model) } label: {
