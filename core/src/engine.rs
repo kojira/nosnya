@@ -7,6 +7,7 @@ mod badges;
 mod followers;
 mod cache;
 mod cluster_switch;
+mod emoji_edit;
 mod feed_status;
 mod conversation;
 mod follows;
@@ -641,6 +642,8 @@ pub struct Engine {
     stats: Arc<stats::StatsState>,
     badges: Arc<badges::BadgeState>,
     pins: Arc<pins::PinState>,
+    /// one save of our emoji at a time
+    emoji_saving: Mutex<()>,
     conversations: conversation::Conversations,
     /// the last follow list edit made here (for undo)
     follow_undo_path: String,
@@ -827,6 +830,7 @@ impl Engine {
             stats: Default::default(),
             badges: Default::default(),
             pins: Default::default(),
+            emoji_saving: Default::default(),
             conversations: Default::default(),
             follow_undo_path: format!("{data_dir}/follow-undo.json"),
             local_mutes: Mutex::new(LocalMutes::load(&format!("{data_dir}/local-mutes.json"))),
@@ -2486,11 +2490,9 @@ impl Engine {
             if parts.len() != 3 || parts[0] != "30030" {
                 continue;
             }
-            let set = self.store.feed(&serde_json::json!({"kinds": [30030], "authors": [parts[1]], "#d": [parts[2]]}), 1, None).ok().and_then(|v| v.into_iter().last());
-            match set {
-                Some(set) => {
-                    let title = set.tags.iter().find(|t| t.first().map(String::as_str) == Some("title")).and_then(|t| t.get(1).cloned()).unwrap_or_else(|| parts[2].to_string());
-                    for t in set.tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
+            match self.emoji_set_content(&parts[1].to_lowercase(), parts[2]) {
+                Some((title, tags)) => {
+                    for t in tags.iter().filter(|t| t.first().map(String::as_str) == Some("emoji")) {
                         push(t.get(1).map(String::as_str).unwrap_or(""), t.get(2).map(String::as_str).unwrap_or(""), &title, &mut out);
                     }
                 }

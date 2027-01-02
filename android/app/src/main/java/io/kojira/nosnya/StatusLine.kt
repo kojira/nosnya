@@ -70,6 +70,7 @@ private const val SIZE = 11
 
 /**
  * A song or a general status on the line of a name (iOS StatusLine). A song opens its sheet.
+ * On the opened post, a tap on a status without a song shows its custom emoji large; with a song, a long press.
  * `nameSize`: font size (sp) of that name. `above`, `below`: how far the area to press reaches
  * over and under the line, never onto the text of the post.
  */
@@ -78,19 +79,33 @@ fun StatusLine(status: StatusOf, modifier: Modifier = Modifier, lead: String = "
     val line = @Composable { m: Modifier ->
         StatusText(status.text, status.segments, m, lead, LocalTextStyle.current.copy(fontSize = SIZE.sp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (status.song == null) return line(modifier)
-    val open = LocalOpenSong.current
+    val openEmoji = LocalOpenEmoji.current
+    val emojis = remember(status.segments) { customEmojis(status.segments) }
+    val showEmoji = if (openEmoji == null || emojis.isEmpty()) null else ({ openEmoji(emojis) })
+    if (status.song == null && showEmoji == null) return line(modifier)
+    val openSong = LocalOpenSong.current
     val current by rememberUpdatedState(status)
-    val label = stringResource(R.string.profile_song_open)
+    val open = { if (current.song != null) openSong(current) else showEmoji?.invoke() }
+    val tap by rememberUpdatedState(open)
+    val hold by rememberUpdatedState(showEmoji)
+    val songLabel = stringResource(R.string.profile_song_open)
+    val emojiLabel = stringResource(R.string.emoji_show_emoji_large)
     // what the name is higher than this text, on each side (rather too little)
     val rest = with(LocalDensity.current) { (maxOf(0f, nameSize - SIZE) * 0.6f).sp.toDp() }
     val area = PaddingValues(start = 3.dp, top = rest + above, end = 5.dp, bottom = rest + below)
     val views = LocalViewConfiguration.current
     CompositionLocalProvider(LocalViewConfiguration provides remember(views) { ExactTouch(views) }) {
         line(
-            modifier.reachingOut(area).pointerInput(open) { detectTapGestures { open(current) } }.padding(area)
+            modifier.reachingOut(area)
+                .pointerInput(showEmoji != null) { detectTapGestures(onLongPress = if (showEmoji == null) null else ({ hold?.invoke() })) { tap() } }
+                .padding(area)
                 // on the row, which reads its texts as one
-                .semantics { customActions = listOf(CustomAccessibilityAction(label) { open(current); true }) },
+                .semantics {
+                    customActions = listOfNotNull(
+                        if (status.song == null) null else CustomAccessibilityAction(songLabel) { openSong(current); true },
+                        showEmoji?.let { show -> CustomAccessibilityAction(emojiLabel) { show(); true } },
+                    )
+                },
         )
     }
 }

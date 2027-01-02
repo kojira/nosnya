@@ -63,6 +63,7 @@ struct EmojiPicker: View {
     @State private var jumped: String?
     /// bumped on each tap (tapping the same category again jumps again)
     @State private var jumpSeq = 0
+    @State private var editingMine = false
 
     /// a short "よく使う" row on top, then every standard emoji by category
     static let frequent = ["❤️", "👍", "😂", "🤣", "😊", "🥰", "😭", "😮", "🤔", "🙏", "👏", "🎉", "🔥", "✨", "💯", "⭐", "👀", "🫡", "🍣", "🍺", "😺", "🐈", "⚡", "🫶"]
@@ -100,8 +101,9 @@ struct EmojiPicker: View {
                             Text("見つかりません").foregroundStyle(.secondary).font(.footnote)
                         }
                         if custom.isEmpty, query.isEmpty {
-                            Text("カスタム絵文字は、ほかのクライアントで登録した絵文字リスト（NIP-51 kind 10030）から読み込みます。")
-                                .font(.caption).foregroundStyle(.secondary)
+                            if model.npub != nil {
+                                Button { editingMine = true } label: { Label(L("カスタム絵文字を足す"), systemImage: "plus") }.font(.footnote)
+                            }
                         }
                     }
                     .padding()
@@ -122,6 +124,7 @@ struct EmojiPicker: View {
             recent = settings.recentReactions
             if let q = UserDefaults.standard.string(forKey: "testEmojiQuery") { query = q }  // UI test hook
         }
+        .sheet(isPresented: $editingMine) { EmojiListSheet().environmentObject(model).environmentObject(settings) }
         .onCoreChange {
             let n = model.engine.myEmojis()
             if n != custom { custom = n }
@@ -153,6 +156,15 @@ struct EmojiPicker: View {
                 }
             }
             .padding(.horizontal, 10)
+        }
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if model.npub != nil {
+                Button { editingMine = true } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 44, height: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).background(.bar)
+                .accessibilityLabel(L("カスタム絵文字の一覧を直す"))
+            }
         }
         .padding(.vertical, 4)
         .background(.bar)

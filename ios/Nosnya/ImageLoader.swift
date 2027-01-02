@@ -286,6 +286,9 @@ actor ImageLoader {
         return UIImage(cgImage: cg)
     }
 
+    /// A file at hand, moving if it moves.
+    nonisolated static func picture(_ data: Data, maxPixel: Int) -> UIImage? { downsample(data, maxPixel: maxPixel, animated: true) }
+
     private static func downsample(_ data: Data, maxPixel: Int, animated: Bool = false, square: Bool = false) -> UIImage? {
         if square { return autoreleasepool { middle(data, px: maxPixel) } }
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -393,6 +396,8 @@ struct RemoteImage<Placeholder: View>: View {
     let size: CGFloat
     /// show all of the picture instead of filling the square
     var whole = false
+    /// keep transparent parts (see `ImageLoader.image`)
+    var alpha = false
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
     @Environment(\.displayScale) private var scale
@@ -403,7 +408,7 @@ struct RemoteImage<Placeholder: View>: View {
         Color.clear
             .frame(width: size, height: size)
             .overlay {
-                if let img = image ?? url.flatMap({ ImageLoader.shared.cached($0, px: px) }) {
+                if let img = image ?? url.flatMap({ ImageLoader.shared.cached($0, px: px, alpha: alpha) }) {
                     Image(uiImage: img).resizable().aspectRatio(contentMode: whole ? .fit : .fill).frame(width: size, height: size)
                 } else {
                     placeholder()
@@ -413,7 +418,7 @@ struct RemoteImage<Placeholder: View>: View {
             .contentShape(Rectangle()) // no taps on the clipped parts
         .task(id: url) {
             guard let url, !url.isEmpty else { image = nil; return }
-            image = await ImageLoader.shared.image(url, px: px)
+            image = await ImageLoader.shared.image(url, px: px, alpha: alpha)
         }
     }
 }

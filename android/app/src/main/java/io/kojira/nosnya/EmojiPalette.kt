@@ -9,7 +9,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +42,7 @@ fun EmojiPaletteButton(model: AppModel, text: String, enabled: Boolean, known: L
     }
     if (!open) return
     var custom by remember { mutableStateOf(emptyList<CustomEmoji>()) }
-    LaunchedEffect(Unit) { custom = model.read { it.myEmojis() } }
+    OnCoreChange(model) { val n = model.read { it.myEmojis() }; if (n != custom) custom = n }
     EmojiPicker(onDismiss = { open = false }, keepOpen = true, header = {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

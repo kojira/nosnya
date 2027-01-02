@@ -120,6 +120,7 @@ object EmojiLines {
 fun EmojiRows(lines: List<List<Segment>>, fontSize: Float) {
     val h = with(LocalDensity.current) { (fontSize * 1.3f).sp.toDp() }
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val openEmoji = LocalOpenEmoji.current
     Column {
         lines.forEach { line ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -129,7 +130,7 @@ fun EmojiRows(lines: List<List<Segment>>, fontSize: Float) {
                             model = s.url,
                             contentDescription = ":${s.shortcode}:",
                             contentScale = ContentScale.FillHeight,
-                            modifier = Modifier.height(h),
+                            modifier = Modifier.height(h).opensEmoji(s, openEmoji),
                             loading = { Text(":${s.shortcode}:", fontSize = (fontSize * 0.8f).sp, color = secondary) },
                             error = { Text(":${s.shortcode}:", fontSize = (fontSize * 0.8f).sp, color = secondary) },
                         )

@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,7 +93,7 @@ fun EmojiPicker(onDismiss: () -> Unit, keepOpen: Boolean = false, header: @Compo
                     if (recent.isNotEmpty()) add(Triple("recent", Ph.Clock, stringResource(R.string.recent)))
                     add(Triple("frequent", Ph.ThumbsUp, stringResource(R.string.frequent)))
                     groups.forEach { add(Triple(it.key, it.icon, stringResource(it.title))) }
-                    if (custom.isNotEmpty()) add(Triple("custom", Ph.StarFill, stringResource(R.string.custom_emoji)))
+                    if (custom.isNotEmpty() || model.canPost) add(Triple("custom", Ph.StarFill, stringResource(R.string.custom_emoji)))
                 }
                 CategoryBar(bar, jumped) { key -> jumped = key; starts[key]?.let { scope.launch { grid.scrollToItem(it) } } }
             }
@@ -101,7 +102,7 @@ fun EmojiPicker(onDismiss: () -> Unit, keepOpen: Boolean = false, header: @Compo
                 fun section(key: String, title: String, items: List<ReactionChoice>) {
                     starts[key] = index
                     header(title)
-                    items(items, key = { "$key/${it.content}" }) { c -> PickerCell(c.content, c.url) { pick(c) } }
+                    items(items, key = { "$key/${it.content} ${it.url}" }) { c -> PickerCell(c.content, c.url) { pick(c) } }
                     index += 1 + items.size
                 }
                 if (q.isEmpty()) {
@@ -111,11 +112,21 @@ fun EmojiPicker(onDismiss: () -> Unit, keepOpen: Boolean = false, header: @Compo
                 } else if (hits.isNotEmpty()) {
                     section("hits", context.getString(R.string.emoji), hits.map { ReactionChoice(it) })
                 }
-                customGroups.forEachIndexed { i, (set, list) ->
-                    section(if (i == 0) "custom" else "custom/$set", set.ifEmpty { context.getString(R.string.custom_emoji) }, list.map { ReactionChoice(":${it.shortcode}:", it.url) })
+                val customStart = index
+                if (q.isEmpty() && model.canPost) {
+                    item(key = "edit", span = { GridItemSpan(maxLineSpan) }, contentType = "edit") {
+                        Box { TextButton(onClick = { model.emojiScreens.show(EmojiScreen.Own(model)) }) {
+                            ButtonLabel(if (custom.isEmpty()) Ph.Plus else Ph.PencilSimple, stringResource(if (custom.isEmpty()) R.string.emoji_add_custom else R.string.emoji_edit_custom))
+                        } }
+                    }
+                    index += 1
                 }
+                customGroups.forEach { (set, list) ->
+                    section("custom/$set", set.ifEmpty { context.getString(R.string.custom_emoji) }, list.map { ReactionChoice(":${it.shortcode}:", it.url) }.distinct())
+                }
+                starts["custom"] = customStart
                 if (q.isNotEmpty() && hits.isEmpty() && shownCustom.isEmpty()) note(context.getString(R.string.no_results))
-                if (q.isEmpty() && custom.isEmpty()) note(context.getString(R.string.custom_emoji_footer))
+                if (q.isEmpty() && custom.isEmpty() && !model.canPost) note(context.getString(R.string.custom_emoji_footer))
             }
         }
     }

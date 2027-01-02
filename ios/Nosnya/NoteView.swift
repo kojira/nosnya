@@ -54,6 +54,7 @@ struct NoteView: View {
     @State private var focused = false
     @State private var showJSON = false
     @State private var waited = false
+    @State private var largeEmoji: LargeEmoji?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -102,6 +103,7 @@ struct NoteView: View {
         }
         .onCoreChange { reload() }
         .songSheet()
+        .fullScreenCover(item: $largeEmoji) { EmojiViewer(shown: $0, note: id).environmentObject(model).environmentObject(settings) }
     }
 
     private func reload() {
@@ -173,6 +175,7 @@ struct NoteView: View {
             Divider()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openEmoji, OpenEmojiAction { largeEmoji = LargeEmoji(emojis: $0) })
     }
 
     /// The note itself, large.
@@ -249,7 +252,10 @@ struct NoteView: View {
                     Image("yo").resizable().frame(width: 64, height: 64)
                     Text("Yo!").font(.largeTitle.bold())
                 } else if n.kind == 7 {
-                    if let u = n.emojiUrl { RemoteImage(url: u, size: 48) { Text(n.content) } }
+                    if let u = n.emojiUrl {
+                        RemoteImage(url: u, size: 48) { Text(n.content) }
+                            .modifier(EmojiTile(emoji: CustomEmoji(shortcode: n.content.trimmingCharacters(in: CharacterSet(charactersIn: ":")), url: u, set: ""), open: OpenEmojiAction { largeEmoji = LargeEmoji(emojis: $0) }))
+                    }
                     else { Text(n.content == "+" || n.content.isEmpty ? "❤️" : n.content).font(.system(size: 44)) }
                 } else if n.kind == 0 {
                     Text("プロフィールの更新").font(.headline)

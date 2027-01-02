@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nosnya_core.Conversation
+import uniffi.nosnya_core.CustomEmoji
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
 import uniffi.nosnya_core.ZapTotal
@@ -68,6 +69,7 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     var quoting by rememberSaveable(stateSaver = QuoteTarget.Saver) { mutableStateOf<QuoteTarget?>(null) }
     var showJson by rememberSaveable { mutableStateOf(false) }
     val openSong = rememberSongSheet(model)
+    val openEmoji: (List<CustomEmoji>) -> Unit = remember(id) { { model.emojiScreens.showLarge(it, id) } }
     var focusSeq by remember { mutableStateOf(0) }
     // a post of the conversation answered instead of the opened one
     var other by rememberSaveable(id, stateSaver = NoteRef.Saver) { mutableStateOf<NoteRef?>(null) }
@@ -120,14 +122,14 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
             talk?.let {
                 CompositionLocalProvider(LocalOpenSong provides openSong) {
                     ThreadList(it, id, opening, settings, ::chooseRecipients, Modifier.weight(1f).keyboardTapDismiss()) {
-                        when {
+                        CompositionLocalProvider(LocalOpenEmoji provides openEmoji) { when {
                             note != null && eventLike -> EventCard(model, note, opened.seenOn) { showJson = true }
                             note != null -> MainNote(note, statusOf(it.status, it.statusSegments, it.statusSong, note.pubkey), opened.reactions, opened.zaps, opened.seenOn, settings, onReply = { answer(null); focusSeq++ }, onChooseRecipients = { chooseRecipients(note) }, onQuote = {
                                 quoting = QuoteTarget(channel, note.id, note.author, note.content)
                             })
                             waited -> LoadingNote(stringResource(R.string.event_not_found), Modifier.padding(40.dp))
                             else -> LoadingNote(stringResource(R.string.loading), Modifier.padding(40.dp))
-                        }
+                        } }
                         HorizontalDivider(thickness = 0.5.dp)
                     }
                 }

@@ -99,7 +99,9 @@ fun EventCard(model: AppModel, n: FeedRow, seenOn: List<String>, showJson: () ->
         }
         when {
             n.isYo -> Text("Yo!", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            n.kind == 7u -> ReactionContent(if (n.content == "+" || n.content.isEmpty()) "❤️" else n.content, n.emojiUrl, 48.dp)
+            n.kind == 7u -> Box(Modifier.opensEmoji(reactionEmoji(n.content, n.emojiUrl), LocalOpenEmoji.current)) {
+                ReactionContent(if (n.content == "+" || n.content.isEmpty()) "❤️" else n.content, n.emojiUrl, 48.dp)
+            }
             n.kind == 0u -> Text(stringResource(R.string.profile_update), style = MaterialTheme.typography.titleMedium)
             else -> summary?.let { a ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +74,8 @@ fun QuoteCard(id: String, relays: List<String>, depth: Int, settings: Settings, 
         val inner = if (height != null) Modifier.height(height - 20.dp).clipToBounds().fadeBottom() else Modifier
         Column(inner, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
-                n != null -> Quoted(n, depth, settings)
+                // a tap on an emoji opens the quoted post too
+                n != null -> CompositionLocalProvider(LocalOpenEmoji provides null) { Quoted(n, depth, settings) }
                 waited -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Ph.Question, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(stringResource(R.string.quote_missing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
