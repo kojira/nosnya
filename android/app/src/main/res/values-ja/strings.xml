@@ -1184,6 +1184,26 @@
     </plurals>
     <string name="emoji_set_unuse">一覧から外す</string>
     <string name="emoji_set_use">一覧に追加</string>
+    <string name="emoji_make">絵文字を作る</string>
+    <string name="emoji_make_public">画像と名前は、だれでも見られます</string>
+    <string name="emoji_choose_picture">絵文字の画像を選ぶ</string>
+    <string name="emoji_from_file">ファイルから</string>
+    <string name="emoji_public">だれでも見られます</string>
+    <string name="emoji_sets">セット</string>
+    <string name="emoji_sets_unused">一覧にない自分のセット</string>
+    <string name="emoji_set_mine">自分のセット</string>
+    <string name="emoji_set_make">セットを作る</string>
+    <string name="emoji_set_made">セットは作りました。一覧への追加が残っています</string>
+    <string name="emoji_set_name">セットの名前</string>
+    <string name="emoji_set_edit">セットを直す</string>
+    <string name="emoji_set_add_mine">自分の絵文字から足す</string>
+    <string name="emoji_set_none_left">足せる絵文字がありません</string>
+    <string name="emoji_set_delete">セットを消す</string>
+    <string name="emoji_set_delete_ask">このセットを消しますか？</string>
+    <string name="emoji_set_delete_note">使っている人の一覧からも消えます。元に戻せません。</string>
+    <string name="emoji_add_custom">カスタム絵文字を足す</string>
+    <string name="emoji_edit_custom">カスタム絵文字の一覧を直す</string>
+    <string name="emoji_err_nested">セットの中にセットは入れられません</string>
     <string name="emoji_err_not_read">今の絵文字の一覧をリレーで確かめられませんでした。変更は保存していません。もう一度試してください</string>
     <string name="emoji_err_changed">保存している間に、別の端末で絵文字が変わりました。もう一度保存してください</string>
     <string name="emoji_err_too_big">絵文字が多すぎて保存できません。別のセットに分けてください</string>

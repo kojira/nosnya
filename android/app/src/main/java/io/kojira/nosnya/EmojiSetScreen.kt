@@ -15,20 +15,33 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uniffi.nosnya_core.CustomEmoji
+import uniffi.nosnya_core.EmojiSet
 import uniffi.nosnya_core.EmojiSetInfo
 
 /** The emoji of a set, and whether we use it (iOS EmojiSetView). */
@@ -37,7 +50,11 @@ fun EmojiSetPage(model: AppModel, page: EmojiScreen.SetView) {
     LaunchedEffect(page) { page.refresh() }
     OnCoreChange(model, page) { page.read() }
     val set = page.set
-    Scaffold(topBar = { BackTopBar(set?.info?.title ?: stringResource(R.string.kind_emoji_set), model.emojiScreens::back) }) { inner ->
+    Scaffold(topBar = {
+        BackTopBar(set?.info?.title ?: stringResource(R.string.kind_emoji_set), model.emojiScreens::back) {
+            if (set != null && set.info.mine && set.info.found && !set.info.deleted && model.canPost) OwnSetMenu(model, page, set)
+        }
+    }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
             EmojiWorkNotice(model, page.work)
             EmojiGrid {
@@ -75,6 +92,34 @@ fun LazyGridScope.emojiCells(emojis: List<CustomEmoji>, tap: (CustomEmoji) -> Un
 
 /** the same name and picture */
 val CustomEmoji.key: String get() = "$shortcode $url"
+
+@Composable
+private fun OwnSetMenu(model: AppModel, page: EmojiScreen.SetView, set: EmojiSet) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = !page.work.busy) { Icon(Ph.DotsThreeCircle, stringResource(R.string.emoji_set_edit)) }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                { Text(stringResource(R.string.emoji_make)) }, { open = false; model.emojiScreens.show(EmojiScreen.Make(model, context, set.info.pubkey, set.info.address)) },
+                leadingIcon = { Icon(Ph.Plus, null) },
+            )
+            DropdownMenuItem({ Text(stringResource(R.string.edit)) }, { open = false; model.emojiScreens.show(EmojiScreen.EditSet(model, set)) }, leadingIcon = { Icon(Ph.PencilSimple, null) })
+            DropdownMenuItem(
+                { Text(stringResource(R.string.emoji_set_delete), color = MaterialTheme.colorScheme.error) }, { open = false; deleting = true },
+                leadingIcon = { Icon(Ph.Trash, null, tint = MaterialTheme.colorScheme.error) },
+            )
+        }
+    }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text(stringResource(R.string.emoji_set_delete_ask)) },
+        text = { Text(stringResource(R.string.emoji_set_delete_note)) },
+        confirmButton = { TextButton(onClick = { deleting = false; page.delete() }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+}
 
 // wraps when the text is large
 @OptIn(ExperimentalLayoutApi::class)
