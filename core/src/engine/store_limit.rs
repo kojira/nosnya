@@ -114,6 +114,9 @@ impl Engine {
                 let (store, shown, own) = (e.store.clone(), e.shown.clone(), weak.clone());
                 drop(e);
                 let turn = tokio::task::spawn_blocking(move || {
+                    if let Some(e) = own.upgrade() {
+                        e.keep_bookmarks(&e.own_accounts());
+                    }
                     let end = std::time::Instant::now() + if crate::prune::is_crowded(&store) { CROWDED_TURN } else { TURN };
                     let deleted = pruner.run(&store, &shown, || own.upgrade().map(|e| e.own_accounts()), Some(end));
                     (pruner, deleted, crate::prune::is_done(&store))
