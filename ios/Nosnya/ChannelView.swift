@@ -145,7 +145,7 @@ struct ChannelView: View {
             reload()
             fill()
         }
-        .onDisappear { filling?.cancel(); filling = nil; model.engine.closeChannel(channelId: channelId) }
+        .onDisappear { filling?.cancel(); filling = nil; paging.checking?.cancel(); paging.checking = nil; model.engine.closeChannel(channelId: channelId) }
         // messages from while the app was away
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in fill() }
 
@@ -339,30 +339,82 @@ struct ChannelView: View {
     private func fill() {
         guard atLatest else { return }
         let top = History.present
-        let engine = model.engine
+        let paged = paged
         filling?.cancel()
+        // this goes down to the oldest message too
+        paging.checking?.cancel()
+        paging.checking = nil
         filling = Task {
-            let floor = await History.fill(engine, history, top: top, oldest: { messages.first?.createdAt }) { floor in
-                !paged && engine.messagesPage(channelId: channelId, limit: 30, before: top, floor: floor).count >= 30
-            }
-            guard !Task.isCancelled else { return }
+            let filled = await fillHoles(from: top, retries: 4, few: { !paged && messages.count < 30 })
+            guard filled != .cancelled, !Task.isCancelled else { return }
             filling = nil
-            guard let floor, atLatest else { return }
-            // messages below a hole that was too long to fill are loaded again by scrolling
-            let from = messages.isEmpty ? floor : max(floor, messages.first?.createdAt ?? 0)
-            let limit = !paged && messages.count <= Int(Self.pageSize) ? Self.pageSize : UInt32(Self.window)
-            let next = engine.messagesPage(channelId: channelId, limit: limit, before: History.now, floor: from)
-            if !next.isEmpty, next.map(\.id) != messages.map(\.id) { messages = next }
+            paging.unsure = filled == .noAnswer ? top : nil
         }
     }
 
-    /// Stored messages just above the oldest one, only as far as there are no holes.
-    private func showOlder(floor: UInt64) -> Bool {
+    /// Ask the relays for what is missing from `top` down to the oldest message, and put
+    /// it in its place.
+    private func fillHoles(from top: UInt64, retries: Int = 0, few: () -> Bool = { false }) async -> History.Filled {
+        let engine = model.engine, channelId = channelId
+        let filled = await History.fill(engine, history, top: top, retries: retries, oldest: { messages.first?.createdAt }, few: few) { floor, before in
+            let from = few() ? floor : max(floor, messages.first?.createdAt ?? 0)
+            // newer than the messages here: shown by going on to them
+            let to = atLatest || messages.isEmpty ? before : min(before, messages.last!.createdAt + 1)
+            let page = await History.away {
+                History.stored(from, to, at: \Message42.createdAt) { engine.messagesPage(channelId: channelId, limit: 300, before: $0, floor: from) }
+            }
+            guard !Task.isCancelled else { return }
+            let next = inserting(page, into: messages, at: \.createdAt)
+            guard next.count != messages.count else { return }
+            // too many: the ones around the message being read
+            let reading = paging.readingRow?().flatMap { id in next.firstIndex { $0.id == id } }
+            let keep = rowsToKeep(count: next.count, most: Self.window, reading: reading)
+            if keep.lowerBound > 0, olderState == .none { olderState = .idle }
+            if keep.upperBound < next.count { atLatest = false }
+            messages = Array(next[keep])
+        }
+        if case .tooLong(let floor) = filled, !Task.isCancelled { leaveOut(hole: floor) }
+        return filled
+    }
+
+    /// A hole just below `hole` is too long to fill at once: only the side being read
+    /// stays, the other one comes again by scrolling there.
+    private func leaveOut(hole: UInt64) {
+        guard let first = messages.first, first.createdAt < hole else { return }
+        let read = paging.readingRow?().flatMap { id in messages.first { $0.id == id } } ?? messages.last!
+        if read.createdAt >= hole {
+            messages.removeAll { $0.createdAt < hole }
+            if olderState == .none { olderState = .idle }
+        } else {
+            messages.removeAll { $0.createdAt >= hole }
+            atLatest = false
+        }
+    }
+
+    /// Older messages were shown from the device: ask for what may be missing between
+    /// them. One that is running goes on down to the messages added meanwhile.
+    private func checkOlder(from before: UInt64) {
+        guard paging.checking == nil else { return }
+        let top = max(before, paging.unsure ?? 0)
+        paging.checking = Task {
+            var (filled, oldest) = (History.Filled.done, messages.first?.createdAt)
+            repeat {
+                oldest = messages.first?.createdAt
+                filled = await fillHoles(from: top)
+            } while filled == .done && messages.first?.createdAt != oldest && !Task.isCancelled
+            guard filled != .cancelled, !Task.isCancelled else { return }
+            paging.checking = nil
+            paging.unsure = filled == .noAnswer ? top : nil
+        }
+    }
+
+    /// Stored messages just above the oldest one.
+    private func showOlder() -> Bool {
         guard let first = messages.first else { return false }
         var seen = Set(messages.map(\.id))
         // the rest of the same second too
         let same = model.engine.messagesPage(channelId: channelId, limit: 200, before: first.createdAt + 1, floor: first.createdAt)
-        let add = (model.engine.messagesPage(channelId: channelId, limit: Self.pageSize, before: first.createdAt, floor: floor) + same).filter { seen.insert($0.id).inserted }
+        let add = (model.engine.messagesPage(channelId: channelId, limit: Self.pageSize, before: first.createdAt, floor: 0) + same).filter { seen.insert($0.id).inserted }
         guard !add.isEmpty else { return false }
         var next = add.sorted { $0.createdAt < $1.createdAt } + messages
         if next.count > Self.window {
@@ -375,30 +427,26 @@ struct ChannelView: View {
     }
 
     private func loadOlder() {
-        guard olderState == .idle, filling == nil, let first = messages.first else { return }
+        guard olderState == .idle, let first = messages.first else { return }
+        // (the first page is still coming)
+        if filling != nil, messages.count < 30 { return }
         // (a post dated in the future: relays answer up to now)
         let before = min(first.createdAt + 1, History.present)
-        let floor = model.engine.historyCovered(name: history, before: before)
-        if floor < before, showOlder(floor: floor) { return }
-        if floor == 0 { olderState = .none; return }
+        // what is stored at once, what is missing in between as it comes
+        if showOlder() { checkOlder(from: before); return }
+        if model.engine.historyCovered(name: history, before: before) == 0 { olderState = .none; return }
         olderState = .fetching
         Task {
+            defer { if olderState == .fetching { olderState = .idle } }
             // a stretch without messages to show: keep going back
             for _ in 0..<8 {
-                let floor = model.engine.historyCovered(name: history, before: before)
+                let floor = await History.covered(model.engine, history, before)
                 let ok = await History.load(model.engine, history, before: floor)
-                guard olderState == .fetching, messages.first?.id == first.id else {
-                    if olderState == .fetching { olderState = .idle }
-                    return
-                }
-                // offline: what is stored is all there is to show
-                let offline = !ok && model.engine.connectedRelays() == 0
-                let reached = offline ? 0 : model.engine.historyCovered(name: history, before: before)
-                if reached < before, showOlder(floor: reached) { break }
-                if !ok { break }
-                if reached == 0 { olderState = .none; return }
+                guard olderState == .fetching, messages.first?.id == first.id else { return }
+                if showOlder() { checkOlder(from: before); return }
+                if !ok { return }
+                if await History.covered(model.engine, history, before) == 0 { olderState = .none; return }
             }
-            olderState = .idle
         }
     }
 
@@ -411,6 +459,7 @@ struct ChannelView: View {
         var seen = Set(messages.map(\.id))
         let add = (same + newer).filter { seen.insert($0.id).inserted }
         // a short page is not the end: the core returns fewer when it cannot tell which come first
+        let wasLatest = atLatest
         if add.isEmpty || (newer.count < Int(Self.pageSize) && model.engine.messagesAfter(channelId: channelId, after: newer.last?.createdAt ?? last.createdAt, limit: Self.pageSize).isEmpty) { atLatest = true }
         var next = messages + add
         if next.count > Self.window {
@@ -418,6 +467,8 @@ struct ChannelView: View {
             if olderState == .none { olderState = .idle }
         }
         messages = next
+        // (a hole too long to fill may be between them)
+        if atLatest, !wasLatest { fill() }
     }
 
     private func jumpToLatest() {

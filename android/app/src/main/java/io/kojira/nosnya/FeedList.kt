@@ -22,6 +22,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -120,6 +121,11 @@ fun FeedList(
             shownRows.value.getOrNull(shown.index - postsStart())?.takeIf { it.key == key }?.members?.map { it.id }
                 ?: listOfNotNull(shownPins.value.find { PINS + it.id == key }?.id)
         }
+    }
+    DisposableEffect(state, window) {
+        // (a group of notifications stands at its newest one)
+        window.reading = { shownRows.value.getOrNull(state.firstVisibleItemIndex - postsStart())?.head?.id }
+        onDispose { window.reading = null }
     }
     val far by remember { derivedStateOf { state.firstVisibleItemIndex > 15 } }
     Box(if (around == null) modifier else modifier.onFirstTouch { window.touch() }) {

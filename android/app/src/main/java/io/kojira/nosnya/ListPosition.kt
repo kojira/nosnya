@@ -29,9 +29,10 @@ class ScrollByHand(private val onScroll: () -> Unit) : NestedScrollConnection {
 
 /**
  * Where the list goes when `rows` change. At the latest edge it stays there while it
- * `followsLatest`; anywhere else the first visible row stays where it is. LazyColumn
- * does the latter by itself, but it looks for the row only about 100 places around
- * where it was: filling a hole can put more rows than that in front of it.
+ * `followsLatest`; anywhere else the first row that is not cut off stays where it is.
+ * LazyColumn by itself keeps the one at the edge, of which there may be next to nothing to
+ * see, and looks for it only about 100 places around where it was: filling a hole can put
+ * more rows than that in front of it.
  * `key`: another list; its first rows are shown from the latest one, if it `startsAtLatest`.
  * `keep`: the row that stays, if it is on screen, when rows come in between.
  */
@@ -56,7 +57,9 @@ fun ListPosition(
         }
         val shown = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex } ?: return@SideEffect
         val index = indexOf(shown.key)
-        val kept = keep?.let { k -> state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == k } }
+        val visible = state.layoutInfo.visibleItemsInfo
+        val kept = keep?.let { k -> visible.firstOrNull { it.key == k } }
+            ?: if (index >= 0) visible.firstOrNull { it.index >= shown.index && it.offset >= 0 } else null
         if (kept != null && !state.isScrollInProgress) {
             val to = indexOf(kept.key)
             if (to >= 0 && to - index != kept.index - shown.index) { state.requestScrollToItem(to, -kept.offset); return@SideEffect }
