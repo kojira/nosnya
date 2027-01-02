@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.nosnya_core.Bookmarked
 import uniffi.nosnya_core.Conversation
 import uniffi.nosnya_core.FeedRow
 import uniffi.nosnya_core.ReactionCount
@@ -46,7 +47,7 @@ private data class Opened(
     val reactions: List<ReactionCount>,
     val zaps: ZapTotal?,
     val seenOn: List<String>,
-    val bookmarked: Boolean,
+    val bookmarked: Bookmarked,
 )
 
 /** Conversations are opened, read and closed here, in that order, also after the screen is gone: a long one takes a while. */
@@ -61,7 +62,7 @@ private val conversations = CoroutineScope(SupervisorJob() + Dispatchers.IO.limi
 fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBack: () -> Unit) {
     val engine = model.engine
     val settings = model.settings
-    var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList(), false)) }
+    var opened by remember(id) { mutableStateOf(Opened(null, emptyList(), null, emptyList(), Bookmarked.NO)) }
     // null until it was read once: the opened post and the posts above come together
     var talk by remember(id) { mutableStateOf<Conversation?>(null) }
     var waited by remember(id) { mutableStateOf(false) }
@@ -98,7 +99,7 @@ fun NoteScreen(model: AppModel, id: String, channel: String?, opening: Int, onBa
     }
     val talkVersion = remember(id) { arrayOf("") }
     OnCoreChange(model, id) {
-        val o = model.read { e -> Opened(e.note(id), e.noteReactions(id), e.noteZaps(id), e.seenOn(id), e.isBookmarked(id)) }
+        val o = model.read { e -> Opened(e.note(id), e.noteReactions(id), e.noteZaps(id), e.seenOn(id), e.bookmarked(id)) }
         if (o != opened) opened = o
         val read = withContext(conversations.coroutineContext.minusKey(Job)) {
             val version = engine.conversationVersion(id)
